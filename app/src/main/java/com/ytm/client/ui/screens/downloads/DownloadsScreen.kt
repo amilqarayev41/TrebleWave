@@ -1,0 +1,140 @@
+package com.ytm.client.ui.screens.downloads
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ytm.client.domain.model.DownloadState
+import com.ytm.client.ui.components.TrackListItem
+
+@Composable
+fun DownloadsScreen(
+    viewModel: DownloadsViewModel,
+    modifier: Modifier = Modifier
+) {
+    val tracks by viewModel.offlineTracks.collectAsStateWithLifecycle()
+    val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+
+    val downloadedCount = tracks.count {
+        (downloadProgressMap[it.videoId]?.state ?: it.downloadState) == DownloadState.DOWNLOADED
+    }
+    val downloadingCount = tracks.count {
+        (downloadProgressMap[it.videoId]?.state ?: it.downloadState) == DownloadState.DOWNLOADING
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Offline Downloads ($downloadedCount ready)",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                val cacheMb = cacheSizeBytes.toDouble() / (1024.0 * 1024.0)
+                val statusSubtitle = buildList {
+                    add("%.1f MB cached".format(cacheMb))
+                    if (downloadingCount > 0) {
+                        add("$downloadingCount downloading")
+                    }
+                }.joinToString(" • ")
+
+                Text(
+                    text = statusSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+
+            if (tracks.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = viewModel::clearAllDownloads) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Clear all downloads",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Clear")
+                    }
+
+                    Button(
+                        onClick = viewModel::playAllOffline,
+                        enabled = downloadedCount > 0
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Play All")
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        if (tracks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No offline tracks downloaded yet. Tap the download icon on any track in Search or Library to save it for offline playback.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(
+                    items = tracks,
+                    key = { it.videoId }
+                ) { track ->
+                    TrackListItem(
+                        track = track,
+                        isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                        onTrackClick = viewModel::playTrack,
+                        onToggleLike = viewModel::toggleLike,
+                        onToggleDownload = viewModel::toggleDownload,
+                        downloadProgress = downloadProgressMap[track.videoId]
+                    )
+                }
+            }
+        }
+    }
+}

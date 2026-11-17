@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YTM Client</string>
+    <string name="playback_channel_name">Music Playback</string>
+    <string name="download_channel_name">Track Downloads</string>
+    <string name="download_channel_description">Background offline track downloads</string>
+</resources>
