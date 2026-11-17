@@ -10,9 +10,11 @@ class StreamResolver(
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
 
     private val clientProfiles = listOf(
-        InnerTubeClient.PlayerClientProfile.ANDROID_VR,
-        InnerTubeClient.PlayerClientProfile.IOS,
-        InnerTubeClient.PlayerClientProfile.ANDROID_TESTSUITE
+        InnerTubeClient.PlayerClientProfile.VISIONOS_1_02,
+        InnerTubeClient.PlayerClientProfile.VISIONOS_1_03,
+        InnerTubeClient.PlayerClientProfile.VISIONOS_1_01,
+        InnerTubeClient.PlayerClientProfile.ANDROID_20_10,
+        InnerTubeClient.PlayerClientProfile.IOS_20_10
     )
 
     fun getCachedStream(videoId: String): StreamInfo? {
@@ -29,8 +31,8 @@ class StreamResolver(
     }
 
     /**
-     * Resolves an ad-free audio-only stream for [videoId], trying multiple InnerTube client profiles
-     * and caching the resolved URL in memory until shortly before expiration.
+     * Resolves an ad-free audio-only stream for [videoId], trying VISIONOS (1.02 -> 1.03 -> 1.01)
+     * followed by mobile fallback profiles, caching the resolved URL until shortly before expiration.
      */
     suspend fun resolveAudioStream(videoId: String): Result<StreamInfo> {
         getCachedStream(videoId)?.let { return Result.success(it) }
@@ -38,31 +40,43 @@ class StreamResolver(
         val errors = mutableListOf<String>()
 
         for (profile in clientProfiles) {
-            // Try unauthenticated first (fastest & avoids account-specific client restrictions on VR/iOS),
-            // then authenticated if needed
-            for (useAuth in listOf(false, true)) {
-                val attempt = runCatching {
-                    val response = innerTubeClient.player(
-                        videoId = videoId,
-                        profile = profile,
-                        includeAuth = useAuth
-                    )
-                    InnerTubeParser.parsePlayerStreamInfo(
-                        videoId = videoId,
-                        root = response,
-                        userAgent = profile.userAgent
-                    ).getOrThrow()
-                }
-
-                if (attempt.isSuccess) {
-                    val info = attempt.getOrThrow()
-                    streamCache[videoId] = info
-                    return Result.success(info)
-                } else {
-                    val msg = attempt.exceptionOrNull()?.message ?: "unknown error"
-                    errors.add("${profile.clientName}(auth=$useAuth): $msg")
-                }
+            val attempt = runCatching {
+                val response = innerTubeClient.player(
+                    videoId = videoId,
+                    profile = profile
+                )
+                InnerTubeParser.parsePlayerStreamInfo(
+                    videoId = videoId,
+                    root = response,
+                    userAgent = profile.userAgent
+                ).getOrThrow()
             }
+
+            if (attempt.isSuccess) {
+                val info = attempt.getOrThrow()
+                streamCache[videoId] = info
+                return Result.success(info)
+            } else {
+                val msg = attempt.exceptionOrNull()?.message ?: "unknown error"
+                errors.add("${profile.clientName}(${profile.clientVersion}): $msg")
+            }
+        }
+
+        // If all profiles failed due to a stale visitorData token, refresh visitorData once and retry VISIONOS_1_02
+        innerTubeClient.ensureVisitorData(forceRefresh = true)
+        val retryAttempt = runCatching {
+            val profile = InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
+            val response = innerTubeClient.player(videoId = videoId, profile = profile)
+            InnerTubeParser.parsePlayerStreamInfo(
+                videoId = videoId,
+                root = response,
+                userAgent = profile.userAgent
+            ).getOrThrow()
+        }
+        if (retryAttempt.isSuccess) {
+            val info = retryAttempt.getOrThrow()
+            streamCache[videoId] = info
+            return Result.success(info)
         }
 
         return Result.failure(

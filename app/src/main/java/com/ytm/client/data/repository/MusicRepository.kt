@@ -68,10 +68,19 @@ class MusicRepository(
     suspend fun syncLibrary(): Result<LibrarySyncSummary> = runCatching {
         coroutineScope {
             val likedDeferred = async {
-                runCatching {
+                val primary = runCatching {
                     val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS)
                     InnerTubeParser.parseBrowseTracks(root)
                 }.getOrDefault(emptyList())
+
+                if (primary.isNotEmpty()) {
+                    primary
+                } else {
+                    runCatching {
+                        val fallbackRoot = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK)
+                        InnerTubeParser.parseBrowseTracks(fallbackRoot)
+                    }.getOrDefault(emptyList())
+                }
             }
             val playlistsDeferred = async {
                 runCatching {

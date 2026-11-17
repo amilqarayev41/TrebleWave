@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.URLDecoder
 import java.security.MessageDigest
 
 class AuthManager(context: Context) {
@@ -20,14 +21,15 @@ class AuthManager(context: Context) {
         get() = _authState.value is AuthState.SignedIn
 
     val currentVisitorData: String?
-        get() = (_authState.value as? AuthState.SignedIn)?.visitorData
-            ?: prefs.getString(KEY_VISITOR_DATA, null)
+        get() = ((_authState.value as? AuthState.SignedIn)?.visitorData
+            ?: prefs.getString(KEY_VISITOR_DATA, null))
+            ?.let(::decodeVisitorData)
 
     private fun loadPersistedState(): AuthState {
         val cookie = prefs.getString(KEY_COOKIE, null)
         val sapisid = prefs.getString(KEY_SAPISID, null)
         val accountName = prefs.getString(KEY_ACCOUNT_NAME, null) ?: "YouTube Music Account"
-        val visitorData = prefs.getString(KEY_VISITOR_DATA, null)
+        val visitorData = prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
 
         return if (!cookie.isNullOrBlank() && !sapisid.isNullOrBlank()) {
             AuthState.SignedIn(
@@ -50,13 +52,16 @@ class AuthManager(context: Context) {
             ?: extractCookieValue(cookie, "__Secure-3PAPISID")
             ?: return false
 
+        val cleanVisitor = visitorData?.let(::decodeVisitorData)
+            ?: prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
+
         prefs.edit()
             .putString(KEY_COOKIE, cookie)
             .putString(KEY_SAPISID, sapisid)
             .putString(KEY_ACCOUNT_NAME, accountName)
             .apply {
-                if (!visitorData.isNullOrBlank()) {
-                    putString(KEY_VISITOR_DATA, visitorData)
+                if (!cleanVisitor.isNullOrBlank()) {
+                    putString(KEY_VISITOR_DATA, cleanVisitor)
                 }
             }
             .apply()
@@ -65,7 +70,7 @@ class AuthManager(context: Context) {
             accountName = accountName,
             cookie = cookie,
             sapisid = sapisid,
-            visitorData = visitorData ?: prefs.getString(KEY_VISITOR_DATA, null)
+            visitorData = cleanVisitor
         )
         return true
     }
@@ -81,10 +86,11 @@ class AuthManager(context: Context) {
 
     fun updateVisitorData(visitorData: String) {
         if (visitorData.isBlank()) return
-        prefs.edit().putString(KEY_VISITOR_DATA, visitorData).apply()
+        val decoded = decodeVisitorData(visitorData)
+        prefs.edit().putString(KEY_VISITOR_DATA, decoded).apply()
         val current = _authState.value
         if (current is AuthState.SignedIn) {
-            _authState.value = current.copy(visitorData = visitorData)
+            _authState.value = current.copy(visitorData = decoded)
         }
     }
 
@@ -115,12 +121,19 @@ class AuthManager(context: Context) {
             put("Cookie", state.cookie)
             put("Authorization", "SAPISIDHASH ${timestampSec}_${sha1Hex}")
             put("Origin", origin)
+            put("X-Origin", origin)
             put("Referer", "$origin/")
             put("X-Goog-AuthUser", "0")
-            state.visitorData?.takeIf { it.isNotBlank() }?.let {
+            currentVisitorData?.takeIf { it.isNotBlank() }?.let {
                 put("X-Goog-Visitor-Id", it)
             }
         }
+    }
+
+    private fun decodeVisitorData(raw: String): String {
+        return runCatching {
+            if (raw.contains("%")) URLDecoder.decode(raw, "UTF-8") else raw
+        }.getOrDefault(raw)
     }
 
     private fun extractCookieValue(cookieHeader: String, key: String): String? {

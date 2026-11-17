@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URLDecoder
 
 class InnerTubeClient(
     private val okHttpClient: OkHttpClient,
@@ -33,38 +34,91 @@ class InnerTubeClient(
         val osName: String? = null,
         val osVersion: String? = null,
         val deviceMake: String? = null,
-        val deviceModel: String? = null
+        val deviceModel: String? = null,
+        val loginSupported: Boolean = false
     ) {
-        ANDROID_VR(
-            clientName = "ANDROID_VR",
-            clientVersion = "1.60.19",
-            clientIdHeader = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007.A1; Cronet/132.0.6808.3)",
+        VISIONOS_1_02(
+            clientName = "VISIONOS",
+            clientVersion = "1.02",
+            clientIdHeader = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            osName = "visionOS",
+            osVersion = "26.5.23O471",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice17,1",
+            loginSupported = false
+        ),
+        VISIONOS_1_03(
+            clientName = "VISIONOS",
+            clientVersion = "1.03",
+            clientIdHeader = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            osName = "visionOS",
+            osVersion = "26.5.23O471",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice17,1",
+            loginSupported = false
+        ),
+        VISIONOS_1_01(
+            clientName = "VISIONOS",
+            clientVersion = "1.01",
+            clientIdHeader = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            osName = "visionOS",
+            osVersion = "26.5.23O471",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice17,1",
+            loginSupported = false
+        ),
+        ANDROID_20_10(
+            clientName = "ANDROID",
+            clientVersion = "20.10.38",
+            clientIdHeader = "3",
+            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
             androidSdkVersion = 34,
             osName = "Android",
             osVersion = "14",
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3"
+            loginSupported = false
         ),
-        IOS(
+        IOS_20_10(
             clientName = "IOS",
-            clientVersion = "19.45.4",
+            clientVersion = "20.10.4",
             clientIdHeader = "5",
-            userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             osName = "iPhone",
-            osVersion = "18.1.0.22B83",
+            osVersion = "18.3.2.22D82",
             deviceMake = "Apple",
-            deviceModel = "iPhone16,2"
-        ),
-        ANDROID_TESTSUITE(
-            clientName = "ANDROID_TESTSUITE",
-            clientVersion = "1.9",
-            clientIdHeader = "30",
-            userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14; en_US)",
-            androidSdkVersion = 34,
-            osName = "Android",
-            osVersion = "14"
+            deviceModel = "iPhone16,2",
+            loginSupported = false
         )
+    }
+
+    /**
+     * Ensures a valid decoded `visitorData` token is available, fetching one from
+     * `https://music.youtube.com/sw.js_data` if none is cached yet.
+     */
+    suspend fun ensureVisitorData(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+        }
+        runCatching {
+            val request = Request.Builder()
+                .url("https://music.youtube.com/sw.js_data")
+                .get()
+                .header("User-Agent", WEB_REMIX_USER_AGENT)
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val rawMatch = VISITOR_DATA_REGEX.find(body)?.value ?: return@use null
+                val decoded = if (rawMatch.contains("%")) {
+                    URLDecoder.decode(rawMatch, "UTF-8")
+                } else {
+                    rawMatch
+                }
+                authManager.updateVisitorData(decoded)
+                decoded
+            }
+        }.getOrNull()
     }
 
     /**
@@ -162,10 +216,9 @@ class InnerTubeClient(
      */
     suspend fun player(
         videoId: String,
-        profile: PlayerClientProfile,
-        includeAuth: Boolean = false
+        profile: PlayerClientProfile
     ): JsonObject = withContext(Dispatchers.IO) {
-        val visitorData = authManager.currentVisitorData
+        val visitorData = ensureVisitorData()
         val payload = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -187,12 +240,13 @@ class InnerTubeClient(
         }
 
         postJson(
-            url = "$YT_BASE_URL/player?prettyPrint=false",
+            url = "$YTM_BASE_URL/player?prettyPrint=false",
             body = payload,
             userAgent = profile.userAgent,
             clientNameId = profile.clientIdHeader,
             clientVersion = profile.clientVersion,
-            includeAuth = includeAuth
+            includeAuth = profile.loginSupported && authManager.isSignedIn,
+            visitorDataOverride = visitorData
         )
     }
 
@@ -215,7 +269,8 @@ class InnerTubeClient(
         userAgent: String,
         clientNameId: String,
         clientVersion: String,
-        includeAuth: Boolean
+        includeAuth: Boolean,
+        visitorDataOverride: String? = null
     ): JsonObject {
         val requestBody = json.encodeToString(JsonObject.serializer(), body)
             .toRequestBody(JSON_MEDIA_TYPE)
@@ -225,17 +280,21 @@ class InnerTubeClient(
             .post(requestBody)
             .header("User-Agent", userAgent)
             .header("Content-Type", "application/json")
+            .header("X-Goog-Api-Format-Version", "1")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("X-YouTube-Client-Name", clientNameId)
             .header("X-YouTube-Client-Version", clientVersion)
             .header("Origin", AuthManager.YTM_ORIGIN)
+            .header("X-Origin", AuthManager.YTM_ORIGIN)
+            .header("Referer", "${AuthManager.YTM_ORIGIN}/")
 
         if (includeAuth) {
             authManager.buildAuthHeaders().forEach { (key, value) ->
                 requestBuilder.header(key, value)
             }
         } else {
-            authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let {
+            val visitor = visitorDataOverride ?: authManager.currentVisitorData
+            visitor?.takeIf { it.isNotBlank() }?.let {
                 requestBuilder.header("X-Goog-Visitor-Id", it)
             }
         }
@@ -259,17 +318,18 @@ class InnerTubeClient(
 
     companion object {
         private const val YTM_BASE_URL = "https://music.youtube.com/youtubei/v1"
-        private const val YT_BASE_URL = "https://www.youtube.com/youtubei/v1"
-        private const val WEB_REMIX_VERSION = "1.20241113.01.00"
+        private const val WEB_REMIX_VERSION = "1.20260707.12.00"
         private const val WEB_REMIX_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val VISITOR_DATA_REGEX = Regex("""Cgt[a-zA-Z0-9_%-]+""")
 
         // InnerTube protobuf filter param for "Songs" in YouTube Music search
         const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
 
         // Standard YouTube Music Library browse IDs
         const val BROWSE_LIKED_SONGS = "FEmusic_liked_videos"
+        const val BROWSE_LIKED_SONGS_FALLBACK = "VLLM"
         const val BROWSE_LIKED_PLAYLISTS = "FEmusic_liked_playlists"
         const val BROWSE_LIKED_ALBUMS = "FEmusic_liked_albums"
     }

@@ -55,37 +55,43 @@ class DownloadUtil(
     }
 
     /**
-     * Resolves `ytm://track/<videoId>` URIs into real adaptive audio stream URLs right before
-     * network opens. Only invoked when the requested byte range is not already present in [downloadCache].
+     * Resolves `ytm://track/<videoId>` URIs (or cached redirect URIs keyed by `videoId`) into real
+     * adaptive audio stream URLs right before network opens.
+     * Also keeps the reported URI as `ytm://track/<videoId>` so [SimpleCache] metadata never persists
+     * an expiring `googlevideo.com` URL across sessions.
      */
     val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
-        ResolvingDataSource.Factory(okHttpDataSourceFactory) { dataSpec ->
-            val videoId = extractVideoId(dataSpec)
-                ?: throw IOException("Missing videoId in DataSpec: ${dataSpec.uri}")
+        ResolvingDataSource.Factory(
+            okHttpDataSourceFactory,
+            object : ResolvingDataSource.Resolver {
+                override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                    val videoId = extractVideoId(dataSpec)
+                        ?: throw IOException("Missing videoId in DataSpec: ${dataSpec.uri}")
 
-            if (dataSpec.uri.scheme == YTM_URI_SCHEME) {
-                val streamInfo = runBlocking {
-                    streamResolver.resolveAudioStream(videoId).getOrElse { error ->
-                        throw IOException("Stream resolution failed for $videoId: ${error.message}", error)
+                    val streamInfo = runBlocking {
+                        streamResolver.resolveAudioStream(videoId).getOrElse { error ->
+                            throw IOException(
+                                "Stream resolution failed for $videoId: ${error.message}",
+                                error
+                            )
+                        }
                     }
-                }
-                dataSpec.buildUpon()
-                    .setUri(Uri.parse(streamInfo.streamUrl))
-                    .setKey(videoId)
-                    .setHttpRequestHeaders(
-                        mapOf(
-                            "User-Agent" to streamInfo.userAgent,
-                            "Origin" to "https://music.youtube.com",
-                            "Referer" to "https://music.youtube.com/"
+
+                    return dataSpec.buildUpon()
+                        .setUri(Uri.parse(streamInfo.streamUrl))
+                        .setKey(videoId)
+                        .setHttpRequestHeaders(
+                            mapOf("User-Agent" to streamInfo.userAgent)
                         )
-                    )
-                    .build()
-            } else {
-                dataSpec.buildUpon()
-                    .setKey(videoId)
-                    .build()
+                        .build()
+                }
+
+                override fun resolveReportedUri(uri: Uri): Uri {
+                    // Do not report transient googlevideo redirect URIs back to CacheDataSource
+                    return uri
+                }
             }
-        }
+        )
     }
 
     /**

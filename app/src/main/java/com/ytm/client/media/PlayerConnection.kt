@@ -55,11 +55,15 @@ class PlayerConnection(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val detail = error.cause?.localizedMessage
+                ?.takeIf { it.isNotBlank() }
+                ?: error.localizedMessage
+                ?: "Playback error (${error.errorCodeName})"
             _uiState.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+                    errorMessage = detail
                 )
             }
         }
@@ -126,6 +130,7 @@ class PlayerConnection(context: Context) {
         if (mediaController.isPlaying) {
             mediaController.pause()
         } else {
+            _uiState.update { it.copy(errorMessage = null) }
             if (mediaController.playbackState == Player.STATE_IDLE ||
                 mediaController.playbackState == Player.STATE_ENDED
             ) {
@@ -138,17 +143,27 @@ class PlayerConnection(context: Context) {
     fun skipToNext() {
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {
+            _uiState.update { it.copy(errorMessage = null) }
             mediaController.seekToNextMediaItem()
+            if (mediaController.playbackState == Player.STATE_IDLE) {
+                mediaController.prepare()
+            }
+            mediaController.play()
         }
     }
 
     fun skipToPrevious() {
         val mediaController = controller ?: return
+        _uiState.update { it.copy(errorMessage = null) }
         if (mediaController.currentPosition > 3_000L || !mediaController.hasPreviousMediaItem()) {
             mediaController.seekTo(0L)
         } else {
             mediaController.seekToPreviousMediaItem()
         }
+        if (mediaController.playbackState == Player.STATE_IDLE) {
+            mediaController.prepare()
+        }
+        mediaController.play()
     }
 
     fun seekTo(positionMs: Long) {

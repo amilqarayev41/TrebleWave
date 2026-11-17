@@ -91,6 +91,29 @@ class PlaybackService : MediaSessionService() {
                     }.toMutableList()
                     return Futures.immediateFuture(resolvedItems)
                 }
+
+                override fun onSetMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val resolvedItems = mediaItems.map { item ->
+                        val videoId = item.mediaId
+                        item.buildUpon()
+                            .setUri(DownloadUtil.buildTrackUri(videoId))
+                            .setCustomCacheKey(videoId)
+                            .build()
+                    }
+                    return Futures.immediateFuture(
+                        MediaSession.MediaItemsWithStartPosition(
+                            resolvedItems,
+                            startIndex,
+                            startPositionMs
+                        )
+                    )
+                }
             })
             .build()
     }
