@@ -1,6 +1,6 @@
-# `:app` Module (`com.ytm.client`)
+# `:app` Module (`Sono Music`)
 
-Core Android application module implementing the YouTube Music MVP client.
+Core Android application module implementing the **Sono Music** YouTube Music client.
 
 ## Package Structure
 

@@ -1,8 +1,11 @@
-# YTM Client
-
-A lightweight, native Android YouTube Music client built with **Kotlin**, **Jetpack Compose (Material 3)**, **AndroidX Media3 (`ExoPlayer` + `MediaSessionService`)**, and **Room**.
-
-[![Download Latest APK](https://img.shields.io/github/v/release/amilqarayev41/ytm-client?label=Download%20APK&style=for-the-badge)](https://github.com/amilqarayev41/ytm-client/releases/latest)
+<div align="center">
+  <img src="assets/logo.svg" width="110" height="110" alt="Sono Music Logo" />
+  <h1>Sono Music</h1>
+  <p>A lightweight, native Android YouTube Music client built with <b>Kotlin</b>, <b>Jetpack Compose (Material 3)</b>, <b>AndroidX Media3</b>, and <b>Room</b>.</p>
+  <a href="https://github.com/amilqarayev41/sono-music/releases/latest">
+    <img src="https://img.shields.io/github/v/release/amilqarayev41/sono-music?label=Download%20APK&style=for-the-badge" alt="Download Latest APK" />
+  </a>
+</div>
 
 ---
 
@@ -24,9 +27,9 @@ A lightweight, native Android YouTube Music client built with **Kotlin**, **Jetp
 
 ## Installation
 
-1. Visit the [**Releases**](https://github.com/amilqarayev41/ytm-client/releases/latest) page.
-2. Download **`YtmClient-v0.1.0-mvp.apk`** to your Android device (Android 8.0 / API 26 or newer).
-3. Open the downloaded `.apk` file to install.
+1. Visit the [**Releases**](https://github.com/amilqarayev41/sono-music/releases/latest) page.
+2. Download **`SonoMusic-v0.1.0-mvp.apk`** to your Android device (Android 8.0 / API 26 or newer).
+3. Open the downloaded `.apk` file to install **Sono Music**.
 
 ---
 

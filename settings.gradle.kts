@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "YtmClient"
+rootProject.name = "SonoMusic"
 include(":app")
