@@ -1,24 +1,52 @@
-# YTM Client (Native Android YouTube Music MVP)
+# YTM Client
 
-A lightweight, utilitarian native Android YouTube Music client built with Kotlin, Jetpack Compose (Material 3), AndroidX Media3 (`ExoPlayer` + `MediaSessionService`), and Room.
+A lightweight, native Android YouTube Music client built with **Kotlin**, **Jetpack Compose (Material 3)**, **AndroidX Media3 (`ExoPlayer` + `MediaSessionService`)**, and **Room**.
 
-## Architecture & Modules
+[![Download Latest APK](https://img.shields.io/github/v/release/amilqarayev41/ytm-client?label=Download%20APK&style=for-the-badge)](https://github.com/amilqarayev41/ytm-client/releases/latest)
 
-- **[`app/`](app/README.md)**: Single-module Android application (`com.ytm.client`) using MVVM + Repository pattern and a lightweight manual DI container (`AppContainer`).
-- **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow that builds `app-debug.apk` on every push to `main`/`master` (or manual dispatch) using JDK 17 + Gradle 8.9.
+---
 
-## Milestones
+## Features (v0.1.0-mvp)
 
-- **Milestone 1 (Completed)**:
-  - Gradle project setup (`libs.versions.toml`, Room KSP, Media3 1.5.0, Compose Material 3).
-  - `PlaybackService` (`MediaSessionService`) with system media notification & lockscreen controls.
-  - On-demand ad-free audio stream extraction (`InnerTubeClient` + `StreamResolver` + `ResolvingDataSource.Factory` + `CacheDataSource.Factory`).
-  - Functional `SearchScreen` + persistent `MiniPlayerBar` + Room track metadata caching.
-- **Milestone 2 (Completed)**:
-  - Embedded WebView Google Account sign-in (`AuthScreen`) with automatic `SAPISID` / `__Secure-3PAPISID` cookie capture and `SAPISIDHASH` request signing (`AuthManager`).
-  - Authenticated account profile resolution (`/youtubei/v1/account/account_menu`) and remote like/unlike sync (`/youtubei/v1/like/like` & `removelike`).
-  - Full `LibraryScreen` & `LibraryViewModel` syncing Liked Songs (`FEmusic_liked_videos`), Saved Playlists (`FEmusic_liked_playlists`), and Saved Albums (`FEmusic_liked_albums`) into Room, plus inline Playlist/Album track detail views with offline Room fallback.
-- **Milestone 3 (Completed)**:
-  - `DownloadRepository` + Media3 `OfflineDownloadService` (`DownloadService`) + `SimpleCache` (`NoOpCacheEvictor`) keyed by `videoId` for persistent offline audio caching.
-  - Real-time download progress tracking (`TrackDownloadProgress`), one-tap per-track download/cancel/remove controls (`TrackListItem`), and batch **Download All** support for Liked Songs, Playlists, and Albums.
-  - Full `DownloadsScreen` & `DownloadsViewModel` displaying cached storage usage, offline playback (**Play All**), and download management without requiring an internet connection.
+- **Ad-Free Audio Streaming & Background Playback**:
+  - Resolves high-bitrate adaptive audio-only streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`.
+  - Full background & lockscreen playback powered by a foreground `MediaSessionService` with system media notification controls.
+- **Google Account & YouTube Music Library Sync**:
+  - Built-in WebView Google Sign-In with automatic `SAPISIDHASH` request authentication.
+  - Syncs **Liked Songs**, **Saved Playlists**, and **Saved Albums**, plus inline playlist/album track browsing and remote like/unlike sync.
+- **Offline Downloads**:
+  - One-tap per-track and batch **Download All** offline caching powered by Media3 `DownloadManager` and `SimpleCache` (`NoOpCacheEvictor`) + Room metadata persistence.
+  - Dedicated **Downloads** tab that plays cached tracks 100% offline with zero network requests.
+- **Lightweight Utilitarian UI**:
+  - Fast, minimal Material 3 interface with bottom navigation (`Search`, `Library`, `Downloads`, `Account`) and a persistent `MiniPlayerBar`.
+
+---
+
+## Installation
+
+1. Visit the [**Releases**](https://github.com/amilqarayev41/ytm-client/releases/latest) page.
+2. Download **`YtmClient-v0.1.0-mvp.apk`** to your Android device (Android 8.0 / API 26 or newer).
+3. Open the downloaded `.apk` file to install.
+
+---
+
+## Project Architecture
+
+- **[`app/`](app/README.md)**: Single-module Android application (`com.ytm.client`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
+  - `data/auth/` — Session cookie storage and `SAPISIDHASH` header generation (`AuthManager`).
+  - `data/remote/` — InnerTube client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), and multi-profile audio stream resolver (`StreamResolver`).
+  - `data/local/` — Room database (`YtmDatabase`), entities, and DAOs (`TrackDao`, `PlaylistDao`).
+  - `data/repository/` — `MusicRepository` and `DownloadRepository`.
+  - `media/` — `PlaybackService`, `OfflineDownloadService`, `DownloadUtil`, and `PlayerConnection`.
+  - `ui/` — Jetpack Compose screens (`SearchScreen`, `LibraryScreen`, `DownloadsScreen`, `AuthScreen`) and components (`MiniPlayerBar`, `TrackListItem`).
+- **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow that builds `app-debug.apk` with JDK 17 and Gradle 8.9.
+
+---
+
+## Building from Source
+
+```bash
+./gradlew assembleDebug
+```
+
+The debug APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
