@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ytm.client.data.auth.AuthState
 import com.ytm.client.data.repository.TrackDownloadProgress
+import com.ytm.client.domain.model.AlbumPage
 import com.ytm.client.domain.model.Playlist
 import com.ytm.client.domain.model.Track
+import com.ytm.client.ui.components.AlbumDetailPage
 import com.ytm.client.ui.components.ArtworkImage
 import com.ytm.client.ui.components.TrackListItem
 
@@ -62,6 +64,39 @@ fun LibraryScreen(
 
     val selectedPlaylist = uiState.selectedPlaylist
     if (selectedPlaylist != null) {
+        if (selectedPlaylist.isAlbum) {
+            val albumPage = AlbumPage(
+                albumId = selectedPlaylist.playlistId,
+                title = selectedPlaylist.title,
+                artistName = uiState.playlistTracks.firstOrNull()?.artist
+                    ?: selectedPlaylist.subtitle.orEmpty(),
+                yearOrSubtitle = selectedPlaylist.subtitle,
+                thumbnailUrl = selectedPlaylist.highResThumbnailUrl
+                    ?: uiState.playlistTracks.firstOrNull()?.highResThumbnailUrl,
+                tracks = uiState.playlistTracks
+            )
+            AlbumDetailPage(
+                albumPage = albumPage,
+                isLoading = uiState.isLoadingPlaylistTracks,
+                errorMessage = uiState.playlistErrorMessage,
+                currentPlayingVideoId = playerState.currentTrack?.videoId,
+                downloadProgressMap = downloadProgressMap,
+                onBack = viewModel::closePlaylistDetail,
+                onRetry = { viewModel.openPlaylist(selectedPlaylist) },
+                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                onPlayAll = { tracks ->
+                    tracks.firstOrNull()?.let { first ->
+                        viewModel.playTrack(first, tracks)
+                    }
+                },
+                onDownloadAll = viewModel::downloadAll,
+                onToggleLike = viewModel::toggleLike,
+                onToggleDownload = viewModel::toggleDownload,
+                modifier = modifier
+            )
+            return
+        }
+
         PlaylistDetailContent(
             playlist = selectedPlaylist,
             tracks = uiState.playlistTracks,

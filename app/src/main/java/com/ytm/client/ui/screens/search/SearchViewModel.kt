@@ -6,6 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.ytm.client.data.repository.DownloadRepository
 import com.ytm.client.data.repository.MusicRepository
 import com.ytm.client.data.repository.TrackDownloadProgress
+import com.ytm.client.domain.model.AlbumPage
+import com.ytm.client.domain.model.ArtistItem
+import com.ytm.client.domain.model.ArtistPage
+import com.ytm.client.domain.model.Playlist
+import com.ytm.client.domain.model.SearchFilter
+import com.ytm.client.domain.model.SearchResults
 import com.ytm.client.domain.model.Track
 import com.ytm.client.media.PlayerConnection
 import kotlinx.coroutines.Job
@@ -15,13 +21,34 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface SearchDetailDestination {
+    data class Artist(
+        val artistItem: ArtistItem,
+        val page: ArtistPage? = null,
+        val isLoading: Boolean = true,
+        val errorMessage: String? = null
+    ) : SearchDetailDestination
+
+    data class Album(
+        val albumItem: Playlist,
+        val page: AlbumPage? = null,
+        val isLoading: Boolean = true,
+        val errorMessage: String? = null
+    ) : SearchDetailDestination
+}
+
 data class SearchUiState(
     val query: String = "",
+    val selectedFilter: SearchFilter = SearchFilter.ALL,
     val isLoading: Boolean = false,
-    val results: List<Track> = emptyList(),
+    val searchResults: SearchResults = SearchResults(),
     val errorMessage: String? = null,
-    val hasSearched: Boolean = false
-)
+    val hasSearched: Boolean = false,
+    val detailStack: List<SearchDetailDestination> = emptyList()
+) {
+    val activeDetail: SearchDetailDestination?
+        get() = detailStack.lastOrNull()
+}
 
 class SearchViewModel(
     private val musicRepository: MusicRepository,
@@ -37,20 +64,36 @@ class SearchViewModel(
         downloadRepository.downloadProgress
 
     private var searchJob: Job? = null
+    private var detailJob: Job? = null
 
     fun onQueryChange(newQuery: String) {
         _uiState.update { it.copy(query = newQuery, errorMessage = null) }
     }
 
+    fun onFilterSelected(filter: SearchFilter) {
+        if (_uiState.value.selectedFilter == filter && _uiState.value.detailStack.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                selectedFilter = filter,
+                detailStack = emptyList()
+            )
+        }
+        if (_uiState.value.query.isNotBlank()) {
+            performSearch()
+        }
+    }
+
     fun clearQuery() {
         searchJob?.cancel()
+        detailJob?.cancel()
         _uiState.update {
             it.copy(
                 query = "",
-                results = emptyList(),
+                searchResults = SearchResults(),
                 isLoading = false,
                 errorMessage = null,
-                hasSearched = false
+                hasSearched = false,
+                detailStack = emptyList()
             )
         }
     }
@@ -58,24 +101,27 @@ class SearchViewModel(
     fun performSearch() {
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isEmpty()) return
+        val filter = _uiState.value.selectedFilter
 
         searchJob?.cancel()
+        detailJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
                     errorMessage = null,
-                    hasSearched = true
+                    hasSearched = true,
+                    detailStack = emptyList()
                 )
             }
 
-            val result = musicRepository.searchTracks(currentQuery)
+            val result = musicRepository.searchAll(currentQuery, filter)
             result.fold(
-                onSuccess = { tracks ->
+                onSuccess = { results ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            results = tracks,
+                            searchResults = results,
                             errorMessage = null
                         )
                     }
@@ -92,23 +138,220 @@ class SearchViewModel(
         }
     }
 
-    fun onTrackSelected(track: Track) {
-        val queue = _uiState.value.results.ifEmpty { listOf(track) }
+    fun openArtist(artist: ArtistItem) {
+        val initialPage = ArtistPage(
+            artistId = artist.artistId,
+            name = artist.name,
+            subscriberCountText = artist.subtitle,
+            bannerUrl = artist.highResThumbnailUrl
+        )
+        val destination = SearchDetailDestination.Artist(
+            artistItem = artist,
+            page = initialPage,
+            isLoading = true,
+            errorMessage = null
+        )
+        _uiState.update { state ->
+            state.copy(detailStack = state.detailStack + destination)
+        }
+        loadArtistDestination(artist)
+    }
+
+    fun retryActiveArtist() {
+        val active = _uiState.value.activeDetail as? SearchDetailDestination.Artist ?: return
+        updateTopDetail {
+            active.copy(isLoading = true, errorMessage = null)
+        }
+        loadArtistDestination(active.artistItem)
+    }
+
+    private fun loadArtistDestination(artist: ArtistItem) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val result = musicRepository.fetchArtistPage(
+                artistId = artist.artistId,
+                fallbackArtist = artist
+            )
+            result.fold(
+                onSuccess = { page ->
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Artist &&
+                            current.artistItem.artistId == artist.artistId
+                        ) {
+                            current.copy(
+                                page = page,
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Artist &&
+                            current.artistItem.artistId == artist.artistId
+                        ) {
+                            current.copy(
+                                page = null,
+                                isLoading = false,
+                                errorMessage = error.localizedMessage ?: "Failed to load artist page"
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun openAlbum(album: Playlist) {
+        val initialPage = AlbumPage(
+            albumId = album.playlistId,
+            title = album.title,
+            artistName = album.subtitle ?: "",
+            thumbnailUrl = album.highResThumbnailUrl
+        )
+        val destination = SearchDetailDestination.Album(
+            albumItem = album,
+            page = initialPage,
+            isLoading = true,
+            errorMessage = null
+        )
+        _uiState.update { state ->
+            state.copy(detailStack = state.detailStack + destination)
+        }
+        loadAlbumDestination(album)
+    }
+
+    fun retryActiveAlbum() {
+        val active = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        updateTopDetail {
+            active.copy(isLoading = true, errorMessage = null)
+        }
+        loadAlbumDestination(active.albumItem)
+    }
+
+    private fun loadAlbumDestination(album: Playlist) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val result = musicRepository.fetchAlbumPage(
+                albumId = album.playlistId,
+                fallbackAlbum = album
+            )
+            result.fold(
+                onSuccess = { page ->
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Album &&
+                            current.albumItem.playlistId == album.playlistId
+                        ) {
+                            current.copy(
+                                page = page,
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Album &&
+                            current.albumItem.playlistId == album.playlistId
+                        ) {
+                            current.copy(
+                                page = null,
+                                isLoading = false,
+                                errorMessage = error.localizedMessage ?: "Failed to load album"
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun navigateBackFromDetail() {
+        detailJob?.cancel()
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) {
+                state
+            } else {
+                state.copy(detailStack = state.detailStack.dropLast(1))
+            }
+        }
+    }
+
+    private fun updateTopDetail(transform: (SearchDetailDestination) -> SearchDetailDestination) {
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) {
+                state
+            } else {
+                val updated = state.detailStack.dropLast(1) + transform(state.detailStack.last())
+                state.copy(detailStack = updated)
+            }
+        }
+    }
+
+    fun onTrackSelected(track: Track, queueOverride: List<Track>? = null) {
+        val queue = queueOverride
+            ?.takeIf { it.isNotEmpty() }
+            ?: _uiState.value.searchResults.songs.ifEmpty { listOf(track) }
         playerConnection.playTrack(track = track, queue = queue)
+    }
+
+    fun playAllTracks(tracks: List<Track>) {
+        val first = tracks.firstOrNull() ?: return
+        playerConnection.playTrack(track = first, queue = tracks)
     }
 
     fun onToggleLike(track: Track) {
         viewModelScope.launch {
             musicRepository.toggleLike(track)
             _uiState.update { state ->
-                state.copy(
-                    results = state.results.map { item ->
-                        if (item.videoId == track.videoId) {
-                            item.copy(isLiked = !item.isLiked)
-                        } else {
-                            item
+                val updatedSongs = state.searchResults.songs.map { item ->
+                    if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                }
+                val updatedStack = state.detailStack.map { dest ->
+                    when (dest) {
+                        is SearchDetailDestination.Artist -> {
+                            val page = dest.page ?: return@map dest
+                            dest.copy(
+                                page = page.copy(
+                                    topSongs = page.topSongs.map { item ->
+                                        if (item.videoId == track.videoId) {
+                                            item.copy(isLiked = !item.isLiked)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                        is SearchDetailDestination.Album -> {
+                            val page = dest.page ?: return@map dest
+                            dest.copy(
+                                page = page.copy(
+                                    tracks = page.tracks.map { item ->
+                                        if (item.videoId == track.videoId) {
+                                            item.copy(isLiked = !item.isLiked)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                )
+                            )
                         }
                     }
+                }
+                state.copy(
+                    searchResults = state.searchResults.copy(songs = updatedSongs),
+                    detailStack = updatedStack
                 )
             }
         }
@@ -116,6 +359,10 @@ class SearchViewModel(
 
     fun onToggleDownload(track: Track) {
         downloadRepository.toggleDownload(track)
+    }
+
+    fun onDownloadAll(tracks: List<Track>) {
+        downloadRepository.downloadTracks(tracks)
     }
 
     companion object {

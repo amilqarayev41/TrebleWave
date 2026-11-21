@@ -39,6 +39,8 @@ fun TrackListItem(
     onToggleLike: ((Track) -> Unit)? = null,
     onToggleDownload: ((Track) -> Unit)? = null,
     downloadProgress: TrackDownloadProgress? = null,
+    trackNumber: Int? = null,
+    showThumbnail: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
@@ -54,16 +56,33 @@ fun TrackListItem(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ArtworkImage(
-                videoId = track.videoId,
-                thumbnailUrl = track.highResThumbnailUrl,
-                contentDescription = track.title,
-                cornerRadius = 8.dp,
-                targetSizePx = 1080,
-                modifier = Modifier.size(48.dp)
-            )
+            if (trackNumber != null) {
+                Text(
+                    text = trackNumber.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCurrentTrack) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.width(28.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            if (showThumbnail) {
+                ArtworkImage(
+                    videoId = track.videoId,
+                    thumbnailUrl = track.highResThumbnailUrl,
+                    contentDescription = track.title,
+                    cornerRadius = 8.dp,
+                    targetSizePx = 1080,
+                    modifier = Modifier.size(48.dp)
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+            }
 
             Column(
                 modifier = Modifier

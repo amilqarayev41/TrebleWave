@@ -123,11 +123,11 @@ class InnerTubeClient(
 
     /**
      * Searches YouTube Music using the WEB_REMIX InnerTube endpoint.
-     * Defaults to the Songs filter param so search results return playable audio tracks.
+     * Passing null for [params] runs an unfiltered search returning Top Result, Artists, Albums, and Songs.
      */
     suspend fun search(
         query: String,
-        params: String? = SONGS_SEARCH_PARAMS
+        params: String? = null
     ): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("context", buildWebRemixContext())
@@ -324,8 +324,10 @@ class InnerTubeClient(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val VISITOR_DATA_REGEX = Regex("""Cgt[a-zA-Z0-9_%-]+""")
 
-        // InnerTube protobuf filter param for "Songs" in YouTube Music search
-        const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+        // InnerTube protobuf filter params for YouTube Music search
+        const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+        const val ALBUMS_SEARCH_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
+        const val ARTISTS_SEARCH_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
 
         // Standard YouTube Music Library browse IDs
         const val BROWSE_LIKED_SONGS = "FEmusic_liked_videos"

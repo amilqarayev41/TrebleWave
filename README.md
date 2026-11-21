@@ -13,15 +13,19 @@
 
 - **Ad-Free Audio Streaming & Background Playback**:
   - Resolves high-bitrate adaptive audio-only streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`.
-  - Full background & lockscreen playback powered by a foreground `MediaSessionService` with system media notification controls.
+  - Full background & lockscreen playback powered by a foreground `MediaSessionService` with system media notification controls and `1080x1080` high-resolution artwork.
+- **Dedicated Artist & Album Pages**:
+  - Multi-entity search parser supporting **Artists**, **Albums**, and **Songs** with filter chips (`All`, `Artists`, `Albums`, `Songs`).
+  - Dedicated **Artist Page** displaying the artist's high-resolution banner, subscriber count, bio, **Top Songs**, and **Discography** (**Albums**, **Singles & EPs**).
+  - Dedicated **Album Page** displaying the `1080x1080` cover art, artist link, release metadata, **Play Album** / **Download All**, and ordered numbered tracklist.
 - **Google Account & YouTube Music Library Sync**:
   - Built-in WebView Google Sign-In with automatic `SAPISIDHASH` request authentication.
   - Syncs **Liked Songs**, **Saved Playlists**, and **Saved Albums**, plus inline playlist/album track browsing and remote like/unlike sync.
-- **Offline Downloads**:
-  - One-tap per-track and batch **Download All** offline caching powered by Media3 `DownloadManager` and `SimpleCache` (`NoOpCacheEvictor`) + Room metadata persistence.
+- **Offline Downloads & Local Cover Art**:
+  - One-tap per-track and batch **Download All** offline caching powered by Media3 `DownloadManager` and `SimpleCache` (`NoOpCacheEvictor`) + Room metadata persistence, saving `1080x1080` cover art locally alongside every downloaded track.
   - Dedicated **Downloads** tab that plays cached tracks 100% offline with zero network requests.
 - **Lightweight Utilitarian UI**:
-  - Fast, minimal Material 3 interface with bottom navigation (`Search`, `Library`, `Downloads`, `Account`) and a persistent `MiniPlayerBar`.
+  - Fast, minimal Material 3 interface with bottom navigation (`Search`, `Library`, `Downloads`, `Account`), expandable `NowPlayingSheet`, and a persistent `MiniPlayerBar`.
 
 ---
 

@@ -8,8 +8,13 @@ import com.ytm.client.data.local.entity.TrackEntity
 import com.ytm.client.data.local.entity.toEntity
 import com.ytm.client.data.remote.InnerTubeClient
 import com.ytm.client.data.remote.InnerTubeParser
+import com.ytm.client.domain.model.AlbumPage
+import com.ytm.client.domain.model.ArtistItem
+import com.ytm.client.domain.model.ArtistPage
 import com.ytm.client.domain.model.DownloadState
 import com.ytm.client.domain.model.Playlist
+import com.ytm.client.domain.model.SearchFilter
+import com.ytm.client.domain.model.SearchResults
 import com.ytm.client.domain.model.Track
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -30,21 +35,177 @@ class MusicRepository(
 ) {
 
     /**
+     * Searches YouTube Music for Artists, Albums, and Songs matching [query] and [filter].
+     * Merges any existing local state (liked / download status) from Room for tracks.
+     */
+    suspend fun searchAll(
+        query: String,
+        filter: SearchFilter = SearchFilter.ALL
+    ): Result<SearchResults> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return Result.success(SearchResults())
+
+        return runCatching {
+            val rawResults = when (filter) {
+                SearchFilter.ALL -> coroutineScope {
+                    val unfilteredDeferred = async {
+                        val root = innerTubeClient.search(trimmed, params = null)
+                        InnerTubeParser.parseSearchResults(root)
+                    }
+                    val artistsDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root).artists
+                        }.getOrDefault(emptyList())
+                    }
+                    val albumsDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root).albums
+                        }.getOrDefault(emptyList())
+                    }
+
+                    val unfiltered = unfilteredDeferred.await()
+                    val extraArtists = artistsDeferred.await()
+                    val extraAlbums = albumsDeferred.await()
+
+                    val combinedArtists = (unfiltered.artists + extraArtists)
+                        .distinctBy { it.artistId }
+                        .take(5)
+                    val combinedAlbums = (unfiltered.albums + extraAlbums)
+                        .distinctBy { it.playlistId }
+                        .take(8)
+
+                    SearchResults(
+                        artists = combinedArtists,
+                        albums = combinedAlbums,
+                        songs = unfiltered.songs
+                    )
+                }
+
+                SearchFilter.ARTISTS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                    )
+                    SearchResults(artists = InnerTubeParser.parseSearchResults(root).artists)
+                }
+
+                SearchFilter.ALBUMS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
+                    )
+                    SearchResults(albums = InnerTubeParser.parseSearchResults(root).albums)
+                }
+
+                SearchFilter.SONGS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.SONGS_SEARCH_PARAMS
+                    )
+                    SearchResults(songs = InnerTubeParser.parseSearchResults(root).songs)
+                }
+            }
+
+            if (rawResults.songs.isEmpty()) {
+                rawResults
+            } else {
+                val mergedSongs = mergeWithLocalState(rawResults.songs)
+                trackDao.upsertTracks(mergedSongs.map { it.toEntity() })
+                rawResults.copy(songs = mergedSongs)
+            }
+        }
+    }
+
+    /**
      * Searches YouTube Music for songs matching [query], merges any existing local state
      * (liked / download status) from Room, caches track metadata locally, and returns the list.
      */
     suspend fun searchTracks(query: String): Result<List<Track>> {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return Result.success(emptyList())
+        return searchAll(query, SearchFilter.SONGS).map { it.songs }
+    }
 
+    /**
+     * Fetches a dedicated [AlbumPage] (cover art, artist, release year, and ordered tracklist)
+     * from YouTube Music, caches tracks in Room, and falls back to locally cached tracks if offline.
+     */
+    suspend fun fetchAlbumPage(
+        albumId: String,
+        fallbackAlbum: Playlist? = null
+    ): Result<AlbumPage> {
+        val browseId = normalizeBrowseId(albumId)
+        val networkAttempt = runCatching {
+            val response = innerTubeClient.browse(browseId)
+            val parsedPage = InnerTubeParser.parseAlbumPage(
+                albumId = albumId,
+                root = response,
+                fallbackAlbum = fallbackAlbum
+            )
+            val mergedTracks = mergeWithLocalState(parsedPage.tracks)
+            if (mergedTracks.isNotEmpty()) {
+                trackDao.upsertTracks(mergedTracks.map { it.toEntity() })
+                val crossRefs = mergedTracks.mapIndexed { index, track ->
+                    PlaylistTrackCrossRef(
+                        playlistId = albumId,
+                        videoId = track.videoId,
+                        position = index
+                    )
+                }
+                playlistDao.clearPlaylistTracks(albumId)
+                playlistDao.upsertPlaylistTrackCrossRefs(crossRefs)
+            }
+            parsedPage.copy(tracks = mergedTracks)
+        }
+
+        if (networkAttempt.isSuccess) {
+            return networkAttempt
+        }
+
+        val cachedTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
+        return if (cachedTracks.isNotEmpty()) {
+            Result.success(
+                AlbumPage(
+                    albumId = albumId,
+                    title = fallbackAlbum?.title ?: cachedTracks.firstOrNull()?.album ?: "Album",
+                    artistName = cachedTracks.firstOrNull()?.artist ?: "Unknown Artist",
+                    yearOrSubtitle = fallbackAlbum?.subtitle,
+                    thumbnailUrl = fallbackAlbum?.highResThumbnailUrl
+                        ?: cachedTracks.firstOrNull()?.highResThumbnailUrl,
+                    tracks = cachedTracks
+                )
+            )
+        } else {
+            networkAttempt
+        }
+    }
+
+    /**
+     * Fetches a dedicated [ArtistPage] (banner, bio, subscriber count, top songs, and discography)
+     * from YouTube Music and merges local state for top songs.
+     */
+    suspend fun fetchArtistPage(
+        artistId: String,
+        fallbackArtist: ArtistItem? = null
+    ): Result<ArtistPage> {
         return runCatching {
-            val response = innerTubeClient.search(trimmed)
-            val remoteTracks = InnerTubeParser.parseSearchTracks(response)
-            if (remoteTracks.isEmpty()) return@runCatching emptyList()
-
-            val mergedTracks = mergeWithLocalState(remoteTracks)
-            trackDao.upsertTracks(mergedTracks.map { it.toEntity() })
-            mergedTracks
+            val response = innerTubeClient.browse(artistId)
+            val parsedPage = InnerTubeParser.parseArtistPage(
+                artistId = artistId,
+                root = response,
+                fallbackArtist = fallbackArtist
+            )
+            val mergedTopSongs = mergeWithLocalState(parsedPage.topSongs)
+            if (mergedTopSongs.isNotEmpty()) {
+                trackDao.upsertTracks(mergedTopSongs.map { it.toEntity() })
+            }
+            parsedPage.copy(topSongs = mergedTopSongs)
         }
     }
 
@@ -259,6 +420,7 @@ class MusicRepository(
         return when {
             playlistId.startsWith("VL") ||
                 playlistId.startsWith("MPREb_") ||
+                playlistId.startsWith("UC") ||
                 playlistId.startsWith("FE") -> playlistId
             else -> "VL$playlistId"
         }
