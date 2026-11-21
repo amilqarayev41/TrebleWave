@@ -142,7 +142,8 @@ class MusicRepository(
             val response = innerTubeClient.browse(browseId)
             val remoteTracks = InnerTubeParser.parseBrowseTracks(
                 root = response,
-                fallbackAlbum = if (playlist.isAlbum) playlist.title else null
+                fallbackAlbum = if (playlist.isAlbum) playlist.title else null,
+                fallbackThumbnailUrl = playlist.highResThumbnailUrl
             )
             val merged = mergeWithLocalState(remoteTracks)
             if (merged.isNotEmpty()) {
@@ -244,11 +245,12 @@ class MusicRepository(
             val local = existingById[remote.videoId]?.toDomain()
             if (local != null) {
                 remote.copy(
+                    thumbnailUrl = remote.highResThumbnailUrl ?: local.highResThumbnailUrl,
                     isLiked = local.isLiked,
                     downloadState = local.downloadState
                 )
             } else {
-                remote
+                remote.copy(thumbnailUrl = remote.highResThumbnailUrl)
             }
         }
     }

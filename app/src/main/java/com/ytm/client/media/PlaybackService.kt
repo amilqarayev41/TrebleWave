@@ -36,6 +36,7 @@ class PlaybackService : MediaSessionService() {
         val appContainer = (application as YtmApplication).container
         val downloadUtil = appContainer.downloadUtil
         val streamResolver = appContainer.streamResolver
+        val artworkLoader = appContainer.artworkLoader
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
@@ -60,7 +61,6 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                // Invalidate cached stream URL for the current item so retrying fetches a fresh URL
                 player.currentMediaItem?.mediaId?.let { videoId ->
                     streamResolver.invalidate(videoId)
                 }
@@ -76,6 +76,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
+            .setBitmapLoader(artworkLoader)
             .setCallback(object : MediaSession.Callback {
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
@@ -83,11 +84,7 @@ class PlaybackService : MediaSessionService() {
                     mediaItems: MutableList<MediaItem>
                 ): ListenableFuture<MutableList<MediaItem>> {
                     val resolvedItems = mediaItems.map { item ->
-                        val videoId = item.mediaId
-                        item.buildUpon()
-                            .setUri(DownloadUtil.buildTrackUri(videoId))
-                            .setCustomCacheKey(videoId)
-                            .build()
+                        resolveMediaItemWithArtwork(item, artworkLoader)
                     }.toMutableList()
                     return Futures.immediateFuture(resolvedItems)
                 }
@@ -100,11 +97,7 @@ class PlaybackService : MediaSessionService() {
                     startPositionMs: Long
                 ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val resolvedItems = mediaItems.map { item ->
-                        val videoId = item.mediaId
-                        item.buildUpon()
-                            .setUri(DownloadUtil.buildTrackUri(videoId))
-                            .setCustomCacheKey(videoId)
-                            .build()
+                        resolveMediaItemWithArtwork(item, artworkLoader)
                     }
                     return Futures.immediateFuture(
                         MediaSession.MediaItemsWithStartPosition(
@@ -115,6 +108,25 @@ class PlaybackService : MediaSessionService() {
                     )
                 }
             })
+            .build()
+    }
+
+    private fun resolveMediaItemWithArtwork(
+        item: MediaItem,
+        artworkLoader: ArtworkLoader
+    ): MediaItem {
+        val videoId = item.mediaId
+        val remoteThumb = item.mediaMetadata.artworkUri?.toString()
+        val effectiveArtworkUri = artworkLoader.getEffectiveArtworkUri(videoId, remoteThumb)
+
+        val updatedMetadata = item.mediaMetadata.buildUpon()
+            .setArtworkUri(effectiveArtworkUri)
+            .build()
+
+        return item.buildUpon()
+            .setUri(DownloadUtil.buildTrackUri(videoId))
+            .setCustomCacheKey(videoId)
+            .setMediaMetadata(updatedMetadata)
             .build()
     }
 

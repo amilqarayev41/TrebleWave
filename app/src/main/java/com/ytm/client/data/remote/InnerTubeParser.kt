@@ -3,6 +3,7 @@ package com.ytm.client.data.remote
 import com.ytm.client.domain.model.Playlist
 import com.ytm.client.domain.model.StreamInfo
 import com.ytm.client.domain.model.Track
+import com.ytm.client.domain.util.ThumbnailUtils
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -86,14 +87,17 @@ object InnerTubeParser {
     fun parseBrowseTracks(
         root: JsonObject,
         fallbackArtist: String? = null,
-        fallbackAlbum: String? = null
+        fallbackAlbum: String? = null,
+        fallbackThumbnailUrl: String? = null
     ): List<Track> {
         val headerArtist = fallbackArtist ?: extractHeaderSubtitleArtist(root)
         val headerAlbum = fallbackAlbum ?: extractHeaderTitle(root)
+        val headerThumb = fallbackThumbnailUrl ?: extractHeaderThumbnailUrl(root)
         return extractAllResponsiveTrackItems(
             element = root["contents"],
             fallbackArtist = headerArtist,
-            fallbackAlbum = headerAlbum
+            fallbackAlbum = headerAlbum,
+            fallbackThumbnailUrl = headerThumb
         )
     }
 
@@ -167,9 +171,8 @@ object InnerTubeParser {
             ?.jsonObject?.get("thumbnail")
             ?.jsonObject?.get("thumbnails")
             ?.jsonArray
-        val thumbnailUrl = thumbnails?.lastOrNull()
-            ?.jsonObject?.get("url")
-            ?.jsonPrimitive?.contentOrNull
+        val rawThumbUrl = selectLargestThumbnailUrl(thumbnails)
+        val thumbnailUrl = ThumbnailUtils.toHighResUrl(rawThumbUrl, size = 1080)
 
         return Playlist(
             playlistId = browseId,
@@ -182,7 +185,6 @@ object InnerTubeParser {
     }
 
     private fun parseResponsivePlaylistItem(renderer: JsonObject, isAlbum: Boolean): Playlist? {
-        // Only treat a responsive list item as a playlist/album if it has a browseEndpoint and no videoId
         if (extractVideoId(renderer) != null) return null
 
         val browseId = renderer["navigationEndpoint"]
@@ -230,7 +232,8 @@ object InnerTubeParser {
     private fun extractAllResponsiveTrackItems(
         element: JsonElement?,
         fallbackArtist: String? = null,
-        fallbackAlbum: String? = null
+        fallbackAlbum: String? = null,
+        fallbackThumbnailUrl: String? = null
     ): List<Track> {
         val tracks = mutableListOf<Track>()
         val seenIds = mutableSetOf<String>()
@@ -242,7 +245,8 @@ object InnerTubeParser {
                         parseResponsiveListItem(
                             renderer = renderer,
                             fallbackArtist = fallbackArtist,
-                            fallbackAlbum = fallbackAlbum
+                            fallbackAlbum = fallbackAlbum,
+                            fallbackThumbnailUrl = fallbackThumbnailUrl
                         )?.let { track ->
                             if (seenIds.add(track.videoId)) {
                                 tracks.add(track)
@@ -313,13 +317,41 @@ object InnerTubeParser {
         return foundArtist
     }
 
+    private fun extractHeaderThumbnailUrl(root: JsonObject): String? {
+        var foundThumb: String? = null
+        fun visit(node: JsonElement?) {
+            if (foundThumb != null) return
+            when (node) {
+                is JsonObject -> {
+                    val header = node["musicResponsiveHeaderRenderer"]?.jsonObject
+                        ?: node["musicDetailHeaderRenderer"]?.jsonObject
+                    if (header != null) {
+                        val thumbs = header["thumbnail"]
+                            ?.jsonObject?.get("musicThumbnailRenderer")
+                            ?.jsonObject?.get("thumbnail")
+                            ?.jsonObject?.get("thumbnails")
+                            ?.jsonArray
+                        foundThumb = ThumbnailUtils.toHighResUrl(selectLargestThumbnailUrl(thumbs), 1080)
+                        return
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+        visit(root)
+        return foundThumb
+    }
+
     /**
      * Parses a single `musicResponsiveListItemRenderer` node into a [Track].
      */
     fun parseResponsiveListItem(
         renderer: JsonObject,
         fallbackArtist: String? = null,
-        fallbackAlbum: String? = null
+        fallbackAlbum: String? = null,
+        fallbackThumbnailUrl: String? = null
     ): Track? {
         val videoId = extractVideoId(renderer) ?: return null
 
@@ -392,7 +424,7 @@ object InnerTubeParser {
             album = if (fallbackTokens.size >= 2) fallbackTokens[1] else fallbackAlbum
         }
 
-        val thumbnailUrl = extractBestThumbnailUrl(renderer)
+        val thumbnailUrl = extractBestThumbnailUrl(renderer) ?: fallbackThumbnailUrl
 
         return Track(
             videoId = videoId,
@@ -460,9 +492,21 @@ object InnerTubeParser {
             ?.jsonArray
             ?: return null
 
-        return thumbnails.lastOrNull()
-            ?.jsonObject?.get("url")
-            ?.jsonPrimitive?.contentOrNull
+        val largestUrl = selectLargestThumbnailUrl(thumbnails) ?: return null
+        return ThumbnailUtils.toHighResUrl(largestUrl, size = 1080)
+    }
+
+    private fun selectLargestThumbnailUrl(thumbnails: JsonArray?): String? {
+        if (thumbnails == null || thumbnails.isEmpty()) return null
+        val bestNode = thumbnails
+            .mapNotNull { it as? JsonObject }
+            .maxByOrNull { node ->
+                val width = node["width"]?.jsonPrimitive?.intOrNull ?: 0
+                val height = node["height"]?.jsonPrimitive?.intOrNull ?: 0
+                width * height
+            }
+            ?: thumbnails.lastOrNull()?.jsonObject
+        return bestNode?.get("url")?.jsonPrimitive?.contentOrNull
     }
 
     fun parseDurationSeconds(text: String): Int? {
@@ -502,7 +546,6 @@ object InnerTubeParser {
             ?.jsonPrimitive?.contentOrNull
             ?.toIntOrNull()
 
-        // Prefer adaptive audio-only streams (Opus or AAC M4A) with direct URLs, ordered by bitrate
         val bestAudioFormat = adaptiveFormats
             .mapNotNull { it as? JsonObject }
             .filter { format ->

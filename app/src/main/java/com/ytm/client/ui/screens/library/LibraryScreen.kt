@@ -44,6 +44,7 @@ import com.ytm.client.data.auth.AuthState
 import com.ytm.client.data.repository.TrackDownloadProgress
 import com.ytm.client.domain.model.Playlist
 import com.ytm.client.domain.model.Track
+import com.ytm.client.ui.components.ArtworkImage
 import com.ytm.client.ui.components.TrackListItem
 
 @Composable
@@ -320,19 +321,24 @@ private fun PlaylistsList(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (playlist.isAlbum) {
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = playlist.highResThumbnailUrl,
+                        contentDescription = playlist.title,
+                        cornerRadius = 8.dp,
+                        targetSizePx = 1080,
+                        placeholderIcon = if (playlist.isAlbum) {
                             Icons.Default.Album
                         } else {
                             Icons.Default.QueueMusic
                         },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 12.dp)
+                        modifier = Modifier.size(52.dp)
                     )
+
+                    Spacer(modifier = Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -383,6 +389,9 @@ private fun PlaylistDetailContent(
 ) {
     BackHandler(onBack = onBack)
 
+    val headerThumb = playlist.highResThumbnailUrl
+        ?: tracks.firstOrNull()?.highResThumbnailUrl
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -396,6 +405,22 @@ private fun PlaylistDetailContent(
                     contentDescription = "Back to Library"
                 )
             }
+
+            ArtworkImage(
+                videoId = tracks.firstOrNull()?.videoId,
+                thumbnailUrl = headerThumb,
+                contentDescription = playlist.title,
+                cornerRadius = 8.dp,
+                targetSizePx = 1080,
+                placeholderIcon = if (playlist.isAlbum) {
+                    Icons.Default.Album
+                } else {
+                    Icons.Default.QueueMusic
+                },
+                modifier = Modifier.size(48.dp)
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(
                 modifier = Modifier

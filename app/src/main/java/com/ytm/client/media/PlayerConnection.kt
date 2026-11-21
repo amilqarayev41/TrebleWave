@@ -2,7 +2,6 @@ package com.ytm.client.media
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -35,7 +34,10 @@ data class PlayerUiState(
     val errorMessage: String? = null
 )
 
-class PlayerConnection(context: Context) {
+class PlayerConnection(
+    context: Context,
+    private val artworkLoader: ArtworkLoader
+) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -234,8 +236,8 @@ class PlayerConnection(context: Context) {
             .setArtist(artist)
             .setAlbumTitle(album)
 
-        thumbnailUrl?.takeIf { it.isNotBlank() }?.let {
-            metadataBuilder.setArtworkUri(Uri.parse(it))
+        artworkLoader.getEffectiveArtworkUri(videoId, highResThumbnailUrl)?.let { uri ->
+            metadataBuilder.setArtworkUri(uri)
         }
 
         return MediaItem.Builder()

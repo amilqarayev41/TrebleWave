@@ -1,11 +1,14 @@
 package com.ytm.client.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
@@ -30,6 +33,7 @@ import com.ytm.client.media.PlayerUiState
 @Composable
 fun MiniPlayerBar(
     playerState: PlayerUiState,
+    onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -40,7 +44,9 @@ fun MiniPlayerBar(
     if (currentTrack == null && playerState.errorMessage == null) return
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = currentTrack != null) { onOpenNowPlaying() },
         tonalElevation = 4.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -93,6 +99,17 @@ fun MiniPlayerBar(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    ArtworkImage(
+                        videoId = currentTrack.videoId,
+                        thumbnailUrl = currentTrack.highResThumbnailUrl,
+                        contentDescription = currentTrack.title,
+                        cornerRadius = 8.dp,
+                        targetSizePx = 1080,
+                        modifier = Modifier.size(46.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
                     Column(
                         modifier = Modifier
                             .weight(1f)

@@ -13,6 +13,7 @@ import com.ytm.client.data.local.entity.TrackEntity
 import com.ytm.client.data.local.entity.toEntity
 import com.ytm.client.domain.model.DownloadState
 import com.ytm.client.domain.model.Track
+import com.ytm.client.media.ArtworkLoader
 import com.ytm.client.media.DownloadUtil
 import com.ytm.client.media.OfflineDownloadService
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ data class TrackDownloadProgress(
 class DownloadRepository(
     context: Context,
     private val downloadUtil: DownloadUtil,
+    private val artworkLoader: ArtworkLoader,
     private val trackDao: TrackDao
 ) {
     private val appContext = context.applicationContext
@@ -84,6 +86,10 @@ class DownloadRepository(
 
             scope.launch {
                 trackDao.updateDownloadState(videoId, mappedState.name)
+                if (mappedState == DownloadState.DOWNLOADED && !artworkLoader.hasLocalArtwork(videoId)) {
+                    val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
+                    artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.highResThumbnailUrl)
+                }
                 refreshCacheSize()
             }
 
@@ -98,6 +104,7 @@ class DownloadRepository(
             scope.launch {
                 trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
                 runCatching { downloadUtil.downloadCache.removeResource(videoId) }
+                artworkLoader.removeOfflineArtwork(videoId)
                 refreshCacheSize()
             }
         }
@@ -126,22 +133,28 @@ class DownloadRepository(
     }
 
     /**
-     * Starts an offline download for [track], persisting its metadata in Room and dispatching
-     * a [DownloadRequest] to [OfflineDownloadService] / [DownloadManager].
+     * Starts an offline download for [track], persisting its metadata in Room, saving its
+     * 1080x1080 cover artwork locally, and dispatching a [DownloadRequest] to [OfflineDownloadService].
      */
     fun downloadTrack(track: Track) {
         scope.launch {
             val existing = trackDao.getTrackById(track.videoId)?.toDomain()
+            val highResThumb = track.highResThumbnailUrl ?: existing?.highResThumbnailUrl
             val entity = (existing ?: track).copy(
                 title = track.title,
                 artist = track.artist,
                 album = track.album ?: existing?.album,
                 durationSeconds = track.durationSeconds ?: existing?.durationSeconds,
-                thumbnailUrl = track.thumbnailUrl ?: existing?.thumbnailUrl,
+                thumbnailUrl = highResThumb,
                 isLiked = existing?.isLiked ?: track.isLiked,
                 downloadState = DownloadState.DOWNLOADING
             ).toEntity()
             trackDao.upsertTrack(entity)
+
+            // Download and save the 1080x1080 cover image locally alongside the track
+            launch {
+                artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, highResThumb)
+            }
 
             _downloadProgress.update { current ->
                 current + (
@@ -170,7 +183,6 @@ class DownloadRepository(
                     /* foreground = */ false
                 )
             }.onFailure {
-                // Fallback direct enqueue if background service launch is restricted
                 downloadUtil.downloadManager.addDownload(request)
                 downloadUtil.downloadManager.resumeDownloads()
             }
@@ -201,12 +213,14 @@ class DownloadRepository(
     }
 
     /**
-     * Cancels/removes a single track's offline download and evicts its cached bytes from [SimpleCache].
+     * Cancels/removes a single track's offline download, evicts its cached audio from [SimpleCache],
+     * and deletes its locally saved cover artwork.
      */
     fun removeDownload(videoId: String) {
         scope.launch {
             _downloadProgress.update { it - videoId }
             trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
+            artworkLoader.removeOfflineArtwork(videoId)
 
             runCatching {
                 DownloadService.sendRemoveDownload(
@@ -227,14 +241,16 @@ class DownloadRepository(
     }
 
     /**
-     * Removes all offline downloads and clears their cached audio bytes.
+     * Removes all offline downloads and clears their cached audio bytes and cover images.
      */
     fun removeAllDownloads(tracks: List<Track>) {
         scope.launch {
             tracks.forEach { track ->
                 trackDao.updateDownloadState(track.videoId, DownloadState.NOT_DOWNLOADED.name)
                 runCatching { downloadUtil.downloadCache.removeResource(track.videoId) }
+                artworkLoader.removeOfflineArtwork(track.videoId)
             }
+            artworkLoader.clearAllOfflineArtwork()
             _downloadProgress.value = emptyMap()
 
             runCatching {
@@ -275,6 +291,18 @@ class DownloadRepository(
                         bytesDownloaded = download.bytesDownloaded
                     )
                     trackDao.updateDownloadState(videoId, state.name)
+
+                    if (state == DownloadState.DOWNLOADED && !artworkLoader.hasLocalArtwork(videoId)) {
+                        val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
+                        if (savedTrack != null) {
+                            scope.launch {
+                                artworkLoader.downloadAndSaveOfflineArtwork(
+                                    videoId,
+                                    savedTrack.highResThumbnailUrl
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

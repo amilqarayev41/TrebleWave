@@ -7,6 +7,7 @@ import com.ytm.client.data.remote.InnerTubeClient
 import com.ytm.client.data.remote.StreamResolver
 import com.ytm.client.data.repository.DownloadRepository
 import com.ytm.client.data.repository.MusicRepository
+import com.ytm.client.media.ArtworkLoader
 import com.ytm.client.media.DownloadUtil
 import com.ytm.client.media.PlayerConnection
 import okhttp3.OkHttpClient
@@ -44,6 +45,13 @@ class AppContainer(context: Context) {
         StreamResolver(innerTubeClient = innerTubeClient)
     }
 
+    val artworkLoader: ArtworkLoader by lazy {
+        ArtworkLoader(
+            context = appContext,
+            okHttpClient = okHttpClient
+        )
+    }
+
     val musicRepository: MusicRepository by lazy {
         MusicRepository(
             innerTubeClient = innerTubeClient,
@@ -65,11 +73,15 @@ class AppContainer(context: Context) {
         DownloadRepository(
             context = appContext,
             downloadUtil = downloadUtil,
+            artworkLoader = artworkLoader,
             trackDao = database.trackDao()
         )
     }
 
     val playerConnection: PlayerConnection by lazy {
-        PlayerConnection(appContext)
+        PlayerConnection(
+            context = appContext,
+            artworkLoader = artworkLoader
+        )
     }
 }

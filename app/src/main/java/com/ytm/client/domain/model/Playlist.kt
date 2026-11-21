@@ -1,5 +1,7 @@
 package com.ytm.client.domain.model
 
+import com.ytm.client.domain.util.ThumbnailUtils
+
 data class Playlist(
     val playlistId: String,
     val title: String,
@@ -7,4 +9,7 @@ data class Playlist(
     val thumbnailUrl: String? = null,
     val trackCount: Int? = null,
     val isAlbum: Boolean = false
-)
+) {
+    val highResThumbnailUrl: String?
+        get() = ThumbnailUtils.toHighResUrl(thumbnailUrl, size = 1080)
+}
