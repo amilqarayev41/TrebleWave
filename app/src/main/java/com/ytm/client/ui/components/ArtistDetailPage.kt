@@ -38,7 +38,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,7 +142,6 @@ fun ArtistDetailPage(
                                 thumbnailUrl = bannerUrl,
                                 contentDescription = artistPage.name,
                                 cornerRadius = 18.dp,
-                                contentScale = ContentScale.Crop,
                                 targetSizePx = 1080,
                                 placeholderIcon = Icons.Default.Person,
                                 modifier = Modifier
