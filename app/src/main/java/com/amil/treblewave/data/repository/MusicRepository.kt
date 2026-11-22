@@ -69,59 +69,90 @@ class MusicRepository(
     }
 
     /**
-     * Fetches the 5 sections of the Home page (`Recents`, `Top picks for you`,
-     * `Your favourite artists`, `Albums you might like`, `Playlists from YouTube Music`).
+     * Fetches the 5 personalized sections of the Home page (`Recents`, `Top picks for you`,
+     * `Your favourite artists`, `Albums you might like`, `Playlists from YouTube Music`)
+     * using the user's Google Account session, multi-page `FEmusic_home` continuations,
+     * `FEmusic_history`, Liked Songs, and artists/albums derived from the user's own listening history.
      */
     suspend fun fetchHomeFeed(): Result<HomeFeed> = runCatching {
         coroutineScope {
-            val homeDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HOME)
-                    InnerTubeParser.parseBrowseMixedEntities(root)
-                }.getOrDefault(InnerTubeParser.BrowseEntities())
-            }
-            val exploreDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_EXPLORE)
-                    InnerTubeParser.parseBrowseMixedEntities(root)
-                }.getOrDefault(InnerTubeParser.BrowseEntities())
-            }
-            val chartsDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_CHARTS)
-                    InnerTubeParser.parseBrowseMixedEntities(root)
-                }.getOrDefault(InnerTubeParser.BrowseEntities())
+            val homePagesDeferred = async {
+                fetchMultiPageHomeEntities(maxContinuationPages = 3)
             }
             val historyDeferred = async {
                 if (authManager.isSignedIn) {
                     runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HISTORY)
-                        InnerTubeParser.parseBrowseTracks(root)
-                    }.getOrDefault(emptyList())
+                        InnerTubeParser.parseBrowseMixedEntities(root)
+                    }.getOrDefault(InnerTubeParser.BrowseEntities())
                 } else {
-                    emptyList()
+                    InnerTubeParser.BrowseEntities()
+                }
+            }
+            val likedSongsDeferred = async {
+                if (authManager.isSignedIn) {
+                    val primary = runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS)
+                        InnerTubeParser.parseBrowseMixedEntities(root)
+                    }.getOrDefault(InnerTubeParser.BrowseEntities())
+                    if (primary.tracks.isNotEmpty()) {
+                        primary
+                    } else {
+                        runCatching {
+                            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK)
+                            InnerTubeParser.parseBrowseMixedEntities(root)
+                        }.getOrDefault(InnerTubeParser.BrowseEntities())
+                    }
+                } else {
+                    InnerTubeParser.BrowseEntities()
                 }
             }
             val likedArtistsDeferred = async {
                 if (authManager.isSignedIn) {
-                    runCatching {
+                    val corpus = runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ARTISTS)
                         InnerTubeParser.parseBrowseMixedEntities(root).artists
+                    }.getOrDefault(emptyList())
+                    val tracked = runCatching {
+                        val root = innerTubeClient.browse("FEmusic_tracked_artists")
+                        InnerTubeParser.parseBrowseMixedEntities(root).artists
+                    }.getOrDefault(emptyList())
+                    (tracked + corpus).distinctBy { it.artistId }
+                } else {
+                    emptyList()
+                }
+            }
+            val likedAlbumsDeferred = async {
+                if (authManager.isSignedIn) {
+                    runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ALBUMS)
+                        InnerTubeParser.parseBrowsePlaylists(root, isAlbum = true)
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val likedPlaylistsDeferred = async {
+                if (authManager.isSignedIn) {
+                    runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_PLAYLISTS)
+                        InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
                     }.getOrDefault(emptyList())
                 } else {
                     emptyList()
                 }
             }
 
-            val home = homeDeferred.await()
-            val explore = exploreDeferred.await()
-            val charts = chartsDeferred.await()
-            val remoteHistory = historyDeferred.await()
+            val home = homePagesDeferred.await()
+            val history = historyDeferred.await()
+            val liked = likedSongsDeferred.await()
             val remoteLikedArtists = likedArtistsDeferred.await()
+            val remoteLikedAlbums = likedAlbumsDeferred.await()
+            val remoteLikedPlaylists = likedPlaylistsDeferred.await()
 
             val localRecents = getLocalRecentTracks()
 
-            val allRemoteTracks = (remoteHistory + home.tracks + explore.tracks)
+            val allRemoteTracks = (history.tracks + home.tracks + liked.tracks)
                 .distinctBy { it.videoId }
             val mergedRemoteTracks = mergeWithLocalState(allRemoteTracks)
             if (mergedRemoteTracks.isNotEmpty()) {
@@ -129,38 +160,173 @@ class MusicRepository(
             }
             val mergedById = mergedRemoteTracks.associateBy { it.videoId }
 
-            val resolvedHistory = remoteHistory.map { mergedById[it.videoId] ?: it }
+            val resolvedHistoryTracks = history.tracks.map { mergedById[it.videoId] ?: it }
             val resolvedHomeTracks = home.tracks.map { mergedById[it.videoId] ?: it }
-            val resolvedExploreTracks = explore.tracks.map { mergedById[it.videoId] ?: it }
+            val resolvedLikedTracks = liked.tracks.map { mergedById[it.videoId] ?: it }
 
-            val recents = (localRecents + resolvedHistory + resolvedHomeTracks)
+            // 1. Recents: local played songs + YouTube Music listening history + personalized home tracks
+            val recents = (localRecents + resolvedHistoryTracks + resolvedLikedTracks.take(6) + resolvedHomeTracks)
                 .distinctBy { it.videoId }
                 .take(16)
 
-            val topPicks = (resolvedHomeTracks + resolvedExploreTracks)
+            // 2. Top picks for you: personalized home tracks + listening history/liked tracks
+            val topFourRecentIds = recents.take(4).map { it.videoId }.toSet()
+            val topPicksCandidates = (resolvedHomeTracks + resolvedHistoryTracks + resolvedLikedTracks)
+                .distinctBy { it.videoId }
+            val topPicks = (
+                topPicksCandidates.filter { it.videoId !in topFourRecentIds } +
+                    topPicksCandidates.filter { it.videoId in topFourRecentIds }
+                )
                 .distinctBy { it.videoId }
                 .take(16)
 
-            val favouriteArtists = (remoteLikedArtists + home.artists + charts.artists)
+            // Extract favorite artist names from the user's own listening history, likes, and personalized home tracks
+            val userTasteTracks = localRecents + resolvedHistoryTracks + resolvedLikedTracks + resolvedHomeTracks
+            val topTasteArtistNames = extractTopArtistNames(userTasteTracks, limit = 8)
+
+            // 3. Your favourite artists: library artists + home artist shelves + artist profiles of the user's listened artists
+            var favouriteArtists = (remoteLikedArtists + home.artists)
                 .distinctBy { it.artistId }
-                .take(16)
 
-            val recommendedAlbums = (home.albums + explore.albums)
+            if (favouriteArtists.size < 10 && topTasteArtistNames.isNotEmpty()) {
+                val existingNamesLower = favouriteArtists.map { it.name.lowercase() }.toSet()
+                val namesToLookup = topTasteArtistNames
+                    .filter { it.lowercase() !in existingNamesLower }
+                    .take(8)
+                val lookedUpArtists = namesToLookup.map { artistName ->
+                    async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                artistName,
+                                params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root).artists.firstOrNull()
+                        }.getOrNull()
+                    }
+                }.mapNotNull { it.await() }
+
+                favouriteArtists = (favouriteArtists + lookedUpArtists)
+                    .distinctBy { it.artistId }
+            }
+
+            // 4. Albums you might like: home album shelves + albums from user's history/liked songs + saved albums + albums by user's favorite artists
+            var recommendedAlbums = (
+                home.albums +
+                    history.referencedAlbums +
+                    liked.referencedAlbums +
+                    remoteLikedAlbums +
+                    home.referencedAlbums
+                )
                 .distinctBy { it.playlistId }
-                .take(16)
 
-            val featuredPlaylists = (home.playlists + charts.playlists)
+            if (recommendedAlbums.size < 10 && topTasteArtistNames.isNotEmpty()) {
+                val lookedUpAlbums = topTasteArtistNames.take(5).map { artistName ->
+                    async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                artistName,
+                                params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root).albums.take(2)
+                        }.getOrDefault(emptyList())
+                    }
+                }.flatMap { it.await() }
+
+                recommendedAlbums = (recommendedAlbums + lookedUpAlbums)
+                    .distinctBy { it.playlistId }
+            }
+
+            // 5. Playlists from YouTube Music: personalized playlists/mixes from FEmusic_home + saved playlists
+            val featuredPlaylists = (home.playlists + remoteLikedPlaylists)
                 .distinctBy { it.playlistId }
                 .take(16)
 
             HomeFeed(
                 recents = recents,
                 topPicks = topPicks,
-                favouriteArtists = favouriteArtists,
-                recommendedAlbums = recommendedAlbums,
+                favouriteArtists = favouriteArtists.take(16),
+                recommendedAlbums = recommendedAlbums.take(16),
                 featuredPlaylists = featuredPlaylists
             )
         }
+    }
+
+    private suspend fun fetchMultiPageHomeEntities(
+        maxContinuationPages: Int
+    ): InnerTubeParser.BrowseEntities {
+        val allTracks = mutableListOf<Track>()
+        val allArtists = mutableListOf<ArtistItem>()
+        val allAlbums = mutableListOf<Playlist>()
+        val allPlaylists = mutableListOf<Playlist>()
+        val allReferencedAlbums = mutableListOf<Playlist>()
+
+        val firstPage = runCatching {
+            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HOME)
+            InnerTubeParser.parseBrowseMixedEntities(root)
+        }.getOrNull() ?: return InnerTubeParser.BrowseEntities()
+
+        allTracks.addAll(firstPage.tracks)
+        allArtists.addAll(firstPage.artists)
+        allAlbums.addAll(firstPage.albums)
+        allPlaylists.addAll(firstPage.playlists)
+        allReferencedAlbums.addAll(firstPage.referencedAlbums)
+
+        var nextToken = firstPage.nextContinuationToken
+        var pageCount = 0
+        while (!nextToken.isNullOrBlank() && pageCount < maxContinuationPages) {
+            pageCount++
+            val tokenToFetch = nextToken
+            val nextPage = runCatching {
+                val root = innerTubeClient.browseContinuation(tokenToFetch)
+                InnerTubeParser.parseBrowseMixedEntities(root)
+            }.getOrNull() ?: break
+
+            allTracks.addAll(nextPage.tracks)
+            allArtists.addAll(nextPage.artists)
+            allAlbums.addAll(nextPage.albums)
+            allPlaylists.addAll(nextPage.playlists)
+            allReferencedAlbums.addAll(nextPage.referencedAlbums)
+            nextToken = nextPage.nextContinuationToken
+        }
+
+        return InnerTubeParser.BrowseEntities(
+            tracks = allTracks.distinctBy { it.videoId },
+            artists = allArtists.distinctBy { it.artistId },
+            albums = allAlbums.distinctBy { it.playlistId },
+            playlists = allPlaylists.distinctBy { it.playlistId },
+            referencedAlbums = allReferencedAlbums.distinctBy { it.playlistId },
+            nextContinuationToken = nextToken
+        )
+    }
+
+    private fun extractTopArtistNames(tracks: List<Track>, limit: Int): List<String> {
+        if (tracks.isEmpty()) return emptyList()
+        val counts = linkedMapOf<String, Int>()
+        val displayNames = linkedMapOf<String, String>()
+
+        for (track in tracks) {
+            val primaryArtist = track.artist
+                .split(",", "&", "feat.", "ft.", "•")
+                .firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (primaryArtist.isBlank() ||
+                primaryArtist.equals("Unknown Artist", ignoreCase = true) ||
+                primaryArtist.equals("Various Artists", ignoreCase = true)
+            ) {
+                continue
+            }
+            val key = primaryArtist.lowercase()
+            counts[key] = (counts[key] ?: 0) + 1
+            if (key !in displayNames) {
+                displayNames[key] = primaryArtist
+            }
+        }
+
+        return counts.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { displayNames[it.key] }
+            .take(limit)
     }
 
     /**

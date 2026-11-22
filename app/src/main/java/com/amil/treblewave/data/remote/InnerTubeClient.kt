@@ -93,12 +93,16 @@ class InnerTubeClient(
         )
     }
 
+    @Volatile
+    private var guestPlayerVisitorData: String? = null
+
     /**
-     * Ensures a valid decoded `visitorData` token is available, fetching one from
-     * `https://music.youtube.com/sw.js_data` if none is cached yet.
+     * Ensures a valid decoded `visitorData` token is available for unauthenticated `/player` calls,
+     * fetching one from `https://music.youtube.com/sw.js_data` if none is cached yet.
      */
     suspend fun ensureVisitorData(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (!forceRefresh) {
+            guestPlayerVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
             authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         }
         runCatching {
@@ -115,7 +119,10 @@ class InnerTubeClient(
                 } else {
                     rawMatch
                 }
-                authManager.updateVisitorData(decoded)
+                guestPlayerVisitorData = decoded
+                if (!authManager.isSignedIn) {
+                    authManager.updateVisitorData(decoded)
+                }
                 decoded
             }
         }.getOrNull()
@@ -147,7 +154,7 @@ class InnerTubeClient(
     }
 
     /**
-     * Calls the YouTube Music `/browse` endpoint (used for Library, Liked Songs, Playlists, Albums).
+     * Calls the YouTube Music `/browse` endpoint (used for Home, Library, Liked Songs, Playlists, Albums).
      */
     suspend fun browse(
         browseId: String,
@@ -159,6 +166,26 @@ class InnerTubeClient(
             if (!params.isNullOrBlank()) {
                 put("params", params)
             }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/browse?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Fetches the next continuation page from `/browse` (used to load all personalized shelves on `FEmusic_home`).
+     */
+    suspend fun browseContinuation(
+        continuation: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext())
+            put("continuation", continuation)
         }
         postJson(
             url = "$YTM_BASE_URL/browse?prettyPrint=false",

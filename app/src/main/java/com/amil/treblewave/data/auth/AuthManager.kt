@@ -26,10 +26,30 @@ class AuthManager(context: Context) {
             ?.let(::decodeVisitorData)
 
     private fun loadPersistedState(): AuthState {
-        val cookie = prefs.getString(KEY_COOKIE, null)
-        val sapisid = prefs.getString(KEY_SAPISID, null)
+        var cookie = prefs.getString(KEY_COOKIE, null)
+        var sapisid = prefs.getString(KEY_SAPISID, null)
         val accountName = prefs.getString(KEY_ACCOUNT_NAME, null) ?: "YouTube Music Account"
         val visitorData = prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
+
+        if (cookie.isNullOrBlank() || sapisid.isNullOrBlank()) {
+            val webViewCookie = runCatching {
+                CookieManager.getInstance().getCookie(YTM_ORIGIN)
+            }.getOrNull()
+            if (!webViewCookie.isNullOrBlank()) {
+                val extracted = extractCookieValue(webViewCookie, "SAPISID")
+                    ?: extractCookieValue(webViewCookie, "__Secure-3PAPISID")
+                    ?: extractCookieValue(webViewCookie, "__Secure-1PAPISID")
+                if (!extracted.isNullOrBlank()) {
+                    cookie = webViewCookie
+                    sapisid = extracted
+                    prefs.edit()
+                        .putString(KEY_COOKIE, webViewCookie)
+                        .putString(KEY_SAPISID, extracted)
+                        .putString(KEY_ACCOUNT_NAME, accountName)
+                        .apply()
+                }
+            }
+        }
 
         return if (!cookie.isNullOrBlank() && !sapisid.isNullOrBlank()) {
             AuthState.SignedIn(
@@ -50,10 +70,10 @@ class AuthManager(context: Context) {
     ): Boolean {
         val sapisid = extractCookieValue(cookie, "SAPISID")
             ?: extractCookieValue(cookie, "__Secure-3PAPISID")
+            ?: extractCookieValue(cookie, "__Secure-1PAPISID")
             ?: return false
 
         val cleanVisitor = visitorData?.let(::decodeVisitorData)
-            ?: prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
 
         prefs.edit()
             .putString(KEY_COOKIE, cookie)
@@ -62,6 +82,9 @@ class AuthManager(context: Context) {
             .apply {
                 if (!cleanVisitor.isNullOrBlank()) {
                     putString(KEY_VISITOR_DATA, cleanVisitor)
+                } else {
+                    // Clear any old unauthenticated guest visitorData so WEB_REMIX uses the signed-in session
+                    remove(KEY_VISITOR_DATA)
                 }
             }
             .apply()
@@ -99,6 +122,7 @@ class AuthManager(context: Context) {
             .remove(KEY_COOKIE)
             .remove(KEY_SAPISID)
             .remove(KEY_ACCOUNT_NAME)
+            .remove(KEY_VISITOR_DATA)
             .apply()
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
@@ -108,23 +132,32 @@ class AuthManager(context: Context) {
     }
 
     /**
-     * Generates the SAPISIDHASH Authorization header required by YouTube Music InnerTube endpoints.
-     * Format: SAPISIDHASH <unix_timestamp>_<sha1(timestamp + " " + sapisid + " " + origin)>
+     * Generates the SAPISIDHASH / SAPISID1PHASH / SAPISID3PHASH Authorization headers
+     * required by YouTube Music InnerTube endpoints for personalized account responses.
      */
     fun buildAuthHeaders(origin: String = YTM_ORIGIN): Map<String, String> {
         val state = _authState.value as? AuthState.SignedIn ?: return emptyMap()
         val timestampSec = System.currentTimeMillis() / 1000L
-        val input = "$timestampSec ${state.sapisid} $origin"
-        val sha1Hex = sha1Hex(input)
+
+        val sapisid = extractCookieValue(state.cookie, "SAPISID") ?: state.sapisid
+        val sapisid1p = extractCookieValue(state.cookie, "__Secure-1PAPISID") ?: sapisid
+        val sapisid3p = extractCookieValue(state.cookie, "__Secure-3PAPISID") ?: sapisid
+
+        val hashMain = "${timestampSec}_${sha1Hex("$timestampSec $sapisid $origin")}"
+        val hash1p = "${timestampSec}_${sha1Hex("$timestampSec $sapisid1p $origin")}"
+        val hash3p = "${timestampSec}_${sha1Hex("$timestampSec $sapisid3p $origin")}"
 
         return buildMap {
             put("Cookie", state.cookie)
-            put("Authorization", "SAPISIDHASH ${timestampSec}_${sha1Hex}")
+            put(
+                "Authorization",
+                "SAPISIDHASH $hashMain SAPISID1PHASH $hash1p SAPISID3PHASH $hash3p"
+            )
             put("Origin", origin)
             put("X-Origin", origin)
             put("Referer", "$origin/")
             put("X-Goog-AuthUser", "0")
-            currentVisitorData?.takeIf { it.isNotBlank() }?.let {
+            state.visitorData?.takeIf { it.isNotBlank() }?.let {
                 put("X-Goog-Visitor-Id", it)
             }
         }

@@ -63,6 +63,7 @@ fun YtmNavHost(
         factory = HomeViewModel.provideFactory(
             musicRepository = appContainer.musicRepository,
             downloadRepository = appContainer.downloadRepository,
+            authManager = appContainer.authManager,
             playerConnection = appContainer.playerConnection
         )
     )

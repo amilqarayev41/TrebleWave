@@ -718,27 +718,65 @@ object InnerTubeParser {
         val tracks: List<Track> = emptyList(),
         val artists: List<ArtistItem> = emptyList(),
         val albums: List<Playlist> = emptyList(),
-        val playlists: List<Playlist> = emptyList()
+        val playlists: List<Playlist> = emptyList(),
+        val referencedAlbums: List<Playlist> = emptyList(),
+        val nextContinuationToken: String? = null
     )
 
     /**
-     * Parses a mixed `/youtubei/v1/browse` response (such as `FEmusic_home`, `FEmusic_explore`,
-     * or `FEmusic_charts`) into tracks, artists, albums, and playlists.
+     * Parses a mixed `/youtubei/v1/browse` response (such as `FEmusic_home` or `FEmusic_history`,
+     * including continuation responses) into tracks, artists, albums, playlists, and continuation token.
      */
     fun parseBrowseMixedEntities(root: JsonObject): BrowseEntities {
         val tracks = mutableListOf<Track>()
         val artists = mutableListOf<ArtistItem>()
         val albums = mutableListOf<Playlist>()
         val playlists = mutableListOf<Playlist>()
+        val referencedAlbums = mutableListOf<Playlist>()
+        var continuationToken: String? = null
 
         val seenTrackIds = mutableSetOf<String>()
         val seenArtistIds = mutableSetOf<String>()
         val seenAlbumIds = mutableSetOf<String>()
         val seenPlaylistIds = mutableSetOf<String>()
+        val seenReferencedAlbumIds = mutableSetOf<String>()
+
+        fun extractInlineReferencesFromTrackRow(renderer: JsonObject, parsedTrack: Track) {
+            val flexColumns = renderer["flexColumns"]?.jsonArray ?: return
+            val subtitleRuns = flexColumns.sortedRunsFrom(startIndex = 1)
+            for (run in subtitleRuns) {
+                val runObj = run.jsonObject
+                val text = runObj["text"]?.jsonPrimitive?.contentOrNull?.trim() ?: continue
+                if (text.isEmpty() || text in IGNORED_METADATA_LABELS) continue
+                val browseEndpoint = runObj["navigationEndpoint"]
+                    ?.jsonObject?.get("browseEndpoint")?.jsonObject ?: continue
+                val bId = browseEndpoint["browseId"]?.jsonPrimitive?.contentOrNull ?: continue
+                val pType = extractPageType(browseEndpoint)
+
+                if (isAlbumBrowse(bId, pType) && seenReferencedAlbumIds.add(bId)) {
+                    referencedAlbums.add(
+                        Playlist(
+                            playlistId = bId,
+                            title = text,
+                            subtitle = parsedTrack.artist,
+                            thumbnailUrl = parsedTrack.highResThumbnailUrl,
+                            isAlbum = true
+                        )
+                    )
+                }
+            }
+        }
 
         fun visit(node: JsonElement?) {
             when (node) {
                 is JsonObject -> {
+                    if (continuationToken == null) {
+                        continuationToken = node["nextContinuationData"]
+                            ?.jsonObject?.get("continuation")
+                            ?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                    }
+
                     node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
                         val topBrowseEndpoint = renderer["navigationEndpoint"]
                             ?.jsonObject?.get("browseEndpoint")?.jsonObject
@@ -764,7 +802,10 @@ object InnerTubeParser {
                             }
                             else -> {
                                 parseResponsiveListItem(renderer)?.let { track ->
-                                    if (seenTrackIds.add(track.videoId)) tracks.add(track)
+                                    if (seenTrackIds.add(track.videoId)) {
+                                        tracks.add(track)
+                                        extractInlineReferencesFromTrackRow(renderer, track)
+                                    }
                                 }
                             }
                         }
@@ -809,11 +850,15 @@ object InnerTubeParser {
         }
 
         visit(root["contents"])
+        visit(root["continuationContents"])
+
         return BrowseEntities(
             tracks = tracks,
             artists = artists,
             albums = albums,
-            playlists = playlists
+            playlists = playlists,
+            referencedAlbums = referencedAlbums,
+            nextContinuationToken = continuationToken
         )
     }
 

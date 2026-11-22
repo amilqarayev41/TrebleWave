@@ -3,6 +3,8 @@ package com.amil.treblewave.ui.screens.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.repository.TrackDownloadProgress
@@ -18,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -34,6 +37,7 @@ data class HomeUiState(
 class HomeViewModel(
     private val musicRepository: MusicRepository,
     private val downloadRepository: DownloadRepository,
+    private val authManager: AuthManager,
     private val playerConnection: PlayerConnection
 ) : ViewModel() {
 
@@ -48,7 +52,15 @@ class HomeViewModel(
     private var detailJob: Job? = null
 
     init {
-        loadHomeFeed()
+        viewModelScope.launch {
+            authManager.authState
+                .distinctUntilChangedBy { state ->
+                    (state as? AuthState.SignedIn)?.sapisid ?: "signed_out"
+                }
+                .collect {
+                    loadHomeFeed()
+                }
+        }
         viewModelScope.launch {
             musicRepository.recentVideoIds.collect {
                 val localRecents = musicRepository.getLocalRecentTracks()
@@ -285,6 +297,7 @@ class HomeViewModel(
         fun provideFactory(
             musicRepository: MusicRepository,
             downloadRepository: DownloadRepository,
+            authManager: AuthManager,
             playerConnection: PlayerConnection
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -292,6 +305,7 @@ class HomeViewModel(
                 return HomeViewModel(
                     musicRepository = musicRepository,
                     downloadRepository = downloadRepository,
+                    authManager = authManager,
                     playerConnection = playerConnection
                 ) as T
             }
