@@ -19,7 +19,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -38,6 +40,8 @@ import com.amil.treblewave.ui.screens.library.LibraryScreen
 import com.amil.treblewave.ui.screens.library.LibraryViewModel
 import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -114,7 +118,7 @@ fun YtmNavHost(
 
         Scaffold(
             modifier = modifier.fillMaxSize(),
-            containerColor = Color.Black,
+            containerColor = TrebleWaveColors.Black,
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     MiniPlayerBar(
@@ -127,7 +131,7 @@ fun YtmNavHost(
                     )
 
                     NavigationBar(
-                        containerColor = Color(0xFF141417),
+                        containerColor = TrebleWaveColors.Gray20,
                         tonalElevation = 0.dp
                     ) {
                         Screen.entries.forEach { screen ->
@@ -145,12 +149,19 @@ fun YtmNavHost(
                                         contentDescription = screen.label
                                     )
                                 },
-                                label = { Text(screen.label) },
+                                label = {
+                                    Text(
+                                        text = screen.label,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 12.sp, // 24px design token
+                                        fontWeight = FontWeight.Normal
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    selectedTextColor = Color.White,
-                                    unselectedIconColor = Color(0xFF8E8E93),
-                                    unselectedTextColor = Color(0xFF8E8E93),
+                                    selectedIconColor = TrebleWaveColors.White,
+                                    selectedTextColor = TrebleWaveColors.White,
+                                    unselectedIconColor = TrebleWaveColors.Gray80,
+                                    unselectedTextColor = TrebleWaveColors.Gray80,
                                     indicatorColor = Color.Transparent
                                 )
                             )

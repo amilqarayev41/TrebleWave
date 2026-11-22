@@ -30,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.R
-import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
@@ -48,6 +46,8 @@ import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 @Composable
 fun HomeScreen(
@@ -109,7 +109,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = Color.White)
+                    CircularProgressIndicator(color = TrebleWaveColors.White)
                 }
             }
         }
@@ -278,21 +278,22 @@ private fun TrebleWaveBrandHeader() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             painter = painterResource(id = R.drawable.ic_music_note),
             contentDescription = "TrebleWave Logo",
-            tint = Color.White,
-            modifier = Modifier.size(30.dp)
+            tint = TrebleWaveColors.White,
+            modifier = Modifier.size(34.dp)
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = "TrebleWave",
-            fontSize = 26.sp,
+            fontFamily = InterFontFamily,
+            fontSize = 32.sp, // 64px design token
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = TrebleWaveColors.White
         )
     }
 }
@@ -301,9 +302,10 @@ private fun TrebleWaveBrandHeader() {
 private fun HomeSectionTitle(title: String) {
     Text(
         text = title,
-        fontSize = 21.sp,
+        fontFamily = InterFontFamily,
+        fontSize = 24.sp, // 48px design token
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = TrebleWaveColors.White,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp)
@@ -331,16 +333,19 @@ private fun TopPickSongCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = track.title,
-            fontSize = 14.sp,
+            fontFamily = InterFontFamily,
+            fontSize = 16.sp, // 32px design token
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = TrebleWaveColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = track.artist,
-            fontSize = 12.sp,
-            color = Color(0xFF9E9EA4),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp, // 28px design token
+            fontWeight = FontWeight.Normal,
+            color = TrebleWaveColors.Gray80,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -370,9 +375,10 @@ private fun FavouriteArtistCircleItem(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = artist.name,
-            fontSize = 14.sp,
+            fontFamily = InterFontFamily,
+            fontSize = 16.sp, // 32px design token
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = TrebleWaveColors.White,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -402,16 +408,19 @@ private fun HomeAlbumCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = album.title,
-            fontSize = 14.sp,
+            fontFamily = InterFontFamily,
+            fontSize = 16.sp, // 32px design token
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = TrebleWaveColors.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = album.cleanArtistSubtitle,
-            fontSize = 12.sp,
-            color = Color(0xFF9E9EA4),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp, // 28px design token
+            fontWeight = FontWeight.Normal,
+            color = TrebleWaveColors.Gray80,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -440,11 +449,12 @@ private fun HomePlaylistCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = playlist.title,
-            fontSize = 14.sp,
+            fontFamily = InterFontFamily,
+            fontSize = 16.sp, // 32px design token
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = TrebleWaveColors.White,
             maxLines = 2,
-            lineHeight = 18.sp,
+            lineHeight = 20.sp,
             overflow = TextOverflow.Ellipsis
         )
     }

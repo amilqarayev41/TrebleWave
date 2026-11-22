@@ -55,6 +55,8 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 private const val INITIAL_SECTION_LIMIT = 5
 
@@ -111,15 +113,19 @@ fun SearchScreen(
         null -> Unit
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // 1. Top Pill Search Bar
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TrebleWaveColors.Black)
+    ) {
+        // 1. Top Pill Search Bar (#202020 surface, #808080 search icon, #FFFFFF input text at 32px/16sp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
                 .height(46.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFF222225))
+                .background(TrebleWaveColors.Gray20)
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -130,7 +136,7 @@ fun SearchScreen(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = Color(0xFF9E9EA4),
+                    tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(20.dp)
                 )
 
@@ -140,8 +146,10 @@ fun SearchScreen(
                     if (uiState.query.isEmpty()) {
                         Text(
                             text = "Search songs, artists, albums...",
-                            color = Color(0xFF9E9EA4),
-                            fontSize = 15.sp
+                            fontFamily = InterFontFamily,
+                            color = TrebleWaveColors.Gray80,
+                            fontSize = 16.sp, // 32px design token
+                            fontWeight = FontWeight.Normal
                         )
                     }
                     BasicTextField(
@@ -149,10 +157,12 @@ fun SearchScreen(
                         onValueChange = viewModel::onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 15.sp
+                            fontFamily = InterFontFamily,
+                            color = TrebleWaveColors.White,
+                            fontSize = 16.sp, // 32px design token
+                            fontWeight = FontWeight.Normal
                         ),
-                        cursorBrush = SolidColor(Color.White),
+                        cursorBrush = SolidColor(TrebleWaveColors.White),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -172,7 +182,7 @@ fun SearchScreen(
                         Icon(
                             imageVector = Icons.Default.Clear,
                             contentDescription = "Clear search",
-                            tint = Color(0xFF9E9EA4),
+                            tint = TrebleWaveColors.Gray80,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -180,14 +190,14 @@ fun SearchScreen(
             }
         }
 
-        // 2. Segmented Pill Filter Bar (All | Songs | Artists | Albums)
+        // 2. Segmented Pill Filter Bar (#202020 outer pill, #404040 active segment pill, 28px/14sp Inter)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp)
                 .height(40.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFF222225))
+                .background(TrebleWaveColors.Gray20)
                 .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -199,16 +209,17 @@ fun SearchScreen(
                         .height(32.dp)
                         .clip(RoundedCornerShape(50))
                         .background(
-                            if (isSelected) Color(0xFF48484E) else Color.Transparent
+                            if (isSelected) TrebleWaveColors.Gray40 else Color.Transparent
                         )
                         .clickable { viewModel.onFilterSelected(filter) },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = filter.label,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        fontFamily = InterFontFamily,
+                        color = TrebleWaveColors.White,
+                        fontSize = 14.sp, // 28px design token
+                        fontWeight = FontWeight.Normal
                     )
                 }
             }
@@ -222,7 +233,7 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = Color.White)
+                    CircularProgressIndicator(color = TrebleWaveColors.White)
                 }
             }
 
@@ -259,8 +270,9 @@ fun SearchScreen(
                         } else {
                             "Search for songs, artists, or albums above."
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9E9EA4)
+                        fontFamily = InterFontFamily,
+                        fontSize = 14.sp,
+                        color = TrebleWaveColors.Gray80
                     )
                 }
             }
@@ -381,9 +393,10 @@ fun SearchScreen(
 private fun SearchSectionHeader(title: String) {
     Text(
         text = title,
-        fontSize = 22.sp,
+        fontFamily = InterFontFamily,
+        fontSize = 24.sp, // 48px design token
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = TrebleWaveColors.White,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
@@ -410,14 +423,16 @@ private fun SectionMoreButton(
                     Icons.Default.KeyboardArrowDown
                 },
                 contentDescription = null,
-                tint = Color(0xFF9E9EA4),
+                tint = TrebleWaveColors.Gray80,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = if (expanded) "Less" else "More",
-                fontSize = 13.sp,
-                color = Color(0xFF9E9EA4)
+                fontFamily = InterFontFamily,
+                fontSize = 12.sp, // 24px design token
+                fontWeight = FontWeight.Normal,
+                color = TrebleWaveColors.Gray80
             )
         }
     }
@@ -450,16 +465,19 @@ private fun ArtistSearchResultRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = artist.name,
-                fontSize = 15.sp,
+                fontFamily = InterFontFamily,
+                fontSize = 16.sp, // 32px design token
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = TrebleWaveColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = artist.cleanAudienceSubtitle,
-                fontSize = 13.sp,
-                color = Color(0xFF9E9EA4),
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp, // 28px design token
+                fontWeight = FontWeight.Normal,
+                color = TrebleWaveColors.Gray80,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -494,16 +512,19 @@ private fun AlbumSearchResultRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = album.title,
-                fontSize = 15.sp,
+                fontFamily = InterFontFamily,
+                fontSize = 16.sp, // 32px design token
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = TrebleWaveColors.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = album.cleanArtistSubtitle,
-                fontSize = 13.sp,
-                color = Color(0xFF9E9EA4),
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp, // 28px design token
+                fontWeight = FontWeight.Normal,
+                color = TrebleWaveColors.Gray80,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -22,11 +22,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.amil.treblewave.media.PlayerUiState
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 @Composable
 fun MiniPlayerBar(
@@ -45,7 +47,7 @@ fun MiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = currentTrack != null) { onOpenNowPlaying() },
-        color = Color(0xFF1A1A1D)
+        color = TrebleWaveColors.Gray20
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (playerState.errorMessage != null) {
@@ -58,7 +60,8 @@ fun MiniPlayerBar(
                 ) {
                     Text(
                         text = playerState.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = InterFontFamily,
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -88,9 +91,9 @@ fun MiniPlayerBar(
                         videoId = currentTrack.videoId,
                         thumbnailUrl = currentTrack.highResThumbnailUrl,
                         contentDescription = currentTrack.title,
-                        cornerRadius = 8.dp,
+                        cornerRadius = 10.dp,
                         targetSizePx = 1080,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -102,16 +105,19 @@ fun MiniPlayerBar(
                     ) {
                         Text(
                             text = currentTrack.title,
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = InterFontFamily,
+                            fontSize = 16.sp, // 32px design token
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = TrebleWaveColors.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = currentTrack.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF9E9EA4),
+                            fontFamily = InterFontFamily,
+                            fontSize = 14.sp, // 28px design token
+                            fontWeight = FontWeight.Normal,
+                            color = TrebleWaveColors.Gray80,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -122,7 +128,7 @@ fun MiniPlayerBar(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.dp,
-                                color = Color.White
+                                color = TrebleWaveColors.White
                             )
                         } else {
                             Icon(
@@ -132,7 +138,7 @@ fun MiniPlayerBar(
                                     Icons.Default.PlayArrow
                                 },
                                 contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                tint = Color.White,
+                                tint = TrebleWaveColors.White,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
