@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibraryTab(val title: String) {
-    LIKED_SONGS("Liked Songs"),
+    LIKED_SONGS("Liked"),
+    DOWNLOADS("Downloads"),
     PLAYLISTS("Playlists"),
     ALBUMS("Albums")
 }
@@ -51,6 +52,9 @@ class LibraryViewModel(
         downloadRepository.downloadProgress
 
     val likedTracks: StateFlow<List<Track>> = musicRepository.observeLikedTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val downloadedTracks: StateFlow<List<Track>> = musicRepository.observeDownloadedTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allPlaylists: StateFlow<List<Playlist>> = musicRepository.observePlaylists()

@@ -13,19 +13,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amil.treblewave.media.PlayerUiState
@@ -47,16 +45,14 @@ fun MiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = currentTrack != null) { onOpenNowPlaying() },
-        tonalElevation = 4.dp
+        color = Color(0xFF1A1A1D)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider()
-
             if (playerState.errorMessage != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -82,21 +78,10 @@ fun MiniPlayerBar(
             }
 
             if (currentTrack != null) {
-                if (playerState.isBuffering) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else if (playerState.durationMs > 0L) {
-                    val progress = (playerState.positionMs.toFloat() / playerState.durationMs.toFloat())
-                        .coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ArtworkImage(
@@ -105,7 +90,7 @@ fun MiniPlayerBar(
                         contentDescription = currentTrack.title,
                         cornerRadius = 8.dp,
                         targetSizePx = 1080,
-                        modifier = Modifier.size(46.dp)
+                        modifier = Modifier.size(44.dp)
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -117,23 +102,18 @@ fun MiniPlayerBar(
                     ) {
                         Text(
                             text = currentTrack.title,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = currentTrack.artist,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color(0xFF9E9EA4),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    IconButton(onClick = onSkipPrevious) {
-                        Icon(
-                            imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Previous track"
                         )
                     }
 
@@ -141,7 +121,8 @@ fun MiniPlayerBar(
                         if (playerState.isBuffering) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp
+                                strokeWidth = 2.dp,
+                                color = Color.White
                             )
                         } else {
                             Icon(
@@ -150,19 +131,11 @@ fun MiniPlayerBar(
                                 } else {
                                     Icons.Default.PlayArrow
                                 },
-                                contentDescription = if (playerState.isPlaying) "Pause" else "Play"
+                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = onSkipNext,
-                        enabled = playerState.hasNext
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next track"
-                        )
                     }
                 }
             }

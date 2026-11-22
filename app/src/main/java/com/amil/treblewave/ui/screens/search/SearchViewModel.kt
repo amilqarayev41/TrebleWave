@@ -15,6 +15,7 @@ import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,9 @@ data class SearchUiState(
     val selectedFilter: SearchFilter = SearchFilter.ALL,
     val isLoading: Boolean = false,
     val searchResults: SearchResults = SearchResults(),
+    val expandedSongs: Boolean = false,
+    val expandedArtists: Boolean = false,
+    val expandedAlbums: Boolean = false,
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
     val detailStack: List<SearchDetailDestination> = emptyList()
@@ -64,10 +68,27 @@ class SearchViewModel(
         downloadRepository.downloadProgress
 
     private var searchJob: Job? = null
+    private var debounceJob: Job? = null
     private var detailJob: Job? = null
 
     fun onQueryChange(newQuery: String) {
         _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+        debounceJob?.cancel()
+        if (newQuery.trim().isEmpty()) {
+            searchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    searchResults = SearchResults(),
+                    hasSearched = false
+                )
+            }
+            return
+        }
+        debounceJob = viewModelScope.launch {
+            delay(420L)
+            performSearch()
+        }
     }
 
     fun onFilterSelected(filter: SearchFilter) {
@@ -83,13 +104,29 @@ class SearchViewModel(
         }
     }
 
+    fun toggleExpandSongs() {
+        _uiState.update { it.copy(expandedSongs = !it.expandedSongs) }
+    }
+
+    fun toggleExpandArtists() {
+        _uiState.update { it.copy(expandedArtists = !it.expandedArtists) }
+    }
+
+    fun toggleExpandAlbums() {
+        _uiState.update { it.copy(expandedAlbums = !it.expandedAlbums) }
+    }
+
     fun clearQuery() {
+        debounceJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
         _uiState.update {
             it.copy(
                 query = "",
                 searchResults = SearchResults(),
+                expandedSongs = false,
+                expandedArtists = false,
+                expandedAlbums = false,
                 isLoading = false,
                 errorMessage = null,
                 hasSearched = false,
@@ -99,6 +136,7 @@ class SearchViewModel(
     }
 
     fun performSearch() {
+        debounceJob?.cancel()
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isEmpty()) return
         val filter = _uiState.value.selectedFilter
@@ -111,6 +149,9 @@ class SearchViewModel(
                     isLoading = true,
                     errorMessage = null,
                     hasSearched = true,
+                    expandedSongs = false,
+                    expandedArtists = false,
+                    expandedAlbums = false,
                     detailStack = emptyList()
                 )
             }
@@ -211,7 +252,7 @@ class SearchViewModel(
         val initialPage = AlbumPage(
             albumId = album.playlistId,
             title = album.title,
-            artistName = album.subtitle ?: "",
+            artistName = album.cleanArtistSubtitle,
             thumbnailUrl = album.highResThumbnailUrl
         )
         val destination = SearchDetailDestination.Album(

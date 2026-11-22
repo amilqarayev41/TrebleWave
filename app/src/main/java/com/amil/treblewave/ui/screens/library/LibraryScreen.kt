@@ -60,6 +60,7 @@ fun LibraryScreen(
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val likedTracks by viewModel.likedTracks.collectAsStateWithLifecycle()
+    val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
     val allPlaylists by viewModel.allPlaylists.collectAsStateWithLifecycle()
 
     val selectedPlaylist = uiState.selectedPlaylist
@@ -184,6 +185,7 @@ fun LibraryScreen(
             LibraryTab.entries.forEach { tab ->
                 val count = when (tab) {
                     LibraryTab.LIKED_SONGS -> likedTracks.size
+                    LibraryTab.DOWNLOADS -> downloadedTracks.size
                     LibraryTab.PLAYLISTS -> playlists.size
                     LibraryTab.ALBUMS -> albums.size
                 }
@@ -214,13 +216,25 @@ fun LibraryScreen(
                 )
             }
 
+            LibraryTab.DOWNLOADS -> {
+                LikedSongsList(
+                    tracks = downloadedTracks,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onTrackClick = { track -> viewModel.playTrack(track, downloadedTracks) },
+                    onDownloadAll = { viewModel.downloadAll(downloadedTracks) },
+                    onToggleLike = viewModel::toggleLike,
+                    onToggleDownload = viewModel::toggleDownload
+                )
+            }
+
             LibraryTab.PLAYLISTS -> {
                 PlaylistsList(
                     items = playlists,
                     emptyMessage = if (authState is AuthState.SignedIn) {
                         "No saved playlists found. Tap Sync to fetch from YouTube Music."
                     } else {
-                        "Sign in on the Account tab to sync your saved YouTube Music playlists."
+                        "Sign in on the Profile tab to sync your saved YouTube Music playlists."
                     },
                     onPlaylistClick = viewModel::openPlaylist
                 )
@@ -232,7 +246,7 @@ fun LibraryScreen(
                     emptyMessage = if (authState is AuthState.SignedIn) {
                         "No saved albums found. Tap Sync to fetch from YouTube Music."
                     } else {
-                        "Sign in on the Account tab to sync your saved YouTube Music albums."
+                        "Sign in on the Profile tab to sync your saved YouTube Music albums."
                     },
                     onPlaylistClick = viewModel::openPlaylist
                 )

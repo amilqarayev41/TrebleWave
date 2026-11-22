@@ -329,10 +329,15 @@ class InnerTubeClient(
         const val ALBUMS_SEARCH_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         const val ARTISTS_SEARCH_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
 
-        // Standard YouTube Music Library browse IDs
+        // Standard YouTube Music Home, Explore & Library browse IDs
+        const val BROWSE_HOME = "FEmusic_home"
+        const val BROWSE_EXPLORE = "FEmusic_explore"
+        const val BROWSE_CHARTS = "FEmusic_charts"
+        const val BROWSE_HISTORY = "FEmusic_history"
         const val BROWSE_LIKED_SONGS = "FEmusic_liked_videos"
         const val BROWSE_LIKED_SONGS_FALLBACK = "VLLM"
         const val BROWSE_LIKED_PLAYLISTS = "FEmusic_liked_playlists"
         const val BROWSE_LIKED_ALBUMS = "FEmusic_liked_albums"
+        const val BROWSE_LIKED_ARTISTS = "FEmusic_library_corpus_track_artists"
     }
 }

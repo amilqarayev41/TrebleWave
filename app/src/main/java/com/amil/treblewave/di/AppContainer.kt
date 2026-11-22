@@ -54,6 +54,7 @@ class AppContainer(context: Context) {
 
     val musicRepository: MusicRepository by lazy {
         MusicRepository(
+            context = appContext,
             innerTubeClient = innerTubeClient,
             authManager = authManager,
             trackDao = database.trackDao(),
@@ -81,7 +82,10 @@ class AppContainer(context: Context) {
     val playerConnection: PlayerConnection by lazy {
         PlayerConnection(
             context = appContext,
-            artworkLoader = artworkLoader
+            artworkLoader = artworkLoader,
+            onTrackPlayed = { track ->
+                musicRepository.recordRecentTrack(track)
+            }
         )
     }
 }

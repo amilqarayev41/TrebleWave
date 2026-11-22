@@ -36,7 +36,8 @@ data class PlayerUiState(
 
 class PlayerConnection(
     context: Context,
-    private val artworkLoader: ArtworkLoader
+    private val artworkLoader: ArtworkLoader,
+    private val onTrackPlayed: (suspend (Track) -> Unit)? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -120,6 +121,12 @@ class PlayerConnection(
                 isBuffering = true,
                 errorMessage = null
             )
+        }
+
+        if (onTrackPlayed != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { onTrackPlayed.invoke(track) }
+            }
         }
 
         mediaController.setMediaItems(mediaItems, startIndex, 0L)

@@ -10,6 +10,21 @@ data class ArtistItem(
 ) {
     val highResThumbnailUrl: String?
         get() = ThumbnailUtils.toHighResUrl(thumbnailUrl, size = 1080)
+
+    /**
+     * Returns a clean audience/subscriber subtitle (e.g., "65.1M monthly audience" or "12.4M subscribers")
+     * without a redundant leading "Artist • " label.
+     */
+    val cleanAudienceSubtitle: String
+        get() {
+            val raw = subtitle?.trim().orEmpty()
+            val stripped = raw
+                .removePrefix("Artist • ")
+                .removePrefix("Artist •")
+                .removePrefix("Artist")
+                .trim()
+            return stripped.ifEmpty { "Artist" }
+        }
 }
 
 data class ArtistPage(

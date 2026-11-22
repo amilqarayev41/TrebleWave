@@ -1,5 +1,6 @@
 package com.amil.treblewave.data.repository
 
+import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.dao.PlaylistDao
 import com.amil.treblewave.data.local.dao.TrackDao
@@ -12,6 +13,7 @@ import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.DownloadState
+import com.amil.treblewave.domain.model.HomeFeed
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
@@ -19,6 +21,9 @@ import com.amil.treblewave.domain.model.Track
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 
 data class LibrarySyncSummary(
@@ -28,14 +33,138 @@ data class LibrarySyncSummary(
 )
 
 class MusicRepository(
+    context: Context,
     private val innerTubeClient: InnerTubeClient,
     private val authManager: AuthManager,
     private val trackDao: TrackDao,
     private val playlistDao: PlaylistDao
 ) {
 
+    private val recentPrefs = context.applicationContext
+        .getSharedPreferences(RECENT_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _recentVideoIds = MutableStateFlow(loadRecentVideoIds())
+    val recentVideoIds: StateFlow<List<String>> = _recentVideoIds.asStateFlow()
+
+    private fun loadRecentVideoIds(): List<String> {
+        val raw = recentPrefs.getString(KEY_RECENT_VIDEO_IDS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    suspend fun recordRecentTrack(track: Track) {
+        saveTrack(track)
+        val updated = (listOf(track.videoId) + _recentVideoIds.value)
+            .distinct()
+            .take(MAX_RECENT_TRACKS)
+        _recentVideoIds.value = updated
+        recentPrefs.edit().putString(KEY_RECENT_VIDEO_IDS, updated.joinToString(",")).apply()
+    }
+
+    suspend fun getLocalRecentTracks(): List<Track> {
+        val ids = _recentVideoIds.value
+        if (ids.isEmpty()) return emptyList()
+        val byId = trackDao.getTracksByIds(ids).associateBy { it.videoId }
+        return ids.mapNotNull { byId[it]?.toDomain() }
+    }
+
     /**
-     * Searches YouTube Music for Artists, Albums, and Songs matching [query] and [filter].
+     * Fetches the 5 sections of the Home page (`Recents`, `Top picks for you`,
+     * `Your favourite artists`, `Albums you might like`, `Playlists from YouTube Music`).
+     */
+    suspend fun fetchHomeFeed(): Result<HomeFeed> = runCatching {
+        coroutineScope {
+            val homeDeferred = async {
+                runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HOME)
+                    InnerTubeParser.parseBrowseMixedEntities(root)
+                }.getOrDefault(InnerTubeParser.BrowseEntities())
+            }
+            val exploreDeferred = async {
+                runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_EXPLORE)
+                    InnerTubeParser.parseBrowseMixedEntities(root)
+                }.getOrDefault(InnerTubeParser.BrowseEntities())
+            }
+            val chartsDeferred = async {
+                runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_CHARTS)
+                    InnerTubeParser.parseBrowseMixedEntities(root)
+                }.getOrDefault(InnerTubeParser.BrowseEntities())
+            }
+            val historyDeferred = async {
+                if (authManager.isSignedIn) {
+                    runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HISTORY)
+                        InnerTubeParser.parseBrowseTracks(root)
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val likedArtistsDeferred = async {
+                if (authManager.isSignedIn) {
+                    runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ARTISTS)
+                        InnerTubeParser.parseBrowseMixedEntities(root).artists
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+
+            val home = homeDeferred.await()
+            val explore = exploreDeferred.await()
+            val charts = chartsDeferred.await()
+            val remoteHistory = historyDeferred.await()
+            val remoteLikedArtists = likedArtistsDeferred.await()
+
+            val localRecents = getLocalRecentTracks()
+
+            val allRemoteTracks = (remoteHistory + home.tracks + explore.tracks)
+                .distinctBy { it.videoId }
+            val mergedRemoteTracks = mergeWithLocalState(allRemoteTracks)
+            if (mergedRemoteTracks.isNotEmpty()) {
+                trackDao.upsertTracks(mergedRemoteTracks.map { it.toEntity() })
+            }
+            val mergedById = mergedRemoteTracks.associateBy { it.videoId }
+
+            val resolvedHistory = remoteHistory.map { mergedById[it.videoId] ?: it }
+            val resolvedHomeTracks = home.tracks.map { mergedById[it.videoId] ?: it }
+            val resolvedExploreTracks = explore.tracks.map { mergedById[it.videoId] ?: it }
+
+            val recents = (localRecents + resolvedHistory + resolvedHomeTracks)
+                .distinctBy { it.videoId }
+                .take(16)
+
+            val topPicks = (resolvedHomeTracks + resolvedExploreTracks)
+                .distinctBy { it.videoId }
+                .take(16)
+
+            val favouriteArtists = (remoteLikedArtists + home.artists + charts.artists)
+                .distinctBy { it.artistId }
+                .take(16)
+
+            val recommendedAlbums = (home.albums + explore.albums)
+                .distinctBy { it.playlistId }
+                .take(16)
+
+            val featuredPlaylists = (home.playlists + charts.playlists)
+                .distinctBy { it.playlistId }
+                .take(16)
+
+            HomeFeed(
+                recents = recents,
+                topPicks = topPicks,
+                favouriteArtists = favouriteArtists,
+                recommendedAlbums = recommendedAlbums,
+                featuredPlaylists = featuredPlaylists
+            )
+        }
+    }
+
+    /**
+     * Searches YouTube Music for Songs, Artists, and Albums matching [query] and [filter].
      * Merges any existing local state (liked / download status) from Room for tracks.
      */
     suspend fun searchAll(
@@ -51,6 +180,15 @@ class MusicRepository(
                     val unfilteredDeferred = async {
                         val root = innerTubeClient.search(trimmed, params = null)
                         InnerTubeParser.parseSearchResults(root)
+                    }
+                    val songsDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.SONGS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root).songs
+                        }.getOrDefault(emptyList())
                     }
                     val artistsDeferred = async {
                         runCatching {
@@ -72,21 +210,33 @@ class MusicRepository(
                     }
 
                     val unfiltered = unfilteredDeferred.await()
+                    val extraSongs = songsDeferred.await()
                     val extraArtists = artistsDeferred.await()
                     val extraAlbums = albumsDeferred.await()
 
+                    val combinedSongs = (unfiltered.songs + extraSongs)
+                        .distinctBy { it.videoId }
+                        .take(20)
                     val combinedArtists = (unfiltered.artists + extraArtists)
                         .distinctBy { it.artistId }
-                        .take(5)
+                        .take(15)
                     val combinedAlbums = (unfiltered.albums + extraAlbums)
                         .distinctBy { it.playlistId }
-                        .take(8)
+                        .take(15)
 
                     SearchResults(
+                        songs = combinedSongs,
                         artists = combinedArtists,
-                        albums = combinedAlbums,
-                        songs = unfiltered.songs
+                        albums = combinedAlbums
                     )
+                }
+
+                SearchFilter.SONGS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.SONGS_SEARCH_PARAMS
+                    )
+                    SearchResults(songs = InnerTubeParser.parseSearchResults(root).songs)
                 }
 
                 SearchFilter.ARTISTS -> {
@@ -103,14 +253,6 @@ class MusicRepository(
                         params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
                     )
                     SearchResults(albums = InnerTubeParser.parseSearchResults(root).albums)
-                }
-
-                SearchFilter.SONGS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.SONGS_SEARCH_PARAMS
-                    )
-                    SearchResults(songs = InnerTubeParser.parseSearchResults(root).songs)
                 }
             }
 
@@ -424,5 +566,11 @@ class MusicRepository(
                 playlistId.startsWith("FE") -> playlistId
             else -> "VL$playlistId"
         }
+    }
+
+    companion object {
+        private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
+        private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
+        private const val MAX_RECENT_TRACKS = 32
     }
 }

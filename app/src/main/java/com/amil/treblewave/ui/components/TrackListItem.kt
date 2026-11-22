@@ -5,32 +5,45 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackListItem(
     track: Track,
@@ -41,9 +54,36 @@ fun TrackListItem(
     downloadProgress: TrackDownloadProgress? = null,
     trackNumber: Int? = null,
     showThumbnail: Boolean = true,
+    showDivider: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
+    var showMenuSheet by remember { mutableStateOf(false) }
+
+    if (showMenuSheet) {
+        TrackOptionsBottomSheet(
+            track = track,
+            effectiveDownloadState = effectiveDownloadState,
+            downloadProgress = downloadProgress,
+            onDismiss = { showMenuSheet = false },
+            onPlayClick = {
+                showMenuSheet = false
+                onTrackClick(track)
+            },
+            onToggleLike = onToggleLike?.let { callback ->
+                {
+                    callback(track)
+                    showMenuSheet = false
+                }
+            },
+            onToggleDownload = onToggleDownload?.let { callback ->
+                {
+                    callback(track)
+                    showMenuSheet = false
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -53,7 +93,7 @@ fun TrackListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trackNumber != null) {
@@ -62,11 +102,11 @@ fun TrackListItem(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Medium,
                     color = if (isCurrentTrack) {
-                        MaterialTheme.colorScheme.primary
+                        Color.White
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        Color(0xFF9E9EA4)
                     },
-                    modifier = Modifier.width(28.dp)
+                    modifier = Modifier.width(26.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
@@ -76,12 +116,12 @@ fun TrackListItem(
                     videoId = track.videoId,
                     thumbnailUrl = track.highResThumbnailUrl,
                     contentDescription = track.title,
-                    cornerRadius = 8.dp,
+                    cornerRadius = 10.dp,
                     targetSizePx = 1080,
                     modifier = Modifier.size(48.dp)
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(14.dp))
             }
 
             Column(
@@ -94,21 +134,17 @@ fun TrackListItem(
                         Icon(
                             imageVector = Icons.Default.GraphicEq,
                             contentDescription = "Currently playing",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color.White,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(16.dp)
                                 .padding(end = 4.dp)
                         )
                     }
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isCurrentTrack) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -116,8 +152,6 @@ fun TrackListItem(
 
                 val subtitle = buildList {
                     add(track.artist)
-                    track.album?.takeIf { it.isNotBlank() }?.let { add(it) }
-                    track.formattedDuration?.let { add(it) }
                     when (effectiveDownloadState) {
                         DownloadState.DOWNLOADING -> {
                             val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
@@ -131,81 +165,173 @@ fun TrackListItem(
 
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 13.sp,
                     color = if (effectiveDownloadState == DownloadState.FAILED) {
                         MaterialTheme.colorScheme.error
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        Color(0xFF9E9EA4)
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (onToggleLike != null) {
-                IconButton(onClick = { onToggleLike(track) }) {
-                    Icon(
-                        imageVector = if (track.isLiked) {
-                            Icons.Default.Favorite
-                        } else {
-                            Icons.Default.FavoriteBorder
-                        },
-                        contentDescription = if (track.isLiked) "Unlike track" else "Like track",
-                        tint = if (track.isLiked) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+            if (effectiveDownloadState == DownloadState.DOWNLOADING) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .padding(end = 4.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            }
+
+            IconButton(
+                onClick = { showMenuSheet = true },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Track options",
+                    tint = Color(0xFF9E9EA4),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (showDivider) {
+            HorizontalDivider(color = Color(0xFF1C1C1F))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackOptionsBottomSheet(
+    track: Track,
+    effectiveDownloadState: DownloadState,
+    downloadProgress: TrackDownloadProgress?,
+    onDismiss: () -> Unit,
+    onPlayClick: () -> Unit,
+    onToggleLike: (() -> Unit)?,
+    onToggleDownload: (() -> Unit)?
+) {
+    val sheetState = rememberModalBottomSheetState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF1A1A1D),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtworkImage(
+                    videoId = track.videoId,
+                    thumbnailUrl = track.highResThumbnailUrl,
+                    contentDescription = track.title,
+                    cornerRadius = 10.dp,
+                    targetSizePx = 1080,
+                    modifier = Modifier.size(52.dp)
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            track.artist,
+                            track.album?.takeIf { it.isNotBlank() },
+                            track.formattedDuration
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9E9EA4),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
+            HorizontalDivider(color = Color(0xFF2C2C30))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            SheetOptionRow(
+                icon = Icons.Default.PlayArrow,
+                label = "Play song",
+                onClick = onPlayClick
+            )
+
+            if (onToggleLike != null) {
+                SheetOptionRow(
+                    icon = if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                    onClick = onToggleLike
+                )
+            }
+
             if (onToggleDownload != null) {
-                IconButton(onClick = { onToggleDownload(track) }) {
-                    when (effectiveDownloadState) {
-                        DownloadState.NOT_DOWNLOADED -> {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "Download for offline listening",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        DownloadState.DOWNLOADING -> {
-                            val pct = downloadProgress?.percentDownloaded ?: 0f
-                            if (pct > 0f && pct < 100f) {
-                                CircularProgressIndicator(
-                                    progress = { (pct / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            }
-                        }
-
-                        DownloadState.DOWNLOADED -> {
-                            Icon(
-                                imageVector = Icons.Default.DownloadDone,
-                                contentDescription = "Downloaded (tap to remove)",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        DownloadState.FAILED -> {
-                            Icon(
-                                imageVector = Icons.Default.ErrorOutline,
-                                contentDescription = "Download failed (tap to retry)",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
+                val downloadLabel = when (effectiveDownloadState) {
+                    DownloadState.NOT_DOWNLOADED -> "Download for offline listening"
+                    DownloadState.DOWNLOADING -> {
+                        val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
+                        "Downloading ($pct%) — Tap to cancel"
                     }
+                    DownloadState.DOWNLOADED -> "Remove offline download"
+                    DownloadState.FAILED -> "Retry offline download"
                 }
+                val downloadIcon = when (effectiveDownloadState) {
+                    DownloadState.DOWNLOADED -> Icons.Default.DownloadDone
+                    else -> Icons.Default.Download
+                }
+                SheetOptionRow(
+                    icon = downloadIcon,
+                    label = downloadLabel,
+                    onClick = onToggleDownload
+                )
             }
         }
-        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun SheetOptionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.White
+        )
     }
 }
