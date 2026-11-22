@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SonoMusic"
+rootProject.name = "TrebleWave"
 include(":app")

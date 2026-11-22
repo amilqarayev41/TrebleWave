@@ -1,0 +1,87 @@
+package com.amil.treblewave.di
+
+import android.content.Context
+import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.local.YtmDatabase
+import com.amil.treblewave.data.remote.InnerTubeClient
+import com.amil.treblewave.data.remote.StreamResolver
+import com.amil.treblewave.data.repository.DownloadRepository
+import com.amil.treblewave.data.repository.MusicRepository
+import com.amil.treblewave.media.ArtworkLoader
+import com.amil.treblewave.media.DownloadUtil
+import com.amil.treblewave.media.PlayerConnection
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class AppContainer(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    val database: YtmDatabase by lazy {
+        YtmDatabase.build(appContext)
+    }
+
+    val authManager: AuthManager by lazy {
+        AuthManager(appContext)
+    }
+
+    val innerTubeClient: InnerTubeClient by lazy {
+        InnerTubeClient(
+            okHttpClient = okHttpClient,
+            authManager = authManager
+        )
+    }
+
+    val streamResolver: StreamResolver by lazy {
+        StreamResolver(innerTubeClient = innerTubeClient)
+    }
+
+    val artworkLoader: ArtworkLoader by lazy {
+        ArtworkLoader(
+            context = appContext,
+            okHttpClient = okHttpClient
+        )
+    }
+
+    val musicRepository: MusicRepository by lazy {
+        MusicRepository(
+            innerTubeClient = innerTubeClient,
+            authManager = authManager,
+            trackDao = database.trackDao(),
+            playlistDao = database.playlistDao()
+        )
+    }
+
+    val downloadUtil: DownloadUtil by lazy {
+        DownloadUtil(
+            context = appContext,
+            okHttpClient = okHttpClient,
+            streamResolver = streamResolver
+        )
+    }
+
+    val downloadRepository: DownloadRepository by lazy {
+        DownloadRepository(
+            context = appContext,
+            downloadUtil = downloadUtil,
+            artworkLoader = artworkLoader,
+            trackDao = database.trackDao()
+        )
+    }
+
+    val playerConnection: PlayerConnection by lazy {
+        PlayerConnection(
+            context = appContext,
+            artworkLoader = artworkLoader
+        )
+    }
+}

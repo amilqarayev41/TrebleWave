@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.ytm.client"
+    namespace = "com.amil.treblewave"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.ytm.client"
+        applicationId = "com.amil.treblewave"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

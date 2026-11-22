@@ -1,6 +1,6 @@
-# `:app` Module (`Sono Music`)
+# `:app` Module (`TrebleWave` — `com.amil.treblewave`)
 
-Core Android application module implementing the **Sono Music** YouTube Music client.
+Core Android application module implementing the **TrebleWave** YouTube Music client (`com.amil.treblewave`).
 
 ## Package Structure
 
