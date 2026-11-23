@@ -295,10 +295,12 @@ fun YtmNavHost(
                 onSelectPlaylist = { playlist ->
                     trackForPlaylistPicker = null
                     scope.launch {
-                        val result = appContainer.musicRepository.addTrackToLocalPlaylist(
-                            playlist = playlist,
-                            track = pendingTrackForPlaylist
-                        )
+                        val result = runCatching {
+                            appContainer.musicRepository.addTrackToLocalPlaylist(
+                                playlist = playlist,
+                                track = pendingTrackForPlaylist
+                            )
+                        }
                         result.fold(
                             onSuccess = {
                                 Toast.makeText(
@@ -307,7 +309,7 @@ fun YtmNavHost(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
-                            onFailure = { err ->
+                            onFailure = { err: Throwable ->
                                 Toast.makeText(
                                     context,
                                     err.localizedMessage ?: "Failed to add song to playlist",
@@ -453,7 +455,7 @@ private fun AddToPlaylistBottomSheet(
                         text = "${track.title} • ${track.artist}",
                         fontFamily = InterFontFamily,
                         fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray60,
+                        color = TrebleWaveColors.Gray80,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -492,7 +494,7 @@ private fun AddToPlaylistBottomSheet(
                         text = "Sync your YouTube Music library in the Library tab to add songs to your playlists.",
                         fontFamily = InterFontFamily,
                         fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray60
+                        color = TrebleWaveColors.Gray80
                     )
                 }
             } else {
@@ -518,10 +520,10 @@ private fun AddToPlaylistBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 ArtworkImage(
-                                    url = playlist.thumbnailUrl,
+                                    videoId = playlist.playlistId,
+                                    thumbnailUrl = playlist.thumbnailUrl,
                                     contentDescription = playlist.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    iconSize = 22.dp
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                             Spacer(modifier = Modifier.width(14.dp))
@@ -542,7 +544,7 @@ private fun AddToPlaylistBottomSheet(
                                     text = playlist.cleanArtistSubtitle,
                                     fontFamily = InterFontFamily,
                                     fontSize = 13.sp,
-                                    color = TrebleWaveColors.Gray60,
+                                    color = TrebleWaveColors.Gray80,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
