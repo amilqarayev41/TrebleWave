@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.offline.DownloadService
 import com.amil.treblewave.data.local.dao.TrackDao
 import com.amil.treblewave.data.local.entity.TrackEntity
 import com.amil.treblewave.data.local.entity.toEntity
+import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.ArtworkLoader
@@ -42,6 +43,7 @@ class DownloadRepository(
     context: Context,
     private val downloadUtil: DownloadUtil,
     private val artworkLoader: ArtworkLoader,
+    private val streamResolver: StreamResolver,
     private val trackDao: TrackDao
 ) {
     private val appContext = context.applicationContext
@@ -88,7 +90,7 @@ class DownloadRepository(
                 trackDao.updateDownloadState(videoId, mappedState.name)
                 if (mappedState == DownloadState.DOWNLOADED && !artworkLoader.hasLocalArtwork(videoId)) {
                     val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
-                    artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.highResThumbnailUrl)
+                    artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.thumbnailUrl)
                 }
                 refreshCacheSize()
             }
@@ -138,14 +140,16 @@ class DownloadRepository(
      */
     fun downloadTrack(track: Track) {
         scope.launch {
+            streamResolver.registerTrack(track)
             val existing = trackDao.getTrackById(track.videoId)?.toDomain()
-            val highResThumb = track.highResThumbnailUrl ?: existing?.highResThumbnailUrl
+            val rawThumb = track.thumbnailUrl ?: existing?.thumbnailUrl
             val entity = (existing ?: track).copy(
                 title = track.title,
                 artist = track.artist,
                 album = track.album ?: existing?.album,
                 durationSeconds = track.durationSeconds ?: existing?.durationSeconds,
-                thumbnailUrl = highResThumb,
+                thumbnailUrl = rawThumb,
+                musicVideoType = track.musicVideoType ?: existing?.musicVideoType,
                 isLiked = existing?.isLiked ?: track.isLiked,
                 downloadState = DownloadState.DOWNLOADING
             ).toEntity()
@@ -153,7 +157,7 @@ class DownloadRepository(
 
             // Download and save the 1080x1080 cover image locally alongside the track
             launch {
-                artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, highResThumb)
+                artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, rawThumb)
             }
 
             _downloadProgress.update { current ->

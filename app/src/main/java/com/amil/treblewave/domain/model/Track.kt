@@ -10,9 +10,13 @@ data class Track(
     val durationSeconds: Int? = null,
     val thumbnailUrl: String? = null,
     val isExplicit: Boolean = false,
+    val musicVideoType: String? = null,
     val isLiked: Boolean = false,
     val downloadState: DownloadState = DownloadState.NOT_DOWNLOADED
 ) {
+    val isOfficialAudio: Boolean
+        get() = musicVideoType == MUSIC_VIDEO_TYPE_ATV
+
     /**
      * Always returns an upscaled 1080x1080 artwork URL even if an older small thumbnail
      * was previously cached in Room.
@@ -26,4 +30,10 @@ data class Track(
             val seconds = total % 60
             "%d:%02d".format(minutes, seconds)
         }
+
+    companion object {
+        const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
+        const val MUSIC_VIDEO_TYPE_OMV = "MUSIC_VIDEO_TYPE_OMV"
+        const val MUSIC_VIDEO_TYPE_UGC = "MUSIC_VIDEO_TYPE_UGC"
+    }
 }

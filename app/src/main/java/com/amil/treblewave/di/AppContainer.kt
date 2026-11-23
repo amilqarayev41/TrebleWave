@@ -42,7 +42,10 @@ class AppContainer(context: Context) {
     }
 
     val streamResolver: StreamResolver by lazy {
-        StreamResolver(innerTubeClient = innerTubeClient)
+        StreamResolver(
+            context = appContext,
+            innerTubeClient = innerTubeClient
+        )
     }
 
     val artworkLoader: ArtworkLoader by lazy {
@@ -75,6 +78,7 @@ class AppContainer(context: Context) {
             context = appContext,
             downloadUtil = downloadUtil,
             artworkLoader = artworkLoader,
+            streamResolver = streamResolver,
             trackDao = database.trackDao()
         )
     }

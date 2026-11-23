@@ -124,8 +124,8 @@ fun AlbumDetailPage(
 
             albumPage != null -> {
                 val tracks = albumPage.tracks
-                val coverUrl = albumPage.highResThumbnailUrl
-                    ?: tracks.firstOrNull()?.highResThumbnailUrl
+                val coverUrl = albumPage.thumbnailUrl
+                    ?: tracks.firstOrNull()?.thumbnailUrl
 
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item(key = "album_header") {

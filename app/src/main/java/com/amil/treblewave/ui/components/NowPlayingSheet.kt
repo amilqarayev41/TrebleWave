@@ -112,7 +112,7 @@ fun NowPlayingSheet(
         ) {
             ArtworkImage(
                 videoId = track.videoId,
-                thumbnailUrl = track.highResThumbnailUrl,
+                thumbnailUrl = track.thumbnailUrl,
                 contentDescription = track.title,
                 cornerRadius = 16.dp,
                 targetSizePx = 1080,

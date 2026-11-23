@@ -116,7 +116,7 @@ fun TrackListItem(
             if (showThumbnail) {
                 ArtworkImage(
                     videoId = track.videoId,
-                    thumbnailUrl = track.highResThumbnailUrl,
+                    thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
                     cornerRadius = 10.dp,
                     targetSizePx = 512,

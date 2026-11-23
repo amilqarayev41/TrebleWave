@@ -163,14 +163,16 @@ class InnerTubeClient(
 
     /**
      * Searches YouTube Music using the WEB_REMIX InnerTube endpoint.
-     * Passing null for [params] runs an unfiltered search returning Top Result, Artists, Albums, and Songs.
+     * Defaults to [includeAuth] = `false` so public catalog searches return official `MUSIC_VIDEO_TYPE_ATV`
+     * audio tracks cleanly without non-Premium account video overrides.
      */
     suspend fun search(
         query: String,
-        params: String? = null
+        params: String? = null,
+        includeAuth: Boolean = false
     ): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
-            put("context", buildWebRemixContext())
+            put("context", buildWebRemixContext(includeAuth = includeAuth))
             put("query", query)
             if (!params.isNullOrBlank()) {
                 put("params", params)
@@ -182,19 +184,23 @@ class InnerTubeClient(
             userAgent = WEB_REMIX_USER_AGENT,
             clientNameId = "67",
             clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
+            includeAuth = includeAuth
         )
     }
 
     /**
-     * Calls the YouTube Music `/browse` endpoint (used for Home, Library, Liked Songs, Playlists, Albums).
+     * Calls the YouTube Music `/browse` endpoint.
+     * Keep [includeAuth] = `true` for personalized/private endpoints (`Home`, `Library`, user `Playlists`),
+     * and pass `false` for public catalog endpoints (`Album` `MPREb_...`, `Artist` `UC...`) so official
+     * audio metadata is not overridden by non-Premium account preferences.
      */
     suspend fun browse(
         browseId: String,
-        params: String? = null
+        params: String? = null,
+        includeAuth: Boolean = true
     ): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
-            put("context", buildWebRemixContext())
+            put("context", buildWebRemixContext(includeAuth = includeAuth))
             put("browseId", browseId)
             if (!params.isNullOrBlank()) {
                 put("params", params)
@@ -206,7 +212,35 @@ class InnerTubeClient(
             userAgent = WEB_REMIX_USER_AGENT,
             clientNameId = "67",
             clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
+            includeAuth = includeAuth
+        )
+    }
+
+    /**
+     * Calls the YouTube Music `/next` endpoint with `isAudioOnly = true` to inspect
+     * `playlistPanelVideoWrapperRenderer.counterpart` for a linked `MUSIC_VIDEO_TYPE_ATV` counterpart videoId.
+     */
+    suspend fun next(
+        videoId: String,
+        playlistId: String? = null,
+        includeAuth: Boolean = false
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = includeAuth))
+            put("videoId", videoId)
+            if (!playlistId.isNullOrBlank()) {
+                put("playlistId", playlistId)
+            }
+            put("isAudioOnly", true)
+            put("enablePersistentPlaylistPanel", true)
+        }
+        postJson(
+            url = "$YTM_BASE_URL/next?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = includeAuth
         )
     }
 
@@ -215,10 +249,11 @@ class InnerTubeClient(
      * or additional tracks in playlists / Liked Songs).
      */
     suspend fun browseContinuation(
-        continuation: String
+        continuation: String,
+        includeAuth: Boolean = true
     ): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
-            put("context", buildWebRemixContext())
+            put("context", buildWebRemixContext(includeAuth = includeAuth))
             put("continuation", continuation)
         }
         postJson(
@@ -227,7 +262,7 @@ class InnerTubeClient(
             userAgent = WEB_REMIX_USER_AGENT,
             clientNameId = "67",
             clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
+            includeAuth = includeAuth
         )
     }
 
@@ -236,7 +271,7 @@ class InnerTubeClient(
      */
     suspend fun accountMenu(): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
-            put("context", buildWebRemixContext())
+            put("context", buildWebRemixContext(includeAuth = true))
         }
         postJson(
             url = "$YTM_BASE_URL/account/account_menu?prettyPrint=false",
@@ -257,7 +292,7 @@ class InnerTubeClient(
     ): JsonObject = withContext(Dispatchers.IO) {
         val endpoint = if (isLiked) "like/like" else "like/removelike"
         val payload = buildJsonObject {
-            put("context", buildWebRemixContext())
+            put("context", buildWebRemixContext(includeAuth = true))
             putJsonObject("target") {
                 put("videoId", videoId)
             }
@@ -311,9 +346,13 @@ class InnerTubeClient(
         )
     }
 
-    private fun buildWebRemixContext(): JsonObject {
-        val visitorData = authManager.currentVisitorData
-        val delegatedSessionId = authManager.currentDelegatedSessionId
+    private fun buildWebRemixContext(includeAuth: Boolean = true): JsonObject {
+        val visitorData = if (includeAuth) {
+            authManager.currentVisitorData
+        } else {
+            guestPlayerVisitorData ?: authManager.currentVisitorData
+        }
+        val delegatedSessionId = if (includeAuth) authManager.currentDelegatedSessionId else null
         return buildJsonObject {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")

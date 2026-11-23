@@ -15,7 +15,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,6 +35,9 @@ class ArtworkLoader(
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Cap concurrent image downloads so Home/Search/Playlist bursts never trigger CDN 429s or socket drops
+    private val networkSemaphore = Semaphore(permits = 8)
 
     /**
      * Permanent cover storage for offline-downloaded tracks (`filesDir/ytm_artwork_cache/<videoId>.jpg`).
@@ -90,6 +96,7 @@ class ArtworkLoader(
             return Uri.fromFile(getLocalArtworkFile(videoId))
         }
         return ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)?.let(Uri::parse)
+            ?: ThumbnailUtils.normalizeUrl(remoteUrl)?.let(Uri::parse)
     }
 
     /**
@@ -138,8 +145,9 @@ class ArtworkLoader(
      * 1. Checks in-memory [LruCache] at the exact requested [size] (or 1080).
      * 2. Checks permanent offline artwork file (`filesDir/ytm_artwork_cache/<videoId>.jpg`).
      * 3. Checks persistent disk cache (`cacheDir/treblewave_image_disk_cache/<sha256>.jpg`).
-     * 4. Fetches from network (deduplicated across concurrent callers, with fallback to raw URL
-     *    and transient retry), saves to disk cache, decodes, and caches in memory.
+     * 4. Fetches from network (throttled & deduplicated, falling back cleanly from upscaled URL
+     *    to the unmodified raw URL, 544px URL, and `i.ytimg.com` track cover), validates decoding,
+     *    persists to disk cache, and caches in memory.
      */
     suspend fun loadBitmapForTrack(
         videoId: String?,
@@ -168,18 +176,20 @@ class ArtworkLoader(
             }
         }
 
-        val rawNormalizedUrl = ThumbnailUtils.normalizeUrl(remoteUrl)
-        val canonical1080Url = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
-        val fetchUrl = ThumbnailUtils.toHighResUrl(remoteUrl, size = size)
-            ?: canonical1080Url
-            ?: rawNormalizedUrl
-            ?: return@withContext null
+        val candidateUrls = ThumbnailUtils.buildCandidateUrls(
+            rawUrl = remoteUrl,
+            videoId = videoId,
+            requestedSize = size
+        )
+        if (candidateUrls.isEmpty()) return@withContext null
 
-        // 2. Check persistent disk cache across candidate URLs
-        val candidateUrls = listOfNotNull(canonical1080Url, fetchUrl, rawNormalizedUrl).distinct()
-        val diskFilePrimary = getDiskCacheFileForUrl(canonical1080Url ?: fetchUrl)
+        val canonicalDiskKeyUrl = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
+            ?: candidateUrls.first()
+        val diskFilePrimary = getDiskCacheFileForUrl(canonicalDiskKeyUrl)
 
-        val existingDiskFile = candidateUrls
+        // 2. Check persistent disk cache across primary & candidate URLs
+        val existingDiskFile = (listOf(canonicalDiskKeyUrl) + candidateUrls)
+            .distinct()
             .map(::getDiskCacheFileForUrl)
             .firstOrNull { it.exists() && it.length() > 0L }
 
@@ -194,13 +204,11 @@ class ArtworkLoader(
             }
         }
 
-        // 3. Fetch from network with in-flight deduplication, fallback to raw URL, and persist to disk
-        val bytes = fetchImageBytesWithFallback(
-            primaryUrl = fetchUrl,
-            fallbackUrls = listOfNotNull(canonical1080Url, rawNormalizedUrl)
+        // 3. Fetch from network across candidate fallback URLs, verifying each response decodes cleanly
+        val (bytes, decoded) = fetchAndDecodeWithFallback(
+            candidateUrls = candidateUrls,
+            targetSizePx = size
         ) ?: return@withContext null
-
-        val decoded = decodeSampledBytes(bytes, size) ?: return@withContext null
 
         persistToDiskCache(diskFilePrimary, bytes)
         memoryCache.put(cacheKey, decoded)
@@ -219,22 +227,26 @@ class ArtworkLoader(
                 return@withContext targetFile
             }
 
-            val rawNormalizedUrl = ThumbnailUtils.normalizeUrl(remoteUrl)
-            val highResUrl = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
-                ?: rawNormalizedUrl
-                ?: return@withContext null
+            val candidateUrls = ThumbnailUtils.buildCandidateUrls(
+                rawUrl = remoteUrl,
+                videoId = videoId,
+                requestedSize = 1080
+            )
+            if (candidateUrls.isEmpty()) return@withContext null
 
-            val diskCachedFile = getDiskCacheFileForUrl(highResUrl)
-            val bytes = if (diskCachedFile.exists() && diskCachedFile.length() > 0L) {
-                runCatching { diskCachedFile.readBytes() }.getOrNull()
+            val diskCachedFile = getDiskCacheFileForUrl(candidateUrls.first())
+            val pair: Pair<ByteArray, Bitmap>? = if (diskCachedFile.exists() && diskCachedFile.length() > 0L) {
+                val diskBytes = runCatching { diskCachedFile.readBytes() }.getOrNull()
+                val diskBmp = diskBytes?.let { decodeSampledBytes(it, 1080) }
+                if (diskBytes != null && diskBmp != null) {
+                    diskBytes to diskBmp
+                } else {
+                    fetchAndDecodeWithFallback(candidateUrls, 1080)
+                }
             } else {
-                fetchImageBytesWithFallback(
-                    primaryUrl = highResUrl,
-                    fallbackUrls = listOfNotNull(rawNormalizedUrl)
-                )
-            } ?: return@withContext null
-
-            val bitmap = decodeSampledBytes(bytes, 1080) ?: return@withContext null
+                fetchAndDecodeWithFallback(candidateUrls, 1080)
+            }
+            val (bytes, bitmap) = pair ?: return@withContext null
 
             runCatching {
                 val tempFile = File(offlineArtworkDir, "$videoId.jpg.tmp")
@@ -291,11 +303,16 @@ class ArtworkLoader(
             }
 
             val rawUrl = uri.toString()
-            val upscaledUrl = ThumbnailUtils.toHighResUrl(rawUrl, size = 1080) ?: rawUrl
-            val cacheKey = buildCacheKey(null, rawUrl, 1080) ?: upscaledUrl
+            val candidateUrls = ThumbnailUtils.buildCandidateUrls(
+                rawUrl = rawUrl,
+                videoId = null,
+                requestedSize = 1080
+            )
+            val primaryUrl = candidateUrls.firstOrNull() ?: rawUrl
+            val cacheKey = buildCacheKey(null, rawUrl, 1080) ?: primaryUrl
             memoryCache.get(cacheKey)?.let { return@future it }
 
-            val diskFile = getDiskCacheFileForUrl(upscaledUrl)
+            val diskFile = getDiskCacheFileForUrl(primaryUrl)
             if (diskFile.exists() && diskFile.length() > 0L) {
                 decodeSampledFile(diskFile, 1080)?.let { diskBmp ->
                     memoryCache.put(cacheKey, diskBmp)
@@ -303,35 +320,31 @@ class ArtworkLoader(
                 }
             }
 
-            val bytes = fetchImageBytesWithFallback(
-                primaryUrl = upscaledUrl,
-                fallbackUrls = listOf(rawUrl)
-            ) ?: throw IOException("Failed to download notification artwork: $upscaledUrl")
-            val decoded = decodeSampledBytes(bytes, 1080)
-                ?: throw IOException("Failed to decode notification artwork: $upscaledUrl")
+            val (bytes, decoded) = fetchAndDecodeWithFallback(candidateUrls, 1080)
+                ?: throw IOException("Failed to load notification artwork: $primaryUrl")
             persistToDiskCache(diskFile, bytes)
             memoryCache.put(cacheKey, decoded)
             decoded
         }
     }
 
-    private suspend fun fetchImageBytesWithFallback(
-        primaryUrl: String,
-        fallbackUrls: List<String>
-    ): ByteArray? {
-        val candidates = (listOf(primaryUrl) + fallbackUrls).distinct()
-        for (url in candidates) {
-            val bytes = fetchImageBytesDeduplicated(url)
-            if (bytes != null && bytes.isNotEmpty()) {
-                return bytes
+    private suspend fun fetchAndDecodeWithFallback(
+        candidateUrls: List<String>,
+        targetSizePx: Int
+    ): Pair<ByteArray, Bitmap>? {
+        val uniqueCandidates = candidateUrls.distinct()
+        for (attempt in 0..1) {
+            for (url in uniqueCandidates) {
+                val bytes = fetchImageBytesDeduplicated(url)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val decoded = decodeSampledBytes(bytes, targetSizePx)
+                    if (decoded != null) {
+                        return bytes to decoded
+                    }
+                }
             }
-        }
-        // Retry once after a short delay for transient network failures
-        kotlinx.coroutines.delay(250L)
-        for (url in candidates) {
-            val bytes = fetchImageBytesDeduplicated(url)
-            if (bytes != null && bytes.isNotEmpty()) {
-                return bytes
+            if (attempt == 0) {
+                delay(350L)
             }
         }
         return null
@@ -341,7 +354,9 @@ class ArtworkLoader(
         val deferred = synchronized(inFlightLock) {
             inFlightFetches[url] ?: scope.async {
                 try {
-                    fetchImageBytes(url)
+                    networkSemaphore.withPermit {
+                        fetchImageBytes(url)
+                    }
                 } finally {
                     synchronized(inFlightLock) {
                         inFlightFetches.remove(url)

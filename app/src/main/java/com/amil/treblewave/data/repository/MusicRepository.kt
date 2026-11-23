@@ -240,8 +240,16 @@ class MusicRepository(
             }
 
             // 5. Playlists from YouTube Music: personalized playlists/mixes from FEmusic_home + saved playlists
+            // Prefer saved library cover art when a user's own playlist also appears in FEmusic_home.
+            val savedThumbById = remoteLikedPlaylists
+                .mapNotNull { pl -> pl.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { pl.playlistId to it } }
+                .toMap()
             val featuredPlaylists = (home.playlists + remoteLikedPlaylists)
                 .distinctBy { it.playlistId }
+                .map { pl ->
+                    val preferredThumb = savedThumbById[pl.playlistId] ?: pl.thumbnailUrl
+                    if (preferredThumb != pl.thumbnailUrl) pl.copy(thumbnailUrl = preferredThumb) else pl
+                }
                 .take(16)
 
             HomeFeed(
@@ -452,8 +460,17 @@ class MusicRepository(
         fallbackAlbum: Playlist? = null
     ): Result<AlbumPage> {
         val browseId = normalizeBrowseId(albumId)
+        val isPublicAlbum = browseId.startsWith("MPREb_") || browseId.startsWith("OLAK5uy_")
         val networkAttempt = runCatching {
-            val response = innerTubeClient.browse(browseId)
+            val response = if (isPublicAlbum) {
+                runCatching {
+                    innerTubeClient.browse(browseId, includeAuth = false)
+                }.getOrElse {
+                    innerTubeClient.browse(browseId, includeAuth = true)
+                }
+            } else {
+                innerTubeClient.browse(browseId, includeAuth = true)
+            }
             val parsedPage = InnerTubeParser.parseAlbumPage(
                 albumId = albumId,
                 root = response,
@@ -495,8 +512,8 @@ class MusicRepository(
                         cachedTracks.firstOrNull()?.artist ?: fallbackAlbum?.cleanArtistSubtitle ?: "Unknown Artist"
                     },
                     yearOrSubtitle = fallbackAlbum?.subtitle,
-                    thumbnailUrl = fallbackAlbum?.highResThumbnailUrl
-                        ?: cachedTracks.firstOrNull()?.highResThumbnailUrl,
+                    thumbnailUrl = fallbackAlbum?.thumbnailUrl
+                        ?: cachedTracks.firstOrNull()?.thumbnailUrl,
                     isPlaylist = isPlaylist,
                     tracks = cachedTracks
                 )
@@ -508,14 +525,18 @@ class MusicRepository(
 
     /**
      * Fetches a dedicated [ArtistPage] (banner, bio, subscriber count, top songs, and discography)
-     * from YouTube Music and merges local state for top songs.
+     * from YouTube Music (unauthenticated public catalog first) and merges local state for top songs.
      */
     suspend fun fetchArtistPage(
         artistId: String,
         fallbackArtist: ArtistItem? = null
     ): Result<ArtistPage> {
         return runCatching {
-            val response = innerTubeClient.browse(artistId)
+            val response = runCatching {
+                innerTubeClient.browse(artistId, includeAuth = false)
+            }.getOrElse {
+                innerTubeClient.browse(artistId, includeAuth = true)
+            }
             val parsedPage = InnerTubeParser.parseArtistPage(
                 artistId = artistId,
                 root = response,
@@ -841,12 +862,13 @@ class MusicRepository(
             val local = existingById[remote.videoId]?.toDomain()
             if (local != null) {
                 remote.copy(
-                    thumbnailUrl = remote.highResThumbnailUrl ?: local.highResThumbnailUrl,
+                    thumbnailUrl = remote.thumbnailUrl ?: local.thumbnailUrl,
+                    musicVideoType = remote.musicVideoType ?: local.musicVideoType,
                     isLiked = local.isLiked,
                     downloadState = local.downloadState
                 )
             } else {
-                remote.copy(thumbnailUrl = remote.highResThumbnailUrl)
+                remote
             }
         }
     }

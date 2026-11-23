@@ -61,11 +61,19 @@ fun ArtworkImage(
 
         val hasExact = artworkLoader.hasExactMemoryCached(videoId, thumbnailUrl, targetSizePx)
         if (effectiveBitmap == null || !hasExact) {
-            val loaded = artworkLoader.loadBitmapForTrack(
+            var loaded = artworkLoader.loadBitmapForTrack(
                 videoId = videoId,
                 remoteUrl = thumbnailUrl,
                 size = targetSizePx
             )
+            if (loaded == null && effectiveBitmap == null) {
+                kotlinx.coroutines.delay(650L)
+                loaded = artworkLoader.loadBitmapForTrack(
+                    videoId = videoId,
+                    remoteUrl = thumbnailUrl,
+                    size = targetSizePx
+                )
+            }
             if (loaded != null) {
                 asyncBitmap = loaded
             }

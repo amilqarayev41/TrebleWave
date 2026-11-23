@@ -49,8 +49,15 @@ class PlayerConnection(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressJob: Job? = null
+    private var playTrackJob: Job? = null
 
     private val trackLookup = mutableMapOf<String, Track>()
+
+    @Volatile
+    private var isResolvingTrack: Boolean = false
+
+    @Volatile
+    private var isInitialTrackStart: Boolean = false
 
     @Volatile
     private var lastSeekAtMs: Long = 0L
@@ -67,6 +74,8 @@ class PlayerConnection(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            isResolvingTrack = false
+            isInitialTrackStart = false
             val detail = error.cause?.localizedMessage
                 ?.takeIf { it.isNotBlank() }
                 ?: error.localizedMessage
@@ -114,16 +123,9 @@ class PlayerConnection(
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
         val activeQueue = if (queue.isEmpty()) listOf(track) else queue
         activeQueue.forEach { trackLookup[it.videoId] = it }
+        streamResolver?.registerTracks(activeQueue)
 
         val startIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
-
-        // Pre-warm stream resolution immediately for the selected track and the next track in queue
-        streamResolver?.prefetchAsync(track.videoId)
-        activeQueue.getOrNull(startIndex + 1)?.let { nextTrack ->
-            streamResolver?.prefetchAsync(nextTrack.videoId)
-        }
-
-        val mediaItems = activeQueue.map { it.toMediaItem() }
 
         val mediaController = controller
         if (mediaController == null) {
@@ -131,7 +133,11 @@ class PlayerConnection(
             return
         }
 
+        playTrackJob?.cancel()
         lastSeekAtMs = 0L
+        isResolvingTrack = true
+        isInitialTrackStart = true
+
         _uiState.update {
             it.copy(
                 currentTrack = track,
@@ -148,22 +154,72 @@ class PlayerConnection(
             }
         }
 
-        mediaController.setMediaItems(mediaItems, startIndex, 0L)
-        mediaController.prepare()
-        mediaController.play()
+        // Pre-warm the next track's official ATV ID + audio stream in background
+        activeQueue.getOrNull(startIndex + 1)?.let { nextTrack ->
+            streamResolver?.prefetchTrackAsync(nextTrack)
+        }
+
+        playTrackJob = scope.launch {
+            // Resolve official Album/Topic Audio (MUSIC_VIDEO_TYPE_ATV) before starting ExoPlayer
+            // so OMV music videos inside albums/playlists switch seamlessly to official album audio.
+            val resolvedStartVideoId = if (streamResolver != null && !track.isOfficialAudio) {
+                streamResolver.resolveOfficialAudioVideoId(track)
+            } else {
+                track.videoId
+            }
+
+            if (resolvedStartVideoId != track.videoId) {
+                trackLookup[resolvedStartVideoId] = track
+            }
+            streamResolver?.prefetchAsync(resolvedStartVideoId)
+
+            val mediaItems = activeQueue.mapIndexed { idx, item ->
+                val playbackId = if (idx == startIndex) {
+                    resolvedStartVideoId
+                } else {
+                    streamResolver?.getCachedAtvVideoId(item.videoId) ?: item.videoId
+                }
+                if (playbackId != item.videoId) {
+                    trackLookup[playbackId] = item
+                }
+                item.toMediaItem(playbackVideoId = playbackId)
+            }
+
+            isResolvingTrack = false
+            mediaController.setMediaItems(mediaItems, startIndex, 0L)
+            mediaController.prepare()
+            mediaController.play()
+        }
     }
 
     fun togglePlayPause() {
         val mediaController = controller ?: return
-        val isActivelyPlayingOrStarting = mediaController.isPlaying ||
+        val shouldPause = isResolvingTrack ||
             (mediaController.playWhenReady &&
                 mediaController.playbackState != Player.STATE_IDLE &&
                 mediaController.playbackState != Player.STATE_ENDED)
 
-        if (isActivelyPlayingOrStarting) {
+        if (shouldPause) {
+            playTrackJob?.cancel()
+            isResolvingTrack = false
+            isInitialTrackStart = false
+            _uiState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false
+                )
+            }
             mediaController.pause()
         } else {
-            _uiState.update { it.copy(errorMessage = null, isPlaying = true) }
+            val needsBuffer = mediaController.playbackState != Player.STATE_READY
+            isInitialTrackStart = needsBuffer
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    isPlaying = true,
+                    isBuffering = needsBuffer
+                )
+            }
             if (mediaController.playbackState == Player.STATE_IDLE ||
                 mediaController.playbackState == Player.STATE_ENDED
             ) {
@@ -176,8 +232,18 @@ class PlayerConnection(
     fun skipToNext() {
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {
+            playTrackJob?.cancel()
+            isResolvingTrack = false
+            isInitialTrackStart = true
             lastSeekAtMs = 0L
-            _uiState.update { it.copy(errorMessage = null, positionMs = 0L, isPlaying = true) }
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    positionMs = 0L,
+                    isPlaying = true,
+                    isBuffering = true
+                )
+            }
             mediaController.seekToNextMediaItem()
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
@@ -188,14 +254,23 @@ class PlayerConnection(
 
     fun skipToPrevious() {
         val mediaController = controller ?: return
+        playTrackJob?.cancel()
+        isResolvingTrack = false
         lastSeekAtMs = 0L
-        _uiState.update { it.copy(errorMessage = null, isPlaying = true) }
         if (mediaController.currentPosition > 3_000L || !mediaController.hasPreviousMediaItem()) {
             mediaController.seekTo(0L)
-            _uiState.update { it.copy(positionMs = 0L) }
+            _uiState.update { it.copy(errorMessage = null, positionMs = 0L, isPlaying = true) }
         } else {
+            isInitialTrackStart = true
             mediaController.seekToPreviousMediaItem()
-            _uiState.update { it.copy(positionMs = 0L) }
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    positionMs = 0L,
+                    isPlaying = true,
+                    isBuffering = true
+                )
+            }
         }
         if (mediaController.playbackState == Player.STATE_IDLE) {
             mediaController.prepare()
@@ -227,39 +302,62 @@ class PlayerConnection(
 
     private fun syncPlayerState(player: Player) {
         val currentItem = player.currentMediaItem
-        val currentTrack = currentItem?.let { item ->
+        val resolvedTrack = currentItem?.let { item ->
             trackLookup[item.mediaId] ?: item.toFallbackTrack()
         }
+        val playWhenReady = player.playWhenReady
         val playbackState = player.playbackState
-        val isPlaying = player.isPlaying ||
-            (player.playWhenReady &&
-                (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING))
-        val isBuffering = playbackState == Player.STATE_BUFFERING && !player.isPlaying
+        val activelyPlaying = player.isPlaying
+
+        // Keep initial loading spinner active until ExoPlayer actually reaches STATE_READY with active audio
+        if (activelyPlaying || !playWhenReady || playbackState == Player.STATE_ENDED) {
+            isInitialTrackStart = false
+        }
+
+        // Base Play vs. Pause icon strictly on playWhenReady so seeking/buffering never flashes Play
+        val uiIsPlaying = when {
+            isResolvingTrack -> true
+            else -> playWhenReady && playbackState != Player.STATE_ENDED
+        }
+
+        // Never show a loading spinner when paused (playWhenReady == false)
+        val uiIsBuffering = when {
+            isResolvingTrack -> true
+            !playWhenReady -> false
+            isInitialTrackStart -> playbackState != Player.STATE_READY || !activelyPlaying
+            else -> playbackState == Player.STATE_BUFFERING
+        }
+
         val duration = player.duration.takeIf { it > 0 } ?: 0L
         val position = resolveEffectivePosition(player.currentPosition)
 
         // Opportunistically pre-resolve the next track in queue when current track starts playing
-        if (isPlaying && player.hasNextMediaItem()) {
+        if (activelyPlaying && player.hasNextMediaItem()) {
             val nextIndex = player.nextMediaItemIndex
             if (nextIndex >= 0 && nextIndex < player.mediaItemCount) {
                 val nextMediaId = player.getMediaItemAt(nextIndex).mediaId
-                streamResolver?.prefetchAsync(nextMediaId)
+                val nextTrack = trackLookup[nextMediaId]
+                if (nextTrack != null) {
+                    streamResolver?.prefetchTrackAsync(nextTrack)
+                } else {
+                    streamResolver?.prefetchAsync(nextMediaId)
+                }
             }
         }
 
         _uiState.update { prev ->
             prev.copy(
-                currentTrack = currentTrack,
-                isPlaying = isPlaying,
-                isBuffering = isBuffering,
-                positionMs = position,
-                durationMs = duration,
+                currentTrack = if (isResolvingTrack) prev.currentTrack else (resolvedTrack ?: prev.currentTrack),
+                isPlaying = uiIsPlaying,
+                isBuffering = uiIsBuffering,
+                positionMs = if (isResolvingTrack) 0L else position,
+                durationMs = if (isResolvingTrack) 0L else duration,
                 hasNext = player.hasNextMediaItem(),
                 hasPrevious = player.hasPreviousMediaItem()
             )
         }
 
-        if (player.isPlaying) {
+        if (activelyPlaying) {
             startProgressTicker()
         } else {
             stopProgressTicker()
@@ -291,20 +389,20 @@ class PlayerConnection(
         progressJob = null
     }
 
-    private fun Track.toMediaItem(): MediaItem {
+    private fun Track.toMediaItem(playbackVideoId: String = videoId): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
 
-        artworkLoader.getEffectiveArtworkUri(videoId, highResThumbnailUrl)?.let { uri ->
+        artworkLoader.getEffectiveArtworkUri(videoId, thumbnailUrl)?.let { uri ->
             metadataBuilder.setArtworkUri(uri)
         }
 
         return MediaItem.Builder()
-            .setMediaId(videoId)
-            .setUri(DownloadUtil.buildTrackUri(videoId))
-            .setCustomCacheKey(videoId)
+            .setMediaId(playbackVideoId)
+            .setUri(DownloadUtil.buildTrackUri(playbackVideoId))
+            .setCustomCacheKey(playbackVideoId)
             .setMediaMetadata(metadataBuilder.build())
             .build()
     }

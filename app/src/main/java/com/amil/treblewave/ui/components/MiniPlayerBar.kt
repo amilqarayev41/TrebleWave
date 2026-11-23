@@ -89,7 +89,7 @@ fun MiniPlayerBar(
                 ) {
                     ArtworkImage(
                         videoId = currentTrack.videoId,
-                        thumbnailUrl = currentTrack.highResThumbnailUrl,
+                        thumbnailUrl = currentTrack.thumbnailUrl,
                         contentDescription = currentTrack.title,
                         cornerRadius = 10.dp,
                         targetSizePx = 1080,

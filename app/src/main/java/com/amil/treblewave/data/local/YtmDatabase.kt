@@ -18,7 +18,7 @@ import com.amil.treblewave.data.local.entity.TrackEntity
         PlaylistEntity::class,
         PlaylistTrackCrossRef::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class YtmDatabase : RoomDatabase() {
@@ -35,13 +35,19 @@ abstract class YtmDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN musicVideoType TEXT")
+            }
+        }
+
         fun build(context: Context): YtmDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 YtmDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .build()
         }

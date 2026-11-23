@@ -508,7 +508,7 @@ private fun PlaylistsList(
                 ) {
                     ArtworkImage(
                         videoId = null,
-                        thumbnailUrl = playlist.highResThumbnailUrl,
+                        thumbnailUrl = playlist.thumbnailUrl,
                         contentDescription = playlist.title,
                         cornerRadius = 10.dp,
                         targetSizePx = 512,

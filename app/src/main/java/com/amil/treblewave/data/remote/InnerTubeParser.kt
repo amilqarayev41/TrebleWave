@@ -403,7 +403,8 @@ object InnerTubeParser {
                     album = album ?: fallbackTokens.getOrNull(1),
                     durationSeconds = durationSeconds,
                     thumbnailUrl = thumbUrl,
-                    isExplicit = isExplicit
+                    isExplicit = isExplicit,
+                    musicVideoType = extractMusicVideoType(card)
                 )
             )
         }
@@ -1170,7 +1171,8 @@ object InnerTubeParser {
             title = title,
             artist = artist ?: fallbackTokens.firstOrNull() ?: "Unknown Artist",
             thumbnailUrl = extractBestThumbnailUrl(renderer),
-            isExplicit = hasExplicitBadge(renderer)
+            isExplicit = hasExplicitBadge(renderer),
+            musicVideoType = extractMusicVideoType(renderer)
         )
     }
 
@@ -1407,6 +1409,7 @@ object InnerTubeParser {
 
         val thumbnailUrl = extractBestThumbnailUrl(renderer) ?: fallbackThumbnailUrl
         val isExplicit = hasExplicitRun || hasExplicitBadge(renderer)
+        val musicVideoType = extractMusicVideoType(renderer)
 
         return Track(
             videoId = videoId,
@@ -1415,8 +1418,136 @@ object InnerTubeParser {
             album = album,
             durationSeconds = durationSeconds,
             thumbnailUrl = thumbnailUrl,
-            isExplicit = isExplicit
+            isExplicit = isExplicit,
+            musicVideoType = musicVideoType
         )
+    }
+
+    /**
+     * Extracts `watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType`
+     * (e.g. `MUSIC_VIDEO_TYPE_ATV`, `MUSIC_VIDEO_TYPE_OMV`, `MUSIC_VIDEO_TYPE_UGC`) from a renderer.
+     */
+    fun extractMusicVideoType(renderer: JsonObject): String? {
+        fun fromWatchEndpoint(watchEndpoint: JsonObject?): String? {
+            return watchEndpoint
+                ?.get("watchEndpointMusicSupportedConfigs")
+                ?.jsonObject?.get("watchEndpointMusicConfig")
+                ?.jsonObject?.get("musicVideoType")
+                ?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        // 1. Direct play button overlay (standard for musicResponsiveListItemRenderer & musicTwoRowItemRenderer)
+        fromWatchEndpoint(
+            renderer["overlay"]
+                ?.jsonObject?.get("musicItemThumbnailOverlayRenderer")
+                ?.jsonObject?.get("content")
+                ?.jsonObject?.get("musicPlayButtonRenderer")
+                ?.jsonObject?.get("playNavigationEndpoint")
+                ?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        fromWatchEndpoint(
+            renderer["thumbnailOverlay"]
+                ?.jsonObject?.get("musicItemThumbnailOverlayRenderer")
+                ?.jsonObject?.get("content")
+                ?.jsonObject?.get("musicPlayButtonRenderer")
+                ?.jsonObject?.get("playNavigationEndpoint")
+                ?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        // 2. Direct navigationEndpoint / onTap
+        fromWatchEndpoint(
+            renderer["navigationEndpoint"]?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        fromWatchEndpoint(
+            renderer["onTap"]?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        // 3. First flexColumn title run watchEndpoint
+        val firstFlexRuns = renderer["flexColumns"]?.jsonArray
+            ?.getOrNull(0)
+            ?.jsonObject?.get("musicResponsiveListItemFlexColumnRenderer")
+            ?.jsonObject?.get("text")
+            ?.jsonObject?.get("runs")
+            ?.jsonArray
+        fromWatchEndpoint(
+            firstFlexRuns?.firstOrNull()
+                ?.jsonObject?.get("navigationEndpoint")
+                ?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        // 4. Title runs watchEndpoint (musicCardShelfRenderer / musicTwoRowItemRenderer)
+        fromWatchEndpoint(
+            renderer["title"]
+                ?.jsonObject?.get("runs")?.jsonArray
+                ?.firstOrNull()?.jsonObject
+                ?.get("navigationEndpoint")
+                ?.jsonObject?.get("watchEndpoint")?.jsonObject
+        )?.let { return it }
+
+        return null
+    }
+
+    /**
+     * Walks a `/youtubei/v1/next` (or watch-panel) response looking for `playlistPanelVideoWrapperRenderer`
+     * nodes and returns a linked `MUSIC_VIDEO_TYPE_ATV` `videoId` from `counterpart` (or `primaryRenderer`).
+     */
+    fun extractCounterpartAtvVideoId(
+        root: JsonObject,
+        targetVideoId: String? = null
+    ): String? {
+        var foundAtvId: String? = null
+
+        fun inspectPanelRenderer(panelObj: JsonObject?): Pair<String, String?>? {
+            val watchEndpoint = panelObj
+                ?.get("navigationEndpoint")?.jsonObject
+                ?.get("watchEndpoint")?.jsonObject
+                ?: return null
+            val vid = watchEndpoint["videoId"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?: return null
+            val mvt = watchEndpoint["watchEndpointMusicSupportedConfigs"]
+                ?.jsonObject?.get("watchEndpointMusicConfig")
+                ?.jsonObject?.get("musicVideoType")
+                ?.jsonPrimitive?.contentOrNull
+            return vid to mvt
+        }
+
+        fun visit(node: JsonElement?) {
+            if (foundAtvId != null) return
+            when (node) {
+                is JsonObject -> {
+                    node["playlistPanelVideoWrapperRenderer"]?.jsonObject?.let { wrapper ->
+                        val primary = inspectPanelRenderer(
+                            wrapper["primaryRenderer"]?.jsonObject?.get("playlistPanelVideoRenderer")?.jsonObject
+                        )
+                        val counterparts = wrapper["counterpart"]?.jsonArray.orEmpty().mapNotNull { entry ->
+                            inspectPanelRenderer(
+                                entry.jsonObject["counterpartRenderer"]
+                                    ?.jsonObject?.get("playlistPanelVideoRenderer")?.jsonObject
+                            )
+                        }
+                        val allEntries = listOfNotNull(primary) + counterparts
+                        val matchesTarget = targetVideoId.isNullOrBlank() ||
+                            allEntries.any { it.first == targetVideoId }
+                        if (matchesTarget) {
+                            allEntries.firstOrNull { it.second == Track.MUSIC_VIDEO_TYPE_ATV }?.let {
+                                foundAtvId = it.first
+                                return
+                            }
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        return foundAtvId
     }
 
     private fun JsonArray.sortedRunsFrom(startIndex: Int): List<JsonElement> {
@@ -1502,39 +1633,48 @@ object InnerTubeParser {
         return null
     }
 
+    /**
+     * Audits all standard InnerTube thumbnail paths (`thumbnailRenderer`, `thumbnail`,
+     * `foregroundThumbnail`, `background`, direct `thumbnails`) across `musicThumbnailRenderer`,
+     * `croppedSquareThumbnailRenderer`, etc., and returns the **unmodified largest URL**
+     * (normalized to `https:`) so `ArtworkLoader` can both upscale and fall back cleanly
+     * to the original untouched YouTube URL if upscaling fails.
+     */
     private fun extractBestThumbnailUrl(renderer: JsonObject): String? {
         val candidateNodes = listOfNotNull(
-            renderer["thumbnail"],
             renderer["thumbnailRenderer"],
+            renderer["thumbnail"],
             renderer["foregroundThumbnail"],
-            renderer["background"]
+            renderer["background"],
+            renderer["thumbnails"]
         )
         for (candidate in candidateNodes) {
-            val thumbnails = findThumbnailsArray(candidate)
-            val largestUrl = selectLargestThumbnailUrl(thumbnails)
-            if (!largestUrl.isNullOrBlank()) {
-                return ThumbnailUtils.toHighResUrl(largestUrl, size = 1080)
+            if (candidate is JsonArray) {
+                selectLargestThumbnailUrl(candidate)?.let { return it }
+            } else {
+                val arrays = findAllThumbnailsArrays(candidate)
+                for (arr in arrays) {
+                    selectLargestThumbnailUrl(arr)?.let { return it }
+                }
             }
         }
         return null
     }
 
-    private fun findThumbnailsArray(element: JsonElement?): JsonArray? {
-        when (element) {
-            is JsonObject -> {
-                element["thumbnails"]?.jsonArray?.takeIf { it.isNotEmpty() }?.let { return it }
-                for (value in element.values) {
-                    findThumbnailsArray(value)?.let { return it }
+    private fun findAllThumbnailsArrays(element: JsonElement?): List<JsonArray> {
+        val results = mutableListOf<JsonArray>()
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["thumbnails"]?.jsonArray?.takeIf { it.isNotEmpty() }?.let { results.add(it) }
+                    node.values.forEach(::visit)
                 }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
             }
-            is JsonArray -> {
-                for (item in element) {
-                    findThumbnailsArray(item)?.let { return it }
-                }
-            }
-            else -> Unit
         }
-        return null
+        visit(element)
+        return results
     }
 
     private fun selectLargestThumbnailUrl(thumbnails: JsonArray?): String? {

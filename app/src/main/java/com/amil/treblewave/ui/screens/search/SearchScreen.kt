@@ -452,7 +452,7 @@ private fun ArtistSearchResultRow(
     ) {
         ArtworkImage(
             videoId = null,
-            thumbnailUrl = artist.highResThumbnailUrl,
+            thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 24.dp,
             targetSizePx = 512,
@@ -499,7 +499,7 @@ private fun AlbumSearchResultRow(
     ) {
         ArtworkImage(
             videoId = null,
-            thumbnailUrl = album.highResThumbnailUrl,
+            thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 10.dp,
             targetSizePx = 512,

@@ -134,8 +134,8 @@ fun ArtistDetailPage(
                 val topSongs = artistPage.topSongs
                 val albums = artistPage.albums
                 val singlesAndEps = artistPage.singlesAndEps
-                val bannerUrl = artistPage.highResBannerUrl
-                    ?: topSongs.firstOrNull()?.highResThumbnailUrl
+                val bannerUrl = artistPage.bannerUrl
+                    ?: topSongs.firstOrNull()?.thumbnailUrl
                 val formattedSubscribers = remember(artistPage.subscriberCountText) {
                     InnerTubeParser.formatSubscriberCount(artistPage.subscriberCountText)
                 }

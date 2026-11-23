@@ -45,9 +45,10 @@ class DownloadUtil(
     }
 
     private val cacheKeyFactory = CacheKeyFactory { dataSpec: DataSpec ->
-        dataSpec.key
+        val rawKey = dataSpec.key
             ?: dataSpec.uri.lastPathSegment
             ?: dataSpec.uri.toString()
+        streamResolver.getEffectiveCacheKey(rawKey)
     }
 
     private val okHttpDataSourceFactory: DataSource.Factory by lazy {
@@ -79,7 +80,7 @@ class DownloadUtil(
 
                     return dataSpec.buildUpon()
                         .setUri(Uri.parse(streamInfo.streamUrl))
-                        .setKey(videoId)
+                        .setKey(streamInfo.videoId)
                         .setHttpRequestHeaders(
                             mapOf("User-Agent" to streamInfo.userAgent)
                         )

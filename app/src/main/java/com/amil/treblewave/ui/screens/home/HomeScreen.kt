@@ -324,7 +324,7 @@ private fun TopPickSongCard(
     ) {
         ArtworkImage(
             videoId = track.videoId,
-            thumbnailUrl = track.highResThumbnailUrl,
+            thumbnailUrl = track.thumbnailUrl,
             contentDescription = track.title,
             cornerRadius = 16.dp,
             targetSizePx = 512,
@@ -372,7 +372,7 @@ private fun FavouriteArtistCircleItem(
     ) {
         ArtworkImage(
             videoId = null,
-            thumbnailUrl = artist.highResThumbnailUrl,
+            thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 50.dp,
             targetSizePx = 512,
@@ -405,7 +405,7 @@ private fun HomeAlbumCard(
     ) {
         ArtworkImage(
             videoId = null,
-            thumbnailUrl = album.highResThumbnailUrl,
+            thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 16.dp,
             targetSizePx = 512,
@@ -453,7 +453,7 @@ private fun HomePlaylistCard(
     ) {
         ArtworkImage(
             videoId = null,
-            thumbnailUrl = playlist.highResThumbnailUrl,
+            thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
             cornerRadius = 16.dp,
             targetSizePx = 512,
