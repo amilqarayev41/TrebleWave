@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -54,6 +55,9 @@ class DownloadRepository(
 
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    private val _cachedVideoIds = MutableStateFlow<Set<String>>(emptySet())
+    val cachedVideoIds: StateFlow<Set<String>> = _cachedVideoIds.asStateFlow()
 
     private var progressTickerJob: Job? = null
 
@@ -119,6 +123,12 @@ class DownloadRepository(
 
     init {
         downloadUtil.downloadManager.addListener(downloadListener)
+        downloadUtil.onStreamAccessedCallback = {
+            scope.launch {
+                delay(2_500L)
+                refreshCacheSize()
+            }
+        }
         scope.launch {
             syncExistingDownloadsFromIndex(downloadUtil.downloadManager)
             refreshCacheSize()
@@ -135,24 +145,57 @@ class DownloadRepository(
     }
 
     /**
+     * Observes tracks whose audio streams are cached in ExoPlayer's persistent [SimpleCache]
+     * from recent streaming (allowing offline replay without manual downloading).
+     */
+    fun observeCachedTracks(): Flow<List<Track>> {
+        return combine(
+            trackDao.observeAllTracks(),
+            _cachedVideoIds
+        ) { entities, cachedIds ->
+            if (cachedIds.isEmpty()) {
+                emptyList()
+            } else {
+                entities.mapNotNull { entity ->
+                    val effectiveKey = streamResolver.getEffectiveCacheKey(entity.videoId)
+                    val isCachedInSimpleCache = entity.videoId in cachedIds || effectiveKey in cachedIds
+                    if (isCachedInSimpleCache) {
+                        entity.toDomain()
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Starts an offline download for [track], persisting its metadata in Room, saving its
      * 1080x1080 cover artwork locally, and dispatching a [DownloadRequest] to [OfflineDownloadService].
      */
     fun downloadTrack(track: Track) {
         scope.launch {
             streamResolver.registerTrack(track)
-            val existing = trackDao.getTrackById(track.videoId)?.toDomain()
+            val existingEntity = trackDao.getTrackById(track.videoId)
+            val existing = existingEntity?.toDomain()
             val rawThumb = track.thumbnailUrl ?: existing?.thumbnailUrl
+            val now = System.currentTimeMillis()
+            val stableDownloadedAt = existingEntity?.downloadedAtEpochMs?.takeIf { it > 0L } ?: now
             val entity = (existing ?: track).copy(
                 title = track.title,
                 artist = track.artist,
                 album = track.album ?: existing?.album,
+                artistId = track.artistId ?: existing?.artistId,
+                albumId = track.albumId ?: existing?.albumId,
                 durationSeconds = track.durationSeconds ?: existing?.durationSeconds,
                 thumbnailUrl = rawThumb,
                 musicVideoType = track.musicVideoType ?: existing?.musicVideoType,
                 isLiked = existing?.isLiked ?: track.isLiked,
                 downloadState = DownloadState.DOWNLOADING
-            ).toEntity()
+            ).toEntity(
+                downloadedAtEpochMs = stableDownloadedAt,
+                updatedAtEpochMs = existingEntity?.updatedAtEpochMs ?: now
+            )
             trackDao.upsertTrack(entity)
 
             // Download and save the 1080x1080 cover image locally alongside the track
@@ -270,9 +313,19 @@ class DownloadRepository(
         }
     }
 
+    fun removeCachedStream(videoId: String) {
+        scope.launch {
+            val effectiveKey = streamResolver.getEffectiveCacheKey(videoId)
+            runCatching { downloadUtil.downloadCache.removeResource(videoId) }
+            runCatching { downloadUtil.downloadCache.removeResource(effectiveKey) }
+            refreshCacheSize()
+        }
+    }
+
     fun refreshCacheSize() {
         runCatching {
             _cacheSizeBytes.value = downloadUtil.downloadCache.cacheSpace
+            _cachedVideoIds.value = downloadUtil.getCachedStreamVideoIds()
         }
     }
 

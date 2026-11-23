@@ -19,9 +19,11 @@ import com.amil.treblewave.media.PlayerConnection
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -52,6 +54,14 @@ class HomeViewModel(
     val playerState = playerConnection.uiState
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
+
+    val subscribedArtists: StateFlow<List<ArtistItem>> =
+        musicRepository.observeSubscribedArtists()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedPlaylists: StateFlow<List<Playlist>> =
+        musicRepository.observePlaylists()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var feedJob: Job? = null
     private var detailJob: Job? = null
@@ -335,6 +345,22 @@ class HomeViewModel(
 
     fun onDownloadAll(tracks: List<Track>) {
         downloadRepository.downloadTracks(tracks)
+    }
+
+    fun startRadio(track: Track) {
+        playerConnection.startRadio(track)
+    }
+
+    fun toggleSubscribeArtist(artist: ArtistItem) {
+        viewModelScope.launch {
+            musicRepository.toggleArtistSubscription(artist)
+        }
+    }
+
+    fun toggleSaveAlbum(album: Playlist) {
+        viewModelScope.launch {
+            musicRepository.toggleSaveAlbum(album)
+        }
     }
 
     companion object {

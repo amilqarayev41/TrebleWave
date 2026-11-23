@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
+import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
@@ -80,10 +81,20 @@ fun SearchScreen(
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
+    val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
 
     when (val activeDetail = uiState.activeDetail) {
         is SearchDetailDestination.Artist -> {
+            val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
+            val currentArtistItem = activeDetail.page?.let { page ->
+                activeDetail.artistItem.copy(
+                    name = page.name,
+                    subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
+                    thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
+                )
+            } ?: activeDetail.artistItem
             ArtistDetailPage(
                 artistPage = activeDetail.page,
                 isLoading = activeDetail.isLoading,
@@ -94,6 +105,10 @@ fun SearchScreen(
                 onRetry = viewModel::retryActiveArtist,
                 onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
                 onPlayTopSongs = viewModel::playAllTracks,
+                onShuffleTopSongs = viewModel::shuffleAllTracks,
+                onStartArtistRadio = viewModel::startRadio,
+                isSubscribed = isSubscribed,
+                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                 onAlbumClick = viewModel::openAlbum,
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
@@ -103,6 +118,19 @@ fun SearchScreen(
         }
 
         is SearchDetailDestination.Album -> {
+            val albumId = activeDetail.albumItem.playlistId
+            val isSaved = savedPlaylists.any {
+                it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
+            }
+            val currentAlbumItem = activeDetail.page?.let { page ->
+                activeDetail.albumItem.copy(
+                    title = page.title,
+                    subtitle = page.artistName,
+                    thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
+                    isAlbum = !page.isPlaylist,
+                    isExplicit = page.isExplicit
+                )
+            } ?: activeDetail.albumItem
             AlbumDetailPage(
                 albumPage = activeDetail.page,
                 isLoading = activeDetail.isLoading,
@@ -118,6 +146,8 @@ fun SearchScreen(
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
                 onArtistClick = viewModel::openArtist,
+                isSaved = isSaved,
+                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem) },
                 modifier = modifier
             )
             return
@@ -348,6 +378,59 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
+                    // Section 0: Top Result (musicCardShelfRenderer) in All tab
+                    val topResult = results.topResult
+                    if (isAllMode && topResult != null) {
+                        item(key = "section_header_top_result") {
+                            SearchSectionHeader(title = "Top result")
+                        }
+                        item(key = "top_result_card") {
+                            when (topResult) {
+                                is SearchTopResult.TrackResult -> {
+                                    TrackListItem(
+                                        track = topResult.track,
+                                        isCurrentTrack = playerState.currentTrack?.videoId == topResult.track.videoId,
+                                        onTrackClick = { clicked ->
+                                            keyboardController?.hide()
+                                            val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
+                                            viewModel.onTrackSelected(clicked, queue)
+                                        },
+                                        onToggleLike = viewModel::onToggleLike,
+                                        onToggleDownload = viewModel::onToggleDownload,
+                                        downloadProgress = downloadProgressMap[topResult.track.videoId]
+                                    )
+                                }
+                                is SearchTopResult.ArtistResult -> {
+                                    ArtistSearchResultRow(
+                                        artist = topResult.artist,
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.openArtist(topResult.artist)
+                                        }
+                                    )
+                                }
+                                is SearchTopResult.AlbumResult -> {
+                                    AlbumSearchResultRow(
+                                        album = topResult.album,
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.openAlbum(topResult.album)
+                                        }
+                                    )
+                                }
+                                is SearchTopResult.PlaylistResult -> {
+                                    PlaylistSearchResultRow(
+                                        playlist = topResult.playlist,
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.openAlbum(topResult.playlist)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Section 1: Songs
                     if (results.songs.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.SONGS)

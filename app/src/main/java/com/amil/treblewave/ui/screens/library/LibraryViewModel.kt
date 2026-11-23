@@ -5,9 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.local.entity.PlaylistTrackCrossRef
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.repository.TrackDownloadProgress
+import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
@@ -23,17 +26,30 @@ enum class LibraryTab(val title: String) {
     LIKED_SONGS("Liked"),
     DOWNLOADS("Downloads"),
     PLAYLISTS("Playlists"),
-    ALBUMS("Albums")
+    ALBUMS("Albums"),
+    ARTISTS("Artists")
+}
+
+enum class DownloadsSubView(val label: String) {
+    ALL_SONGS("All Songs"),
+    PLAYLISTS("Playlists"),
+    ALBUMS("Albums"),
+    CACHED_SONGS("Cached Songs")
 }
 
 data class LibraryUiState(
     val selectedTab: LibraryTab = LibraryTab.LIKED_SONGS,
+    val selectedDownloadsSubView: DownloadsSubView = DownloadsSubView.ALL_SONGS,
     val isSyncing: Boolean = false,
     val syncMessage: String? = null,
     val selectedPlaylist: Playlist? = null,
     val playlistTracks: List<Track> = emptyList(),
     val isLoadingPlaylistTracks: Boolean = false,
-    val playlistErrorMessage: String? = null
+    val playlistErrorMessage: String? = null,
+    val selectedArtist: ArtistItem? = null,
+    val artistPage: ArtistPage? = null,
+    val isLoadingArtistPage: Boolean = false,
+    val artistErrorMessage: String? = null
 )
 
 class LibraryViewModel(
@@ -57,8 +73,18 @@ class LibraryViewModel(
     val downloadedTracks: StateFlow<List<Track>> = musicRepository.observeDownloadedTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val cachedTracks: StateFlow<List<Track>> = downloadRepository.observeCachedTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val allPlaylists: StateFlow<List<Playlist>> = musicRepository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val subscribedArtists: StateFlow<List<ArtistItem>> = musicRepository.observeSubscribedArtists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val playlistTrackCrossRefs: StateFlow<List<PlaylistTrackCrossRef>> =
+        musicRepository.observeAllPlaylistTrackCrossRefs()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var hasAutoSyncedSession = false
 
@@ -76,13 +102,25 @@ class LibraryViewModel(
     }
 
     fun selectTab(tab: LibraryTab) {
+        if (tab == LibraryTab.DOWNLOADS) {
+            downloadRepository.refreshCacheSize()
+        }
         _uiState.update {
             it.copy(
                 selectedTab = tab,
                 selectedPlaylist = null,
-                playlistErrorMessage = null
+                playlistErrorMessage = null,
+                selectedArtist = null,
+                artistErrorMessage = null
             )
         }
+    }
+
+    fun selectDownloadsSubView(subView: DownloadsSubView) {
+        if (subView == DownloadsSubView.CACHED_SONGS) {
+            downloadRepository.refreshCacheSize()
+        }
+        _uiState.update { it.copy(selectedDownloadsSubView = subView) }
     }
 
     fun syncLibrary() {
@@ -101,7 +139,8 @@ class LibraryViewModel(
                         it.copy(
                             isSyncing = false,
                             syncMessage = "Synced ${summary.likedSongsCount} liked, " +
-                                "${summary.playlistsCount} playlists, ${summary.albumsCount} albums"
+                                "${summary.playlistsCount} playlists, ${summary.albumsCount} albums, " +
+                                "${summary.artistsCount} artists"
                         )
                     }
                 },
@@ -150,6 +189,17 @@ class LibraryViewModel(
         }
     }
 
+    fun openVirtualDownloadPlaylist(playlist: Playlist, offlineTracks: List<Track>) {
+        _uiState.update {
+            it.copy(
+                selectedPlaylist = playlist,
+                playlistTracks = offlineTracks,
+                isLoadingPlaylistTracks = false,
+                playlistErrorMessage = null
+            )
+        }
+    }
+
     fun closePlaylistDetail() {
         _uiState.update {
             it.copy(
@@ -161,6 +211,141 @@ class LibraryViewModel(
         }
     }
 
+    fun openArtist(artist: ArtistItem) {
+        val initialPage = ArtistPage(
+            artistId = artist.artistId,
+            name = artist.name,
+            subscriberCountText = artist.subtitle,
+            bannerUrl = artist.highResThumbnailUrl
+        )
+        _uiState.update {
+            it.copy(
+                selectedArtist = artist,
+                artistPage = initialPage,
+                isLoadingArtistPage = true,
+                artistErrorMessage = null,
+                selectedPlaylist = null
+            )
+        }
+        viewModelScope.launch {
+            val result = musicRepository.fetchArtistPage(
+                artistId = artist.artistId,
+                fallbackArtist = artist
+            )
+            result.fold(
+                onSuccess = { page ->
+                    _uiState.update {
+                        if (it.selectedArtist?.artistId == artist.artistId) {
+                            it.copy(
+                                artistPage = page,
+                                isLoadingArtistPage = false,
+                                artistErrorMessage = null
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        if (it.selectedArtist?.artistId == artist.artistId) {
+                            it.copy(
+                                artistPage = null,
+                                isLoadingArtistPage = false,
+                                artistErrorMessage = err.localizedMessage ?: "Failed to load artist"
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun closeArtistDetail() {
+        _uiState.update {
+            it.copy(
+                selectedArtist = null,
+                artistPage = null,
+                isLoadingArtistPage = false,
+                artistErrorMessage = null
+            )
+        }
+    }
+
+    fun createPlaylist(
+        title: String,
+        description: String = "",
+        onCreated: ((Playlist) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val result = musicRepository.createPlaylist(title, description)
+            result.onSuccess { created ->
+                onCreated?.invoke(created)
+            }
+        }
+    }
+
+    fun renamePlaylist(playlist: Playlist, newTitle: String) {
+        viewModelScope.launch {
+            val result = musicRepository.renamePlaylist(playlist, newTitle)
+            result.onSuccess {
+                _uiState.update { state ->
+                    if (state.selectedPlaylist?.playlistId == playlist.playlistId) {
+                        state.copy(selectedPlaylist = state.selectedPlaylist.copy(title = newTitle.trim()))
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun deletePlaylist(playlist: Playlist) {
+        viewModelScope.launch {
+            val result = musicRepository.deletePlaylist(playlist)
+            result.onSuccess {
+                _uiState.update { state ->
+                    if (state.selectedPlaylist?.playlistId == playlist.playlistId) {
+                        state.copy(
+                            selectedPlaylist = null,
+                            playlistTracks = emptyList()
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeTrackFromSelectedPlaylist(track: Track) {
+        val currentPlaylist = _uiState.value.selectedPlaylist ?: return
+        viewModelScope.launch {
+            val result = musicRepository.removeTrackFromPlaylist(currentPlaylist.playlistId, track)
+            result.onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        playlistTracks = state.playlistTracks.filterNot { it.videoId == track.videoId }
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleSaveAlbum(album: Playlist) {
+        viewModelScope.launch {
+            musicRepository.toggleSaveAlbum(album)
+        }
+    }
+
+    fun toggleSubscribeArtist(artist: ArtistItem) {
+        viewModelScope.launch {
+            musicRepository.toggleArtistSubscription(artist)
+        }
+    }
+
     fun playTrack(track: Track, queue: List<Track>) {
         playerConnection.playTrack(track = track, queue = queue)
     }
@@ -168,6 +353,10 @@ class LibraryViewModel(
     fun shuffleTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
         playerConnection.playShuffled(tracks)
+    }
+
+    fun startRadio(track: Track) {
+        playerConnection.startRadio(track)
     }
 
     fun toggleLike(track: Track) {
@@ -181,6 +370,17 @@ class LibraryViewModel(
                         } else {
                             item
                         }
+                    },
+                    artistPage = state.artistPage?.let { page ->
+                        page.copy(
+                            topSongs = page.topSongs.map { item ->
+                                if (item.videoId == track.videoId) {
+                                    item.copy(isLiked = !item.isLiked)
+                                } else {
+                                    item
+                                }
+                            }
+                        )
                     }
                 )
             }

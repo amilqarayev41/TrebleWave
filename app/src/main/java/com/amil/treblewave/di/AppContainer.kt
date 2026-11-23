@@ -61,7 +61,8 @@ class AppContainer(context: Context) {
             innerTubeClient = innerTubeClient,
             authManager = authManager,
             trackDao = database.trackDao(),
-            playlistDao = database.playlistDao()
+            playlistDao = database.playlistDao(),
+            artistDao = database.artistDao()
         )
     }
 

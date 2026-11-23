@@ -7,6 +7,7 @@ import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
+import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.StreamInfo
 import com.amil.treblewave.domain.model.SyncedLyricLine
 import com.amil.treblewave.domain.model.Track
@@ -430,6 +431,7 @@ object InnerTubeParser {
         root: JsonObject,
         filterHint: SearchFilter? = null
     ): SearchResults {
+        var topResult: SearchTopResult? = null
         val artists = mutableListOf<ArtistItem>()
         val albums = mutableListOf<Playlist>()
         val playlists = mutableListOf<Playlist>()
@@ -485,6 +487,11 @@ object InnerTubeParser {
                         parseCardShelfResult(
                             card = cardObj,
                             filterHint = filterHint,
+                            onTopResult = { candidateTop ->
+                                if (topResult == null) {
+                                    topResult = candidateTop
+                                }
+                            },
                             onArtist = { artist ->
                                 if (seenArtistIds.add(artist.artistId)) artists.add(artist)
                             },
@@ -554,6 +561,13 @@ object InnerTubeParser {
                                         if (seenVideoIds.add(track.videoId)) {
                                             videos.add(track)
                                         }
+                                        // If an unfiltered search returns an official artist OMV or "(Official Audio)" track,
+                                        // also surface it in songs so exact official songs (like Drake - Hotline Bling) are never dropped.
+                                        val isOfficialArtistOrAudio = !track.artistId.isNullOrBlank() ||
+                                            track.title.contains("Official Audio", ignoreCase = true)
+                                        if (filterHint != SearchFilter.VIDEOS && isOfficialArtistOrAudio) {
+                                            addOrUpgradeSong(track.copy(album = null))
+                                        }
                                     } else {
                                         addOrUpgradeSong(track)
                                     }
@@ -605,6 +619,7 @@ object InnerTubeParser {
 
         visit(root["contents"])
         return SearchResults(
+            topResult = topResult,
             songs = songs,
             artists = deduplicateOfficialArtists(artists),
             albums = albums,
@@ -719,6 +734,7 @@ object InnerTubeParser {
     private fun parseCardShelfResult(
         card: JsonObject,
         filterHint: SearchFilter?,
+        onTopResult: (SearchTopResult) -> Unit,
         onArtist: (ArtistItem) -> Unit,
         onAlbum: (Playlist) -> Unit,
         onPlaylist: (Playlist) -> Unit,
@@ -753,14 +769,14 @@ object InnerTubeParser {
                 cardFallbackArtist = title
                 val rawSub = joinRunsText(subtitleRuns)
                 if (rawSub?.startsWith("Profile", ignoreCase = true) != true) {
-                    onArtist(
-                        ArtistItem(
-                            artistId = browseId,
-                            name = title,
-                            subtitle = rawSub,
-                            thumbnailUrl = thumbUrl
-                        )
+                    val artistItem = ArtistItem(
+                        artistId = browseId,
+                        name = title,
+                        subtitle = rawSub,
+                        thumbnailUrl = thumbUrl
                     )
+                    onTopResult(SearchTopResult.ArtistResult(artistItem))
+                    onArtist(artistItem)
                 }
             }
 
@@ -775,20 +791,21 @@ object InnerTubeParser {
                 )
                 cardFallbackArtist = parsedAlbum.cleanArtistSubtitle
                     .takeIf { !it.equals("Album", ignoreCase = true) && !YEAR_REGEX.matches(it) }
+                onTopResult(SearchTopResult.AlbumResult(parsedAlbum))
                 onAlbum(parsedAlbum)
             }
 
             isPlaylistBrowse(browseId, pageType) && !browseId.isNullOrBlank() -> {
-                onPlaylist(
-                    Playlist(
-                        playlistId = browseId,
-                        title = title,
-                        subtitle = extractCleanSubtitleFromRuns(subtitleRuns, isAlbum = false) ?: subtitle,
-                        thumbnailUrl = thumbUrl,
-                        isAlbum = false,
-                        isExplicit = false
-                    )
+                val parsedPlaylist = Playlist(
+                    playlistId = browseId,
+                    title = title,
+                    subtitle = extractCleanSubtitleFromRuns(subtitleRuns, isAlbum = false) ?: subtitle,
+                    thumbnailUrl = thumbUrl,
+                    isAlbum = false,
+                    isExplicit = false
                 )
+                onTopResult(SearchTopResult.PlaylistResult(parsedPlaylist))
+                onPlaylist(parsedPlaylist)
             }
 
             else -> {
@@ -801,7 +818,9 @@ object InnerTubeParser {
 
                 if (!videoId.isNullOrBlank() && !isPodcastOrEpisodeRenderer(card)) {
                     var artist: String? = null
+                    var artistId: String? = null
                     var album: String? = null
+                    var albumId: String? = null
                     var durationSeconds: Int? = null
                     val fallbackTokens = mutableListOf<String>()
 
@@ -832,9 +851,15 @@ object InnerTubeParser {
                                 when {
                                     isArtistBrowse(runBrowseId, runPageType) -> {
                                         if (artist == null) artist = token else if (!artist.contains(token)) artist += ", $token"
+                                        if (artistId == null && !runBrowseId.isNullOrBlank()) {
+                                            artistId = runBrowseId
+                                        }
                                     }
                                     isAlbumBrowse(runBrowseId, runPageType) -> {
                                         if (album == null) album = token
+                                        if (albumId == null && !runBrowseId.isNullOrBlank()) {
+                                            albumId = runBrowseId
+                                        }
                                     }
                                     !YEAR_REGEX.matches(token) && !COUNT_SUFFIX_REGEX.matches(token) -> {
                                         fallbackTokens.add(token)
@@ -852,12 +877,29 @@ object InnerTubeParser {
                         title = title,
                         artist = resolvedArtist,
                         album = album ?: fallbackTokens.getOrNull(1),
+                        artistId = artistId,
+                        albumId = albumId,
                         durationSeconds = durationSeconds,
                         thumbnailUrl = thumbUrl,
                         isExplicit = isExplicit,
                         musicVideoType = extractMusicVideoType(card)
                     )
-                    if (isVideoCard) onVideo(track) else onSong(track)
+                    onTopResult(
+                        SearchTopResult.TrackResult(
+                            track = track,
+                            typeLabel = if (isVideoCard) "Video" else "Song"
+                        )
+                    )
+                    if (isVideoCard) {
+                        onVideo(track)
+                        // When the Top Result card is an official artist track (e.g. Drake - Hotline Bling),
+                        // also include it in Songs so it appears at the top of the Songs section.
+                        if (!artistId.isNullOrBlank() || filterHint == SearchFilter.SONGS) {
+                            onSong(track)
+                        }
+                    } else {
+                        onSong(track)
+                    }
                 }
             }
         }

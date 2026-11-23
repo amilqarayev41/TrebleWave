@@ -76,14 +76,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -92,8 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistItem
@@ -106,6 +110,7 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -306,159 +311,147 @@ fun NowPlayingSheet(
         )
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (selectedTab != NowPlayingTab.PLAYER) {
-                selectedTab = NowPlayingTab.PLAYER
-            } else {
-                onDismiss()
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        BackHandler {
-            if (selectedTab != NowPlayingTab.PLAYER) {
-                selectedTab = NowPlayingTab.PLAYER
-            } else {
-                onDismiss()
-            }
+    BackHandler {
+        if (selectedTab != NowPlayingTab.PLAYER) {
+            selectedTab = NowPlayingTab.PLAYER
+        } else {
+            onDismiss()
         }
+    }
 
-        val backgroundBrush = Brush.verticalGradient(
-            0.0f to animatedAmbientColor,
-            0.52f to TrebleWaveColors.Black,
-            1.0f to TrebleWaveColors.Black
-        )
+    val backgroundBrush = Brush.verticalGradient(
+        0.0f to animatedAmbientColor,
+        0.52f to TrebleWaveColors.Black,
+        1.0f to TrebleWaveColors.Black
+    )
 
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = TrebleWaveColors.Black
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f),
+        color = TrebleWaveColors.Black
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundBrush)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(backgroundBrush)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                // 1. Top Bar: Collapse button, Sleep Timer pill/button, and ⋮ Options Menu
-                NowPlayingTopBar(
-                    sleepTimerRemainingMs = playerState.sleepTimerRemainingMs,
-                    sleepTimerEndOfTrack = playerState.sleepTimerEndOfTrack,
-                    onCollapse = onDismiss,
-                    onOpenSleepTimer = { showSleepTimerSheet = true },
-                    onOpenTrackMenu = { showTrackOptionsSheet = true }
+            // 1. Top Bar: Collapse button, Sleep Timer pill/button, and ⋮ Options Menu
+            NowPlayingTopBar(
+                sleepTimerRemainingMs = playerState.sleepTimerRemainingMs,
+                sleepTimerEndOfTrack = playerState.sleepTimerEndOfTrack,
+                onCollapse = onDismiss,
+                onOpenSleepTimer = { showSleepTimerSheet = true },
+                onOpenTrackMenu = { showTrackOptionsSheet = true }
+            )
+
+            // Compact mini track header when viewing Up Next, Lyrics, or Related tabs
+            if (selectedTab != NowPlayingTab.PLAYER) {
+                CompactPlayingHeader(
+                    track = track,
+                    isPlaying = playerState.isPlaying,
+                    isBuffering = playerState.isBuffering,
+                    onClickHeader = { selectedTab = NowPlayingTab.PLAYER },
+                    onTogglePlayPause = onTogglePlayPause
                 )
+            }
 
-                // Compact mini track header when viewing Up Next, Lyrics, or Related tabs
-                if (selectedTab != NowPlayingTab.PLAYER) {
-                    CompactPlayingHeader(
-                        track = track,
-                        isPlaying = playerState.isPlaying,
-                        isBuffering = playerState.isBuffering,
-                        onClickHeader = { selectedTab = NowPlayingTab.PLAYER },
-                        onTogglePlayPause = onTogglePlayPause
-                    )
-                }
-
-                // 2. Main Body Area (Player / Up Next / Lyrics / Related)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    when (selectedTab) {
-                        NowPlayingTab.PLAYER -> {
-                            FullPlayerMainContent(
-                                track = track,
-                                playerState = playerState,
-                                effectiveDownloadState = effectiveDownloadState,
-                                displayPositionMs = displayPositionMs,
-                                durationMs = durationMs,
-                                onSliderDragChange = { newVal ->
-                                    isDraggingSlider = true
-                                    sliderPositionMs = newVal
-                                },
-                                onSliderDragFinished = {
-                                    val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
-                                    pendingSeekTargetMs = targetMs
-                                    isDraggingSlider = false
-                                    onSeekTo(targetMs)
-                                },
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipPrevious = onSkipPrevious,
-                                onSkipNext = onSkipNext,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeatMode = onCycleRepeatMode,
-                                onToggleLike = { onToggleLike(track) },
-                                onToggleDownload = { onToggleDownload(track) },
-                                onStartRadio = { onStartRadio(track) },
-                                onGoToArtist = actionHandler?.let { handler ->
-                                    {
-                                        onDismiss()
-                                        handler.onGoToArtist(track)
-                                    }
+            // 2. Main Body Area (Player / Up Next / Lyrics / Related)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (selectedTab) {
+                    NowPlayingTab.PLAYER -> {
+                        FullPlayerMainContent(
+                            track = track,
+                            playerState = playerState,
+                            effectiveDownloadState = effectiveDownloadState,
+                            displayPositionMs = displayPositionMs,
+                            durationMs = durationMs,
+                            onSliderDragChange = { newVal ->
+                                isDraggingSlider = true
+                                sliderPositionMs = newVal
+                            },
+                            onSliderDragFinished = {
+                                val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
+                                pendingSeekTargetMs = targetMs
+                                isDraggingSlider = false
+                                onSeekTo(targetMs)
+                            },
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeatMode = onCycleRepeatMode,
+                            onToggleLike = { onToggleLike(track) },
+                            onToggleDownload = { onToggleDownload(track) },
+                            onStartRadio = { onStartRadio(track) },
+                            onGoToArtist = actionHandler?.let { handler ->
+                                {
+                                    onDismiss()
+                                    handler.onGoToArtist(track)
                                 }
-                            )
-                        }
+                            }
+                        )
+                    }
 
-                        NowPlayingTab.UP_NEXT -> {
-                            UpNextQueuePanel(
-                                queue = playerState.queue,
-                                currentQueueIndex = playerState.currentQueueIndex,
-                                autoplayEnabled = playerState.autoplayEnabled,
-                                isFetchingRadio = playerState.isFetchingRadio,
-                                onToggleAutoplay = onToggleAutoplay,
-                                onClearQueue = onClearQueue,
-                                onSelectQueueIndex = onSelectQueueIndex,
-                                onMoveQueueItem = onMoveQueueItem,
-                                onRemoveQueueItem = onRemoveQueueItem
-                            )
-                        }
+                    NowPlayingTab.UP_NEXT -> {
+                        UpNextQueuePanel(
+                            queue = playerState.queue,
+                            currentQueueIndex = playerState.currentQueueIndex,
+                            autoplayEnabled = playerState.autoplayEnabled,
+                            isFetchingRadio = playerState.isFetchingRadio,
+                            onToggleAutoplay = onToggleAutoplay,
+                            onClearQueue = onClearQueue,
+                            onSelectQueueIndex = onSelectQueueIndex,
+                            onMoveQueueItem = onMoveQueueItem,
+                            onRemoveQueueItem = onRemoveQueueItem
+                        )
+                    }
 
-                        NowPlayingTab.LYRICS -> {
-                            LyricsPanel(
-                                lyrics = trackLyrics,
-                                isLoading = isLoadingLyrics,
-                                currentPositionMs = displayPositionMs,
-                                onSeekTo = onSeekTo
-                            )
-                        }
+                    NowPlayingTab.LYRICS -> {
+                        LyricsPanel(
+                            lyrics = trackLyrics,
+                            isLoading = isLoadingLyrics,
+                            currentPositionMs = displayPositionMs,
+                            onSeekTo = onSeekTo
+                        )
+                    }
 
-                        NowPlayingTab.RELATED -> {
-                            RelatedPanel(
-                                relatedContent = relatedContent,
-                                isLoading = isLoadingRelated,
-                                currentPlayingVideoId = track.videoId,
-                                downloadProgressMap = downloadProgressMap,
-                                onTrackClick = { clicked, queue ->
-                                    onPlayTrackFromRelated(clicked, queue)
-                                },
-                                onAlbumOrPlaylistClick = { item ->
-                                    onDismiss()
-                                    onOpenAlbumOrPlaylistFromRelated(item)
-                                },
-                                onArtistClick = { artist ->
-                                    onDismiss()
-                                    onOpenArtistFromRelated(artist)
-                                },
-                                onToggleLike = onToggleLike,
-                                onToggleDownload = onToggleDownload
-                            )
-                        }
+                    NowPlayingTab.RELATED -> {
+                        RelatedPanel(
+                            relatedContent = relatedContent,
+                            isLoading = isLoadingRelated,
+                            currentPlayingVideoId = track.videoId,
+                            downloadProgressMap = downloadProgressMap,
+                            onTrackClick = { clicked, queue ->
+                                onPlayTrackFromRelated(clicked, queue)
+                            },
+                            onAlbumOrPlaylistClick = { item ->
+                                onDismiss()
+                                onOpenAlbumOrPlaylistFromRelated(item)
+                            },
+                            onArtistClick = { artist ->
+                                onDismiss()
+                                onOpenArtistFromRelated(artist)
+                            },
+                            onToggleLike = onToggleLike,
+                            onToggleDownload = onToggleDownload
+                        )
                     }
                 }
-
-                // 3. Bottom Tab Selector (Player | Up Next | Lyrics | Related)
-                NowPlayingBottomTabBar(
-                    selectedTab = selectedTab,
-                    queueSize = playerState.queue.size,
-                    onSelectTab = { selectedTab = it }
-                )
             }
+
+            // 3. Bottom Tab Selector (Player | Up Next | Lyrics | Related)
+            NowPlayingBottomTabBar(
+                selectedTab = selectedTab,
+                queueSize = playerState.queue.size,
+                onSelectTab = { selectedTab = it }
+            )
         }
     }
 }
@@ -893,15 +886,16 @@ private fun FullPlayerMainContent(
                 onClick = onTogglePlayPause,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = TrebleWaveColors.White,
-                    contentColor = TrebleWaveColors.Black
+                    contentColor = Color.Black
                 ),
                 modifier = Modifier.size(68.dp)
             ) {
                 if (playerState.isBuffering) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(28.dp),
-                        color = TrebleWaveColors.Black,
-                        strokeWidth = 2.5.dp
+                        color = Color.Black,
+                        trackColor = Color.Black.copy(alpha = 0.16f),
+                        strokeWidth = 3.dp
                     )
                 } else {
                     Icon(
@@ -911,6 +905,7 @@ private fun FullPlayerMainContent(
                             Icons.Default.PlayArrow
                         },
                         contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                        tint = Color.Black,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -1018,48 +1013,59 @@ private fun NowPlayingBottomTabBar(
     queueSize: Int,
     onSelectTab: (NowPlayingTab) -> Unit
 ) {
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .height(42.dp)
-            .clip(RoundedCornerShape(50))
-            .background(TrebleWaveColors.Gray20)
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
     ) {
-        NowPlayingTab.entries.forEach { tab ->
-            val isSelected = selectedTab == tab
-            val tabTitle = if (tab == NowPlayingTab.UP_NEXT && queueSize > 0) {
-                "Up Next ($queueSize)"
-            } else {
-                tab.label
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isSelected) TrebleWaveColors.Gray40 else Color.Transparent)
-                    .clickable { onSelectTab(tab) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = tabTitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(50))
+                .background(TrebleWaveColors.Gray20)
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NowPlayingTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
+                val tabTitle = if (tab == NowPlayingTab.UP_NEXT && queueSize > 0) {
+                    "Up Next ($queueSize)"
+                } else {
+                    tab.label
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) TrebleWaveColors.Gray40 else Color.Transparent)
+                        .clickable { onSelectTab(tab) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tabTitle,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
 }
 
 // --- Tab 2: Up Next / Queue Panel with Drag-to-Reorder, Swipe-to-Remove & Clear Queue ---
+
+private data class QueueRowEntry(
+    val stableKey: String,
+    val track: Track
+)
 
 @Composable
 private fun UpNextQueuePanel(
@@ -1074,10 +1080,27 @@ private fun UpNextQueuePanel(
     onRemoveQueueItem: (Int) -> Unit
 ) {
     val listState = rememberLazyListState()
-    val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val rowHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
+
+    // Build stable keys per occurrence of a videoId so swapping two rows mid-drag
+    // never changes a row's composable key or cancels its active pointerInput gesture.
+    val queueEntries = remember(queue) {
+        val counts = mutableMapOf<String, Int>()
+        queue.map { track ->
+            val occ = (counts[track.videoId] ?: 0) + 1
+            counts[track.videoId] = occ
+            QueueRowEntry(
+                stableKey = "queue_item_${track.videoId}_$occ",
+                track = track
+            )
+        }
+    }
+
+    var draggedStableKey by remember { mutableStateOf<String?>(null) }
+    var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(currentQueueIndex) {
-        if (currentQueueIndex in queue.indices) {
+        if (draggedStableKey == null && currentQueueIndex in queue.indices) {
             listState.animateScrollToItem((currentQueueIndex - 1).coerceAtLeast(0))
         }
     }
@@ -1153,7 +1176,7 @@ private fun UpNextQueuePanel(
 
         HorizontalDivider(color = TrebleWaveColors.Gray20)
 
-        if (queue.isEmpty()) {
+        if (queueEntries.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1170,32 +1193,45 @@ private fun UpNextQueuePanel(
         } else {
             LazyColumn(
                 state = listState,
+                userScrollEnabled = draggedStableKey == null,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 itemsIndexed(
-                    items = queue,
-                    key = { index, item -> "queue_${item.videoId}_$index" }
-                ) { index, item ->
+                    items = queueEntries,
+                    key = { _, entry -> entry.stableKey }
+                ) { index, entry ->
+                    val item = entry.track
                     val isCurrent = index == currentQueueIndex
-                    var swipeX by remember(item.videoId, index) { mutableFloatStateOf(0f) }
-                    var dragYAccumulator by remember(item.videoId, index) { mutableFloatStateOf(0f) }
+                    val isBeingDragged = draggedStableKey == entry.stableKey
+                    val latestIndex by rememberUpdatedState(index)
+                    val latestQueueLastIndex by rememberUpdatedState(queueEntries.lastIndex)
+                    var swipeX by remember(entry.stableKey) { mutableFloatStateOf(0f) }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .offset { IntOffset(swipeX.roundToInt(), 0) }
+                            .zIndex(if (isBeingDragged) 4f else 0f)
+                            .graphicsLayer {
+                                translationX = swipeX
+                                translationY = if (isBeingDragged) dragVisualOffsetY else 0f
+                                scaleX = if (isBeingDragged) 1.02f else 1f
+                                scaleY = if (isBeingDragged) 1.02f else 1f
+                            }
                             .background(
-                                if (isCurrent) TrebleWaveColors.Gray20.copy(alpha = 0.85f)
-                                else Color.Transparent
+                                when {
+                                    isBeingDragged -> Color(0xFF2C2C2C)
+                                    isCurrent -> TrebleWaveColors.Gray20.copy(alpha = 0.85f)
+                                    else -> Color.Transparent
+                                }
                             )
-                            .pointerInput(item.videoId, index) {
+                            .pointerInput(entry.stableKey) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { swipeX = 0f },
                                     onDragCancel = { swipeX = 0f },
                                     onDragEnd = {
                                         if (abs(swipeX) > 130f) {
-                                            onRemoveQueueItem(index)
+                                            onRemoveQueueItem(latestIndex)
                                         }
                                         swipeX = 0f
                                     },
@@ -1205,28 +1241,45 @@ private fun UpNextQueuePanel(
                                     }
                                 )
                             }
-                            .clickable { onSelectQueueIndex(index) }
+                            .clickable(enabled = !isBeingDragged) { onSelectQueueIndex(latestIndex) }
                             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Drag handle for drag-to-reorder
+                        // Drag handle (`=`) for smooth drag-to-reorder without fighting LazyColumn scroll
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .pointerInput(index, queue.size) {
+                                .size(38.dp)
+                                .pointerInput(entry.stableKey) {
                                     detectVerticalDragGestures(
-                                        onDragStart = { dragYAccumulator = 0f },
-                                        onDragCancel = { dragYAccumulator = 0f },
-                                        onDragEnd = { dragYAccumulator = 0f },
+                                        onDragStart = {
+                                            draggedStableKey = entry.stableKey
+                                            dragVisualOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedStableKey = null
+                                            dragVisualOffsetY = 0f
+                                        },
+                                        onDragEnd = {
+                                            draggedStableKey = null
+                                            dragVisualOffsetY = 0f
+                                        },
                                         onVerticalDrag = { change, dragAmount ->
                                             change.consume()
-                                            dragYAccumulator += dragAmount
-                                            val steps = (dragYAccumulator / rowHeightPx).toInt()
-                                            if (steps != 0) {
-                                                val targetIdx = (index + steps).coerceIn(0, queue.lastIndex)
-                                                if (targetIdx != index) {
-                                                    onMoveQueueItem(index, targetIdx)
-                                                    dragYAccumulator = 0f
+                                            dragVisualOffsetY += dragAmount
+                                            val threshold = rowHeightPx * 0.75f
+                                            if (dragVisualOffsetY >= threshold && latestIndex < latestQueueLastIndex) {
+                                                val from = latestIndex
+                                                val to = (from + 1).coerceAtMost(latestQueueLastIndex)
+                                                if (to != from) {
+                                                    onMoveQueueItem(from, to)
+                                                    dragVisualOffsetY -= rowHeightPx
+                                                }
+                                            } else if (dragVisualOffsetY <= -threshold && latestIndex > 0) {
+                                                val from = latestIndex
+                                                val to = (from - 1).coerceAtLeast(0)
+                                                if (to != from) {
+                                                    onMoveQueueItem(from, to)
+                                                    dragVisualOffsetY += rowHeightPx
                                                 }
                                             }
                                         }
@@ -1237,8 +1290,8 @@ private fun UpNextQueuePanel(
                             Icon(
                                 imageVector = Icons.Default.DragHandle,
                                 contentDescription = "Drag to reorder",
-                                tint = TrebleWaveColors.Gray80,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (isBeingDragged) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
 
@@ -1293,7 +1346,7 @@ private fun UpNextQueuePanel(
                         }
 
                         IconButton(
-                            onClick = { onRemoveQueueItem(index) },
+                            onClick = { onRemoveQueueItem(latestIndex) },
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
@@ -1310,7 +1363,7 @@ private fun UpNextQueuePanel(
     }
 }
 
-// --- Tab 3: Lyrics Panel (Time-Synced LRC Auto-Scroll + Static Fallback) ---
+// --- Tab 3: Lyrics Panel (Time-Synced LRC Auto-Scroll with 5s Manual Scroll Pause + Static Fallback) ---
 
 @Composable
 private fun LyricsPanel(
@@ -1370,47 +1423,139 @@ private fun LyricsPanel(
                     .coerceAtLeast(0)
             }
             val listState = rememberLazyListState()
+            val scope = rememberCoroutineScope()
 
-            LaunchedEffect(activeIndex) {
-                val scrollTarget = (activeIndex - 2).coerceAtLeast(0)
-                listState.animateScrollToItem(scrollTarget)
+            var isProgrammaticScroll by remember { mutableStateOf(false) }
+            var isAutoScrollPaused by remember { mutableStateOf(false) }
+            var lastManualScrollTimestamp by remember { mutableLongStateOf(0L) }
+
+            // Detect user-initiated manual scrolling and pause auto-scroll
+            LaunchedEffect(listState.isScrollInProgress) {
+                if (listState.isScrollInProgress && !isProgrammaticScroll) {
+                    isAutoScrollPaused = true
+                    lastManualScrollTimestamp = System.currentTimeMillis()
+                } else if (!listState.isScrollInProgress && isAutoScrollPaused) {
+                    lastManualScrollTimestamp = System.currentTimeMillis()
+                }
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                itemsIndexed(
-                    items = syncedLines,
-                    key = { index, line -> "lyric_${line.timeMs}_$index" }
-                ) { index, line ->
-                    val isActive = index == activeIndex
-                    val displayLine = line.text.ifBlank { "♪" }
-                    Text(
-                        text = displayLine,
-                        fontFamily = InterFontFamily,
-                        fontSize = if (isActive) 20.sp else 16.sp,
-                        lineHeight = if (isActive) 28.sp else 24.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) TrebleWaveColors.White else TrebleWaveColors.Gray80,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSeekTo(line.timeMs) }
-                            .padding(vertical = 4.dp)
-                    )
+            // Resume auto-scroll 5 seconds after manual scrolling stops
+            LaunchedEffect(isAutoScrollPaused, lastManualScrollTimestamp, listState.isScrollInProgress) {
+                if (isAutoScrollPaused && !listState.isScrollInProgress) {
+                    delay(5_000L)
+                    isAutoScrollPaused = false
+                    val scrollTarget = (activeIndex - 2).coerceAtLeast(0)
+                    isProgrammaticScroll = true
+                    runCatching { listState.animateScrollToItem(scrollTarget) }
+                    isProgrammaticScroll = false
+                }
+            }
+
+            LaunchedEffect(activeIndex) {
+                if (!isAutoScrollPaused && !listState.isScrollInProgress) {
+                    val scrollTarget = (activeIndex - 2).coerceAtLeast(0)
+                    isProgrammaticScroll = true
+                    runCatching { listState.animateScrollToItem(scrollTarget) }
+                    isProgrammaticScroll = false
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 24.dp,
+                        end = 24.dp,
+                        top = 34.dp,
+                        bottom = 36.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    itemsIndexed(
+                        items = syncedLines,
+                        key = { index, line -> "lyric_${line.timeMs}_$index" }
+                    ) { index, line ->
+                        val isActive = index == activeIndex
+                        val displayLine = line.text.ifBlank { "♪" }
+                        Text(
+                            text = displayLine,
+                            fontFamily = InterFontFamily,
+                            fontSize = if (isActive) 20.sp else 16.sp,
+                            lineHeight = if (isActive) 28.sp else 24.sp,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isActive) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    isAutoScrollPaused = false
+                                    onSeekTo(line.timeMs)
+                                }
+                                .padding(vertical = 4.dp)
+                        )
+                    }
+
+                    lyrics.source?.takeIf { it.isNotBlank() }?.let { src ->
+                        item(key = "lyrics_source_footer") {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = src,
+                                fontFamily = InterFontFamily,
+                                fontSize = 12.sp,
+                                color = TrebleWaveColors.Gray80
+                            )
+                        }
+                    }
                 }
 
-                lyrics.source?.takeIf { it.isNotBlank() }?.let { src ->
-                    item(key = "lyrics_source_footer") {
-                        Spacer(modifier = Modifier.height(12.dp))
+                // Subtle top fade below the sticky CompactPlayingHeader
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(22.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to TrebleWaveColors.Black.copy(alpha = 0.72f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
+
+                // Floating "Sync" pill when manual scroll has paused auto-scroll
+                if (isAutoScrollPaused) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 12.dp, end = 16.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(TrebleWaveColors.Gray40)
+                            .clickable {
+                                isAutoScrollPaused = false
+                                scope.launch {
+                                    val scrollTarget = (activeIndex - 2).coerceAtLeast(0)
+                                    isProgrammaticScroll = true
+                                    runCatching { listState.animateScrollToItem(scrollTarget) }
+                                    isProgrammaticScroll = false
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lyrics,
+                            contentDescription = "Re-sync lyrics",
+                            tint = TrebleWaveColors.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = src,
+                            text = "Sync",
                             fontFamily = InterFontFamily,
                             fontSize = 12.sp,
-                            color = TrebleWaveColors.Gray80
+                            fontWeight = FontWeight.Bold,
+                            color = TrebleWaveColors.White
                         )
                     }
                 }
@@ -1420,7 +1565,7 @@ private fun LyricsPanel(
         else -> {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp)
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 26.dp)
             ) {
                 item(key = "plain_lyrics_body") {
                     Text(

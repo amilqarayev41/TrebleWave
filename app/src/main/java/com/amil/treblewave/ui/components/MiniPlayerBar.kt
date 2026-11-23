@@ -60,7 +60,6 @@ fun MiniPlayerBar(
     if (currentTrack == null && playerState.errorMessage == null) return
 
     var dragX by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
-    var dragY by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
 
     val durationMs = playerState.durationMs.takeIf { it > 0L }
         ?: ((currentTrack?.durationSeconds ?: 0) * 1000L)
@@ -76,43 +75,33 @@ fun MiniPlayerBar(
             .offset {
                 IntOffset(
                     x = (dragX * 0.25f).roundToInt(),
-                    y = dragY.coerceAtLeast(0f).times(0.35f).roundToInt()
+                    y = 0
                 )
             }
             .pointerInput(currentTrack?.videoId) {
                 detectDragGestures(
                     onDragStart = {
                         dragX = 0f
-                        dragY = 0f
                     },
                     onDragCancel = {
                         dragX = 0f
-                        dragY = 0f
                     },
                     onDragEnd = {
-                        val absX = abs(dragX)
-                        val absY = abs(dragY)
                         when {
-                            dragY > 85f && absY > absX -> {
-                                onStopAndDismiss()
-                            }
-                            dragY < -85f && absY > absX && currentTrack != null -> {
-                                onOpenNowPlaying()
-                            }
-                            dragX < -95f && absX > absY -> {
+                            dragX < -95f -> {
                                 onSkipNext()
                             }
-                            dragX > 95f && absX > absY -> {
+                            dragX > 95f -> {
                                 onSkipPrevious()
                             }
                         }
                         dragX = 0f
-                        dragY = 0f
                     },
                     onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragX += dragAmount.x
-                        dragY += dragAmount.y
+                        if (abs(dragAmount.x) >= abs(dragAmount.y)) {
+                            change.consume()
+                            dragX += dragAmount.x
+                        }
                     }
                 )
             }

@@ -1,6 +1,8 @@
 package com.amil.treblewave.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -74,7 +77,9 @@ fun TrackListItem(
     onTrackClick: (Track) -> Unit,
     onToggleLike: ((Track) -> Unit)? = null,
     onToggleDownload: ((Track) -> Unit)? = null,
+    onRemoveFromPlaylist: ((Track) -> Unit)? = null,
     downloadProgress: TrackDownloadProgress? = null,
+    isCachedOffline: Boolean = false,
     trackNumber: Int? = null,
     showThumbnail: Boolean = true,
     showDivider: Boolean = false,
@@ -110,6 +115,12 @@ fun TrackListItem(
                 {
                     showMenuSheet = false
                     handler.onAddToPlaylist(track)
+                }
+            },
+            onRemoveFromPlaylist = onRemoveFromPlaylist?.let { callback ->
+                {
+                    showMenuSheet = false
+                    callback(track)
                 }
             },
             onToggleLike = onToggleLike?.let { callback ->
@@ -227,7 +238,9 @@ fun TrackListItem(
                         }
                         DownloadState.DOWNLOADED -> add("Offline")
                         DownloadState.FAILED -> add("Download failed")
-                        DownloadState.NOT_DOWNLOADED -> Unit
+                        DownloadState.NOT_DOWNLOADED -> {
+                            if (isCachedOffline) add("Cached")
+                        }
                     }
                 }.joinToString(" • ")
 
@@ -251,14 +264,55 @@ fun TrackListItem(
                 }
             }
 
-            if (effectiveDownloadState == DownloadState.DOWNLOADING) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .padding(end = 4.dp),
-                    strokeWidth = 2.dp,
-                    color = TrebleWaveColors.White
-                )
+            when (effectiveDownloadState) {
+                DownloadState.DOWNLOADING -> {
+                    val pct = (downloadProgress?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (pct > 1f) {
+                                CircularProgressIndicator(
+                                    progress = { (pct / 100f).coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TrebleWaveColors.White,
+                                    trackColor = TrebleWaveColors.Gray40
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TrebleWaveColors.White
+                                )
+                            }
+                        }
+                        if (pct >= 1f) {
+                            Text(
+                                text = "${pct.toInt()}%",
+                                fontFamily = InterFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TrebleWaveColors.White
+                            )
+                        }
+                    }
+                }
+
+                DownloadState.DOWNLOADED -> {
+                    Icon(
+                        imageVector = Icons.Default.DownloadDone,
+                        contentDescription = "Downloaded offline",
+                        tint = TrebleWaveColors.Gray80,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(16.dp)
+                    )
+                }
+
+                else -> Unit
             }
 
             IconButton(
@@ -291,6 +345,7 @@ fun TrackOptionsBottomSheet(
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onToggleLike: (() -> Unit)? = null,
     onToggleDownload: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
@@ -406,6 +461,14 @@ fun TrackOptionsBottomSheet(
                     icon = Icons.AutoMirrored.Filled.PlaylistAdd,
                     label = "Add to playlist",
                     onClick = onAddToPlaylist
+                )
+            }
+
+            if (onRemoveFromPlaylist != null) {
+                SheetOptionRow(
+                    icon = Icons.Default.DeleteOutline,
+                    label = "Remove from playlist",
+                    onClick = onRemoveFromPlaylist
                 )
             }
 

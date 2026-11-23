@@ -85,7 +85,11 @@ fun DownloadsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clear")
+                        Text(
+                            text = "Clear",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     Button(
@@ -98,7 +102,11 @@ fun DownloadsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Play All")
+                        Text(
+                            text = "Play All",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

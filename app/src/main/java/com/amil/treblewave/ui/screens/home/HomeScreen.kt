@@ -67,9 +67,19 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
+    val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
 
     when (val activeDetail = uiState.activeDetail) {
         is SearchDetailDestination.Artist -> {
+            val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
+            val currentArtistItem = activeDetail.page?.let { page ->
+                activeDetail.artistItem.copy(
+                    name = page.name,
+                    subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
+                    thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
+                )
+            } ?: activeDetail.artistItem
             ArtistDetailPage(
                 artistPage = activeDetail.page,
                 isLoading = activeDetail.isLoading,
@@ -80,6 +90,10 @@ fun HomeScreen(
                 onRetry = viewModel::retryActiveArtist,
                 onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
                 onPlayTopSongs = viewModel::playAllTracks,
+                onShuffleTopSongs = viewModel::shuffleAllTracks,
+                onStartArtistRadio = viewModel::startRadio,
+                isSubscribed = isSubscribed,
+                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                 onAlbumClick = viewModel::openAlbumOrPlaylist,
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
@@ -89,6 +103,19 @@ fun HomeScreen(
         }
 
         is SearchDetailDestination.Album -> {
+            val albumId = activeDetail.albumItem.playlistId
+            val isSaved = savedPlaylists.any {
+                it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
+            }
+            val currentAlbumItem = activeDetail.page?.let { page ->
+                activeDetail.albumItem.copy(
+                    title = page.title,
+                    subtitle = page.artistName,
+                    thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
+                    isAlbum = !page.isPlaylist,
+                    isExplicit = page.isExplicit
+                )
+            } ?: activeDetail.albumItem
             AlbumDetailPage(
                 albumPage = activeDetail.page,
                 isLoading = activeDetail.isLoading,
@@ -104,6 +131,8 @@ fun HomeScreen(
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
                 onArtistClick = viewModel::openArtist,
+                isSaved = isSaved,
+                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem) },
                 modifier = modifier
             )
             return

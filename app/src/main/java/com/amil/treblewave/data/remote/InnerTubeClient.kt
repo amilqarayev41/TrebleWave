@@ -7,12 +7,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -336,6 +339,192 @@ class InnerTubeClient(
     }
 
     /**
+     * Saves or removes a playlist/album from the user's YouTube Music library.
+     */
+    suspend fun setPlaylistOrAlbumLikeRemote(
+        playlistId: String,
+        isSaved: Boolean
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL")
+        val endpoint = if (isSaved) "like/like" else "like/removelike"
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            putJsonObject("target") {
+                put("playlistId", cleanId)
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Subscribes or unsubscribes to an artist channel (`UC...`) in the user's YouTube Music account.
+     */
+    suspend fun setArtistSubscriptionRemote(
+        artistChannelId: String,
+        subscribe: Boolean
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            putJsonArray("channelIds") {
+                add(artistChannelId)
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Creates a new playlist in the user's YouTube Music account and returns the created `playlistId` if successful.
+     */
+    suspend fun createPlaylistRemote(
+        title: String,
+        description: String = "",
+        privacyStatus: String = "PRIVATE",
+        videoIds: List<String> = emptyList()
+    ): String? = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            put("title", title)
+            put("description", description)
+            put("privacyStatus", privacyStatus)
+            if (videoIds.isNotEmpty()) {
+                putJsonArray("videoIds") {
+                    videoIds.forEach { add(it) }
+                }
+            }
+        }
+        val response = postJson(
+            url = "$YTM_BASE_URL/playlist/create?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+        response["playlistId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Renames an existing user playlist on YouTube Music (`ACTION_SET_PLAYLIST_NAME`).
+     */
+    suspend fun renamePlaylistRemote(
+        playlistId: String,
+        newTitle: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL")
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_SET_PLAYLIST_NAME")
+                    put("playlistName", newTitle)
+                }
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/browse/edit_playlist?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Deletes an existing user playlist on YouTube Music (`/playlist/delete`).
+     */
+    suspend fun deletePlaylistRemote(
+        playlistId: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL")
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            put("playlistId", cleanId)
+        }
+        postJson(
+            url = "$YTM_BASE_URL/playlist/delete?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Appends a track to a user playlist on YouTube Music (`ACTION_ADD_VIDEO`).
+     */
+    suspend fun addTrackToPlaylistRemote(
+        playlistId: String,
+        videoId: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL")
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_ADD_VIDEO")
+                    put("addedVideoId", videoId)
+                    put("dedupeOption", "DEDUPE_OPTION_SKIP")
+                }
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/browse/edit_playlist?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
+     * Removes a track from a user playlist on YouTube Music (`ACTION_REMOVE_VIDEO_BY_VIDEO_ID`).
+     */
+    suspend fun removeTrackFromPlaylistRemote(
+        playlistId: String,
+        videoId: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL")
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
+                    put("removedVideoId", videoId)
+                }
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/browse/edit_playlist?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
      * Calls the InnerTube `/player` endpoint for a given videoId and client profile to extract adaptive audio streams.
      */
     suspend fun player(
@@ -547,5 +736,6 @@ class InnerTubeClient(
         const val BROWSE_LIBRARY_CORPUS_ALBUMS = "FEmusic_library_corpus_track_albums"
         const val BROWSE_LIBRARY_LANDING = "FEmusic_library_landing"
         const val BROWSE_LIKED_ARTISTS = "FEmusic_library_corpus_track_artists"
+        const val BROWSE_SUBSCRIBED_ARTISTS = "FEmusic_library_corpus_artists"
     }
 }

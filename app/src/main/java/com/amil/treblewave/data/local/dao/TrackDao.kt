@@ -26,10 +26,14 @@ interface TrackDao {
         """
         SELECT * FROM tracks
         WHERE downloadState IN ('DOWNLOADED', 'DOWNLOADING', 'FAILED')
-        ORDER BY updatedAtEpochMs DESC
+        ORDER BY CASE WHEN downloadedAtEpochMs > 0 THEN downloadedAtEpochMs ELSE updatedAtEpochMs END DESC,
+                 title COLLATE NOCASE ASC
         """
     )
     fun observeDownloadedTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY updatedAtEpochMs DESC")
+    fun observeAllTracks(): Flow<List<TrackEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrack(track: TrackEntity)
@@ -37,7 +41,18 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Query("UPDATE tracks SET downloadState = :state, updatedAtEpochMs = :updatedAt WHERE videoId = :videoId")
+    @Query(
+        """
+        UPDATE tracks
+        SET downloadState = :state,
+            downloadedAtEpochMs = CASE
+                WHEN :state = 'NOT_DOWNLOADED' THEN 0
+                WHEN downloadedAtEpochMs > 0 THEN downloadedAtEpochMs
+                ELSE :updatedAt
+            END
+        WHERE videoId = :videoId
+        """
+    )
     suspend fun updateDownloadState(
         videoId: String,
         state: String,

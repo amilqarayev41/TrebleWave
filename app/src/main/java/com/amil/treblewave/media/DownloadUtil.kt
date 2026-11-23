@@ -3,6 +3,7 @@ package com.amil.treblewave.media
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -31,17 +32,38 @@ class DownloadUtil(
 ) {
     private val appContext = context.applicationContext
 
+    @Volatile
+    var onStreamAccessedCallback: (() -> Unit)? = null
+
     val databaseProvider: DatabaseProvider by lazy {
         StandaloneDatabaseProvider(appContext)
     }
 
     /**
      * Persistent cache for downloaded and streamed audio tracks, keyed by `videoId`.
-     * Uses [NoOpCacheEvictor] so offline downloads are never evicted automatically.
+     * Uses [NoOpCacheEvictor] so offline downloads and cached streams persist across app restarts.
      */
     val downloadCache: SimpleCache by lazy {
         val cacheDir = File(appContext.filesDir, "ytm_audio_cache")
         SimpleCache(cacheDir, NoOpCacheEvictor(), databaseProvider)
+    }
+
+    /**
+     * Returns all track `videoId`s (including original OMV IDs mapped to ATV cache keys)
+     * that currently have at least [MIN_CACHED_STREAM_BYTES] stored in [downloadCache].
+     */
+    fun getCachedStreamVideoIds(): Set<String> {
+        return runCatching {
+            val keys = downloadCache.keys.toList()
+            val matchedIds = mutableSetOf<String>()
+            for (key in keys) {
+                val cachedBytes = downloadCache.getCachedBytes(key, 0L, C.LENGTH_UNSET.toLong())
+                if (cachedBytes >= MIN_CACHED_STREAM_BYTES) {
+                    matchedIds.addAll(streamResolver.getMatchingVideoIdsForCacheKey(key))
+                }
+            }
+            matchedIds
+        }.getOrDefault(emptySet())
     }
 
     private val cacheKeyFactory = CacheKeyFactory { dataSpec: DataSpec ->
@@ -77,6 +99,8 @@ class DownloadUtil(
                             )
                         }
                     }
+
+                    onStreamAccessedCallback?.invoke()
 
                     return dataSpec.buildUpon()
                         .setUri(Uri.parse(streamInfo.streamUrl))
@@ -135,6 +159,7 @@ class DownloadUtil(
     companion object {
         const val YTM_URI_SCHEME = "ytm"
         const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "ytm_download_channel"
+        private const val MIN_CACHED_STREAM_BYTES = 32 * 1024L // 32 KB minimum to count as cached audio
 
         fun buildTrackUri(videoId: String): Uri =
             Uri.parse("$YTM_URI_SCHEME://track/$videoId")

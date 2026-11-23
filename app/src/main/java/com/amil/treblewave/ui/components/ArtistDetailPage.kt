@@ -21,9 +21,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +70,10 @@ fun ArtistDetailPage(
     onAlbumClick: (Playlist) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    isSubscribed: Boolean = false,
+    onToggleSubscribe: (() -> Unit)? = null,
+    onShuffleTopSongs: ((List<Track>) -> Unit)? = null,
+    onStartArtistRadio: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -95,6 +104,36 @@ fun ArtistDetailPage(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (onToggleSubscribe != null && artistPage != null) {
+                OutlinedButton(
+                    onClick = onToggleSubscribe,
+                    colors = if (isSubscribed) {
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = TrebleWaveColors.Gray20,
+                            contentColor = TrebleWaveColors.White
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = TrebleWaveColors.White
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSubscribed) Icons.Default.Check else Icons.Default.PersonAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (isSubscribed) "Subscribed" else "Subscribe",
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
 
         HorizontalDivider(color = TrebleWaveColors.Gray20)
@@ -161,42 +200,99 @@ fun ArtistDetailPage(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
+                            Text(
+                                text = artistPage.name,
+                                fontFamily = InterFontFamily,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TrebleWaveColors.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            formattedSubscribers?.let { subs ->
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = subs,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 14.sp,
+                                    color = TrebleWaveColors.Gray80
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Artist Action Row: Play | Shuffle | Radio | Subscribe (if not in top bar or quick access)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = artistPage.name,
-                                        fontFamily = InterFontFamily,
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TrebleWaveColors.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    formattedSubscribers?.let { subs ->
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = subs,
-                                            fontFamily = InterFontFamily,
-                                            fontSize = 14.sp,
-                                            color = TrebleWaveColors.Gray80
-                                        )
-                                    }
-                                }
-
                                 if (topSongs.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Button(onClick = { onPlayTopSongs(topSongs) }) {
+                                    Button(
+                                        onClick = { onPlayTopSongs(topSongs) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Play")
+                                        Text(
+                                            text = "Play",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (onShuffleTopSongs != null) {
+                                                onShuffleTopSongs(topSongs)
+                                            } else {
+                                                onPlayTopSongs(topSongs.shuffled())
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Shuffle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Shuffle",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val seed = topSongs.firstOrNull() ?: return@OutlinedButton
+                                            if (onStartArtistRadio != null) {
+                                                onStartArtistRadio(seed)
+                                            } else {
+                                                onPlayTopSongs(topSongs)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Radio,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Radio",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }

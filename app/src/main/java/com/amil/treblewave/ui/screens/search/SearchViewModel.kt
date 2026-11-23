@@ -12,13 +12,16 @@ import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
+import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -71,6 +74,14 @@ class SearchViewModel(
     val playerState = playerConnection.uiState
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
+
+    val subscribedArtists: StateFlow<List<ArtistItem>> =
+        musicRepository.observeSubscribedArtists()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedPlaylists: StateFlow<List<Playlist>> =
+        musicRepository.observePlaylists()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var searchJob: Job? = null
     private var debounceJob: Job? = null
@@ -512,8 +523,19 @@ class SearchViewModel(
                         }
                     }
                 }
+                val updatedTopResult = when (val top = state.searchResults.topResult) {
+                    is SearchTopResult.TrackResult -> {
+                        if (top.track.videoId == track.videoId) {
+                            top.copy(track = top.track.copy(isLiked = !top.track.isLiked))
+                        } else {
+                            top
+                        }
+                    }
+                    else -> top
+                }
                 state.copy(
                     searchResults = state.searchResults.copy(
+                        topResult = updatedTopResult,
                         songs = updatedSongs,
                         videos = updatedVideos
                     ),
@@ -529,6 +551,22 @@ class SearchViewModel(
 
     fun onDownloadAll(tracks: List<Track>) {
         downloadRepository.downloadTracks(tracks)
+    }
+
+    fun startRadio(track: Track) {
+        playerConnection.startRadio(track)
+    }
+
+    fun toggleSubscribeArtist(artist: ArtistItem) {
+        viewModelScope.launch {
+            musicRepository.toggleArtistSubscription(artist)
+        }
+    }
+
+    fun toggleSaveAlbum(album: Playlist) {
+        viewModelScope.launch {
+            musicRepository.toggleSaveAlbum(album)
+        }
     }
 
     companion object {

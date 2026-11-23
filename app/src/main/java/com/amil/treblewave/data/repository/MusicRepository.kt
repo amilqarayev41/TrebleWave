@@ -2,8 +2,10 @@ package com.amil.treblewave.data.repository
 
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.local.dao.ArtistDao
 import com.amil.treblewave.data.local.dao.PlaylistDao
 import com.amil.treblewave.data.local.dao.TrackDao
+import com.amil.treblewave.data.local.entity.ArtistEntity
 import com.amil.treblewave.data.local.entity.PlaylistTrackCrossRef
 import com.amil.treblewave.data.local.entity.TrackEntity
 import com.amil.treblewave.data.local.entity.toEntity
@@ -19,6 +21,7 @@ import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.RelatedContent
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
+import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
 import java.util.concurrent.ConcurrentHashMap
@@ -33,7 +36,8 @@ import kotlinx.coroutines.flow.map
 data class LibrarySyncSummary(
     val likedSongsCount: Int,
     val playlistsCount: Int,
-    val albumsCount: Int
+    val albumsCount: Int,
+    val artistsCount: Int = 0
 )
 
 class MusicRepository(
@@ -41,7 +45,8 @@ class MusicRepository(
     private val innerTubeClient: InnerTubeClient,
     private val authManager: AuthManager,
     private val trackDao: TrackDao,
-    private val playlistDao: PlaylistDao
+    private val playlistDao: PlaylistDao,
+    private val artistDao: ArtistDao
 ) {
 
     private val recentPrefs = context.applicationContext
@@ -568,6 +573,7 @@ class MusicRepository(
                         .take(15)
 
                     SearchResults(
+                        topResult = unfiltered.topResult,
                         songs = combinedSongs,
                         artists = combinedArtists,
                         albums = combinedAlbums,
@@ -577,15 +583,29 @@ class MusicRepository(
                 }
 
                 SearchFilter.SONGS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.SONGS_SEARCH_PARAMS
-                    )
-                    SearchResults(
-                        songs = InnerTubeParser.parseSearchResults(
+                    val filteredDeferred = async {
+                        val root = innerTubeClient.search(
+                            trimmed,
+                            params = InnerTubeClient.SONGS_SEARCH_PARAMS
+                        )
+                        InnerTubeParser.parseSearchResults(
                             root = root,
                             filterHint = SearchFilter.SONGS
                         ).songs
+                    }
+                    val unfilteredDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(trimmed, params = null)
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALL).songs
+                        }.getOrDefault(emptyList())
+                    }
+                    val filteredSongs = filteredDeferred.await()
+                    val unfilteredSongs = unfilteredDeferred.await()
+                    // Merge official artist songs from unfiltered search (e.g. Drake - Hotline Bling Top Result)
+                    // with Songs-filtered search results so exact official queries always appear under Songs.
+                    val officialUnfiltered = unfilteredSongs.filter { !it.artistId.isNullOrBlank() || it.isOfficialAudio }
+                    SearchResults(
+                        songs = mergeTrackLists(officialUnfiltered, filteredSongs)
                     )
                 }
 
@@ -659,7 +679,7 @@ class MusicRepository(
                 emptyList()
             } else {
                 mergeWithLocalState(rawResults.songs).also { list ->
-                    trackDao.upsertTracks(list.map { it.toEntity() })
+                    upsertTracksPreservingTimestamps(list)
                 }
             }
             val mergedVideos = if (rawResults.videos.isEmpty()) {
@@ -667,7 +687,15 @@ class MusicRepository(
             } else {
                 mergeWithLocalState(rawResults.videos)
             }
+            val mergedTopResult = when (val top = rawResults.topResult) {
+                is SearchTopResult.TrackResult -> {
+                    val mergedTrack = mergeWithLocalState(listOf(top.track)).firstOrNull() ?: top.track
+                    top.copy(track = mergedTrack)
+                }
+                else -> top
+            }
             rawResults.copy(
+                topResult = mergedTopResult,
                 songs = mergedSongs,
                 videos = mergedVideos
             )
@@ -690,6 +718,22 @@ class MusicRepository(
         albumId: String,
         fallbackAlbum: Playlist? = null
     ): Result<AlbumPage> {
+        if (albumId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            val localPlaylist = playlistDao.getPlaylistById(albumId)?.toDomain() ?: fallbackAlbum
+            val localTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
+            return Result.success(
+                AlbumPage(
+                    albumId = albumId,
+                    title = localPlaylist?.title ?: "Playlist",
+                    artistName = localPlaylist?.cleanArtistSubtitle ?: "Local Playlist",
+                    yearOrSubtitle = "${localTracks.size} songs",
+                    thumbnailUrl = localPlaylist?.thumbnailUrl ?: localTracks.firstOrNull()?.thumbnailUrl,
+                    isPlaylist = true,
+                    tracks = localTracks
+                )
+            )
+        }
+
         val browseId = normalizeBrowseId(albumId)
         val isPublicAlbum = browseId.startsWith("MPREb_") || browseId.startsWith("OLAK5uy_")
         val networkAttempt = runCatching {
@@ -709,7 +753,7 @@ class MusicRepository(
             )
             val mergedTracks = mergeWithLocalState(parsedPage.tracks)
             if (mergedTracks.isNotEmpty()) {
-                trackDao.upsertTracks(mergedTracks.map { it.toEntity() })
+                upsertTracksPreservingTimestamps(mergedTracks)
                 val crossRefs = mergedTracks.mapIndexed { index, track ->
                     PlaylistTrackCrossRef(
                         playlistId = albumId,
@@ -775,7 +819,7 @@ class MusicRepository(
             )
             val mergedTopSongs = mergeWithLocalState(parsedPage.topSongs)
             if (mergedTopSongs.isNotEmpty()) {
-                trackDao.upsertTracks(mergedTopSongs.map { it.toEntity() })
+                upsertTracksPreservingTimestamps(mergedTopSongs)
             }
             parsedPage.copy(topSongs = mergedTopSongs)
         }
@@ -797,9 +841,9 @@ class MusicRepository(
 
     /**
      * Synchronizes the authenticated user's Liked Songs (`FEmusic_liked_videos` / `VLLM` / `LM`),
-     * Saved Playlists (`FEmusic_liked_playlists`), and Saved Albums (`FEmusic_liked_albums`)
-     * from YouTube Music into Room, strictly separating Playlists (`VL...` / `PL...`) from
-     * Saved Albums (`MPREb_...` / `OLAK5uy_...`).
+     * Saved Playlists (`FEmusic_liked_playlists`), Saved Albums (`FEmusic_liked_albums`),
+     * and Subscribed/Library Artists (`FEmusic_library_corpus_artists` / `FEmusic_library_corpus_track_artists`)
+     * from YouTube Music into Room.
      */
     suspend fun syncLibrary(): Result<LibrarySyncSummary> = runCatching {
         innerTubeClient.syncAuthenticatedSessionConfig()
@@ -861,43 +905,80 @@ class MusicRepository(
                     .distinctBy { it.playlistId }
             }
 
+            val artistsDeferred = async {
+                val subscribedBrowse = fetchMultiPageBrowseEntities(
+                    browseId = InnerTubeClient.BROWSE_SUBSCRIBED_ARTISTS,
+                    maxContinuationPages = 1
+                ).artists
+                val corpusBrowse = fetchMultiPageBrowseEntities(
+                    browseId = InnerTubeClient.BROWSE_LIKED_ARTISTS,
+                    maxContinuationPages = 1
+                ).artists
+                (subscribedBrowse + corpusBrowse).distinctBy { it.artistId }
+            }
+
             val likedBrowse = likedEntitiesDeferred.await()
             val remoteLiked = likedBrowse.tracks
             val remotePlaylists = playlistsDeferred.await()
             val playlistIdSet = remotePlaylists.map { it.playlistId }.toSet()
             val remoteAlbums = albumsDeferred.await()
                 .filter { it.playlistId !in playlistIdSet }
+            val remoteArtists = (artistsDeferred.await() + likedBrowse.artists)
+                .distinctBy { it.artistId }
 
             if (remoteLiked.isNotEmpty()) {
                 val existingById = trackDao
                     .getTracksByIds(remoteLiked.map { it.videoId })
                     .associateBy { it.videoId }
 
-                val likedEntities = remoteLiked.map { remote ->
-                    val local = existingById[remote.videoId]?.toDomain()
+                val now = System.currentTimeMillis()
+                val likedEntities = remoteLiked.mapIndexed { index, remote ->
+                    val existingEntity = existingById[remote.videoId]
+                    val local = existingEntity?.toDomain()
                     remote.copy(
                         thumbnailUrl = remote.highResThumbnailUrl ?: local?.highResThumbnailUrl,
                         isLiked = true,
                         downloadState = local?.downloadState ?: DownloadState.NOT_DOWNLOADED
-                    ).toEntity()
+                    ).toEntity(
+                        downloadedAtEpochMs = existingEntity?.downloadedAtEpochMs ?: 0L,
+                        updatedAtEpochMs = existingEntity?.updatedAtEpochMs ?: (now - index)
+                    )
                 }
                 trackDao.upsertTracks(likedEntities)
             }
 
-            playlistDao.clearPlaylistsByType(isAlbum = false)
+            playlistDao.clearRemotePlaylistsByType(isAlbum = false)
             if (remotePlaylists.isNotEmpty()) {
                 playlistDao.upsertPlaylists(remotePlaylists.map { it.toEntity() })
             }
 
-            playlistDao.clearPlaylistsByType(isAlbum = true)
+            playlistDao.clearRemotePlaylistsByType(isAlbum = true)
             if (remoteAlbums.isNotEmpty()) {
                 playlistDao.upsertPlaylists(remoteAlbums.map { it.toEntity() })
             }
 
+            if (remoteArtists.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val artistEntities = remoteArtists.mapIndexed { idx, artist ->
+                    ArtistEntity(
+                        artistId = artist.artistId,
+                        name = artist.name,
+                        subtitle = artist.subtitle,
+                        thumbnailUrl = artist.highResThumbnailUrl,
+                        isSubscribed = true,
+                        updatedAtEpochMs = now - idx
+                    )
+                }
+                artistDao.upsertArtists(artistEntities)
+            }
+
+            val totalArtistsCount = artistDao.getSubscribedArtists().size
+
             LibrarySyncSummary(
                 likedSongsCount = remoteLiked.size,
                 playlistsCount = remotePlaylists.size,
-                albumsCount = remoteAlbums.size
+                albumsCount = remoteAlbums.size,
+                artistsCount = totalArtistsCount
             )
         }
     }
@@ -985,6 +1066,11 @@ class MusicRepository(
      * and falls back to locally cached playlist tracks if offline.
      */
     suspend fun fetchPlaylistTracks(playlist: Playlist): Result<List<Track>> {
+        if (playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            val localTracks = playlistDao.getTracksForPlaylist(playlist.playlistId).map(TrackEntity::toDomain)
+            return Result.success(localTracks)
+        }
+
         val browseId = normalizeBrowseId(playlist.playlistId)
         val networkAttempt = runCatching {
             val response = innerTubeClient.browse(browseId)
@@ -995,7 +1081,7 @@ class MusicRepository(
             )
             val merged = mergeWithLocalState(remoteTracks)
             if (merged.isNotEmpty()) {
-                trackDao.upsertTracks(merged.map { it.toEntity() })
+                upsertTracksPreservingTimestamps(merged)
                 val crossRefs = merged.mapIndexed { index, track ->
                     PlaylistTrackCrossRef(
                         playlistId = playlist.playlistId,
@@ -1028,21 +1114,74 @@ class MusicRepository(
         }
     }
 
+    fun observeAllPlaylistTrackCrossRefs(): Flow<List<PlaylistTrackCrossRef>> {
+        return playlistDao.observeAllPlaylistTrackCrossRefs()
+    }
+
     suspend fun getTrackById(videoId: String): Track? {
         return trackDao.getTrackById(videoId)?.toDomain()
     }
 
+    /**
+     * Upserts a single [track] while preserving its existing `isLiked`, `downloadState`,
+     * `downloadedAtEpochMs`, and `updatedAtEpochMs` so playing a downloaded or liked song
+     * never re-sorts `Library -> Downloads` or `Library -> Liked`.
+     */
     suspend fun saveTrack(track: Track) {
-        val existing = trackDao.getTrackById(track.videoId)?.toDomain()
+        val existingEntity = trackDao.getTrackById(track.videoId)
+        val existing = existingEntity?.toDomain()
+        val now = System.currentTimeMillis()
         val merged = if (existing != null) {
             track.copy(
+                album = track.album ?: existing.album,
+                artistId = track.artistId ?: existing.artistId,
+                albumId = track.albumId ?: existing.albumId,
+                durationSeconds = track.durationSeconds ?: existing.durationSeconds,
+                thumbnailUrl = track.thumbnailUrl ?: existing.thumbnailUrl,
+                musicVideoType = track.musicVideoType ?: existing.musicVideoType,
                 isLiked = existing.isLiked,
                 downloadState = existing.downloadState
             )
         } else {
             track
         }
-        trackDao.upsertTrack(merged.toEntity())
+        trackDao.upsertTrack(
+            merged.toEntity(
+                downloadedAtEpochMs = existingEntity?.downloadedAtEpochMs ?: 0L,
+                updatedAtEpochMs = existingEntity?.updatedAtEpochMs ?: now
+            )
+        )
+    }
+
+    private suspend fun upsertTracksPreservingTimestamps(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val existingById = trackDao
+            .getTracksByIds(tracks.map { it.videoId })
+            .associateBy { it.videoId }
+        val now = System.currentTimeMillis()
+        val entities = tracks.mapIndexed { idx, track ->
+            val existingEntity = existingById[track.videoId]
+            val existing = existingEntity?.toDomain()
+            val merged = if (existing != null) {
+                track.copy(
+                    album = track.album ?: existing.album,
+                    artistId = track.artistId ?: existing.artistId,
+                    albumId = track.albumId ?: existing.albumId,
+                    durationSeconds = track.durationSeconds ?: existing.durationSeconds,
+                    thumbnailUrl = track.thumbnailUrl ?: existing.thumbnailUrl,
+                    musicVideoType = track.musicVideoType ?: existing.musicVideoType,
+                    isLiked = existing.isLiked,
+                    downloadState = existing.downloadState
+                )
+            } else {
+                track
+            }
+            merged.toEntity(
+                downloadedAtEpochMs = existingEntity?.downloadedAtEpochMs ?: 0L,
+                updatedAtEpochMs = existingEntity?.updatedAtEpochMs ?: (now - idx)
+            )
+        }
+        trackDao.upsertTracks(entities)
     }
 
     suspend fun toggleLike(track: Track) {
@@ -1080,6 +1219,137 @@ class MusicRepository(
     fun observePlaylists(): Flow<List<Playlist>> {
         return playlistDao.observePlaylists().map { list ->
             list.map { it.toDomain() }
+        }
+    }
+
+    fun observeSubscribedArtists(): Flow<List<ArtistItem>> {
+        return artistDao.observeSubscribedArtists().map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
+    fun observeIsArtistSubscribed(artistId: String): Flow<Boolean> {
+        return artistDao.observeIsArtistSubscribed(artistId)
+    }
+
+    suspend fun toggleArtistSubscription(artist: ArtistItem): Boolean {
+        val existing = artistDao.getArtistById(artist.artistId)
+        val newSubscribed = !(existing?.isSubscribed == true)
+        if (newSubscribed) {
+            artistDao.upsertArtist(
+                ArtistEntity(
+                    artistId = artist.artistId,
+                    name = artist.name,
+                    subtitle = artist.subtitle ?: existing?.subtitle,
+                    thumbnailUrl = artist.highResThumbnailUrl ?: existing?.thumbnailUrl,
+                    isSubscribed = true,
+                    updatedAtEpochMs = System.currentTimeMillis()
+                )
+            )
+        } else {
+            artistDao.deleteArtistById(artist.artistId)
+        }
+
+        if (authManager.isSignedIn && artist.artistId.startsWith("UC")) {
+            runCatching {
+                innerTubeClient.setArtistSubscriptionRemote(artist.artistId, newSubscribed)
+            }
+        }
+        return newSubscribed
+    }
+
+    fun observeIsPlaylistOrAlbumSaved(playlistId: String): Flow<Boolean> {
+        return playlistDao.observeIsPlaylistSaved(playlistId)
+    }
+
+    suspend fun toggleSaveAlbum(album: Playlist): Boolean {
+        val existing = playlistDao.getPlaylistById(album.playlistId)
+            ?: playlistDao.getPlaylistById("VL${album.playlistId}")
+        val newSaved = existing == null
+        if (newSaved) {
+            playlistDao.upsertPlaylist(
+                album.copy(isAlbum = true).toEntity()
+            )
+        } else {
+            playlistDao.deletePlaylistById(album.playlistId)
+        }
+
+        if (authManager.isSignedIn) {
+            runCatching {
+                innerTubeClient.setPlaylistOrAlbumLikeRemote(album.playlistId, newSaved)
+            }
+        }
+        return newSaved
+    }
+
+    /**
+     * Creates a new playlist (syncing with YouTube Music when signed in, with local fallback).
+     */
+    suspend fun createPlaylist(
+        title: String,
+        description: String = ""
+    ): Result<Playlist> = runCatching {
+        val trimmedTitle = title.trim()
+        require(trimmedTitle.isNotEmpty()) { "Playlist title cannot be empty" }
+
+        val remoteId = if (authManager.isSignedIn) {
+            runCatching {
+                innerTubeClient.createPlaylistRemote(
+                    title = trimmedTitle,
+                    description = description.trim()
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val playlistId = when {
+            !remoteId.isNullOrBlank() -> if (remoteId.startsWith("VL")) remoteId else "VL$remoteId"
+            else -> "$LOCAL_PLAYLIST_PREFIX${System.currentTimeMillis()}"
+        }
+
+        val created = Playlist(
+            playlistId = playlistId,
+            title = trimmedTitle,
+            subtitle = "0 songs",
+            thumbnailUrl = null,
+            trackCount = 0,
+            isAlbum = false,
+            isExplicit = false
+        )
+        playlistDao.upsertPlaylist(created.toEntity())
+        created
+    }
+
+    /**
+     * Renames an existing playlist in Room and syncs with YouTube Music when signed in.
+     */
+    suspend fun renamePlaylist(
+        playlist: Playlist,
+        newTitle: String
+    ): Result<Unit> = runCatching {
+        val trimmed = newTitle.trim()
+        require(trimmed.isNotEmpty()) { "Playlist name cannot be empty" }
+        playlistDao.updatePlaylistTitle(playlist.playlistId, trimmed)
+
+        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            runCatching {
+                innerTubeClient.renamePlaylistRemote(playlist.playlistId, trimmed)
+            }
+        }
+    }
+
+    /**
+     * Deletes a playlist from Room and removes it from YouTube Music when signed in.
+     */
+    suspend fun deletePlaylist(playlist: Playlist): Result<Unit> = runCatching {
+        playlistDao.clearPlaylistTracks(playlist.playlistId)
+        playlistDao.deletePlaylistById(playlist.playlistId)
+
+        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            runCatching {
+                innerTubeClient.deletePlaylistRemote(playlist.playlistId)
+            }
         }
     }
 
@@ -1228,12 +1498,14 @@ class MusicRepository(
     }
 
     /**
-     * Adds [track] to a saved or local playlist in Room (`PlaylistTrackCrossRef`).
+     * Adds [track] to a saved or local playlist in Room (`PlaylistTrackCrossRef`)
+     * and syncs with YouTube Music when signed in.
      */
     suspend fun addTrackToLocalPlaylist(playlist: Playlist, track: Track) {
         saveTrack(track)
         val existingTracks = playlistDao.getTracksForPlaylist(playlist.playlistId)
         if (existingTracks.none { it.videoId == track.videoId }) {
+            val newCount = existingTracks.size + 1
             playlistDao.upsertPlaylistTrackCrossRefs(
                 listOf(
                     PlaylistTrackCrossRef(
@@ -1243,6 +1515,46 @@ class MusicRepository(
                     )
                 )
             )
+            playlistDao.updatePlaylistMeta(
+                playlistId = playlist.playlistId,
+                trackCount = newCount,
+                thumbnailUrl = track.highResThumbnailUrl
+            )
+        }
+
+        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            runCatching {
+                innerTubeClient.addTrackToPlaylistRemote(
+                    playlistId = playlist.playlistId,
+                    videoId = track.videoId
+                )
+            }
+        }
+    }
+
+    /**
+     * Removes [track] from a saved or local playlist in Room (`PlaylistTrackCrossRef`)
+     * and syncs with YouTube Music when signed in.
+     */
+    suspend fun removeTrackFromPlaylist(
+        playlistId: String,
+        track: Track
+    ): Result<Unit> = runCatching {
+        playlistDao.deletePlaylistTrackCrossRef(playlistId, track.videoId)
+        val remaining = playlistDao.getTracksForPlaylist(playlistId)
+        playlistDao.updatePlaylistMeta(
+            playlistId = playlistId,
+            trackCount = remaining.size,
+            thumbnailUrl = remaining.firstOrNull()?.thumbnailUrl
+        )
+
+        if (authManager.isSignedIn && !playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            runCatching {
+                innerTubeClient.removeTrackFromPlaylistRemote(
+                    playlistId = playlistId,
+                    videoId = track.videoId
+                )
+            }
         }
     }
 
@@ -1341,6 +1653,7 @@ class MusicRepository(
     }
 
     companion object {
+        const val LOCAL_PLAYLIST_PREFIX = "LOCAL_PL_"
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
         private const val KEY_RECENT_SEARCHES = "recent_search_queries"

@@ -12,12 +12,15 @@ data class TrackEntity(
     val title: String,
     val artist: String,
     val album: String? = null,
+    val artistId: String? = null,
+    val albumId: String? = null,
     val durationSeconds: Int? = null,
     val thumbnailUrl: String? = null,
     val isExplicit: Boolean = false,
     val musicVideoType: String? = null,
     val isLiked: Boolean = false,
     val downloadState: String = DownloadState.NOT_DOWNLOADED.name,
+    val downloadedAtEpochMs: Long = 0L,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): Track = Track(
@@ -25,6 +28,8 @@ data class TrackEntity(
         title = title,
         artist = artist,
         album = album,
+        artistId = artistId,
+        albumId = albumId,
         durationSeconds = durationSeconds,
         thumbnailUrl = thumbnailUrl,
         isExplicit = isExplicit,
@@ -36,17 +41,21 @@ data class TrackEntity(
 }
 
 fun Track.toEntity(
+    downloadedAtEpochMs: Long = 0L,
     updatedAtEpochMs: Long = System.currentTimeMillis()
 ): TrackEntity = TrackEntity(
     videoId = videoId,
     title = title,
     artist = artist,
     album = album,
+    artistId = artistId,
+    albumId = albumId,
     durationSeconds = durationSeconds,
     thumbnailUrl = thumbnailUrl,
     isExplicit = isExplicit,
     musicVideoType = musicVideoType,
     isLiked = isLiked,
     downloadState = downloadState.name,
+    downloadedAtEpochMs = downloadedAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs
 )
