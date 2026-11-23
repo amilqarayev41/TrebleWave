@@ -39,6 +39,7 @@ import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 @Composable
 fun AlbumDetailPage(
@@ -75,14 +76,14 @@ fun AlbumDetailPage(
             Text(
                 text = albumPage?.title ?: "Album",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        HorizontalDivider()
+        HorizontalDivider(color = TrebleWaveColors.Gray20)
 
         when {
             isLoading && (albumPage == null || albumPage.tracks.isEmpty()) -> {
@@ -90,7 +91,7 @@ fun AlbumDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = TrebleWaveColors.White)
                 }
             }
 
@@ -156,11 +157,11 @@ fun AlbumDetailPage(
                                 text = albumPage.artistName,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                    MaterialTheme.colorScheme.primary
+                                    TrebleWaveColors.White
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    TrebleWaveColors.Gray80
                                 },
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                                 modifier = if (!artistId.isNullOrBlank() && onArtistClick != null) {
                                     Modifier.clickable {
@@ -182,14 +183,24 @@ fun AlbumDetailPage(
                                     ?: tracks.size.takeIf { it > 0 }?.let { "$it songs" }
                             ).joinToString(" • ")
 
-                            if (metaLine.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = metaLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
+                            if (metaLine.isNotEmpty() || albumPage.isExplicit) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    if (albumPage.isExplicit) {
+                                        ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                                    }
+                                    if (metaLine.isNotEmpty()) {
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TrebleWaveColors.Gray80,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
 
                             if (tracks.isNotEmpty()) {
@@ -221,7 +232,7 @@ fun AlbumDetailPage(
                             }
                         }
 
-                        HorizontalDivider()
+                        HorizontalDivider(color = TrebleWaveColors.Gray20)
                     }
 
                     if (tracks.isEmpty()) {
@@ -235,14 +246,14 @@ fun AlbumDetailPage(
                                 Text(
                                     text = "No playable tracks found in this album.",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = TrebleWaveColors.Gray80
                                 )
                             }
                         }
                     } else {
                         itemsIndexed(
                             items = tracks,
-                            key = { _, track -> track.videoId }
+                            key = { _, track -> "album_track_${track.videoId}" }
                         ) { index, track ->
                             TrackListItem(
                                 track = track,

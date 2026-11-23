@@ -1,13 +1,21 @@
 package com.amil.treblewave.data.remote
 
 import com.amil.treblewave.domain.model.StreamInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 class StreamResolver(
     private val innerTubeClient: InnerTubeClient
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
+    private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<StreamInfo>>>()
 
     private val clientProfiles = listOf(
         InnerTubeClient.PlayerClientProfile.VISIONOS_1_02,
@@ -16,6 +24,13 @@ class StreamResolver(
         InnerTubeClient.PlayerClientProfile.ANDROID_20_10,
         InnerTubeClient.PlayerClientProfile.IOS_20_10
     )
+
+    init {
+        // Pre-warm visitorData on startup so the first stream resolution has zero handshake delay
+        scope.launch {
+            runCatching { innerTubeClient.ensureVisitorData() }
+        }
+    }
 
     fun getCachedStream(videoId: String): StreamInfo? {
         val cached = streamCache[videoId] ?: return null
@@ -31,12 +46,42 @@ class StreamResolver(
     }
 
     /**
-     * Resolves an ad-free audio-only stream for [videoId], trying VISIONOS (1.02 -> 1.03 -> 1.01)
-     * followed by mobile fallback profiles, caching the resolved URL until shortly before expiration.
+     * Asynchronously pre-resolves the audio stream URL for [videoId] in the background
+     * so playback starts immediately when ExoPlayer opens the data source.
+     */
+    fun prefetchAsync(videoId: String) {
+        if (videoId.isBlank() || getCachedStream(videoId) != null) return
+        if (inFlightResolutions.containsKey(videoId)) return
+        scope.launch {
+            resolveAudioStream(videoId)
+        }
+    }
+
+    /**
+     * Resolves an ad-free audio-only stream for [videoId], deduplicating concurrent requests
+     * for the same [videoId] and caching the resolved URL until shortly before expiration.
      */
     suspend fun resolveAudioStream(videoId: String): Result<StreamInfo> {
         getCachedStream(videoId)?.let { return Result.success(it) }
 
+        inFlightResolutions[videoId]?.let { existing ->
+            return runCatching { existing.await() }.getOrElse { err ->
+                Result.failure(err)
+            }
+        }
+
+        val deferred = scope.async {
+            try {
+                performResolution(videoId)
+            } finally {
+                inFlightResolutions.remove(videoId)
+            }
+        }
+        inFlightResolutions[videoId] = deferred
+        return deferred.await()
+    }
+
+    private suspend fun performResolution(videoId: String): Result<StreamInfo> {
         val errors = mutableListOf<String>()
 
         for (profile in clientProfiles) {

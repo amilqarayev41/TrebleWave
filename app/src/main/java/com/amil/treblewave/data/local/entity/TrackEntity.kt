@@ -14,6 +14,7 @@ data class TrackEntity(
     val album: String? = null,
     val durationSeconds: Int? = null,
     val thumbnailUrl: String? = null,
+    val isExplicit: Boolean = false,
     val isLiked: Boolean = false,
     val downloadState: String = DownloadState.NOT_DOWNLOADED.name,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
@@ -25,6 +26,7 @@ data class TrackEntity(
         album = album,
         durationSeconds = durationSeconds,
         thumbnailUrl = thumbnailUrl,
+        isExplicit = isExplicit,
         isLiked = isLiked,
         downloadState = runCatching { DownloadState.valueOf(downloadState) }
             .getOrDefault(DownloadState.NOT_DOWNLOADED)
@@ -40,6 +42,7 @@ fun Track.toEntity(
     album = album,
     durationSeconds = durationSeconds,
     thumbnailUrl = thumbnailUrl,
+    isExplicit = isExplicit,
     isLiked = isLiked,
     downloadState = downloadState.name,
     updatedAtEpochMs = updatedAtEpochMs

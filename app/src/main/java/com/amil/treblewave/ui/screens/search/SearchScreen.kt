@@ -455,7 +455,7 @@ private fun ArtistSearchResultRow(
             thumbnailUrl = artist.highResThumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 24.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             placeholderIcon = Icons.Default.Person,
             modifier = Modifier.size(48.dp)
         )
@@ -502,7 +502,7 @@ private fun AlbumSearchResultRow(
             thumbnailUrl = album.highResThumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 10.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             placeholderIcon = Icons.Default.Album,
             modifier = Modifier.size(48.dp)
         )
@@ -519,15 +519,22 @@ private fun AlbumSearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = album.cleanArtistSubtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp, // 28px design token
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (album.isExplicit) {
+                    com.amil.treblewave.ui.components.ExplicitBadge(
+                        modifier = Modifier.padding(end = 5.dp)
+                    )
+                }
+                Text(
+                    text = album.cleanArtistSubtitle,
+                    fontFamily = InterFontFamily,
+                    fontSize = 14.sp, // 28px design token
+                    fontWeight = FontWeight.Normal,
+                    color = TrebleWaveColors.Gray80,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

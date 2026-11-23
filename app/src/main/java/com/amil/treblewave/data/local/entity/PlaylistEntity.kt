@@ -13,6 +13,7 @@ data class PlaylistEntity(
     val thumbnailUrl: String? = null,
     val trackCount: Int? = null,
     val isAlbum: Boolean = false,
+    val isExplicit: Boolean = false,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): Playlist = Playlist(
@@ -21,7 +22,8 @@ data class PlaylistEntity(
         subtitle = subtitle,
         thumbnailUrl = thumbnailUrl,
         trackCount = trackCount,
-        isAlbum = isAlbum
+        isAlbum = isAlbum,
+        isExplicit = isExplicit
     )
 }
 
@@ -34,5 +36,6 @@ fun Playlist.toEntity(
     thumbnailUrl = thumbnailUrl,
     trackCount = trackCount,
     isAlbum = isAlbum,
+    isExplicit = isExplicit,
     updatedAtEpochMs = updatedAtEpochMs
 )

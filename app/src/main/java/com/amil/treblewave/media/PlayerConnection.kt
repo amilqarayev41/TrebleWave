@@ -9,8 +9,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.ListenableFuture
+import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
@@ -37,6 +39,7 @@ data class PlayerUiState(
 class PlayerConnection(
     context: Context,
     private val artworkLoader: ArtworkLoader,
+    private val streamResolver: StreamResolver? = null,
     private val onTrackPlayed: (suspend (Track) -> Unit)? = null
 ) {
 
@@ -48,6 +51,12 @@ class PlayerConnection(
     private var progressJob: Job? = null
 
     private val trackLookup = mutableMapOf<String, Track>()
+
+    @Volatile
+    private var lastSeekAtMs: Long = 0L
+
+    @Volatile
+    private var lastSeekTargetMs: Long = 0L
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -107,6 +116,13 @@ class PlayerConnection(
         activeQueue.forEach { trackLookup[it.videoId] = it }
 
         val startIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+
+        // Pre-warm stream resolution immediately for the selected track and the next track in queue
+        streamResolver?.prefetchAsync(track.videoId)
+        activeQueue.getOrNull(startIndex + 1)?.let { nextTrack ->
+            streamResolver?.prefetchAsync(nextTrack.videoId)
+        }
+
         val mediaItems = activeQueue.map { it.toMediaItem() }
 
         val mediaController = controller
@@ -115,9 +131,11 @@ class PlayerConnection(
             return
         }
 
+        lastSeekAtMs = 0L
         _uiState.update {
             it.copy(
                 currentTrack = track,
+                positionMs = 0L,
                 isBuffering = true,
                 errorMessage = null
             )
@@ -152,7 +170,8 @@ class PlayerConnection(
     fun skipToNext() {
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {
-            _uiState.update { it.copy(errorMessage = null) }
+            lastSeekAtMs = 0L
+            _uiState.update { it.copy(errorMessage = null, positionMs = 0L) }
             mediaController.seekToNextMediaItem()
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
@@ -163,11 +182,14 @@ class PlayerConnection(
 
     fun skipToPrevious() {
         val mediaController = controller ?: return
+        lastSeekAtMs = 0L
         _uiState.update { it.copy(errorMessage = null) }
         if (mediaController.currentPosition > 3_000L || !mediaController.hasPreviousMediaItem()) {
             mediaController.seekTo(0L)
+            _uiState.update { it.copy(positionMs = 0L) }
         } else {
             mediaController.seekToPreviousMediaItem()
+            _uiState.update { it.copy(positionMs = 0L) }
         }
         if (mediaController.playbackState == Player.STATE_IDLE) {
             mediaController.prepare()
@@ -176,12 +198,25 @@ class PlayerConnection(
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _uiState.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        lastSeekTargetMs = clamped
+        lastSeekAtMs = System.currentTimeMillis()
+        _uiState.update { it.copy(positionMs = clamped) }
+        controller?.seekTo(clamped)
     }
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun resolveEffectivePosition(reportedPositionMs: Long): Long {
+        val clamped = reportedPositionMs.coerceAtLeast(0L)
+        val elapsedSinceSeek = System.currentTimeMillis() - lastSeekAtMs
+        return if (elapsedSinceSeek in 0L..750L && abs(clamped - lastSeekTargetMs) > 1500L) {
+            lastSeekTargetMs
+        } else {
+            clamped
+        }
     }
 
     private fun syncPlayerState(player: Player) {
@@ -192,7 +227,16 @@ class PlayerConnection(
         val isPlaying = player.isPlaying
         val isBuffering = player.playbackState == Player.STATE_BUFFERING
         val duration = player.duration.takeIf { it > 0 } ?: 0L
-        val position = player.currentPosition.coerceAtLeast(0L)
+        val position = resolveEffectivePosition(player.currentPosition)
+
+        // Opportunistically pre-resolve the next track in queue when current track starts playing
+        if (isPlaying && player.hasNextMediaItem()) {
+            val nextIndex = player.nextMediaItemIndex
+            if (nextIndex >= 0 && nextIndex < player.mediaItemCount) {
+                val nextMediaId = player.getMediaItemAt(nextIndex).mediaId
+                streamResolver?.prefetchAsync(nextMediaId)
+            }
+        }
 
         _uiState.update { prev ->
             prev.copy(
@@ -220,14 +264,15 @@ class PlayerConnection(
                 val mediaController = controller
                 if (mediaController != null && mediaController.isPlaying) {
                     val duration = mediaController.duration.takeIf { it > 0 } ?: 0L
+                    val position = resolveEffectivePosition(mediaController.currentPosition)
                     _uiState.update {
                         it.copy(
-                            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
+                            positionMs = position,
                             durationMs = duration
                         )
                     }
                 }
-                delay(500L)
+                delay(400L)
             }
         }
     }

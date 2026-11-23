@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
@@ -30,15 +31,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.repository.TrackDownloadProgress
@@ -47,7 +51,10 @@ import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 @Composable
 fun LibraryScreen(
@@ -70,10 +77,11 @@ fun LibraryScreen(
                 albumId = selectedPlaylist.playlistId,
                 title = selectedPlaylist.title,
                 artistName = uiState.playlistTracks.firstOrNull()?.artist
-                    ?: selectedPlaylist.subtitle.orEmpty(),
+                    ?: selectedPlaylist.cleanArtistSubtitle,
                 yearOrSubtitle = selectedPlaylist.subtitle,
                 thumbnailUrl = selectedPlaylist.highResThumbnailUrl
                     ?: uiState.playlistTracks.firstOrNull()?.highResThumbnailUrl,
+                isExplicit = selectedPlaylist.isExplicit || uiState.playlistTracks.any { it.isExplicit },
                 tracks = uiState.playlistTracks
             )
             AlbumDetailPage(
@@ -128,7 +136,7 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -138,15 +146,19 @@ fun LibraryScreen(
                         is AuthState.SignedIn -> "Library • ${state.accountName}"
                         AuthState.SignedOut -> "Library (Local / Guest Mode)"
                     },
-                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = InterFontFamily,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrebleWaveColors.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 uiState.syncMessage?.let { msg ->
                     Text(
                         text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = InterFontFamily,
+                        fontSize = 12.sp,
+                        color = TrebleWaveColors.Gray80,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -161,7 +173,8 @@ fun LibraryScreen(
                     if (uiState.isSyncing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
+                            strokeWidth = 2.dp,
+                            color = TrebleWaveColors.White
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     } else {
@@ -181,7 +194,13 @@ fun LibraryScreen(
             }
         }
 
-        TabRow(selectedTabIndex = uiState.selectedTab.ordinal) {
+        ScrollableTabRow(
+            selectedTabIndex = uiState.selectedTab.ordinal,
+            edgePadding = 16.dp,
+            containerColor = TrebleWaveColors.Black,
+            contentColor = TrebleWaveColors.White,
+            divider = { HorizontalDivider(color = TrebleWaveColors.Gray20) }
+        ) {
             LibraryTab.entries.forEach { tab ->
                 val count = when (tab) {
                     LibraryTab.LIKED_SONGS -> likedTracks.size
@@ -189,14 +208,18 @@ fun LibraryScreen(
                     LibraryTab.PLAYLISTS -> playlists.size
                     LibraryTab.ALBUMS -> albums.size
                 }
+                val isSelected = uiState.selectedTab == tab
                 Tab(
-                    selected = uiState.selectedTab == tab,
+                    selected = isSelected,
                     onClick = { viewModel.selectTab(tab) },
                     text = {
                         Text(
                             text = "${tab.title} ($count)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontFamily = InterFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                            maxLines = 1
                         )
                     }
                 )
@@ -217,12 +240,11 @@ fun LibraryScreen(
             }
 
             LibraryTab.DOWNLOADS -> {
-                LikedSongsList(
+                DownloadedSongsList(
                     tracks = downloadedTracks,
                     currentPlayingVideoId = playerState.currentTrack?.videoId,
                     downloadProgressMap = downloadProgressMap,
                     onTrackClick = { track -> viewModel.playTrack(track, downloadedTracks) },
-                    onDownloadAll = { viewModel.downloadAll(downloadedTracks) },
                     onToggleLike = viewModel::toggleLike,
                     onToggleDownload = viewModel::toggleDownload
                 )
@@ -273,16 +295,17 @@ private fun LikedSongsList(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "No liked songs yet. Tap the heart icon on any song or sign in to sync your YouTube Music Liked Songs.",
+                text = "No liked songs yet. Tap the ⋮ menu on any song to add it to Liked Songs or sign in to sync your YouTube Music library.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TrebleWaveColors.Gray80,
+                textAlign = TextAlign.Center
             )
         }
         return
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item(key = "play_all_header") {
+        item(key = "liked_play_all_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -291,9 +314,9 @@ private fun LikedSongsList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${tracks.size} songs",
+                    text = "${tracks.size} liked songs",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TrebleWaveColors.Gray80
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDownloadAll) {
@@ -316,12 +339,99 @@ private fun LikedSongsList(
                     }
                 }
             }
-            HorizontalDivider()
+            HorizontalDivider(color = TrebleWaveColors.Gray20)
         }
 
         items(
             items = tracks,
-            key = { it.videoId }
+            key = { "liked_${it.videoId}" }
+        ) { track ->
+            TrackListItem(
+                track = track,
+                isCurrentTrack = currentPlayingVideoId == track.videoId,
+                onTrackClick = onTrackClick,
+                onToggleLike = onToggleLike,
+                onToggleDownload = onToggleDownload,
+                downloadProgress = downloadProgressMap[track.videoId]
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadedSongsList(
+    tracks: List<Track>,
+    currentPlayingVideoId: String?,
+    downloadProgressMap: Map<String, TrackDownloadProgress>,
+    onTrackClick: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onToggleDownload: (Track) -> Unit
+) {
+    if (tracks.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.DownloadDone,
+                contentDescription = null,
+                tint = TrebleWaveColors.Gray80,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "No offline downloads yet",
+                fontFamily = InterFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = TrebleWaveColors.White,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Tap the ⋮ menu on any song or 'Download All' on an album or playlist to save tracks for offline playback.",
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp,
+                color = TrebleWaveColors.Gray80,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "downloads_play_all_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${tracks.size} downloaded songs • Available offline",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TrebleWaveColors.Gray80
+                )
+                Button(onClick = { onTrackClick(tracks.first()) }) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Play All")
+                }
+            }
+            HorizontalDivider(color = TrebleWaveColors.Gray20)
+        }
+
+        items(
+            items = tracks,
+            key = { "download_${it.videoId}" }
         ) { track ->
             TrackListItem(
                 track = track,
@@ -351,7 +461,8 @@ private fun PlaylistsList(
             Text(
                 text = emptyMessage,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TrebleWaveColors.Gray80,
+                textAlign = TextAlign.Center
             )
         }
         return
@@ -377,8 +488,8 @@ private fun PlaylistsList(
                         videoId = null,
                         thumbnailUrl = playlist.highResThumbnailUrl,
                         contentDescription = playlist.title,
-                        cornerRadius = 8.dp,
-                        targetSizePx = 1080,
+                        cornerRadius = 10.dp,
+                        targetSizePx = 512,
                         placeholderIcon = if (playlist.isAlbum) {
                             Icons.Default.Album
                         } else {
@@ -387,20 +498,27 @@ private fun PlaylistsList(
                         modifier = Modifier.size(52.dp)
                     )
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = playlist.title,
-                            style = MaterialTheme.typography.bodyLarge,
+                            fontFamily = InterFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrebleWaveColors.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        playlist.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (playlist.isExplicit) {
+                                ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                            }
                             Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = playlist.cleanArtistSubtitle,
+                                fontFamily = InterFontFamily,
+                                fontSize = 14.sp,
+                                color = TrebleWaveColors.Gray80,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -410,10 +528,10 @@ private fun PlaylistsList(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Open",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = TrebleWaveColors.Gray80
                     )
                 }
-                HorizontalDivider()
+                HorizontalDivider(color = TrebleWaveColors.Gray20)
             }
         }
     }
@@ -460,7 +578,7 @@ private fun PlaylistDetailContent(
                 thumbnailUrl = headerThumb,
                 contentDescription = playlist.title,
                 cornerRadius = 8.dp,
-                targetSizePx = 1080,
+                targetSizePx = 512,
                 placeholderIcon = if (playlist.isAlbum) {
                     Icons.Default.Album
                 } else {
@@ -486,7 +604,7 @@ private fun PlaylistDetailContent(
                     Text(
                         text = sub,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = TrebleWaveColors.Gray80,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -515,7 +633,7 @@ private fun PlaylistDetailContent(
             }
         }
 
-        HorizontalDivider()
+        HorizontalDivider(color = TrebleWaveColors.Gray20)
 
         when {
             isLoading -> {
@@ -523,7 +641,7 @@ private fun PlaylistDetailContent(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = TrebleWaveColors.White)
                 }
             }
 
@@ -557,7 +675,7 @@ private fun PlaylistDetailContent(
                     Text(
                         text = "No playable tracks found in this ${if (playlist.isAlbum) "album" else "playlist"}.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TrebleWaveColors.Gray80
                     )
                 }
             }
@@ -566,7 +684,7 @@ private fun PlaylistDetailContent(
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(
                         items = tracks,
-                        key = { it.videoId }
+                        key = { "pl_track_${it.videoId}" }
                     ) { track ->
                         TrackListItem(
                             track = track,

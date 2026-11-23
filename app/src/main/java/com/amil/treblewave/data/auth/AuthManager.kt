@@ -25,16 +25,20 @@ class AuthManager(context: Context) {
             ?: prefs.getString(KEY_VISITOR_DATA, null))
             ?.let(::decodeVisitorData)
 
+    val currentDelegatedSessionId: String?
+        get() = (_authState.value as? AuthState.SignedIn)?.delegatedSessionId
+            ?: prefs.getString(KEY_DELEGATED_SESSION_ID, null)?.takeIf { it.isNotBlank() }
+
     private fun loadPersistedState(): AuthState {
         var cookie = prefs.getString(KEY_COOKIE, null)
         var sapisid = prefs.getString(KEY_SAPISID, null)
         val accountName = prefs.getString(KEY_ACCOUNT_NAME, null) ?: "YouTube Music Account"
         val visitorData = prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
+        val delegatedSessionId = prefs.getString(KEY_DELEGATED_SESSION_ID, null)?.takeIf { it.isNotBlank() }
+        val sessionIndex = prefs.getString(KEY_SESSION_INDEX, "0") ?: "0"
 
         if (cookie.isNullOrBlank() || sapisid.isNullOrBlank()) {
-            val webViewCookie = runCatching {
-                CookieManager.getInstance().getCookie(YTM_ORIGIN)
-            }.getOrNull()
+            val webViewCookie = readMergedWebViewCookies()
             if (!webViewCookie.isNullOrBlank()) {
                 val extracted = extractCookieValue(webViewCookie, "SAPISID")
                     ?: extractCookieValue(webViewCookie, "__Secure-3PAPISID")
@@ -56,11 +60,41 @@ class AuthManager(context: Context) {
                 accountName = accountName,
                 cookie = cookie,
                 sapisid = sapisid,
-                visitorData = visitorData
+                visitorData = visitorData,
+                delegatedSessionId = delegatedSessionId,
+                sessionIndex = sessionIndex
             )
         } else {
             AuthState.SignedOut
         }
+    }
+
+    fun readMergedWebViewCookies(): String? {
+        return runCatching {
+            val cm = CookieManager.getInstance()
+            val origins = listOf(
+                YTM_ORIGIN,
+                "https://www.youtube.com",
+                "https://youtube.com",
+                "https://accounts.google.com"
+            )
+            val cookieMap = linkedMapOf<String, String>()
+            for (origin in origins) {
+                val raw = cm.getCookie(origin).orEmpty()
+                for (part in raw.split(";")) {
+                    val trimmed = part.trim()
+                    if (trimmed.contains("=")) {
+                        val key = trimmed.substringBefore("=").trim()
+                        val value = trimmed.substringAfter("=").trim()
+                        if (key.isNotEmpty() && value.isNotEmpty()) {
+                            cookieMap[key] = value
+                        }
+                    }
+                }
+            }
+            if (cookieMap.isEmpty()) null
+            else cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }.getOrNull()
     }
 
     fun saveCredentials(
@@ -68,22 +102,34 @@ class AuthManager(context: Context) {
         accountName: String = "YouTube Music Account",
         visitorData: String? = null
     ): Boolean {
-        val sapisid = extractCookieValue(cookie, "SAPISID")
-            ?: extractCookieValue(cookie, "__Secure-3PAPISID")
-            ?: extractCookieValue(cookie, "__Secure-1PAPISID")
+        val mergedCookie = run {
+            val webViewMerged = readMergedWebViewCookies()
+            if (!webViewMerged.isNullOrBlank() &&
+                (webViewMerged.contains("SAPISID=") || webViewMerged.contains("__Secure-3PAPISID="))
+            ) {
+                mergeCookieStrings(cookie, webViewMerged)
+            } else {
+                cookie
+            }
+        }
+
+        val sapisid = extractCookieValue(mergedCookie, "SAPISID")
+            ?: extractCookieValue(mergedCookie, "__Secure-3PAPISID")
+            ?: extractCookieValue(mergedCookie, "__Secure-1PAPISID")
             ?: return false
 
         val cleanVisitor = visitorData?.let(::decodeVisitorData)
 
         prefs.edit()
-            .putString(KEY_COOKIE, cookie)
+            .putString(KEY_COOKIE, mergedCookie)
             .putString(KEY_SAPISID, sapisid)
             .putString(KEY_ACCOUNT_NAME, accountName)
+            .remove(KEY_DELEGATED_SESSION_ID)
+            .putString(KEY_SESSION_INDEX, "0")
             .apply {
                 if (!cleanVisitor.isNullOrBlank()) {
                     putString(KEY_VISITOR_DATA, cleanVisitor)
                 } else {
-                    // Clear any old unauthenticated guest visitorData so WEB_REMIX uses the signed-in session
                     remove(KEY_VISITOR_DATA)
                 }
             }
@@ -91,11 +137,38 @@ class AuthManager(context: Context) {
 
         _authState.value = AuthState.SignedIn(
             accountName = accountName,
-            cookie = cookie,
+            cookie = mergedCookie,
             sapisid = sapisid,
-            visitorData = cleanVisitor
+            visitorData = cleanVisitor,
+            delegatedSessionId = null,
+            sessionIndex = "0"
         )
         return true
+    }
+
+    fun updateSessionMetadata(
+        delegatedSessionId: String? = null,
+        sessionIndex: String? = null,
+        visitorData: String? = null
+    ) {
+        val cleanVisitor = visitorData?.takeIf { it.isNotBlank() }?.let(::decodeVisitorData)
+        val cleanDelegated = delegatedSessionId?.takeIf { it.isNotBlank() }
+        val cleanIndex = sessionIndex?.takeIf { it.isNotBlank() }
+
+        prefs.edit().apply {
+            if (cleanVisitor != null) putString(KEY_VISITOR_DATA, cleanVisitor)
+            if (cleanDelegated != null) putString(KEY_DELEGATED_SESSION_ID, cleanDelegated)
+            if (cleanIndex != null) putString(KEY_SESSION_INDEX, cleanIndex)
+        }.apply()
+
+        val current = _authState.value
+        if (current is AuthState.SignedIn) {
+            _authState.value = current.copy(
+                visitorData = cleanVisitor ?: current.visitorData,
+                delegatedSessionId = cleanDelegated ?: current.delegatedSessionId,
+                sessionIndex = cleanIndex ?: current.sessionIndex
+            )
+        }
     }
 
     fun updateAccountName(accountName: String) {
@@ -123,6 +196,8 @@ class AuthManager(context: Context) {
             .remove(KEY_SAPISID)
             .remove(KEY_ACCOUNT_NAME)
             .remove(KEY_VISITOR_DATA)
+            .remove(KEY_DELEGATED_SESSION_ID)
+            .remove(KEY_SESSION_INDEX)
             .apply()
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
@@ -156,11 +231,31 @@ class AuthManager(context: Context) {
             put("Origin", origin)
             put("X-Origin", origin)
             put("Referer", "$origin/")
-            put("X-Goog-AuthUser", "0")
+            put("X-Goog-AuthUser", state.sessionIndex.ifBlank { "0" })
+            state.delegatedSessionId?.takeIf { it.isNotBlank() }?.let { pageId ->
+                put("X-Goog-PageId", pageId)
+            }
             state.visitorData?.takeIf { it.isNotBlank() }?.let {
                 put("X-Goog-Visitor-Id", it)
             }
         }
+    }
+
+    private fun mergeCookieStrings(primary: String, secondary: String): String {
+        val map = linkedMapOf<String, String>()
+        for (source in listOf(secondary, primary)) {
+            for (part in source.split(";")) {
+                val trimmed = part.trim()
+                if (trimmed.contains("=")) {
+                    val k = trimmed.substringBefore("=").trim()
+                    val v = trimmed.substringAfter("=").trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) {
+                        map[k] = v
+                    }
+                }
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun decodeVisitorData(raw: String): String {
@@ -190,6 +285,8 @@ class AuthManager(context: Context) {
         private const val KEY_SAPISID = "sapisid"
         private const val KEY_ACCOUNT_NAME = "account_name"
         private const val KEY_VISITOR_DATA = "visitor_data"
+        private const val KEY_DELEGATED_SESSION_ID = "delegated_session_id"
+        private const val KEY_SESSION_INDEX = "session_index"
         const val YTM_ORIGIN = "https://music.youtube.com"
     }
 }

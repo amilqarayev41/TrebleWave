@@ -327,7 +327,7 @@ private fun TopPickSongCard(
             thumbnailUrl = track.highResThumbnailUrl,
             contentDescription = track.title,
             cornerRadius = 16.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             modifier = Modifier.size(108.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -340,15 +340,22 @@ private fun TopPickSongCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = track.artist,
-            fontFamily = InterFontFamily,
-            fontSize = 14.sp, // 28px design token
-            fontWeight = FontWeight.Normal,
-            color = TrebleWaveColors.Gray80,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (track.isExplicit) {
+                com.amil.treblewave.ui.components.ExplicitBadge(
+                    modifier = Modifier.padding(end = 5.dp)
+                )
+            }
+            Text(
+                text = track.artist,
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp, // 28px design token
+                fontWeight = FontWeight.Normal,
+                color = TrebleWaveColors.Gray80,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -368,7 +375,7 @@ private fun FavouriteArtistCircleItem(
             thumbnailUrl = artist.highResThumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 50.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             placeholderIcon = Icons.Default.Person,
             modifier = Modifier.size(100.dp)
         )
@@ -401,7 +408,7 @@ private fun HomeAlbumCard(
             thumbnailUrl = album.highResThumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 16.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             placeholderIcon = Icons.Default.Album,
             modifier = Modifier.size(108.dp)
         )
@@ -415,15 +422,22 @@ private fun HomeAlbumCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = album.cleanArtistSubtitle,
-            fontFamily = InterFontFamily,
-            fontSize = 14.sp, // 28px design token
-            fontWeight = FontWeight.Normal,
-            color = TrebleWaveColors.Gray80,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (album.isExplicit) {
+                com.amil.treblewave.ui.components.ExplicitBadge(
+                    modifier = Modifier.padding(end = 5.dp)
+                )
+            }
+            Text(
+                text = album.cleanArtistSubtitle,
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp, // 28px design token
+                fontWeight = FontWeight.Normal,
+                color = TrebleWaveColors.Gray80,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -442,7 +456,7 @@ private fun HomePlaylistCard(
             thumbnailUrl = playlist.highResThumbnailUrl,
             contentDescription = playlist.title,
             cornerRadius = 16.dp,
-            targetSizePx = 1080,
+            targetSizePx = 512,
             placeholderIcon = Icons.Default.QueueMusic,
             modifier = Modifier.size(108.dp)
         )

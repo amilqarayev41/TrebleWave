@@ -1,6 +1,7 @@
 package com.amil.treblewave.data.remote
 
 import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.auth.AuthState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -129,6 +130,38 @@ class InnerTubeClient(
     }
 
     /**
+     * Synchronizes the authenticated user's `VISITOR_DATA`, `DELEGATED_SESSION_ID` (`X-Goog-PageId` /
+     * `onBehalfOfUser`), and `SESSION_INDEX` (`X-Goog-AuthUser`) from `https://music.youtube.com/`
+     * so Liked Songs (`LM` / `FEmusic_liked_videos`), Saved Albums, and personalized Home feeds
+     * target the active YouTube Music profile/channel.
+     */
+    suspend fun syncAuthenticatedSessionConfig() = withContext(Dispatchers.IO) {
+        val state = authManager.authState.value as? AuthState.SignedIn ?: return@withContext
+        runCatching {
+            val request = Request.Builder()
+                .url("https://music.youtube.com/")
+                .get()
+                .header("User-Agent", WEB_REMIX_USER_AGENT)
+                .header("Cookie", state.cookie)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                if (html.isNotEmpty()) {
+                    val delegatedId = DELEGATED_SESSION_ID_REGEX.find(html)?.groupValues?.getOrNull(1)
+                    val sessionIndex = SESSION_INDEX_REGEX.find(html)?.groupValues?.getOrNull(1)
+                    val visitorData = YTCFG_VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
+                    authManager.updateSessionMetadata(
+                        delegatedSessionId = delegatedId,
+                        sessionIndex = sessionIndex,
+                        visitorData = visitorData
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Searches YouTube Music using the WEB_REMIX InnerTube endpoint.
      * Passing null for [params] runs an unfiltered search returning Top Result, Artists, Albums, and Songs.
      */
@@ -178,7 +211,8 @@ class InnerTubeClient(
     }
 
     /**
-     * Fetches the next continuation page from `/browse` (used to load all personalized shelves on `FEmusic_home`).
+     * Fetches the next continuation page from `/browse` (used to load all personalized shelves on `FEmusic_home`
+     * or additional tracks in playlists / Liked Songs).
      */
     suspend fun browseContinuation(
         continuation: String
@@ -279,6 +313,7 @@ class InnerTubeClient(
 
     private fun buildWebRemixContext(): JsonObject {
         val visitorData = authManager.currentVisitorData
+        val delegatedSessionId = authManager.currentDelegatedSessionId
         return buildJsonObject {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
@@ -286,6 +321,11 @@ class InnerTubeClient(
                 put("hl", "en")
                 put("gl", "US")
                 visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+            }
+            if (!delegatedSessionId.isNullOrBlank()) {
+                putJsonObject("user") {
+                    put("onBehalfOfUser", delegatedSessionId)
+                }
             }
         }
     }
@@ -350,6 +390,9 @@ class InnerTubeClient(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val VISITOR_DATA_REGEX = Regex("""Cgt[a-zA-Z0-9_%-]+""")
+        private val DELEGATED_SESSION_ID_REGEX = Regex(""""DELEGATED_SESSION_ID"\s*:\s*"([^"]+)"""")
+        private val SESSION_INDEX_REGEX = Regex(""""SESSION_INDEX"\s*:\s*"([0-9]+)"""")
+        private val YTCFG_VISITOR_DATA_REGEX = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
 
         // InnerTube protobuf filter params for YouTube Music search
         const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
@@ -363,8 +406,11 @@ class InnerTubeClient(
         const val BROWSE_HISTORY = "FEmusic_history"
         const val BROWSE_LIKED_SONGS = "FEmusic_liked_videos"
         const val BROWSE_LIKED_SONGS_FALLBACK = "VLLM"
+        const val BROWSE_LIKED_SONGS_LM = "LM"
         const val BROWSE_LIKED_PLAYLISTS = "FEmusic_liked_playlists"
         const val BROWSE_LIKED_ALBUMS = "FEmusic_liked_albums"
+        const val BROWSE_LIBRARY_CORPUS_ALBUMS = "FEmusic_library_corpus_track_albums"
+        const val BROWSE_LIBRARY_LANDING = "FEmusic_library_landing"
         const val BROWSE_LIKED_ARTISTS = "FEmusic_library_corpus_track_artists"
     }
 }

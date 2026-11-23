@@ -7,6 +7,8 @@ sealed interface AuthState {
         val accountName: String,
         val cookie: String,
         val sapisid: String,
-        val visitorData: String? = null
+        val visitorData: String? = null,
+        val delegatedSessionId: String? = null,
+        val sessionIndex: String = "0"
     ) : AuthState
 }

@@ -37,24 +37,32 @@ fun ArtworkImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
-    targetSizePx: Int = 1080,
+    targetSizePx: Int = 512,
     placeholderIcon: ImageVector = Icons.Default.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
 
-    var bitmap by remember(videoId, thumbnailUrl, targetSizePx) {
-        mutableStateOf<Bitmap?>(
-            artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
-        )
+    // Synchronously check in-memory cache during composition so cached images never flash a placeholder
+    val memCached = remember(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
+        artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
 
+    var asyncBitmap by remember(videoId, thumbnailUrl, targetSizePx) {
+        mutableStateOf<Bitmap?>(memCached)
+    }
+
+    val effectiveBitmap = memCached ?: asyncBitmap
+
     LaunchedEffect(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
-        if (bitmap == null && artworkLoader != null) {
-            bitmap = artworkLoader.loadBitmapForTrack(
+        if (effectiveBitmap == null && artworkLoader != null) {
+            val loaded = artworkLoader.loadBitmapForTrack(
                 videoId = videoId,
                 remoteUrl = thumbnailUrl,
                 size = targetSizePx
             )
+            if (loaded != null) {
+                asyncBitmap = loaded
+            }
         }
     }
 
@@ -65,10 +73,9 @@ fun ArtworkImage(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
-        val loadedBitmap = bitmap
-        if (loadedBitmap != null) {
+        if (effectiveBitmap != null) {
             Image(
-                bitmap = loadedBitmap.asImageBitmap(),
+                bitmap = effectiveBitmap.asImageBitmap(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

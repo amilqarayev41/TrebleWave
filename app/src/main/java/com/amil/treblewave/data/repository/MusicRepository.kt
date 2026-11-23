@@ -75,6 +75,9 @@ class MusicRepository(
      * `FEmusic_history`, Liked Songs, and artists/albums derived from the user's own listening history.
      */
     suspend fun fetchHomeFeed(): Result<HomeFeed> = runCatching {
+        if (authManager.isSignedIn) {
+            innerTubeClient.syncAuthenticatedSessionConfig()
+        }
         coroutineScope {
             val homePagesDeferred = async {
                 fetchMultiPageHomeEntities(maxContinuationPages = 3)
@@ -522,6 +525,7 @@ class MusicRepository(
      */
     suspend fun fetchAccountProfile(): Result<String> {
         return runCatching {
+            innerTubeClient.syncAuthenticatedSessionConfig()
             val response = innerTubeClient.accountMenu()
             val accountName = InnerTubeParser.parseAccountName(response)
                 ?: "YouTube Music Account"
@@ -531,42 +535,83 @@ class MusicRepository(
     }
 
     /**
-     * Synchronizes the authenticated user's Liked Songs, Saved Playlists, and Saved Albums
-     * from YouTube Music into Room.
+     * Synchronizes the authenticated user's Liked Songs (`FEmusic_liked_videos` / `VLLM` / `LM`),
+     * Saved Playlists (`FEmusic_liked_playlists` / `FEmusic_library_landing`), and Saved Albums
+     * (`FEmusic_liked_albums` / `FEmusic_library_corpus_track_albums` / `FEmusic_library_landing`
+     * + albums from Liked Songs) from YouTube Music into Room.
      */
     suspend fun syncLibrary(): Result<LibrarySyncSummary> = runCatching {
+        innerTubeClient.syncAuthenticatedSessionConfig()
         coroutineScope {
-            val likedDeferred = async {
-                val primary = runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS)
-                    InnerTubeParser.parseBrowseTracks(root)
-                }.getOrDefault(emptyList())
-
-                if (primary.isNotEmpty()) {
-                    primary
-                } else {
-                    runCatching {
-                        val fallbackRoot = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK)
-                        InnerTubeParser.parseBrowseTracks(fallbackRoot)
-                    }.getOrDefault(emptyList())
+            val likedEntitiesDeferred = async {
+                val candidates = listOf(
+                    InnerTubeClient.BROWSE_LIKED_SONGS,
+                    InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK,
+                    InnerTubeClient.BROWSE_LIKED_SONGS_LM
+                )
+                var resultEntities = InnerTubeParser.BrowseEntities()
+                for (browseId in candidates) {
+                    val fetched = fetchMultiPageBrowseEntities(
+                        browseId = browseId,
+                        maxContinuationPages = 2
+                    )
+                    if (fetched.tracks.isNotEmpty()) {
+                        resultEntities = fetched
+                        break
+                    }
                 }
+                resultEntities
             }
+
             val playlistsDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_PLAYLISTS)
+                val primary = fetchMultiPagePlaylists(
+                    browseId = InnerTubeClient.BROWSE_LIKED_PLAYLISTS,
+                    isAlbum = false,
+                    maxContinuationPages = 1
+                )
+                val landing = runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
                     InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
                 }.getOrDefault(emptyList())
+                (primary + landing).distinctBy { it.playlistId }
             }
+
             val albumsDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ALBUMS)
+                val likedAlbums = fetchMultiPagePlaylists(
+                    browseId = InnerTubeClient.BROWSE_LIKED_ALBUMS,
+                    isAlbum = true,
+                    maxContinuationPages = 1
+                )
+                val corpusAlbums = fetchMultiPagePlaylists(
+                    browseId = InnerTubeClient.BROWSE_LIBRARY_CORPUS_ALBUMS,
+                    isAlbum = true,
+                    maxContinuationPages = 1
+                )
+                val landingAlbums = runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
                     InnerTubeParser.parseBrowsePlaylists(root, isAlbum = true)
+                }.getOrDefault(emptyList())
+                (likedAlbums + corpusAlbums + landingAlbums).distinctBy { it.playlistId }
+            }
+
+            val historyAlbumsDeferred = async {
+                runCatching {
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HISTORY)
+                    InnerTubeParser.parseBrowseMixedEntities(root).referencedAlbums
                 }.getOrDefault(emptyList())
             }
 
-            val remoteLiked = likedDeferred.await()
+            val likedBrowse = likedEntitiesDeferred.await()
+            val remoteLiked = likedBrowse.tracks
             val remotePlaylists = playlistsDeferred.await()
-            val remoteAlbums = albumsDeferred.await()
+            val directAlbums = albumsDeferred.await()
+            val historyAlbums = historyAlbumsDeferred.await()
+
+            val remoteAlbums = (
+                directAlbums +
+                    likedBrowse.referencedAlbums +
+                    historyAlbums
+                ).distinctBy { it.playlistId }
 
             if (remoteLiked.isNotEmpty()) {
                 val existingById = trackDao
@@ -576,6 +621,7 @@ class MusicRepository(
                 val likedEntities = remoteLiked.map { remote ->
                     val local = existingById[remote.videoId]?.toDomain()
                     remote.copy(
+                        thumbnailUrl = remote.highResThumbnailUrl ?: local?.highResThumbnailUrl,
                         isLiked = true,
                         downloadState = local?.downloadState ?: DownloadState.NOT_DOWNLOADED
                     ).toEntity()
@@ -599,6 +645,84 @@ class MusicRepository(
                 albumsCount = remoteAlbums.size
             )
         }
+    }
+
+    private suspend fun fetchMultiPageBrowseEntities(
+        browseId: String,
+        maxContinuationPages: Int
+    ): InnerTubeParser.BrowseEntities {
+        val allTracks = mutableListOf<Track>()
+        val allArtists = mutableListOf<ArtistItem>()
+        val allAlbums = mutableListOf<Playlist>()
+        val allPlaylists = mutableListOf<Playlist>()
+        val allReferencedAlbums = mutableListOf<Playlist>()
+
+        val firstPage = runCatching {
+            val root = innerTubeClient.browse(browseId)
+            val mixed = InnerTubeParser.parseBrowseMixedEntities(root)
+            val fallbackTracks = if (mixed.tracks.isEmpty()) {
+                InnerTubeParser.parseBrowseTracks(root)
+            } else {
+                mixed.tracks
+            }
+            mixed.copy(tracks = fallbackTracks)
+        }.getOrNull() ?: return InnerTubeParser.BrowseEntities()
+
+        allTracks.addAll(firstPage.tracks)
+        allArtists.addAll(firstPage.artists)
+        allAlbums.addAll(firstPage.albums)
+        allPlaylists.addAll(firstPage.playlists)
+        allReferencedAlbums.addAll(firstPage.referencedAlbums)
+
+        var nextToken = firstPage.nextContinuationToken
+        var pageCount = 0
+        while (!nextToken.isNullOrBlank() && pageCount < maxContinuationPages) {
+            pageCount++
+            val tokenToFetch = nextToken
+            val nextPage = runCatching {
+                val root = innerTubeClient.browseContinuation(tokenToFetch)
+                InnerTubeParser.parseBrowseMixedEntities(root)
+            }.getOrNull() ?: break
+
+            allTracks.addAll(nextPage.tracks)
+            allArtists.addAll(nextPage.artists)
+            allAlbums.addAll(nextPage.albums)
+            allPlaylists.addAll(nextPage.playlists)
+            allReferencedAlbums.addAll(nextPage.referencedAlbums)
+            nextToken = nextPage.nextContinuationToken
+        }
+
+        return InnerTubeParser.BrowseEntities(
+            tracks = allTracks.distinctBy { it.videoId },
+            artists = allArtists.distinctBy { it.artistId },
+            albums = allAlbums.distinctBy { it.playlistId },
+            playlists = allPlaylists.distinctBy { it.playlistId },
+            referencedAlbums = allReferencedAlbums.distinctBy { it.playlistId },
+            nextContinuationToken = nextToken
+        )
+    }
+
+    private suspend fun fetchMultiPagePlaylists(
+        browseId: String,
+        isAlbum: Boolean,
+        maxContinuationPages: Int
+    ): List<Playlist> {
+        val all = mutableListOf<Playlist>()
+        val firstRoot = runCatching { innerTubeClient.browse(browseId) }.getOrNull()
+            ?: return emptyList()
+        all.addAll(InnerTubeParser.parseBrowsePlaylists(firstRoot, isAlbum = isAlbum))
+
+        var nextToken = InnerTubeParser.extractContinuationToken(firstRoot)
+        var pageCount = 0
+        while (!nextToken.isNullOrBlank() && pageCount < maxContinuationPages) {
+            pageCount++
+            val tokenToFetch = nextToken
+            val nextRoot = runCatching { innerTubeClient.browseContinuation(tokenToFetch) }.getOrNull()
+                ?: break
+            all.addAll(InnerTubeParser.parseBrowsePlaylists(nextRoot, isAlbum = isAlbum))
+            nextToken = InnerTubeParser.extractContinuationToken(nextRoot)
+        }
+        return all.distinctBy { it.playlistId }
     }
 
     /**

@@ -119,7 +119,7 @@ fun TrackListItem(
                     thumbnailUrl = track.highResThumbnailUrl,
                     contentDescription = track.title,
                     cornerRadius = 10.dp,
-                    targetSizePx = 1080,
+                    targetSizePx = 512,
                     modifier = Modifier.size(48.dp)
                 )
 
@@ -145,7 +145,7 @@ fun TrackListItem(
                     Text(
                         text = track.title,
                         fontFamily = InterFontFamily,
-                        fontSize = 16.sp, // 32px design token
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = TrebleWaveColors.White,
                         maxLines = 1,
@@ -166,19 +166,24 @@ fun TrackListItem(
                     }
                 }.joinToString(" • ")
 
-                Text(
-                    text = subtitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp, // 28px design token
-                    fontWeight = FontWeight.Normal,
-                    color = if (effectiveDownloadState == DownloadState.FAILED) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        TrebleWaveColors.Gray80
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (track.isExplicit) {
+                        ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                    }
+                    Text(
+                        text = subtitle,
+                        fontFamily = InterFontFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = if (effectiveDownloadState == DownloadState.FAILED) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            TrebleWaveColors.Gray80
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (effectiveDownloadState == DownloadState.DOWNLOADING) {
@@ -245,7 +250,7 @@ private fun TrackOptionsBottomSheet(
                     thumbnailUrl = track.highResThumbnailUrl,
                     contentDescription = track.title,
                     cornerRadius = 10.dp,
-                    targetSizePx = 1080,
+                    targetSizePx = 512,
                     modifier = Modifier.size(52.dp)
                 )
                 Spacer(modifier = Modifier.width(14.dp))
@@ -259,19 +264,24 @@ private fun TrackOptionsBottomSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = listOfNotNull(
-                            track.artist,
-                            track.album?.takeIf { it.isNotBlank() },
-                            track.formattedDuration
-                        ).joinToString(" • "),
-                        fontFamily = InterFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = TrebleWaveColors.Gray80,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (track.isExplicit) {
+                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                        }
+                        Text(
+                            text = listOfNotNull(
+                                track.artist,
+                                track.album?.takeIf { it.isNotBlank() },
+                                track.formattedDuration
+                            ).joinToString(" • "),
+                            fontFamily = InterFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = TrebleWaveColors.Gray80,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

@@ -9,6 +9,7 @@ data class Track(
     val album: String? = null,
     val durationSeconds: Int? = null,
     val thumbnailUrl: String? = null,
+    val isExplicit: Boolean = false,
     val isLiked: Boolean = false,
     val downloadState: DownloadState = DownloadState.NOT_DOWNLOADED
 ) {

@@ -42,10 +42,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 @Composable
 fun ArtistDetailPage(
@@ -66,6 +70,9 @@ fun ArtistDetailPage(
     BackHandler(onBack = onBack)
 
     var isBioExpanded by remember(artistPage?.artistId) { mutableStateOf(false) }
+    var isBioTruncated by remember(artistPage?.artistId, artistPage?.description) {
+        mutableStateOf(false)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -83,14 +90,14 @@ fun ArtistDetailPage(
             Text(
                 text = artistPage?.name ?: "Artist",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        HorizontalDivider()
+        HorizontalDivider(color = TrebleWaveColors.Gray20)
 
         when {
             isLoading && artistPage == null -> {
@@ -98,7 +105,7 @@ fun ArtistDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = TrebleWaveColors.White)
                 }
             }
 
@@ -129,6 +136,9 @@ fun ArtistDetailPage(
                 val singlesAndEps = artistPage.singlesAndEps
                 val bannerUrl = artistPage.highResBannerUrl
                     ?: topSongs.firstOrNull()?.highResThumbnailUrl
+                val formattedSubscribers = remember(artistPage.subscriberCountText) {
+                    InnerTubeParser.formatSubscriberCount(artistPage.subscriberCountText)
+                }
 
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     item(key = "artist_banner_header") {
@@ -159,21 +169,22 @@ fun ArtistDetailPage(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = artistPage.name,
-                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
+                                        color = TrebleWaveColors.White,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    artistPage.subscriberCountText
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?.let { subs ->
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = subs,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                    formattedSubscribers?.let { subs ->
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = subs,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 14.sp,
+                                            color = TrebleWaveColors.Gray80
+                                        )
+                                    }
                                 }
 
                                 if (topSongs.isNotEmpty()) {
@@ -194,16 +205,39 @@ fun ArtistDetailPage(
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = bio,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (isBioExpanded) 25 else 3,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 14.sp,
+                                    color = TrebleWaveColors.Gray80,
+                                    maxLines = if (isBioExpanded) Int.MAX_VALUE else 3,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { isBioExpanded = !isBioExpanded }
+                                    onTextLayout = { layoutResult ->
+                                        if (!isBioExpanded && layoutResult.hasVisualOverflow) {
+                                            isBioTruncated = true
+                                        }
+                                    },
+                                    modifier = Modifier.clickable {
+                                        if (isBioTruncated || isBioExpanded) {
+                                            isBioExpanded = !isBioExpanded
+                                        }
+                                    }
                                 )
+                                if (isBioTruncated || isBioExpanded || bio.length > 140) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isBioExpanded) "Show less" else "Read more",
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TrebleWaveColors.White,
+                                        modifier = Modifier
+                                            .clickable { isBioExpanded = !isBioExpanded }
+                                            .padding(vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
 
-                        HorizontalDivider()
+                        HorizontalDivider(color = TrebleWaveColors.Gray20)
                     }
 
                     if (isLoading && topSongs.isEmpty() && albums.isEmpty() && singlesAndEps.isEmpty()) {
@@ -214,7 +248,7 @@ fun ArtistDetailPage(
                                     .padding(36.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator()
+                                CircularProgressIndicator(color = TrebleWaveColors.White)
                             }
                         }
                     }
@@ -223,8 +257,10 @@ fun ArtistDetailPage(
                         item(key = "top_songs_header") {
                             Text(
                                 text = "Top Songs",
-                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = InterFontFamily,
+                                fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
+                                color = TrebleWaveColors.White,
                                 modifier = Modifier.padding(
                                     start = 16.dp,
                                     end = 16.dp,
@@ -292,8 +328,10 @@ private fun DiscographyCarouselSection(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            fontFamily = InterFontFamily,
+            fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
+            color = TrebleWaveColors.White,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
@@ -317,7 +355,7 @@ private fun DiscographyCarouselSection(
                         thumbnailUrl = album.highResThumbnailUrl,
                         contentDescription = album.title,
                         cornerRadius = 12.dp,
-                        targetSizePx = 1080,
+                        targetSizePx = 512,
                         placeholderIcon = Icons.Default.Album,
                         modifier = Modifier.size(148.dp)
                     )
@@ -326,20 +364,28 @@ private fun DiscographyCarouselSection(
 
                     Text(
                         text = album.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = InterFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrebleWaveColors.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (album.isExplicit) {
+                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                        }
+                        album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                            Text(
+                                text = sub,
+                                fontFamily = InterFontFamily,
+                                fontSize = 14.sp,
+                                color = TrebleWaveColors.Gray80,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

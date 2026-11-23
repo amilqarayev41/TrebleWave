@@ -83,6 +83,7 @@ class AppContainer(context: Context) {
         PlayerConnection(
             context = appContext,
             artworkLoader = artworkLoader,
+            streamResolver = streamResolver,
             onTrackPlayed = { track ->
                 musicRepository.recordRecentTrack(track)
             }

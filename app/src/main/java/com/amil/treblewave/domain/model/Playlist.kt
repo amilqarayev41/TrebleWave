@@ -8,7 +8,8 @@ data class Playlist(
     val subtitle: String? = null,
     val thumbnailUrl: String? = null,
     val trackCount: Int? = null,
-    val isAlbum: Boolean = false
+    val isAlbum: Boolean = false,
+    val isExplicit: Boolean = false
 ) {
     val highResThumbnailUrl: String?
         get() = ThumbnailUtils.toHighResUrl(thumbnailUrl, size = 1080)

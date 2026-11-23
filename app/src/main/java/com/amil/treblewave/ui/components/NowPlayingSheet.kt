@@ -30,6 +30,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,9 @@ import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerUiState
+import com.amil.treblewave.ui.theme.TrebleWaveColors
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,20 +67,37 @@ fun NowPlayingSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
 
-    var isDraggingSlider by remember { mutableStateOf(false) }
-    var sliderPositionMs by remember { mutableFloatStateOf(0f) }
+    var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
+    var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
+    var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
 
     val durationMs = playerState.durationMs.takeIf { it > 0L }
         ?: ((track.durationSeconds ?: 0) * 1000L)
-    val displayPositionMs = if (isDraggingSlider) {
-        sliderPositionMs.toLong()
-    } else {
-        playerState.positionMs
+
+    // Clear pendingSeekTargetMs once ExoPlayer's reported position catches up or after a short settle window
+    LaunchedEffect(playerState.positionMs, pendingSeekTargetMs) {
+        val target = pendingSeekTargetMs ?: return@LaunchedEffect
+        if (abs(playerState.positionMs - target) <= 1500L) {
+            pendingSeekTargetMs = null
+        } else {
+            delay(850L)
+            if (pendingSeekTargetMs == target) {
+                pendingSeekTargetMs = null
+            }
+        }
+    }
+
+    val displayPositionMs = when {
+        isDraggingSlider -> sliderPositionMs.toLong()
+        pendingSeekTargetMs != null -> pendingSeekTargetMs!!
+        else -> playerState.positionMs
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        containerColor = TrebleWaveColors.Gray20,
+        contentColor = TrebleWaveColors.White
     ) {
         Column(
             modifier = Modifier
@@ -102,6 +123,7 @@ fun NowPlayingSheet(
                 text = track.title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                color = TrebleWaveColors.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -114,14 +136,22 @@ fun NowPlayingSheet(
                 track.album?.takeIf { it.isNotBlank() }?.let { add(it) }
             }.joinToString(" • ")
 
-            Text(
-                text = artistAndAlbum,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (track.isExplicit) {
+                    ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                }
+                Text(
+                    text = artistAndAlbum,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TrebleWaveColors.Gray80,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -133,8 +163,10 @@ fun NowPlayingSheet(
                         sliderPositionMs = newVal
                     },
                     onValueChangeFinished = {
-                        onSeekTo(sliderPositionMs.toLong())
+                        val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
+                        pendingSeekTargetMs = targetMs
                         isDraggingSlider = false
+                        onSeekTo(targetMs)
                     },
                     valueRange = 0f..durationMs.toFloat(),
                     modifier = Modifier.fillMaxWidth()
@@ -147,12 +179,12 @@ fun NowPlayingSheet(
                     Text(
                         text = formatMillis(displayPositionMs),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TrebleWaveColors.Gray80
                     )
                     Text(
                         text = formatMillis(durationMs),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TrebleWaveColors.Gray80
                     )
                 }
             }
@@ -173,9 +205,9 @@ fun NowPlayingSheet(
                         },
                         contentDescription = if (track.isLiked) "Unlike" else "Like",
                         tint = if (track.isLiked) {
-                            MaterialTheme.colorScheme.primary
+                            TrebleWaveColors.White
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            TrebleWaveColors.Gray80
                         }
                     )
                 }
@@ -232,7 +264,7 @@ fun NowPlayingSheet(
                             Icon(
                                 imageVector = Icons.Default.Download,
                                 contentDescription = "Download offline",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = TrebleWaveColors.Gray80
                             )
                         }
                         DownloadState.DOWNLOADING -> {
@@ -245,7 +277,7 @@ fun NowPlayingSheet(
                             Icon(
                                 imageVector = Icons.Default.DownloadDone,
                                 contentDescription = "Downloaded offline",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = TrebleWaveColors.White
                             )
                         }
                         DownloadState.FAILED -> {
