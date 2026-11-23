@@ -1,5 +1,6 @@
 package com.amil.treblewave.ui.screens.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,20 +17,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.R
 import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
@@ -49,6 +57,7 @@ import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -105,6 +114,11 @@ fun HomeScreen(
         uiState.isLoading && uiState.feed.isEmpty -> {
             Column(modifier = modifier.fillMaxSize()) {
                 TrebleWaveBrandHeader()
+                HomeMoodChipsRow(
+                    moodChips = uiState.feed.moodChips,
+                    selectedMood = uiState.selectedMood,
+                    onMoodSelected = viewModel::onMoodSelected
+                )
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -117,6 +131,11 @@ fun HomeScreen(
         uiState.errorMessage != null && uiState.feed.isEmpty -> {
             Column(modifier = modifier.fillMaxSize()) {
                 TrebleWaveBrandHeader()
+                HomeMoodChipsRow(
+                    moodChips = uiState.feed.moodChips,
+                    selectedMood = uiState.selectedMood,
+                    onMoodSelected = viewModel::onMoodSelected
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -131,7 +150,7 @@ fun HomeScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = viewModel::loadHomeFeed) {
+                    OutlinedButton(onClick = { viewModel.loadHomeFeed() }) {
                         Text("Retry")
                     }
                 }
@@ -143,131 +162,221 @@ fun HomeScreen(
             val recentColumns = remember(feed.recents) {
                 feed.recents.chunked(4)
             }
+            val pullRefreshState = rememberPullToRefreshState()
 
-            LazyColumn(
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp)
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = viewModel::refreshHomeFeed,
+                state = pullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullRefreshState,
+                        isRefreshing = uiState.isRefreshing,
+                        containerColor = TrebleWaveColors.Gray20,
+                        color = TrebleWaveColors.White,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                },
+                modifier = modifier.fillMaxSize()
             ) {
-                item(key = "home_brand_header") {
-                    TrebleWaveBrandHeader()
-                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    item(key = "home_brand_header") {
+                        TrebleWaveBrandHeader()
+                    }
 
-                // 1. Recents (4-row horizontal paging columns with right-edge peek)
-                if (recentColumns.isNotEmpty()) {
-                    item(key = "section_recents") {
-                        HomeSectionTitle(title = "Recents")
-                        LazyRow(
-                            contentPadding = PaddingValues(end = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(
-                                items = recentColumns,
-                                key = { col -> "recent_col_${col.firstOrNull()?.videoId}" }
-                            ) { columnTracks ->
-                                Column(
-                                    modifier = Modifier.width(324.dp)
-                                ) {
-                                    columnTracks.forEach { track ->
-                                        TrackListItem(
-                                            track = track,
-                                            isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
-                                            onTrackClick = { clicked ->
-                                                viewModel.onTrackSelected(clicked, feed.recents)
-                                            },
-                                            onToggleLike = viewModel::onToggleLike,
-                                            onToggleDownload = viewModel::onToggleDownload,
-                                            downloadProgress = downloadProgressMap[track.videoId]
-                                        )
+                    item(key = "home_mood_chips") {
+                        HomeMoodChipsRow(
+                            moodChips = feed.moodChips,
+                            selectedMood = uiState.selectedMood,
+                            onMoodSelected = viewModel::onMoodSelected
+                        )
+                    }
+
+                    // 1. Recents (4-row horizontal paging columns with right-edge peek)
+                    if (recentColumns.isNotEmpty()) {
+                        item(key = "section_recents") {
+                            HomeSectionTitle(title = "Recents")
+                            LazyRow(
+                                contentPadding = PaddingValues(end = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(
+                                    items = recentColumns,
+                                    key = { col -> "recent_col_${col.firstOrNull()?.videoId}" }
+                                ) { columnTracks ->
+                                    Column(
+                                        modifier = Modifier.width(324.dp)
+                                    ) {
+                                        columnTracks.forEach { track ->
+                                            TrackListItem(
+                                                track = track,
+                                                isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                                                onTrackClick = { clicked ->
+                                                    viewModel.onTrackSelected(clicked, feed.recents)
+                                                },
+                                                onToggleLike = viewModel::onToggleLike,
+                                                onToggleDownload = viewModel::onToggleDownload,
+                                                downloadProgress = downloadProgressMap[track.videoId]
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // 2. Top picks for you (Square song cards)
-                if (feed.topPicks.isNotEmpty()) {
-                    item(key = "section_top_picks") {
-                        HomeSectionTitle(title = "Top picks for you")
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(
-                                items = feed.topPicks,
-                                key = { "top_pick_${it.videoId}" }
-                            ) { track ->
-                                TopPickSongCard(
-                                    track = track,
-                                    onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
-                                )
+                    // 2. Top picks for you (Square song cards)
+                    if (feed.topPicks.isNotEmpty()) {
+                        item(key = "section_top_picks") {
+                            val title = uiState.selectedMood?.let { "${it.title} picks for you" }
+                                ?: "Top picks for you"
+                            HomeSectionTitle(title = title)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.topPicks,
+                                    key = { "top_pick_${it.videoId}" }
+                                ) { track ->
+                                    TopPickSongCard(
+                                        track = track,
+                                        onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Your favourite artists (Circular artist avatars)
+                    if (feed.favouriteArtists.isNotEmpty()) {
+                        item(key = "section_favourite_artists") {
+                            HomeSectionTitle(title = "Your favourite artists")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                items(
+                                    items = feed.favouriteArtists,
+                                    key = { "fav_artist_${it.artistId}" }
+                                ) { artist ->
+                                    FavouriteArtistCircleItem(
+                                        artist = artist,
+                                        onClick = { viewModel.openArtist(artist) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Albums you might like (Square album cards)
+                    if (feed.recommendedAlbums.isNotEmpty()) {
+                        item(key = "section_recommended_albums") {
+                            HomeSectionTitle(title = "Albums you might like")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.recommendedAlbums,
+                                    key = { "rec_album_${it.playlistId}" }
+                                ) { album ->
+                                    HomeAlbumCard(
+                                        album = album,
+                                        onClick = { viewModel.openAlbumOrPlaylist(album) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Playlists from YouTube Music (Square playlist cards)
+                    if (feed.featuredPlaylists.isNotEmpty()) {
+                        item(key = "section_featured_playlists") {
+                            val title = uiState.selectedMood?.let { "${it.title} playlists" }
+                                ?: "Playlists from YouTube Music"
+                            HomeSectionTitle(title = title)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.featuredPlaylists,
+                                    key = { "feat_playlist_${it.playlistId}" }
+                                ) { playlist ->
+                                    HomePlaylistCard(
+                                        playlist = playlist,
+                                        onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                // 3. Your favourite artists (Circular artist avatars)
-                if (feed.favouriteArtists.isNotEmpty()) {
-                    item(key = "section_favourite_artists") {
-                        HomeSectionTitle(title = "Your favourite artists")
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(
-                                items = feed.favouriteArtists,
-                                key = { "fav_artist_${it.artistId}" }
-                            ) { artist ->
-                                FavouriteArtistCircleItem(
-                                    artist = artist,
-                                    onClick = { viewModel.openArtist(artist) }
-                                )
-                            }
-                        }
-                    }
-                }
+@Composable
+private fun HomeMoodChipsRow(
+    moodChips: List<HomeMoodChip>,
+    selectedMood: HomeMoodChip?,
+    onMoodSelected: (HomeMoodChip?) -> Unit
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "mood_chip_all") {
+            val isAllSelected = selectedMood == null
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (isAllSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
+                    )
+                    .clickable { onMoodSelected(null) }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "All",
+                    fontFamily = InterFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = TrebleWaveColors.White
+                )
+            }
+        }
 
-                // 4. Albums you might like (Square album cards)
-                if (feed.recommendedAlbums.isNotEmpty()) {
-                    item(key = "section_recommended_albums") {
-                        HomeSectionTitle(title = "Albums you might like")
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(
-                                items = feed.recommendedAlbums,
-                                key = { "rec_album_${it.playlistId}" }
-                            ) { album ->
-                                HomeAlbumCard(
-                                    album = album,
-                                    onClick = { viewModel.openAlbumOrPlaylist(album) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 5. Playlists from YouTube Music (Square playlist cards)
-                if (feed.featuredPlaylists.isNotEmpty()) {
-                    item(key = "section_featured_playlists") {
-                        HomeSectionTitle(title = "Playlists from YouTube Music")
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(
-                                items = feed.featuredPlaylists,
-                                key = { "feat_playlist_${it.playlistId}" }
-                            ) { playlist ->
-                                HomePlaylistCard(
-                                    playlist = playlist,
-                                    onClick = { viewModel.openAlbumOrPlaylist(playlist) }
-                                )
-                            }
-                        }
-                    }
-                }
+        items(
+            items = moodChips,
+            key = { "mood_chip_${it.title}" }
+        ) { chip ->
+            val isSelected = selectedMood?.title.equals(chip.title, ignoreCase = true)
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (isSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
+                    )
+                    .clickable { onMoodSelected(chip) }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = chip.title,
+                    fontFamily = InterFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = TrebleWaveColors.White
+                )
             }
         }
     }

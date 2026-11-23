@@ -12,6 +12,7 @@ import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.HomeFeed
+import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
@@ -26,6 +27,8 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val selectedMood: HomeMoodChip? = null,
     val feed: HomeFeed = HomeFeed(),
     val errorMessage: String? = null,
     val detailStack: List<SearchDetailDestination> = emptyList()
@@ -76,16 +79,39 @@ class HomeViewModel(
         }
     }
 
-    fun loadHomeFeed() {
+    fun onMoodSelected(mood: HomeMoodChip?) {
+        val current = _uiState.value.selectedMood
+        val nextMood = if (mood != null && current?.title.equals(mood.title, ignoreCase = true)) {
+            null
+        } else {
+            mood
+        }
+        _uiState.update { it.copy(selectedMood = nextMood) }
+        loadHomeFeed(isPullRefresh = !_uiState.value.feed.isEmpty)
+    }
+
+    fun refreshHomeFeed() {
+        loadHomeFeed(isPullRefresh = true)
+    }
+
+    fun loadHomeFeed(isPullRefresh: Boolean = false) {
         feedJob?.cancel()
+        val activeMood = _uiState.value.selectedMood
         feedJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = musicRepository.fetchHomeFeed()
+            _uiState.update {
+                it.copy(
+                    isLoading = !isPullRefresh && it.feed.isEmpty,
+                    isRefreshing = isPullRefresh || !it.feed.isEmpty,
+                    errorMessage = null
+                )
+            }
+            val result = musicRepository.fetchHomeFeed(selectedMood = activeMood)
             result.fold(
                 onSuccess = { homeFeed ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            isRefreshing = false,
                             feed = homeFeed,
                             errorMessage = null
                         )
@@ -95,6 +121,7 @@ class HomeViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            isRefreshing = false,
                             errorMessage = err.localizedMessage ?: "Failed to load Home feed"
                         )
                     }

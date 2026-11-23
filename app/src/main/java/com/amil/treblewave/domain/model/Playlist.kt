@@ -52,10 +52,12 @@ data class Playlist(
             }
 
             val artistPart = nonTypeParts.firstOrNull { token ->
-                !YEAR_TOKEN_REGEX.matches(token)
+                !YEAR_TOKEN_REGEX.matches(token) &&
+                    !COUNT_TOKEN_REGEX.matches(token)
             }
 
             return artistPart
+                ?: nonTypeParts.firstOrNull { !YEAR_TOKEN_REGEX.matches(it) }
                 ?: nonTypeParts.firstOrNull()
                 ?: if (isAlbum) "Album" else "Playlist"
         }
@@ -63,5 +65,9 @@ data class Playlist(
     companion object {
         private val DURATION_TOKEN_REGEX = Regex("""^\d+[:.]\d{2}([:.]\d{2})?$""")
         private val YEAR_TOKEN_REGEX = Regex("""^(19|20)\d{2}$""")
+        private val COUNT_TOKEN_REGEX = Regex(
+            """^\d+([.,]\d+)?[KMBkmb]?\s*(views|plays|listeners|subscribers|songs|tracks|episodes)$""",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

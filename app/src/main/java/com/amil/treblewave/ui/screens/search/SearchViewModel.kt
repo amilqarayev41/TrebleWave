@@ -43,9 +43,13 @@ data class SearchUiState(
     val selectedFilter: SearchFilter = SearchFilter.ALL,
     val isLoading: Boolean = false,
     val searchResults: SearchResults = SearchResults(),
+    val suggestions: List<String> = emptyList(),
+    val showSuggestions: Boolean = false,
     val expandedSongs: Boolean = false,
     val expandedArtists: Boolean = false,
     val expandedAlbums: Boolean = false,
+    val expandedPlaylists: Boolean = false,
+    val expandedVideos: Boolean = false,
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
     val detailStack: List<SearchDetailDestination> = emptyList()
@@ -63,32 +67,100 @@ class SearchViewModel(
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
+    val recentSearches: StateFlow<List<String>> = musicRepository.recentSearches
     val playerState = playerConnection.uiState
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
 
     private var searchJob: Job? = null
     private var debounceJob: Job? = null
+    private var suggestionsJob: Job? = null
     private var detailJob: Job? = null
 
     fun onQueryChange(newQuery: String) {
-        _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+        val trimmed = newQuery.trim()
+        _uiState.update {
+            it.copy(
+                query = newQuery,
+                showSuggestions = trimmed.isNotEmpty(),
+                errorMessage = null
+            )
+        }
         debounceJob?.cancel()
-        if (newQuery.trim().isEmpty()) {
+        suggestionsJob?.cancel()
+        if (trimmed.isEmpty()) {
             searchJob?.cancel()
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     searchResults = SearchResults(),
+                    suggestions = emptyList(),
+                    showSuggestions = false,
                     hasSearched = false
                 )
             }
             return
         }
+        suggestionsJob = viewModelScope.launch {
+            delay(150L)
+            val suggestions = musicRepository.fetchSearchSuggestions(trimmed).getOrDefault(emptyList())
+                .filterNot { it.equals(trimmed, ignoreCase = true) }
+            _uiState.update { state ->
+                if (state.query.trim() == trimmed) {
+                    state.copy(suggestions = suggestions)
+                } else {
+                    state
+                }
+            }
+        }
         debounceJob = viewModelScope.launch {
             delay(420L)
-            performSearch()
+            performSearch(recordInHistory = false, hideSuggestions = false)
         }
+    }
+
+    fun onSuggestionSelected(suggestion: String) {
+        val cleaned = suggestion.trim()
+        if (cleaned.isEmpty()) return
+        suggestionsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = cleaned,
+                showSuggestions = false,
+                suggestions = emptyList()
+            )
+        }
+        performSearch(recordInHistory = true, hideSuggestions = true)
+    }
+
+    fun onFillSuggestion(suggestion: String) {
+        onQueryChange(suggestion)
+    }
+
+    fun dismissSuggestions() {
+        _uiState.update { it.copy(showSuggestions = false) }
+    }
+
+    fun onRecentSearchSelected(recentQuery: String) {
+        val cleaned = recentQuery.trim()
+        if (cleaned.isEmpty()) return
+        suggestionsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = cleaned,
+                showSuggestions = false,
+                suggestions = emptyList()
+            )
+        }
+        performSearch(recordInHistory = true, hideSuggestions = true)
+    }
+
+    fun onRemoveRecentSearch(recentQuery: String) {
+        musicRepository.removeRecentSearch(recentQuery)
+    }
+
+    fun onClearAllRecentSearches() {
+        musicRepository.clearRecentSearches()
     }
 
     fun onFilterSelected(filter: SearchFilter) {
@@ -96,11 +168,12 @@ class SearchViewModel(
         _uiState.update {
             it.copy(
                 selectedFilter = filter,
+                showSuggestions = false,
                 detailStack = emptyList()
             )
         }
         if (_uiState.value.query.isNotBlank()) {
-            performSearch()
+            performSearch(recordInHistory = false, hideSuggestions = true)
         }
     }
 
@@ -116,17 +189,30 @@ class SearchViewModel(
         _uiState.update { it.copy(expandedAlbums = !it.expandedAlbums) }
     }
 
+    fun toggleExpandPlaylists() {
+        _uiState.update { it.copy(expandedPlaylists = !it.expandedPlaylists) }
+    }
+
+    fun toggleExpandVideos() {
+        _uiState.update { it.copy(expandedVideos = !it.expandedVideos) }
+    }
+
     fun clearQuery() {
         debounceJob?.cancel()
+        suggestionsJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
         _uiState.update {
             it.copy(
                 query = "",
                 searchResults = SearchResults(),
+                suggestions = emptyList(),
+                showSuggestions = false,
                 expandedSongs = false,
                 expandedArtists = false,
                 expandedAlbums = false,
+                expandedPlaylists = false,
+                expandedVideos = false,
                 isLoading = false,
                 errorMessage = null,
                 hasSearched = false,
@@ -135,11 +221,18 @@ class SearchViewModel(
         }
     }
 
-    fun performSearch() {
+    fun performSearch(
+        recordInHistory: Boolean = true,
+        hideSuggestions: Boolean = true
+    ) {
         debounceJob?.cancel()
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isEmpty()) return
         val filter = _uiState.value.selectedFilter
+
+        if (recordInHistory) {
+            musicRepository.addRecentSearch(currentQuery)
+        }
 
         searchJob?.cancel()
         detailJob?.cancel()
@@ -149,9 +242,12 @@ class SearchViewModel(
                     isLoading = true,
                     errorMessage = null,
                     hasSearched = true,
+                    showSuggestions = if (hideSuggestions) false else it.showSuggestions,
                     expandedSongs = false,
                     expandedArtists = false,
                     expandedAlbums = false,
+                    expandedPlaylists = false,
+                    expandedVideos = false,
                     detailStack = emptyList()
                 )
             }
@@ -179,7 +275,16 @@ class SearchViewModel(
         }
     }
 
+    private fun recordCurrentQueryInHistory() {
+        val current = _uiState.value.query.trim()
+        if (current.isNotEmpty()) {
+            musicRepository.addRecentSearch(current)
+        }
+        _uiState.update { it.copy(showSuggestions = false) }
+    }
+
     fun openArtist(artist: ArtistItem) {
+        recordCurrentQueryInHistory()
         val initialPage = ArtistPage(
             artistId = artist.artistId,
             name = artist.name,
@@ -249,11 +354,19 @@ class SearchViewModel(
     }
 
     fun openAlbum(album: Playlist) {
+        recordCurrentQueryInHistory()
+        val isPlaylist = !album.isAlbum ||
+            album.playlistId.startsWith("VL") ||
+            album.playlistId.startsWith("PL") ||
+            album.playlistId.startsWith("RDCLAK5uy_")
         val initialPage = AlbumPage(
             albumId = album.playlistId,
             title = album.title,
             artistName = album.cleanArtistSubtitle,
-            thumbnailUrl = album.highResThumbnailUrl
+            yearOrSubtitle = album.subtitle,
+            thumbnailUrl = album.highResThumbnailUrl,
+            isExplicit = if (isPlaylist) false else album.isExplicit,
+            isPlaylist = isPlaylist
         )
         val destination = SearchDetailDestination.Album(
             albumItem = album,
@@ -340,6 +453,7 @@ class SearchViewModel(
     }
 
     fun onTrackSelected(track: Track, queueOverride: List<Track>? = null) {
+        recordCurrentQueryInHistory()
         val queue = queueOverride
             ?.takeIf { it.isNotEmpty() }
             ?: _uiState.value.searchResults.songs.ifEmpty { listOf(track) }
@@ -356,6 +470,9 @@ class SearchViewModel(
             musicRepository.toggleLike(track)
             _uiState.update { state ->
                 val updatedSongs = state.searchResults.songs.map { item ->
+                    if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                }
+                val updatedVideos = state.searchResults.videos.map { item ->
                     if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
                 }
                 val updatedStack = state.detailStack.map { dest ->
@@ -391,7 +508,10 @@ class SearchViewModel(
                     }
                 }
                 state.copy(
-                    searchResults = state.searchResults.copy(songs = updatedSongs),
+                    searchResults = state.searchResults.copy(
+                        songs = updatedSongs,
+                        videos = updatedVideos
+                    ),
                     detailStack = updatedStack
                 )
             }

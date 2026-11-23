@@ -411,7 +411,7 @@ class ArtworkLoader(
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSizePx)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            BitmapFactory.decodeFile(file.absolutePath, options)
+            BitmapFactory.decodeFile(file.absolutePath, options)?.let(::trimLetterboxBarsIfNeeded)
         }.getOrNull()
     }
 
@@ -424,8 +424,43 @@ class ArtworkLoader(
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSizePx)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let(::trimLetterboxBarsIfNeeded)
         }.getOrNull()
+    }
+
+    /**
+     * Crops top and bottom black letterbox bars from 4:3 YouTube video thumbnails (`hqdefault.jpg`)
+     * to a clean 16:9 frame so both 1:1 center-cropped song cards and 16:9 video cards render
+     * edge-to-edge without black bars.
+     */
+    private fun trimLetterboxBarsIfNeeded(bitmap: Bitmap): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 120 || h < 90 || w <= h) return bitmap
+        val ratio = w.toFloat() / h.toFloat()
+        if (ratio !in 1.28f..1.40f) return bitmap
+
+        val targetHeight = (w * 9) / 16
+        val barHeight = (h - targetHeight) / 2
+        if (barHeight <= 4) return bitmap
+
+        fun isDarkSample(x: Int, y: Int): Boolean {
+            val pixel = bitmap.getPixel(x.coerceIn(0, w - 1), y.coerceIn(0, h - 1))
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            return r < 22 && g < 22 && b < 22
+        }
+
+        val sampleXs = listOf(w / 5, (w * 2) / 5, w / 2, (w * 3) / 5, (w * 4) / 5)
+        val topY = (barHeight / 2).coerceAtLeast(2)
+        val bottomY = (h - 1 - barHeight / 2).coerceAtMost(h - 3)
+        val hasDarkBars = sampleXs.all { x -> isDarkSample(x, topY) && isDarkSample(x, bottomY) }
+        if (!hasDarkBars) return bitmap
+
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, barHeight, w, targetHeight)
+        }.getOrDefault(bitmap)
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, reqSize: Int): Int {

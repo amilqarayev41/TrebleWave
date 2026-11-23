@@ -14,6 +14,7 @@ import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.HomeFeed
+import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
@@ -46,10 +47,46 @@ class MusicRepository(
     private val _recentVideoIds = MutableStateFlow(loadRecentVideoIds())
     val recentVideoIds: StateFlow<List<String>> = _recentVideoIds.asStateFlow()
 
+    private val _recentSearches = MutableStateFlow(loadRecentSearches())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
     private fun loadRecentVideoIds(): List<String> {
         val raw = recentPrefs.getString(KEY_RECENT_VIDEO_IDS, null).orEmpty()
         if (raw.isBlank()) return emptyList()
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun loadRecentSearches(): List<String> {
+        val raw = recentPrefs.getString(KEY_RECENT_SEARCHES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun addRecentSearch(query: String) {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        val updated = (listOf(cleaned) + _recentSearches.value.filterNot { it.equals(cleaned, ignoreCase = true) })
+            .take(MAX_RECENT_SEARCHES)
+        _recentSearches.value = updated
+        recentPrefs.edit().putString(KEY_RECENT_SEARCHES, updated.joinToString("\n")).apply()
+    }
+
+    fun removeRecentSearch(query: String) {
+        val updated = _recentSearches.value.filterNot { it.equals(query.trim(), ignoreCase = true) }
+        _recentSearches.value = updated
+        recentPrefs.edit().putString(KEY_RECENT_SEARCHES, updated.joinToString("\n")).apply()
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        recentPrefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+    }
+
+    suspend fun fetchSearchSuggestions(query: String): Result<List<String>> = runCatching {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@runCatching emptyList()
+        val root = innerTubeClient.getSearchSuggestions(trimmed, includeAuth = false)
+        InnerTubeParser.parseSearchSuggestions(root)
     }
 
     suspend fun recordRecentTrack(track: Track) {
@@ -70,13 +107,16 @@ class MusicRepository(
 
     /**
      * Fetches the 5 personalized sections of the Home page (`Recents`, `Top picks for you`,
-     * `Your favourite artists`, `Albums you might like`, `Playlists from YouTube Music`)
-     * using the user's Google Account session, multi-page `FEmusic_home` continuations,
-     * `FEmusic_history`, Liked Songs, and artists/albums derived from the user's own listening history.
+     * `Your favourite artists`, `Albums you might like`, `Playlists from YouTube Music`).
+     * When [selectedMood] is non-null, filters the Home feed using YouTube Music's mood/activity
+     * browse params (`Workout`, `Relax`, `Focus`, `Energize`, `Commute`, etc.).
      */
-    suspend fun fetchHomeFeed(): Result<HomeFeed> = runCatching {
+    suspend fun fetchHomeFeed(selectedMood: HomeMoodChip? = null): Result<HomeFeed> = runCatching {
         if (authManager.isSignedIn) {
             innerTubeClient.syncAuthenticatedSessionConfig()
+        }
+        if (selectedMood != null) {
+            return@runCatching fetchMoodFilteredHomeFeed(selectedMood)
         }
         coroutineScope {
             val homePagesDeferred = async {
@@ -203,7 +243,7 @@ class MusicRepository(
                                 artistName,
                                 params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root).artists.firstOrNull()
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS).artists.firstOrNull()
                         }.getOrNull()
                     }
                 }.mapNotNull { it.await() }
@@ -213,14 +253,13 @@ class MusicRepository(
             }
 
             // 4. Albums you might like: home album shelves + albums from user's history/liked songs + saved albums + albums by user's favorite artists
-            var recommendedAlbums = (
+            var recommendedAlbums = mergeAlbumLists(
                 home.albums +
                     history.referencedAlbums +
                     liked.referencedAlbums +
-                    remoteLikedAlbums +
-                    home.referencedAlbums
-                )
-                .distinctBy { it.playlistId }
+                    remoteLikedAlbums,
+                home.referencedAlbums
+            )
 
             if (recommendedAlbums.size < 10 && topTasteArtistNames.isNotEmpty()) {
                 val lookedUpAlbums = topTasteArtistNames.take(5).map { artistName ->
@@ -230,13 +269,12 @@ class MusicRepository(
                                 artistName,
                                 params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root).albums.take(2)
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums.take(2)
                         }.getOrDefault(emptyList())
                     }
                 }.flatMap { it.await() }
 
-                recommendedAlbums = (recommendedAlbums + lookedUpAlbums)
-                    .distinctBy { it.playlistId }
+                recommendedAlbums = mergeAlbumLists(recommendedAlbums, lookedUpAlbums)
             }
 
             // 5. Playlists from YouTube Music: personalized playlists/mixes from FEmusic_home + saved playlists
@@ -257,12 +295,87 @@ class MusicRepository(
                 topPicks = topPicks,
                 favouriteArtists = favouriteArtists.take(16),
                 recommendedAlbums = recommendedAlbums.take(16),
-                featuredPlaylists = featuredPlaylists
+                featuredPlaylists = featuredPlaylists,
+                moodChips = home.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
             )
         }
     }
 
+    private suspend fun fetchMoodFilteredHomeFeed(mood: HomeMoodChip): HomeFeed = coroutineScope {
+        val moodBrowseDeferred = async {
+            fetchMultiPageHomeEntities(
+                browseId = mood.browseId,
+                params = mood.params,
+                maxContinuationPages = 2
+            )
+        }
+        val moodSongsDeferred = async {
+            runCatching {
+                val root = innerTubeClient.search(
+                    query = "${mood.title} music",
+                    params = InnerTubeClient.SONGS_SEARCH_PARAMS,
+                    includeAuth = false
+                )
+                InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.SONGS).songs
+            }.getOrDefault(emptyList())
+        }
+        val moodAlbumsDeferred = async {
+            runCatching {
+                val root = innerTubeClient.search(
+                    query = "${mood.title} music",
+                    params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
+                    includeAuth = false
+                )
+                InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums
+            }.getOrDefault(emptyList())
+        }
+
+        val moodBrowse = moodBrowseDeferred.await()
+        val extraMoodSongs = moodSongsDeferred.await()
+        val extraMoodAlbums = moodAlbumsDeferred.await()
+        val localRecents = getLocalRecentTracks()
+
+        val combinedTracks = mergeTrackLists(moodBrowse.tracks, extraMoodSongs).take(16)
+        val mergedTracks = mergeWithLocalState(combinedTracks)
+        if (mergedTracks.isNotEmpty()) {
+            trackDao.upsertTracks(mergedTracks.map { it.toEntity() })
+        }
+
+        val topArtistNames = extractTopArtistNames(mergedTracks, limit = 8)
+        var moodArtists = moodBrowse.artists
+        if (moodArtists.size < 8 && topArtistNames.isNotEmpty()) {
+            val lookedUp = topArtistNames.take(6).map { artistName ->
+                async {
+                    runCatching {
+                        val root = innerTubeClient.search(
+                            artistName,
+                            params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                        )
+                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS).artists.firstOrNull()
+                    }.getOrNull()
+                }
+            }.mapNotNull { it.await() }
+            moodArtists = (moodArtists + lookedUp).distinctBy { it.artistId }
+        }
+
+        val moodAlbums = mergeAlbumLists(
+            moodBrowse.albums + moodBrowse.referencedAlbums,
+            extraMoodAlbums
+        ).take(16)
+
+        HomeFeed(
+            recents = (localRecents + mergedTracks).distinctBy { it.videoId }.take(16),
+            topPicks = mergedTracks,
+            favouriteArtists = moodArtists.take(16),
+            recommendedAlbums = moodAlbums,
+            featuredPlaylists = moodBrowse.playlists.take(20),
+            moodChips = moodBrowse.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
+        )
+    }
+
     private suspend fun fetchMultiPageHomeEntities(
+        browseId: String = InnerTubeClient.BROWSE_HOME,
+        params: String? = null,
         maxContinuationPages: Int
     ): InnerTubeParser.BrowseEntities {
         val allTracks = mutableListOf<Track>()
@@ -272,7 +385,7 @@ class MusicRepository(
         val allReferencedAlbums = mutableListOf<Playlist>()
 
         val firstPage = runCatching {
-            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HOME)
+            val root = innerTubeClient.browse(browseId = browseId, params = params)
             InnerTubeParser.parseBrowseMixedEntities(root)
         }.getOrNull() ?: return InnerTubeParser.BrowseEntities()
 
@@ -301,11 +414,12 @@ class MusicRepository(
         }
 
         return InnerTubeParser.BrowseEntities(
-            tracks = allTracks.distinctBy { it.videoId },
-            artists = allArtists.distinctBy { it.artistId },
-            albums = allAlbums.distinctBy { it.playlistId },
+            tracks = mergeTrackLists(allTracks, emptyList()),
+            artists = InnerTubeParser.deduplicateOfficialArtists(allArtists.distinctBy { it.artistId }),
+            albums = mergeAlbumLists(allAlbums, emptyList()),
             playlists = allPlaylists.distinctBy { it.playlistId },
-            referencedAlbums = allReferencedAlbums.distinctBy { it.playlistId },
+            referencedAlbums = mergeAlbumLists(allReferencedAlbums, emptyList()),
+            moodChips = firstPage.moodChips,
             nextContinuationToken = nextToken
         )
     }
@@ -340,8 +454,34 @@ class MusicRepository(
             .take(limit)
     }
 
+    private fun mergeTrackLists(primary: List<Track>, secondary: List<Track>): List<Track> {
+        val byId = linkedMapOf<String, Track>()
+        for (track in primary + secondary) {
+            val existing = byId[track.videoId]
+            byId[track.videoId] = if (existing == null) {
+                track
+            } else {
+                InnerTubeParser.mergeDuplicateTracks(existing, track)
+            }
+        }
+        return byId.values.toList()
+    }
+
+    private fun mergeAlbumLists(primary: List<Playlist>, secondary: List<Playlist>): List<Playlist> {
+        val byId = linkedMapOf<String, Playlist>()
+        for (album in primary + secondary) {
+            val existing = byId[album.playlistId]
+            byId[album.playlistId] = if (existing == null) {
+                album
+            } else {
+                InnerTubeParser.mergeDuplicateAlbums(existing, album)
+            }
+        }
+        return byId.values.toList()
+    }
+
     /**
-     * Searches YouTube Music for Songs, Artists, and Albums matching [query] and [filter].
+     * Searches YouTube Music for Songs, Artists, Albums, Playlists, and Videos matching [query] and [filter].
      * Merges any existing local state (liked / download status) from Room for tracks.
      */
     suspend fun searchAll(
@@ -356,7 +496,7 @@ class MusicRepository(
                 SearchFilter.ALL -> coroutineScope {
                     val unfilteredDeferred = async {
                         val root = innerTubeClient.search(trimmed, params = null)
-                        InnerTubeParser.parseSearchResults(root)
+                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALL)
                     }
                     val songsDeferred = async {
                         runCatching {
@@ -364,7 +504,7 @@ class MusicRepository(
                                 trimmed,
                                 params = InnerTubeClient.SONGS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root).songs
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.SONGS).songs
                         }.getOrDefault(emptyList())
                     }
                     val artistsDeferred = async {
@@ -373,7 +513,7 @@ class MusicRepository(
                                 trimmed,
                                 params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root).artists
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS).artists
                         }.getOrDefault(emptyList())
                     }
                     val albumsDeferred = async {
@@ -382,7 +522,25 @@ class MusicRepository(
                                 trimmed,
                                 params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root).albums
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums
+                        }.getOrDefault(emptyList())
+                    }
+                    val playlistsDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                        }.getOrDefault(emptyList())
+                    }
+                    val videosDeferred = async {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.VIDEOS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.VIDEOS).videos
                         }.getOrDefault(emptyList())
                     }
 
@@ -390,21 +548,28 @@ class MusicRepository(
                     val extraSongs = songsDeferred.await()
                     val extraArtists = artistsDeferred.await()
                     val extraAlbums = albumsDeferred.await()
+                    val extraPlaylists = playlistsDeferred.await()
+                    val extraVideos = videosDeferred.await()
 
-                    val combinedSongs = (unfiltered.songs + extraSongs)
-                        .distinctBy { it.videoId }
+                    val combinedSongs = mergeTrackLists(unfiltered.songs, extraSongs)
                         .take(20)
-                    val combinedArtists = (unfiltered.artists + extraArtists)
-                        .distinctBy { it.artistId }
+                    val combinedArtists = InnerTubeParser.deduplicateOfficialArtists(
+                        (unfiltered.artists + extraArtists).distinctBy { it.artistId }
+                    ).take(15)
+                    val combinedAlbums = mergeAlbumLists(unfiltered.albums, extraAlbums)
                         .take(15)
-                    val combinedAlbums = (unfiltered.albums + extraAlbums)
+                    val combinedPlaylists = (unfiltered.playlists + extraPlaylists)
                         .distinctBy { it.playlistId }
+                        .take(15)
+                    val combinedVideos = mergeTrackLists(unfiltered.videos, extraVideos)
                         .take(15)
 
                     SearchResults(
                         songs = combinedSongs,
                         artists = combinedArtists,
-                        albums = combinedAlbums
+                        albums = combinedAlbums,
+                        playlists = combinedPlaylists,
+                        videos = combinedVideos
                     )
                 }
 
@@ -413,7 +578,12 @@ class MusicRepository(
                         trimmed,
                         params = InnerTubeClient.SONGS_SEARCH_PARAMS
                     )
-                    SearchResults(songs = InnerTubeParser.parseSearchResults(root).songs)
+                    SearchResults(
+                        songs = InnerTubeParser.parseSearchResults(
+                            root = root,
+                            filterHint = SearchFilter.SONGS
+                        ).songs
+                    )
                 }
 
                 SearchFilter.ARTISTS -> {
@@ -421,7 +591,12 @@ class MusicRepository(
                         trimmed,
                         params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
                     )
-                    SearchResults(artists = InnerTubeParser.parseSearchResults(root).artists)
+                    SearchResults(
+                        artists = InnerTubeParser.parseSearchResults(
+                            root = root,
+                            filterHint = SearchFilter.ARTISTS
+                        ).artists
+                    )
                 }
 
                 SearchFilter.ALBUMS -> {
@@ -429,17 +604,70 @@ class MusicRepository(
                         trimmed,
                         params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
                     )
-                    SearchResults(albums = InnerTubeParser.parseSearchResults(root).albums)
+                    SearchResults(
+                        albums = InnerTubeParser.parseSearchResults(
+                            root = root,
+                            filterHint = SearchFilter.ALBUMS
+                        ).albums
+                    )
+                }
+
+                SearchFilter.PLAYLISTS -> {
+                    val primaryRoot = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
+                    )
+                    val primaryPlaylists = InnerTubeParser.parseSearchResults(
+                        root = primaryRoot,
+                        filterHint = SearchFilter.PLAYLISTS
+                    ).playlists
+                    val effectivePlaylists = if (primaryPlaylists.isNotEmpty()) {
+                        primaryPlaylists
+                    } else {
+                        runCatching {
+                            val fallbackRoot = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(
+                                root = fallbackRoot,
+                                filterHint = SearchFilter.PLAYLISTS
+                            ).playlists
+                        }.getOrDefault(emptyList())
+                    }
+                    SearchResults(playlists = effectivePlaylists)
+                }
+
+                SearchFilter.VIDEOS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.VIDEOS_SEARCH_PARAMS
+                    )
+                    SearchResults(
+                        videos = InnerTubeParser.parseSearchResults(
+                            root = root,
+                            filterHint = SearchFilter.VIDEOS
+                        ).videos
+                    )
                 }
             }
 
-            if (rawResults.songs.isEmpty()) {
-                rawResults
+            val mergedSongs = if (rawResults.songs.isEmpty()) {
+                emptyList()
             } else {
-                val mergedSongs = mergeWithLocalState(rawResults.songs)
-                trackDao.upsertTracks(mergedSongs.map { it.toEntity() })
-                rawResults.copy(songs = mergedSongs)
+                mergeWithLocalState(rawResults.songs).also { list ->
+                    trackDao.upsertTracks(list.map { it.toEntity() })
+                }
             }
+            val mergedVideos = if (rawResults.videos.isEmpty()) {
+                emptyList()
+            } else {
+                mergeWithLocalState(rawResults.videos)
+            }
+            rawResults.copy(
+                songs = mergedSongs,
+                videos = mergedVideos
+            )
         }
     }
 
@@ -886,6 +1114,8 @@ class MusicRepository(
     companion object {
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
+        private const val KEY_RECENT_SEARCHES = "recent_search_queries"
         private const val MAX_RECENT_TRACKS = 32
+        private const val MAX_RECENT_SEARCHES = 20
     }
 }

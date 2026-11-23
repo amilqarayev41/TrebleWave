@@ -189,6 +189,27 @@ class InnerTubeClient(
     }
 
     /**
+     * Fetches live search autocomplete suggestions from `/youtubei/v1/music/get_search_suggestions`.
+     */
+    suspend fun getSearchSuggestions(
+        input: String,
+        includeAuth: Boolean = false
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = includeAuth))
+            put("input", input)
+        }
+        postJson(
+            url = "$YTM_BASE_URL/music/get_search_suggestions?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = includeAuth
+        )
+    }
+
+    /**
      * Calls the YouTube Music `/browse` endpoint.
      * Keep [includeAuth] = `true` for personalized/private endpoints (`Home`, `Library`, user `Playlists`),
      * and pass `false` for public catalog endpoints (`Album` `MPREb_...`, `Artist` `UC...`) so official
@@ -435,8 +456,11 @@ class InnerTubeClient(
 
         // InnerTube protobuf filter params for YouTube Music search
         const val SONGS_SEARCH_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+        const val VIDEOS_SEARCH_PARAMS = "EgWKAQIQAWoKEAkQBRAKEAMQBA=="
         const val ALBUMS_SEARCH_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         const val ARTISTS_SEARCH_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
+        const val PLAYLISTS_SEARCH_PARAMS = "EgWKAQIoAWoKEAkQBRAKEAMQBA=="
+        const val COMMUNITY_PLAYLISTS_SEARCH_PARAMS = "EgeKAQQoAEABahAQBRAJEAMQBBAKEBAQFRAR"
 
         // Standard YouTube Music Home, Explore & Library browse IDs
         const val BROWSE_HOME = "FEmusic_home"

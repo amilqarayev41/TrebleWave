@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +35,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -56,6 +60,7 @@ import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
@@ -240,52 +245,74 @@ fun LibraryScreen(
             }
         }
 
-        when (uiState.selectedTab) {
-            LibraryTab.LIKED_SONGS -> {
-                LikedSongsList(
-                    tracks = likedTracks,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
-                    downloadProgressMap = downloadProgressMap,
-                    onTrackClick = { track -> viewModel.playTrack(track, likedTracks) },
-                    onDownloadAll = { viewModel.downloadAll(likedTracks) },
-                    onToggleLike = viewModel::toggleLike,
-                    onToggleDownload = viewModel::toggleDownload
-                )
-            }
+        val pullRefreshState = rememberPullToRefreshState()
 
-            LibraryTab.DOWNLOADS -> {
-                DownloadedSongsList(
-                    tracks = downloadedTracks,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
-                    downloadProgressMap = downloadProgressMap,
-                    onTrackClick = { track -> viewModel.playTrack(track, downloadedTracks) },
-                    onToggleLike = viewModel::toggleLike,
-                    onToggleDownload = viewModel::toggleDownload
+        PullToRefreshBox(
+            isRefreshing = uiState.isSyncing,
+            onRefresh = {
+                if (authState is AuthState.SignedIn) {
+                    viewModel.syncLibrary()
+                }
+            },
+            state = pullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = uiState.isSyncing,
+                    containerColor = TrebleWaveColors.Gray20,
+                    color = TrebleWaveColors.White,
+                    modifier = Modifier.align(Alignment.TopCenter)
                 )
-            }
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            when (uiState.selectedTab) {
+                LibraryTab.LIKED_SONGS -> {
+                    LikedSongsList(
+                        tracks = likedTracks,
+                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        downloadProgressMap = downloadProgressMap,
+                        onTrackClick = { track -> viewModel.playTrack(track, likedTracks) },
+                        onDownloadAll = { viewModel.downloadAll(likedTracks) },
+                        onToggleLike = viewModel::toggleLike,
+                        onToggleDownload = viewModel::toggleDownload
+                    )
+                }
 
-            LibraryTab.PLAYLISTS -> {
-                PlaylistsList(
-                    items = playlists,
-                    emptyMessage = if (authState is AuthState.SignedIn) {
-                        "No saved playlists found. Tap Sync to fetch from YouTube Music."
-                    } else {
-                        "Sign in on the Profile tab to sync your saved YouTube Music playlists."
-                    },
-                    onPlaylistClick = viewModel::openPlaylist
-                )
-            }
+                LibraryTab.DOWNLOADS -> {
+                    DownloadedSongsList(
+                        tracks = downloadedTracks,
+                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        downloadProgressMap = downloadProgressMap,
+                        onTrackClick = { track -> viewModel.playTrack(track, downloadedTracks) },
+                        onToggleLike = viewModel::toggleLike,
+                        onToggleDownload = viewModel::toggleDownload
+                    )
+                }
 
-            LibraryTab.ALBUMS -> {
-                PlaylistsList(
-                    items = albums,
-                    emptyMessage = if (authState is AuthState.SignedIn) {
-                        "No saved albums found. Tap Sync to fetch from YouTube Music."
-                    } else {
-                        "Sign in on the Profile tab to sync your saved YouTube Music albums."
-                    },
-                    onPlaylistClick = viewModel::openPlaylist
-                )
+                LibraryTab.PLAYLISTS -> {
+                    PlaylistsList(
+                        items = playlists,
+                        emptyMessage = if (authState is AuthState.SignedIn) {
+                            "No saved playlists found. Pull down or tap Sync to fetch from YouTube Music."
+                        } else {
+                            "Sign in on the Profile tab to sync your saved YouTube Music playlists."
+                        },
+                        onPlaylistClick = viewModel::openPlaylist
+                    )
+                }
+
+                LibraryTab.ALBUMS -> {
+                    PlaylistsList(
+                        items = albums,
+                        emptyMessage = if (authState is AuthState.SignedIn) {
+                            "No saved albums found. Pull down or tap Sync to fetch from YouTube Music."
+                        } else {
+                            "Sign in on the Profile tab to sync your saved YouTube Music albums."
+                        },
+                        onPlaylistClick = viewModel::openPlaylist
+                    )
+                }
             }
         }
     }

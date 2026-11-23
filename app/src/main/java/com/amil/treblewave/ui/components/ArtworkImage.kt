@@ -85,13 +85,14 @@ fun ArtworkImage(
     Surface(
         modifier = modifier.clip(shape),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = com.amil.treblewave.ui.theme.TrebleWaveColors.Gray20
     ) {
         if (effectiveBitmap != null) {
             Image(
                 bitmap = effectiveBitmap.asImageBitmap(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -102,7 +103,7 @@ fun ArtworkImage(
                 Icon(
                     imageVector = placeholderIcon,
                     contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = com.amil.treblewave.ui.theme.TrebleWaveColors.Gray80,
                     modifier = Modifier.size(24.dp)
                 )
             }
