@@ -1,15 +1,38 @@
 package com.amil.treblewave.ui.navigation
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,9 +40,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,9 +57,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.amil.treblewave.di.AppContainer
+import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.Playlist
+import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.LocalArtworkLoader
+import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import com.amil.treblewave.ui.components.MiniPlayerBar
 import com.amil.treblewave.ui.components.NowPlayingSheet
+import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.screens.auth.AuthScreen
 import com.amil.treblewave.ui.screens.home.HomeScreen
 import com.amil.treblewave.ui.screens.home.HomeViewModel
@@ -44,11 +77,13 @@ import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YtmNavHost(
     appContainer: AppContainer,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: Screen.HOME.route
@@ -58,6 +93,7 @@ fun YtmNavHost(
     val scope = rememberCoroutineScope()
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
 
     val homeViewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.provideFactory(
@@ -85,6 +121,11 @@ fun YtmNavHost(
         )
     )
 
+    val allPlaylists by libraryViewModel.allPlaylists.collectAsStateWithLifecycle()
+    val savedPlaylists = remember(allPlaylists) {
+        allPlaylists.filter { !it.isAlbum }
+    }
+
     fun navigateToTab(screen: Screen) {
         if (currentRoute != screen.route) {
             navController.navigate(screen.route) {
@@ -97,22 +138,184 @@ fun YtmNavHost(
         }
     }
 
-    CompositionLocalProvider(LocalArtworkLoader provides appContainer.artworkLoader) {
+    fun openArtistDestination(artist: ArtistItem) {
+        showNowPlayingSheet = false
+        if (currentRoute == Screen.HOME.route) {
+            homeViewModel.openArtist(artist)
+        } else {
+            navigateToTab(Screen.SEARCH)
+            searchViewModel.openArtist(artist)
+        }
+    }
+
+    fun openAlbumOrPlaylistDestination(playlist: Playlist) {
+        showNowPlayingSheet = false
+        if (currentRoute == Screen.HOME.route) {
+            homeViewModel.openAlbumOrPlaylist(playlist)
+        } else {
+            navigateToTab(Screen.SEARCH)
+            searchViewModel.openAlbum(playlist)
+        }
+    }
+
+    val trackActionHandler = remember(currentRoute) {
+        TrackActionHandler(
+            onPlayNext = { track ->
+                appContainer.playerConnection.playNext(track)
+                Toast.makeText(
+                    context,
+                    "Playing next: ${track.title}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onAddToQueue = { track ->
+                appContainer.playerConnection.addToQueue(track)
+                Toast.makeText(
+                    context,
+                    "Added to queue: ${track.title}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onAddToPlaylist = { track ->
+                trackForPlaylistPicker = track
+            },
+            onGoToArtist = { track ->
+                scope.launch {
+                    val result = appContainer.musicRepository.resolveArtistForTrack(track)
+                    result.fold(
+                        onSuccess = { artist ->
+                            openArtistDestination(artist)
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(
+                                context,
+                                err.localizedMessage ?: "Could not find artist for ${track.title}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                }
+            },
+            onGoToAlbum = { track ->
+                scope.launch {
+                    val result = appContainer.musicRepository.resolveAlbumForTrack(track)
+                    result.fold(
+                        onSuccess = { album ->
+                            openAlbumOrPlaylistDestination(album)
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(
+                                context,
+                                err.localizedMessage ?: "Could not find album for ${track.title}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                }
+            },
+            onStartRadio = { track ->
+                appContainer.playerConnection.startRadio(track)
+                Toast.makeText(
+                    context,
+                    "Starting radio for ${track.title}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onShareTrack = { track ->
+                val shareText = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.videoId}"
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "${track.title} – ${track.artist}")
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Share song"))
+            }
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalArtworkLoader provides appContainer.artworkLoader,
+        LocalTrackActionHandler provides trackActionHandler
+    ) {
         if (showNowPlayingSheet && playerState.currentTrack != null) {
             val activeVideoId = playerState.currentTrack?.videoId
             NowPlayingSheet(
                 playerState = playerState,
                 downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
+                downloadProgressMap = downloadProgressMap,
                 onDismiss = { showNowPlayingSheet = false },
                 onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                 onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                 onSkipNext = appContainer.playerConnection::skipToNext,
                 onSeekTo = appContainer.playerConnection::seekTo,
+                onToggleShuffle = appContainer.playerConnection::toggleShuffle,
+                onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
+                onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
+                onSelectQueueIndex = appContainer.playerConnection::skipToQueueIndex,
+                onMoveQueueItem = appContainer.playerConnection::moveQueueItem,
+                onRemoveQueueItem = appContainer.playerConnection::removeQueueItem,
+                onClearQueue = appContainer.playerConnection::clearQueue,
+                onStartRadio = { track ->
+                    appContainer.playerConnection.startRadio(track)
+                    Toast.makeText(
+                        context,
+                        "Starting radio for ${track.title}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
+                onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
+                onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
+                onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
+                onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
+                onPlayTrackFromRelated = { track, queue ->
+                    appContainer.playerConnection.playTrack(track, queue)
+                },
+                onOpenArtistFromRelated = { artist ->
+                    openArtistDestination(artist)
+                },
+                onOpenAlbumOrPlaylistFromRelated = { playlist ->
+                    openAlbumOrPlaylistDestination(playlist)
+                },
                 onToggleLike = { track ->
                     scope.launch { appContainer.musicRepository.toggleLike(track) }
                 },
                 onToggleDownload = { track ->
                     appContainer.downloadRepository.toggleDownload(track)
+                }
+            )
+        }
+
+        val pendingTrackForPlaylist = trackForPlaylistPicker
+        if (pendingTrackForPlaylist != null) {
+            AddToPlaylistBottomSheet(
+                track = pendingTrackForPlaylist,
+                playlists = savedPlaylists,
+                onDismiss = { trackForPlaylistPicker = null },
+                onSelectPlaylist = { playlist ->
+                    trackForPlaylistPicker = null
+                    scope.launch {
+                        val result = appContainer.musicRepository.addTrackToLocalPlaylist(
+                            playlist = playlist,
+                            track = pendingTrackForPlaylist
+                        )
+                        result.fold(
+                            onSuccess = {
+                                Toast.makeText(
+                                    context,
+                                    "Added \"${pendingTrackForPlaylist.title}\" to ${playlist.title}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onFailure = { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.localizedMessage ?: "Failed to add song to playlist",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
                 }
             )
         }
@@ -128,6 +331,10 @@ fun YtmNavHost(
                         onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                         onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                         onSkipNext = appContainer.playerConnection::skipToNext,
+                        onStopAndDismiss = {
+                            showNowPlayingSheet = false
+                            appContainer.playerConnection.stopAndClear()
+                        },
                         onDismissError = appContainer.playerConnection::clearError
                     )
 
@@ -200,3 +407,151 @@ fun YtmNavHost(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddToPlaylistBottomSheet(
+    track: Track,
+    playlists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (Playlist) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141414),
+        contentColor = TrebleWaveColors.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    contentDescription = null,
+                    tint = TrebleWaveColors.White,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Add to playlist",
+                        fontFamily = InterFontFamily,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrebleWaveColors.White
+                    )
+                    Text(
+                        text = "${track.title} • ${track.artist}",
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        color = TrebleWaveColors.Gray60,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = Color(0xFF242424),
+                thickness = 1.dp,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+
+            if (playlists.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = null,
+                        tint = TrebleWaveColors.Gray80,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "No playlists synced yet",
+                        fontFamily = InterFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TrebleWaveColors.White
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Sync your YouTube Music library in the Library tab to add songs to your playlists.",
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        color = TrebleWaveColors.Gray60
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    items(playlists, key = { it.playlistId }) { playlist ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPlaylist(playlist) }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TrebleWaveColors.Gray20),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ArtworkImage(
+                                    url = playlist.thumbnailUrl,
+                                    contentDescription = playlist.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    iconSize = 22.dp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = playlist.title,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TrebleWaveColors.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = playlist.cleanArtistSubtitle,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 13.sp,
+                                    color = TrebleWaveColors.Gray60,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

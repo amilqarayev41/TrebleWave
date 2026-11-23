@@ -23,16 +23,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val currentQueueIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val autoplayEnabled: Boolean = true,
+    val isFetchingRadio: Boolean = false,
+    val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerEndOfTrack: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -40,7 +49,8 @@ class PlayerConnection(
     context: Context,
     private val artworkLoader: ArtworkLoader,
     private val streamResolver: StreamResolver? = null,
-    private val onTrackPlayed: (suspend (Track) -> Unit)? = null
+    private val onTrackPlayed: (suspend (Track) -> Unit)? = null,
+    private val onFetchRadioTracks: (suspend (Track, Set<String>) -> List<Track>)? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -49,12 +59,23 @@ class PlayerConnection(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressJob: Job? = null
-    private var playTrackJob: Job? = null
+    private var activeCommandJob: Job? = null
+    private var radioAppendJob: Job? = null
+    private var sleepTimerJob: Job? = null
+
+    private val playbackGeneration = AtomicLong(0L)
 
     private val trackLookup = mutableMapOf<String, Track>()
+    private val trackToPlaybackId = mutableMapOf<String, String>()
+    private val activeQueue = mutableListOf<Track>()
+    private val originalUnshuffledQueue = mutableListOf<Track>()
+    private var currentQueueIndex: Int = -1
 
     @Volatile
     private var isResolvingTrack: Boolean = false
+
+    @Volatile
+    private var expectedMediaId: String? = null
 
     @Volatile
     private var isInitialTrackStart: Boolean = false
@@ -70,6 +91,18 @@ class PlayerConnection(
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            syncPlayerState(player)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val player = controller ?: return
+            if ( _uiState.value.sleepTimerEndOfTrack &&
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            ) {
+                cancelSleepTimer()
+                player.pause()
+                player.seekTo(0L)
+            }
             syncPlayerState(player)
         }
 
@@ -120,12 +153,55 @@ class PlayerConnection(
         )
     }
 
-    fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
-        val activeQueue = if (queue.isEmpty()) listOf(track) else queue
-        activeQueue.forEach { trackLookup[it.videoId] = it }
-        streamResolver?.registerTracks(activeQueue)
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = listOf(track),
+        preserveShuffle: Boolean = false
+    ) {
+        val rawQueue = if (queue.isEmpty()) listOf(track) else queue
+        originalUnshuffledQueue.clear()
+        originalUnshuffledQueue.addAll(rawQueue)
 
+        val effectiveQueue = if (preserveShuffle && _uiState.value.shuffleEnabled && rawQueue.size > 1) {
+            val others = rawQueue.filter { it.videoId != track.videoId }.shuffled()
+            listOf(track) + others
+        } else {
+            rawQueue
+        }
+
+        activeQueue.clear()
+        activeQueue.addAll(effectiveQueue)
         val startIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+        currentQueueIndex = startIndex
+
+        startPlaybackAtQueueIndex(
+            targetIndex = startIndex,
+            resetShuffleIfNotPreserved = !preserveShuffle
+        )
+    }
+
+    fun playShuffled(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        originalUnshuffledQueue.clear()
+        originalUnshuffledQueue.addAll(tracks)
+        val shuffled = tracks.shuffled()
+        activeQueue.clear()
+        activeQueue.addAll(shuffled)
+        currentQueueIndex = 0
+        _uiState.update { it.copy(shuffleEnabled = true) }
+        startPlaybackAtQueueIndex(targetIndex = 0, resetShuffleIfNotPreserved = false)
+    }
+
+    private fun startPlaybackAtQueueIndex(
+        targetIndex: Int,
+        resetShuffleIfNotPreserved: Boolean = false
+    ) {
+        if (targetIndex !in activeQueue.indices) return
+        val targetTrack = activeQueue[targetIndex]
+        currentQueueIndex = targetIndex
+
+        activeQueue.forEach { registerTrackInLookup(it) }
+        streamResolver?.registerTracks(activeQueue)
 
         val mediaController = controller
         if (mediaController == null) {
@@ -133,62 +209,82 @@ class PlayerConnection(
             return
         }
 
-        playTrackJob?.cancel()
+        // Increment generation and cancel any previous in-flight resolution job so an older fetch
+        // can never overwrite a newer Next/Previous skip or track selection.
+        val gen = playbackGeneration.incrementAndGet()
+        activeCommandJob?.cancel()
         lastSeekAtMs = 0L
         isResolvingTrack = true
         isInitialTrackStart = true
+        expectedMediaId = targetTrack.videoId
+
+        // Pause any previous ExoPlayer stream immediately so old audio never bleeds through
+        runCatching { mediaController.pause() }
 
         _uiState.update {
             it.copy(
-                currentTrack = track,
+                currentTrack = targetTrack,
+                queue = activeQueue.toList(),
+                currentQueueIndex = targetIndex,
                 isPlaying = true,
                 positionMs = 0L,
+                durationMs = (targetTrack.durationSeconds ?: 0) * 1000L,
                 isBuffering = true,
+                hasNext = targetIndex < activeQueue.lastIndex || it.autoplayEnabled,
+                hasPrevious = targetIndex > 0,
+                shuffleEnabled = if (resetShuffleIfNotPreserved) false else it.shuffleEnabled,
                 errorMessage = null
             )
         }
 
         if (onTrackPlayed != null) {
             scope.launch(Dispatchers.IO) {
-                runCatching { onTrackPlayed.invoke(track) }
+                runCatching { onTrackPlayed.invoke(targetTrack) }
             }
         }
 
         // Pre-warm the next track's official ATV ID + audio stream in background
-        activeQueue.getOrNull(startIndex + 1)?.let { nextTrack ->
+        activeQueue.getOrNull(targetIndex + 1)?.let { nextTrack ->
             streamResolver?.prefetchTrackAsync(nextTrack)
         }
 
-        playTrackJob = scope.launch {
-            // Resolve official Album/Topic Audio (MUSIC_VIDEO_TYPE_ATV) before starting ExoPlayer
-            // so OMV music videos inside albums/playlists switch seamlessly to official album audio.
-            val resolvedStartVideoId = if (streamResolver != null && !track.isOfficialAudio) {
-                streamResolver.resolveOfficialAudioVideoId(track)
+        activeCommandJob = scope.launch {
+            val resolvedStartVideoId = if (streamResolver != null && !targetTrack.isOfficialAudio) {
+                streamResolver.resolveOfficialAudioVideoId(targetTrack)
             } else {
-                track.videoId
+                targetTrack.videoId
             }
 
-            if (resolvedStartVideoId != track.videoId) {
-                trackLookup[resolvedStartVideoId] = track
-            }
+            // Abort if a newer skip or track selection occurred while resolving ATV ID
+            if (!isActive || playbackGeneration.get() != gen) return@launch
+
+            registerTrackInLookup(targetTrack, resolvedStartVideoId)
+            expectedMediaId = resolvedStartVideoId
             streamResolver?.prefetchAsync(resolvedStartVideoId)
 
             val mediaItems = activeQueue.mapIndexed { idx, item ->
-                val playbackId = if (idx == startIndex) {
+                val playbackId = if (idx == targetIndex) {
                     resolvedStartVideoId
                 } else {
-                    streamResolver?.getCachedAtvVideoId(item.videoId) ?: item.videoId
+                    streamResolver?.getCachedAtvVideoId(item.videoId)
+                        ?: trackToPlaybackId[item.videoId]
+                        ?: item.videoId
                 }
-                if (playbackId != item.videoId) {
-                    trackLookup[playbackId] = item
-                }
+                registerTrackInLookup(item, playbackId)
                 item.toMediaItem(playbackVideoId = playbackId)
             }
 
+            if (!isActive || playbackGeneration.get() != gen) return@launch
+
             isResolvingTrack = false
-            mediaController.setMediaItems(mediaItems, startIndex, 0L)
+            mediaController.setMediaItems(mediaItems, targetIndex, 0L)
             mediaController.prepare()
             mediaController.play()
+
+            // If we are at the end of the queue and autoplay is enabled, pre-append radio tracks
+            if (_uiState.value.autoplayEnabled && targetIndex >= activeQueue.lastIndex) {
+                triggerAutoplayRadioAppend(targetTrack)
+            }
         }
     }
 
@@ -200,7 +296,8 @@ class PlayerConnection(
                 mediaController.playbackState != Player.STATE_ENDED)
 
         if (shouldPause) {
-            playTrackJob?.cancel()
+            playbackGeneration.incrementAndGet()
+            activeCommandJob?.cancel()
             isResolvingTrack = false
             isInitialTrackStart = false
             _uiState.update {
@@ -230,52 +327,55 @@ class PlayerConnection(
     }
 
     fun skipToNext() {
-        val mediaController = controller ?: return
-        if (mediaController.hasNextMediaItem()) {
-            playTrackJob?.cancel()
-            isResolvingTrack = false
-            isInitialTrackStart = true
-            lastSeekAtMs = 0L
-            _uiState.update {
-                it.copy(
-                    errorMessage = null,
-                    positionMs = 0L,
-                    isPlaying = true,
-                    isBuffering = true
-                )
-            }
-            mediaController.seekToNextMediaItem()
-            if (mediaController.playbackState == Player.STATE_IDLE) {
-                mediaController.prepare()
-            }
-            mediaController.play()
+        if (activeQueue.isEmpty()) return
+        val nextIndex = currentQueueIndex + 1
+        if (nextIndex in activeQueue.indices) {
+            startPlaybackAtQueueIndex(targetIndex = nextIndex)
+        } else if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL && activeQueue.isNotEmpty()) {
+            startPlaybackAtQueueIndex(targetIndex = 0)
+        } else if (_uiState.value.autoplayEnabled) {
+            val seed = activeQueue.lastOrNull() ?: _uiState.value.currentTrack ?: return
+            startRadio(seedTrack = seed, jumpToFirstNewRadioTrack = true)
         }
     }
 
     fun skipToPrevious() {
         val mediaController = controller ?: return
-        playTrackJob?.cancel()
-        isResolvingTrack = false
-        lastSeekAtMs = 0L
-        if (mediaController.currentPosition > 3_000L || !mediaController.hasPreviousMediaItem()) {
-            mediaController.seekTo(0L)
-            _uiState.update { it.copy(errorMessage = null, positionMs = 0L, isPlaying = true) }
-        } else {
-            isInitialTrackStart = true
-            mediaController.seekToPreviousMediaItem()
+        val livePos = if (isResolvingTrack) 0L else mediaController.currentPosition
+        if (livePos > 3_000L || currentQueueIndex <= 0) {
+            lastSeekTargetMs = 0L
+            lastSeekAtMs = System.currentTimeMillis()
+            val needsBuffer = !isResolvingTrack && mediaController.playbackState != Player.STATE_READY
             _uiState.update {
                 it.copy(
                     errorMessage = null,
                     positionMs = 0L,
                     isPlaying = true,
-                    isBuffering = true
+                    isBuffering = isResolvingTrack || needsBuffer
                 )
             }
+            if (!isResolvingTrack) {
+                mediaController.seekTo(0L)
+                if (mediaController.playbackState == Player.STATE_IDLE ||
+                    mediaController.playbackState == Player.STATE_ENDED
+                ) {
+                    mediaController.prepare()
+                }
+                mediaController.play()
+            }
+        } else {
+            val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
+            startPlaybackAtQueueIndex(targetIndex = prevIndex)
         }
-        if (mediaController.playbackState == Player.STATE_IDLE) {
-            mediaController.prepare()
+    }
+
+    fun skipToQueueIndex(index: Int) {
+        if (index !in activeQueue.indices) return
+        if (index == currentQueueIndex && !isResolvingTrack) {
+            togglePlayPause()
+            return
         }
-        mediaController.play()
+        startPlaybackAtQueueIndex(targetIndex = index)
     }
 
     fun seekTo(positionMs: Long) {
@@ -286,8 +386,422 @@ class PlayerConnection(
         controller?.seekTo(clamped)
     }
 
+    fun toggleShuffle() {
+        val mediaController = controller
+        val currentTrack = _uiState.value.currentTrack ?: activeQueue.getOrNull(currentQueueIndex)
+        val enableShuffle = !_uiState.value.shuffleEnabled
+
+        if (activeQueue.size <= 1 || currentTrack == null) {
+            _uiState.update { it.copy(shuffleEnabled = enableShuffle) }
+            return
+        }
+
+        if (enableShuffle) {
+            if (originalUnshuffledQueue.isEmpty()) {
+                originalUnshuffledQueue.addAll(activeQueue)
+            }
+            val remaining = activeQueue.filterIndexed { idx, _ -> idx != currentQueueIndex }.shuffled()
+            activeQueue.clear()
+            activeQueue.add(currentTrack)
+            activeQueue.addAll(remaining)
+            currentQueueIndex = 0
+        } else {
+            val restored = if (originalUnshuffledQueue.isNotEmpty()) {
+                val extra = activeQueue.filter { item ->
+                    originalUnshuffledQueue.none { it.videoId == item.videoId }
+                }
+                originalUnshuffledQueue + extra
+            } else {
+                activeQueue.toList()
+            }
+            activeQueue.clear()
+            activeQueue.addAll(restored)
+            currentQueueIndex = activeQueue.indexOfFirst { it.videoId == currentTrack.videoId }
+                .coerceAtLeast(0)
+        }
+
+        // Sync MediaController queue around the currently playing item without interrupting audio
+        if (mediaController != null && !isResolvingTrack && mediaController.mediaItemCount > 0) {
+            val liveIndex = mediaController.currentMediaItemIndex.coerceAtLeast(0)
+            if (liveIndex < mediaController.mediaItemCount) {
+                if (liveIndex > 0) {
+                    mediaController.removeMediaItems(0, liveIndex)
+                }
+                if (mediaController.mediaItemCount > 1) {
+                    mediaController.removeMediaItems(1, mediaController.mediaItemCount)
+                }
+                val beforeItems = activeQueue.subList(0, currentQueueIndex).map { item ->
+                    val pid = trackToPlaybackId[item.videoId]
+                        ?: streamResolver?.getCachedAtvVideoId(item.videoId)
+                        ?: item.videoId
+                    registerTrackInLookup(item, pid)
+                    item.toMediaItem(pid)
+                }
+                val afterItems = activeQueue.subList(currentQueueIndex + 1, activeQueue.size).map { item ->
+                    val pid = trackToPlaybackId[item.videoId]
+                        ?: streamResolver?.getCachedAtvVideoId(item.videoId)
+                        ?: item.videoId
+                    registerTrackInLookup(item, pid)
+                    item.toMediaItem(pid)
+                }
+                if (beforeItems.isNotEmpty()) {
+                    mediaController.addMediaItems(0, beforeItems)
+                }
+                if (afterItems.isNotEmpty()) {
+                    mediaController.addMediaItems(mediaController.mediaItemCount, afterItems)
+                }
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                shuffleEnabled = enableShuffle,
+                queue = activeQueue.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = currentQueueIndex < activeQueue.lastIndex || it.autoplayEnabled,
+                hasPrevious = currentQueueIndex > 0
+            )
+        }
+    }
+
+    fun cycleRepeatMode() {
+        val nextMode = when (_uiState.value.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        controller?.repeatMode = nextMode
+        _uiState.update { it.copy(repeatMode = nextMode) }
+    }
+
+    fun toggleAutoplay() {
+        val nextAutoplay = !_uiState.value.autoplayEnabled
+        _uiState.update {
+            it.copy(
+                autoplayEnabled = nextAutoplay,
+                hasNext = currentQueueIndex < activeQueue.lastIndex || nextAutoplay
+            )
+        }
+        if (nextAutoplay && currentQueueIndex >= activeQueue.lastIndex) {
+            _uiState.value.currentTrack?.let(::triggerAutoplayRadioAppend)
+        }
+    }
+
+    fun playNext(track: Track) {
+        registerTrackInLookup(track)
+        streamResolver?.registerTrack(track)
+        streamResolver?.prefetchTrackAsync(track)
+
+        if (activeQueue.isEmpty() || currentQueueIndex < 0) {
+            playTrack(track, listOf(track))
+            return
+        }
+
+        val existingIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }
+        if (existingIndex == currentQueueIndex) return
+        if (existingIndex >= 0) {
+            removeQueueItem(existingIndex)
+        }
+
+        val insertIndex = (currentQueueIndex + 1).coerceIn(0, activeQueue.size)
+        activeQueue.add(insertIndex, track)
+        originalUnshuffledQueue.add(
+            (insertIndex).coerceIn(0, originalUnshuffledQueue.size),
+            track
+        )
+
+        val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
+        registerTrackInLookup(track, pid)
+        controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = true
+            )
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        registerTrackInLookup(track)
+        streamResolver?.registerTrack(track)
+
+        if (activeQueue.isEmpty() || currentQueueIndex < 0) {
+            playTrack(track, listOf(track))
+            return
+        }
+
+        if (activeQueue.any { it.videoId == track.videoId }) {
+            return
+        }
+
+        activeQueue.add(track)
+        originalUnshuffledQueue.add(track)
+
+        val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
+        registerTrackInLookup(track, pid)
+        controller?.addMediaItem(track.toMediaItem(pid))
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                hasNext = true
+            )
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices) return
+        if (fromIndex == toIndex) return
+
+        val item = activeQueue.removeAt(fromIndex)
+        activeQueue.add(toIndex, item)
+
+        currentQueueIndex = when (currentQueueIndex) {
+            fromIndex -> toIndex
+            in (fromIndex + 1)..toIndex -> currentQueueIndex - 1
+            in toIndex until fromIndex -> currentQueueIndex + 1
+            else -> currentQueueIndex
+        }
+
+        controller?.moveMediaItem(fromIndex, toIndex)
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = currentQueueIndex < activeQueue.lastIndex || it.autoplayEnabled,
+                hasPrevious = currentQueueIndex > 0
+            )
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        if (index !in activeQueue.indices) return
+        if (activeQueue.size <= 1) {
+            stopAndClear()
+            return
+        }
+
+        val removingCurrent = index == currentQueueIndex
+        val removed = activeQueue.removeAt(index)
+        originalUnshuffledQueue.removeAll { it.videoId == removed.videoId }
+
+        if (index < currentQueueIndex) {
+            currentQueueIndex = (currentQueueIndex - 1).coerceAtLeast(0)
+        } else if (removingCurrent) {
+            currentQueueIndex = currentQueueIndex.coerceAtMost(activeQueue.lastIndex)
+        }
+
+        if (removingCurrent) {
+            startPlaybackAtQueueIndex(targetIndex = currentQueueIndex)
+        } else {
+            controller?.removeMediaItem(index)
+            _uiState.update {
+                it.copy(
+                    queue = activeQueue.toList(),
+                    currentQueueIndex = currentQueueIndex,
+                    hasNext = currentQueueIndex < activeQueue.lastIndex || it.autoplayEnabled,
+                    hasPrevious = currentQueueIndex > 0
+                )
+            }
+        }
+    }
+
+    fun clearQueue() {
+        val currentTrack = activeQueue.getOrNull(currentQueueIndex) ?: _uiState.value.currentTrack
+        if (currentTrack == null) {
+            stopAndClear()
+            return
+        }
+        val mediaController = controller
+        if (mediaController != null && !isResolvingTrack && mediaController.mediaItemCount > 1) {
+            val liveIndex = mediaController.currentMediaItemIndex.coerceAtLeast(0)
+            if (liveIndex > 0) {
+                mediaController.removeMediaItems(0, liveIndex)
+            }
+            if (mediaController.mediaItemCount > 1) {
+                mediaController.removeMediaItems(1, mediaController.mediaItemCount)
+            }
+        }
+        activeQueue.clear()
+        activeQueue.add(currentTrack)
+        originalUnshuffledQueue.clear()
+        originalUnshuffledQueue.add(currentTrack)
+        currentQueueIndex = 0
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                currentQueueIndex = 0,
+                hasNext = it.autoplayEnabled,
+                hasPrevious = false
+            )
+        }
+    }
+
+    fun stopAndClear() {
+        playbackGeneration.incrementAndGet()
+        activeCommandJob?.cancel()
+        radioAppendJob?.cancel()
+        cancelSleepTimer()
+        stopProgressTicker()
+        isResolvingTrack = false
+        isInitialTrackStart = false
+        expectedMediaId = null
+        activeQueue.clear()
+        originalUnshuffledQueue.clear()
+        currentQueueIndex = -1
+
+        runCatching {
+            controller?.pause()
+            controller?.stop()
+            controller?.clearMediaItems()
+        }
+
+        _uiState.update {
+            PlayerUiState(
+                autoplayEnabled = it.autoplayEnabled,
+                repeatMode = it.repeatMode
+            )
+        }
+    }
+
+    fun startRadio(seedTrack: Track, jumpToFirstNewRadioTrack: Boolean = false) {
+        if (!jumpToFirstNewRadioTrack) {
+            _uiState.update { it.copy(autoplayEnabled = true) }
+            playTrack(seedTrack, listOf(seedTrack))
+        }
+        val fetchRadio = onFetchRadioTracks ?: return
+        radioAppendJob?.cancel()
+        radioAppendJob = scope.launch {
+            _uiState.update { it.copy(isFetchingRadio = true) }
+            val existingIds = activeQueue.map { it.videoId }.toSet() + seedTrack.videoId
+            val radioTracks = runCatching {
+                fetchRadio(seedTrack, existingIds)
+            }.getOrDefault(emptyList())
+
+            _uiState.update { it.copy(isFetchingRadio = false) }
+            if (radioTracks.isEmpty()) return@launch
+
+            val firstNewIndex = activeQueue.size
+            appendTracksToQueueInternal(radioTracks)
+            if (jumpToFirstNewRadioTrack && firstNewIndex in activeQueue.indices) {
+                startPlaybackAtQueueIndex(targetIndex = firstNewIndex)
+            }
+        }
+    }
+
+    private fun triggerAutoplayRadioAppend(seedTrack: Track) {
+        val fetchRadio = onFetchRadioTracks ?: return
+        if (radioAppendJob?.isActive == true) return
+        radioAppendJob = scope.launch {
+            _uiState.update { it.copy(isFetchingRadio = true) }
+            val existingIds = activeQueue.map { it.videoId }.toSet() + seedTrack.videoId
+            val radioTracks = runCatching {
+                fetchRadio(seedTrack, existingIds)
+            }.getOrDefault(emptyList())
+
+            _uiState.update { it.copy(isFetchingRadio = false) }
+            if (radioTracks.isNotEmpty()) {
+                appendTracksToQueueInternal(radioTracks)
+            }
+        }
+    }
+
+    private fun appendTracksToQueueInternal(newTracks: List<Track>) {
+        val existingIds = activeQueue.map { it.videoId }.toSet()
+        val uniqueNew = newTracks.filter { it.videoId !in existingIds }
+        if (uniqueNew.isEmpty()) return
+
+        streamResolver?.registerTracks(uniqueNew)
+        activeQueue.addAll(uniqueNew)
+        originalUnshuffledQueue.addAll(uniqueNew)
+
+        val mediaItems = uniqueNew.map { track ->
+            val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
+            registerTrackInLookup(track, pid)
+            track.toMediaItem(pid)
+        }
+        controller?.addMediaItems(mediaItems)
+        uniqueNew.firstOrNull()?.let { firstRadio ->
+            streamResolver?.prefetchTrackAsync(firstRadio)
+        }
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = currentQueueIndex < activeQueue.lastIndex || it.autoplayEnabled,
+                hasPrevious = currentQueueIndex > 0
+            )
+        }
+    }
+
+    // --- Sleep Timer Controls ---
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        val totalMs = minutes.coerceAtLeast(1) * 60_000L
+        val targetEpochMs = System.currentTimeMillis() + totalMs
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = totalMs,
+                sleepTimerEndOfTrack = false
+            )
+        }
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                val remaining = (targetEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                _uiState.update { it.copy(sleepTimerRemainingMs = remaining) }
+                if (remaining <= 0L) {
+                    _uiState.update {
+                        it.copy(
+                            sleepTimerRemainingMs = null,
+                            sleepTimerEndOfTrack = false,
+                            isPlaying = false,
+                            isBuffering = false
+                        )
+                    }
+                    controller?.pause()
+                    break
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = true
+            )
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = false
+            )
+        }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun registerTrackInLookup(track: Track, playbackId: String = track.videoId) {
+        trackLookup[track.videoId] = track
+        trackLookup[playbackId] = track
+        trackToPlaybackId[track.videoId] = playbackId
     }
 
     private fun resolveEffectivePosition(reportedPositionMs: Long): Long {
@@ -301,20 +815,59 @@ class PlayerConnection(
     }
 
     private fun syncPlayerState(player: Player) {
+        if (isResolvingTrack) return
+
         val currentItem = player.currentMediaItem
         val resolvedTrack = currentItem?.let { item ->
             trackLookup[item.mediaId] ?: item.toFallbackTrack()
         }
+
+        // Sync currentQueueIndex when ExoPlayer advances automatically to the next track
+        if (resolvedTrack != null && activeQueue.isNotEmpty()) {
+            val idxInQueue = activeQueue.indexOfFirst { it.videoId == resolvedTrack.videoId }
+            if (idxInQueue >= 0 && idxInQueue != currentQueueIndex) {
+                currentQueueIndex = idxInQueue
+                if (onTrackPlayed != null) {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { onTrackPlayed.invoke(resolvedTrack) }
+                    }
+                }
+            }
+        }
+
         val playWhenReady = player.playWhenReady
         val playbackState = player.playbackState
         val activelyPlaying = player.isPlaying
 
-        // Keep initial loading spinner active until ExoPlayer actually reaches STATE_READY with active audio
+        if (_uiState.value.sleepTimerEndOfTrack && playbackState == Player.STATE_ENDED) {
+            cancelSleepTimer()
+            player.pause()
+        }
+
+        // Trigger autoplay radio append when reaching the end of the queue
+        if (_uiState.value.autoplayEnabled &&
+            activeQueue.isNotEmpty() &&
+            currentQueueIndex >= activeQueue.lastIndex
+        ) {
+            val seed = resolvedTrack ?: activeQueue.lastOrNull()
+            if (seed != null) {
+                if (playbackState == Player.STATE_ENDED &&
+                    player.repeatMode == Player.REPEAT_MODE_OFF &&
+                    radioAppendJob?.isActive != true
+                ) {
+                    startRadio(seedTrack = seed, jumpToFirstNewRadioTrack = true)
+                } else {
+                    triggerAutoplayRadioAppend(seed)
+                }
+            }
+        }
+
+        // Keep initial loading spinner active until ExoPlayer reaches STATE_READY with active audio
         if (activelyPlaying || !playWhenReady || playbackState == Player.STATE_ENDED) {
             isInitialTrackStart = false
         }
 
-        // Base Play vs. Pause icon strictly on playWhenReady so seeking/buffering never flashes Play
+        // Base Play vs. Pause icon strictly on playWhenReady so seeking/restarting never flashes Play
         val uiIsPlaying = when {
             isResolvingTrack -> true
             else -> playWhenReady && playbackState != Player.STATE_ENDED
@@ -332,28 +885,27 @@ class PlayerConnection(
         val position = resolveEffectivePosition(player.currentPosition)
 
         // Opportunistically pre-resolve the next track in queue when current track starts playing
-        if (activelyPlaying && player.hasNextMediaItem()) {
-            val nextIndex = player.nextMediaItemIndex
-            if (nextIndex >= 0 && nextIndex < player.mediaItemCount) {
-                val nextMediaId = player.getMediaItemAt(nextIndex).mediaId
-                val nextTrack = trackLookup[nextMediaId]
-                if (nextTrack != null) {
-                    streamResolver?.prefetchTrackAsync(nextTrack)
-                } else {
-                    streamResolver?.prefetchAsync(nextMediaId)
-                }
+        if (activelyPlaying) {
+            activeQueue.getOrNull(currentQueueIndex + 1)?.let { nextTrack ->
+                streamResolver?.prefetchTrackAsync(nextTrack)
             }
         }
 
         _uiState.update { prev ->
             prev.copy(
-                currentTrack = if (isResolvingTrack) prev.currentTrack else (resolvedTrack ?: prev.currentTrack),
+                currentTrack = resolvedTrack ?: prev.currentTrack,
+                queue = if (activeQueue.isNotEmpty()) activeQueue.toList() else prev.queue,
+                currentQueueIndex = currentQueueIndex,
                 isPlaying = uiIsPlaying,
                 isBuffering = uiIsBuffering,
-                positionMs = if (isResolvingTrack) 0L else position,
-                durationMs = if (isResolvingTrack) 0L else duration,
-                hasNext = player.hasNextMediaItem(),
-                hasPrevious = player.hasPreviousMediaItem()
+                positionMs = position,
+                durationMs = if (duration > 0L) duration else prev.durationMs,
+                hasNext = currentQueueIndex < activeQueue.lastIndex ||
+                    player.hasNextMediaItem() ||
+                    prev.autoplayEnabled ||
+                    prev.repeatMode == Player.REPEAT_MODE_ALL,
+                hasPrevious = currentQueueIndex > 0 || player.hasPreviousMediaItem(),
+                repeatMode = player.repeatMode
             )
         }
 
@@ -369,17 +921,17 @@ class PlayerConnection(
         progressJob = scope.launch {
             while (isActive) {
                 val mediaController = controller
-                if (mediaController != null && mediaController.isPlaying) {
+                if (mediaController != null && mediaController.isPlaying && !isResolvingTrack) {
                     val duration = mediaController.duration.takeIf { it > 0 } ?: 0L
                     val position = resolveEffectivePosition(mediaController.currentPosition)
                     _uiState.update {
                         it.copy(
                             positionMs = position,
-                            durationMs = duration
+                            durationMs = if (duration > 0L) duration else it.durationMs
                         )
                     }
                 }
-                delay(400L)
+                delay(350L)
             }
         }
     }

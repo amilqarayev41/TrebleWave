@@ -465,6 +465,11 @@ class SearchViewModel(
         playerConnection.playTrack(track = first, queue = tracks)
     }
 
+    fun shuffleAllTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        playerConnection.playShuffled(tracks)
+    }
+
     fun onToggleLike(track: Track) {
         viewModelScope.launch {
             musicRepository.toggleLike(track)

@@ -113,6 +113,7 @@ fun SearchScreen(
                 onRetry = viewModel::retryActiveAlbum,
                 onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
                 onPlayAll = viewModel::playAllTracks,
+                onShuffleAll = viewModel::shuffleAllTracks,
                 onDownloadAll = viewModel::onDownloadAll,
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,

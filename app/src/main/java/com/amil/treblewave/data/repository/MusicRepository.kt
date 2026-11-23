@@ -16,9 +16,12 @@ import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.HomeFeed
 import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
+import com.amil.treblewave.domain.model.RelatedContent
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.domain.model.TrackLyrics
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -1078,6 +1081,232 @@ class MusicRepository(
         return playlistDao.observePlaylists().map { list ->
             list.map { it.toDomain() }
         }
+    }
+
+    private val lyricsCache = ConcurrentHashMap<String, TrackLyrics>()
+    private val relatedCache = ConcurrentHashMap<String, RelatedContent>()
+
+    /**
+     * Fetches time-synced LRC lyrics (with auto-scroll support) and YouTube Music official lyrics
+     * (`MPLYt_...` via `/next` -> `/browse`) in parallel, falling back cleanly when one source is unavailable.
+     */
+    suspend fun fetchTrackLyrics(track: Track): Result<TrackLyrics> = runCatching {
+        lyricsCache[track.videoId]?.let { return@runCatching it }
+
+        coroutineScope {
+            val lrcDeferred = async {
+                innerTubeClient.fetchLrcLibLyrics(
+                    trackTitle = track.title,
+                    artistName = track.artist,
+                    durationSeconds = track.durationSeconds
+                )
+            }
+            val ytmLyricsDeferred = async {
+                runCatching {
+                    val nextRoot = innerTubeClient.next(
+                        videoId = track.videoId,
+                        playlistId = "RDAMVM${track.videoId}",
+                        includeAuth = false
+                    )
+                    val nextData = InnerTubeParser.parseNextResponse(
+                        root = nextRoot,
+                        excludeVideoId = track.videoId
+                    )
+                    val lyricsBrowseId = nextData.lyricsBrowseId ?: return@runCatching null
+                    val browseRoot = innerTubeClient.browse(
+                        browseId = lyricsBrowseId,
+                        includeAuth = false
+                    )
+                    InnerTubeParser.parseLyricsBrowse(browseRoot)
+                }.getOrNull()
+            }
+
+            val lrcPair = lrcDeferred.await()
+            val ytmPair = ytmLyricsDeferred.await()
+
+            val syncedLines = InnerTubeParser.parseLrcSyncedLyrics(lrcPair?.first)
+            val plainLyrics = ytmPair?.first
+                ?: lrcPair?.second
+                ?: syncedLines.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
+            val source = when {
+                syncedLines.isNotEmpty() -> ytmPair?.second ?: "Source: Synced LRC"
+                ytmPair?.second != null -> ytmPair.second
+                !lrcPair?.second.isNullOrBlank() -> "Source: LRCLIB"
+                else -> null
+            }
+
+            TrackLyrics(
+                videoId = track.videoId,
+                syncedLines = syncedLines,
+                plainLyrics = plainLyrics,
+                source = source
+            ).also { resolved ->
+                if (!resolved.isEmpty) {
+                    lyricsCache[track.videoId] = resolved
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches similar tracks, related albums/playlists, and similar artists for [track]
+     * from YouTube Music `/next` (`MPTRt_...` Related tab + Automix radio tracks).
+     */
+    suspend fun fetchRelatedContent(track: Track): Result<RelatedContent> = runCatching {
+        relatedCache[track.videoId]?.let { return@runCatching it }
+
+        val nextRoot = innerTubeClient.next(
+            videoId = track.videoId,
+            playlistId = "RDAMVM${track.videoId}",
+            includeAuth = false
+        )
+        val nextData = InnerTubeParser.parseNextResponse(
+            root = nextRoot,
+            excludeVideoId = track.videoId
+        )
+
+        val relatedEntities = nextData.relatedBrowseId?.let { browseId ->
+            runCatching {
+                val browseRoot = innerTubeClient.browse(
+                    browseId = browseId,
+                    includeAuth = false
+                )
+                InnerTubeParser.parseBrowseMixedEntities(browseRoot)
+            }.getOrNull()
+        }
+
+        val combinedTracks = mergeTrackLists(
+            relatedEntities?.tracks.orEmpty(),
+            nextData.radioTracks
+        )
+            .filter { it.videoId != track.videoId }
+            .take(24)
+        val mergedTracks = mergeWithLocalState(combinedTracks)
+
+        val albumsAndPlaylists = (
+            relatedEntities?.albums.orEmpty() +
+                relatedEntities?.playlists.orEmpty()
+            )
+            .distinctBy { it.playlistId }
+            .take(16)
+
+        val artists = relatedEntities?.artists.orEmpty()
+            .distinctBy { it.artistId }
+            .take(16)
+
+        RelatedContent(
+            tracks = mergedTracks,
+            albumsAndPlaylists = albumsAndPlaylists,
+            artists = artists
+        ).also { resolved ->
+            if (!resolved.isEmpty) {
+                relatedCache[track.videoId] = resolved
+            }
+        }
+    }
+
+    /**
+     * Fetches YouTube Music Automix / Radio tracks (`RDAMVM<videoId>`) for Autoplay and Start Radio.
+     */
+    suspend fun fetchRadioTracks(
+        seedTrack: Track,
+        excludeVideoIds: Set<String> = emptySet()
+    ): Result<List<Track>> = runCatching {
+        val nextRoot = innerTubeClient.next(
+            videoId = seedTrack.videoId,
+            playlistId = "RDAMVM${seedTrack.videoId}",
+            includeAuth = false
+        )
+        val nextData = InnerTubeParser.parseNextResponse(
+            root = nextRoot,
+            excludeVideoId = seedTrack.videoId
+        )
+        val filtered = nextData.radioTracks
+            .filter { it.videoId != seedTrack.videoId && it.videoId !in excludeVideoIds }
+            .take(25)
+        mergeWithLocalState(filtered)
+    }
+
+    /**
+     * Adds [track] to a saved or local playlist in Room (`PlaylistTrackCrossRef`).
+     */
+    suspend fun addTrackToLocalPlaylist(playlist: Playlist, track: Track) {
+        saveTrack(track)
+        val existingTracks = playlistDao.getTracksForPlaylist(playlist.playlistId)
+        if (existingTracks.none { it.videoId == track.videoId }) {
+            playlistDao.upsertPlaylistTrackCrossRefs(
+                listOf(
+                    PlaylistTrackCrossRef(
+                        playlistId = playlist.playlistId,
+                        videoId = track.videoId,
+                        position = existingTracks.size
+                    )
+                )
+            )
+        }
+    }
+
+    /**
+     * Resolves an [ArtistItem] for [track] (using `track.artistId` directly when available,
+     * otherwise looking up the primary artist via YouTube Music `Artists` search).
+     */
+    suspend fun resolveArtistForTrack(track: Track): Result<ArtistItem> = runCatching {
+        val primaryName = track.artist
+            .split(",", "&", "feat.", "ft.", "•")
+            .firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("Unknown Artist", ignoreCase = true) }
+            ?: track.artist
+
+        if (!track.artistId.isNullOrBlank()) {
+            return@runCatching ArtistItem(
+                artistId = track.artistId,
+                name = primaryName,
+                thumbnailUrl = track.thumbnailUrl
+            )
+        }
+
+        val root = innerTubeClient.search(
+            query = primaryName,
+            params = InnerTubeClient.ARTISTS_SEARCH_PARAMS,
+            includeAuth = false
+        )
+        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS)
+            .artists
+            .firstOrNull()
+            ?: throw IllegalStateException("Artist not found for ${track.artist}")
+    }
+
+    /**
+     * Resolves an Album [Playlist] for [track] (using `track.albumId` directly when available,
+     * otherwise looking up the album via YouTube Music `Albums` search).
+     */
+    suspend fun resolveAlbumForTrack(track: Track): Result<Playlist> = runCatching {
+        if (!track.albumId.isNullOrBlank()) {
+            return@runCatching Playlist(
+                playlistId = track.albumId,
+                title = track.album?.takeIf { it.isNotBlank() } ?: track.title,
+                subtitle = track.artist,
+                thumbnailUrl = track.thumbnailUrl,
+                isAlbum = true,
+                isExplicit = track.isExplicit
+            )
+        }
+
+        val query = listOfNotNull(
+            track.album?.takeIf { it.isNotBlank() } ?: track.title,
+            track.artist.takeIf { !it.equals("Unknown Artist", ignoreCase = true) }
+        ).joinToString(" ")
+
+        val root = innerTubeClient.search(
+            query = query,
+            params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
+            includeAuth = false
+        )
+        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS)
+            .albums
+            .firstOrNull()
+            ?: throw IllegalStateException("Album not found for ${track.title}")
     }
 
     private suspend fun mergeWithLocalState(remoteTracks: List<Track>): List<Track> {

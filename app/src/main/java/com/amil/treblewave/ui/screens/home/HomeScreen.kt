@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -98,6 +99,7 @@ fun HomeScreen(
                 onRetry = viewModel::retryActiveAlbum,
                 onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
                 onPlayAll = viewModel::playAllTracks,
+                onShuffleAll = viewModel::shuffleAllTracks,
                 onDownloadAll = viewModel::onDownloadAll,
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
@@ -181,18 +183,33 @@ fun HomeScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 112.dp)
                 ) {
                     item(key = "home_brand_header") {
                         TrebleWaveBrandHeader()
                     }
 
                     item(key = "home_mood_chips") {
-                        HomeMoodChipsRow(
-                            moodChips = feed.moodChips,
-                            selectedMood = uiState.selectedMood,
-                            onMoodSelected = viewModel::onMoodSelected
-                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HomeMoodChipsRow(
+                                moodChips = feed.moodChips,
+                                selectedMood = uiState.selectedMood,
+                                onMoodSelected = viewModel::onMoodSelected
+                            )
+                            if (uiState.isMoodLoading) {
+                                LinearProgressIndicator(
+                                    color = TrebleWaveColors.White,
+                                    trackColor = TrebleWaveColors.Gray20,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                                        .height(2.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                        }
                     }
 
                     // 1. Recents (4-row horizontal paging columns with right-edge peek)
@@ -228,10 +245,10 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2. Top picks for you (Square song cards)
+                    // 2. Top picks for you (Square song cards) — title updates only once activeFeedMood arrives
                     if (feed.topPicks.isNotEmpty()) {
                         item(key = "section_top_picks") {
-                            val title = uiState.selectedMood?.let { "${it.title} picks for you" }
+                            val title = uiState.activeFeedMood?.let { "${it.title} picks for you" }
                                 ?: "Top picks for you"
                             HomeSectionTitle(title = title)
                             LazyRow(
@@ -293,10 +310,10 @@ fun HomeScreen(
                         }
                     }
 
-                    // 5. Playlists from YouTube Music (Square playlist cards)
+                    // 5. Playlists from YouTube Music (Square playlist cards) — title updates only once activeFeedMood arrives
                     if (feed.featuredPlaylists.isNotEmpty()) {
                         item(key = "section_featured_playlists") {
-                            val title = uiState.selectedMood?.let { "${it.title} playlists" }
+                            val title = uiState.activeFeedMood?.let { "${it.title} playlists" }
                                 ?: "Playlists from YouTube Music"
                             HomeSectionTitle(title = title)
                             LazyRow(

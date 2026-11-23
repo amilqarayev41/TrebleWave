@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +60,7 @@ fun AlbumDetailPage(
     onDownloadAll: (List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    onShuffleAll: ((List<Track>) -> Unit)? = null,
     onArtistClick: ((ArtistItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -226,22 +228,47 @@ fun AlbumDetailPage(
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Button(
                                         onClick = { onPlayAll(tracks) },
                                         modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = if (isPlaylist) "Play Playlist" else "Play Album",
+                                            text = "Play",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (onShuffleAll != null) {
+                                                onShuffleAll(tracks)
+                                            } else {
+                                                onPlayAll(tracks.shuffled())
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Shuffle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Shuffle",
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis
@@ -251,16 +278,16 @@ fun AlbumDetailPage(
                                     OutlinedButton(
                                         onClick = { onDownloadAll(tracks) },
                                         modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Download,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "Download All",
+                                            text = "Download",
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis

@@ -5,8 +5,13 @@ import com.amil.treblewave.data.auth.AuthState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,6 +20,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.URLDecoder
+import java.net.URLEncoder
+import kotlin.math.abs
 
 class InnerTubeClient(
     private val okHttpClient: OkHttpClient,
@@ -365,6 +372,71 @@ class InnerTubeClient(
             includeAuth = profile.loginSupported && authManager.isSignedIn,
             visitorDataOverride = visitorData
         )
+    }
+
+    /**
+     * Queries LRCLIB (`https://lrclib.net/api/search`) for time-coded synced LRC lyrics
+     * and returns `(syncedLyricsLrc, plainLyrics)` for the best matching entry.
+     */
+    suspend fun fetchLrcLibLyrics(
+        trackTitle: String,
+        artistName: String,
+        durationSeconds: Int? = null
+    ): Pair<String?, String?>? = withContext(Dispatchers.IO) {
+        val cleanTitle = trackTitle
+            .replace(Regex("""\s*[\(\[][^\)\]]*(?:official|video|audio|lyric|hd|4k)[^\)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val primaryArtist = artistName
+            .split(",", "&", "feat.", "ft.", "•")
+            .firstOrNull()
+            ?.trim()
+            .orEmpty()
+        if (cleanTitle.isEmpty()) return@withContext null
+
+        val encodedTitle = URLEncoder.encode(cleanTitle, "UTF-8")
+        val encodedArtist = URLEncoder.encode(primaryArtist, "UTF-8")
+        val url = if (primaryArtist.isNotEmpty() && !primaryArtist.equals("Unknown Artist", ignoreCase = true)) {
+            "https://lrclib.net/api/search?track_name=$encodedTitle&artist_name=$encodedArtist"
+        } else {
+            "https://lrclib.net/api/search?q=$encodedTitle"
+        }
+
+        runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", "TrebleWave/0.2 (https://github.com/amilqarayev41/sono-music)")
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rawBody = response.body?.string() ?: return@use null
+                val array = json.parseToJsonElement(rawBody) as? JsonArray ?: return@use null
+                if (array.isEmpty()) return@use null
+
+                val candidates = array.mapNotNull { it as? JsonObject }
+                val best = candidates.maxByOrNull { obj ->
+                    val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
+                    val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull
+                    val candDur = obj["duration"]?.jsonPrimitive?.doubleOrNull?.toInt()
+                    var score = 0
+                    if (!synced.isNullOrBlank()) score += 100
+                    else if (!plain.isNullOrBlank()) score += 30
+                    if (durationSeconds != null && candDur != null && durationSeconds > 0) {
+                        val diff = abs(durationSeconds - candDur)
+                        when {
+                            diff <= 3 -> score += 50
+                            diff <= 10 -> score += 25
+                            diff > 25 -> score -= 40
+                        }
+                    }
+                    score
+                } ?: return@use null
+
+                val synced = best["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val plain = best["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (synced == null && plain == null) null else (synced to plain)
+            }
+        }.getOrNull()
     }
 
     private fun buildWebRemixContext(includeAuth: Boolean = true): JsonObject {

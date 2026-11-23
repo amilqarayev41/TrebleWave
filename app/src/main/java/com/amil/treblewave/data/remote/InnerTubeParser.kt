@@ -8,6 +8,7 @@ import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.StreamInfo
+import com.amil.treblewave.domain.model.SyncedLyricLine
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.util.ThumbnailUtils
 import kotlinx.serialization.json.JsonArray
@@ -640,6 +641,8 @@ object InnerTubeParser {
         return primary.copy(
             artist = resolvedArtist,
             album = resolvedAlbum,
+            artistId = primary.artistId ?: secondary.artistId,
+            albumId = primary.albumId ?: secondary.albumId,
             durationSeconds = resolvedDuration,
             thumbnailUrl = resolvedThumb,
             isExplicit = primary.isExplicit || secondary.isExplicit,
@@ -1980,6 +1983,8 @@ object InnerTubeParser {
 
         var artist: String? = null
         var album: String? = null
+        var artistId: String? = null
+        var albumId: String? = null
         var durationSeconds: Int? = null
         var viewsLabel: String? = null
         var hasExplicitRun = false
@@ -2022,9 +2027,11 @@ object InnerTubeParser {
                 when {
                     isArtistBrowse(browseId, pageType) -> {
                         if (artist == null) artist = token else if (!artist.contains(token)) artist += ", $token"
+                        if (artistId == null && !browseId.isNullOrBlank()) artistId = browseId
                     }
                     isAlbumBrowse(browseId, pageType) -> {
                         if (album == null) album = token
+                        if (albumId == null && !browseId.isNullOrBlank()) albumId = browseId
                     }
                     COUNT_SUFFIX_REGEX.matches(token) -> {
                         if (viewsLabel == null && token.endsWith("views", ignoreCase = true)) {
@@ -2058,6 +2065,8 @@ object InnerTubeParser {
             title = title,
             artist = artist,
             album = album,
+            artistId = artistId,
+            albumId = albumId,
             durationSeconds = durationSeconds,
             thumbnailUrl = thumbnailUrl,
             isExplicit = isExplicit,
@@ -2130,6 +2139,237 @@ object InnerTubeParser {
         )?.let { return it }
 
         return null
+    }
+
+    data class NextResponseData(
+        val lyricsBrowseId: String? = null,
+        val relatedBrowseId: String? = null,
+        val radioTracks: List<Track> = emptyList()
+    )
+
+    /**
+     * Parses a `/youtubei/v1/next` response into `lyricsBrowseId` (`MPLYt_...`),
+     * `relatedBrowseId` (`MPTRt_...`), and `radioTracks` (`playlistPanelVideoRenderer` items).
+     */
+    fun parseNextResponse(
+        root: JsonObject,
+        excludeVideoId: String? = null
+    ): NextResponseData {
+        var lyricsBrowseId: String? = null
+        var relatedBrowseId: String? = null
+        val radioTracks = mutableListOf<Track>()
+        val seenVideoIds = mutableSetOf<String>()
+        if (!excludeVideoId.isNullOrBlank()) {
+            seenVideoIds.add(excludeVideoId)
+        }
+
+        fun parsePanelVideoRenderer(panelObj: JsonObject): Track? {
+            val videoId = panelObj["videoId"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?: panelObj["navigationEndpoint"]?.jsonObject
+                    ?.get("watchEndpoint")?.jsonObject
+                    ?.get("videoId")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                ?: return null
+
+            val title = panelObj["title"]?.jsonObject
+                ?.get("runs")?.jsonArray
+                ?.let(::joinRunsText)
+                ?: return null
+
+            val bylineRuns = panelObj["longBylineText"]?.jsonObject?.get("runs")?.jsonArray
+                ?: panelObj["shortBylineText"]?.jsonObject?.get("runs")?.jsonArray
+                ?: JsonArray(emptyList())
+
+            var artist: String? = null
+            var album: String? = null
+            var artistId: String? = null
+            var albumId: String? = null
+            val fallbackTokens = mutableListOf<String>()
+
+            for (run in bylineRuns) {
+                val runObj = run.jsonObject
+                val rawText = runObj["text"]?.jsonPrimitive?.contentOrNull?.trim() ?: continue
+                val browseEndpoint = runObj["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                val browseId = browseEndpoint?.get("browseId")?.jsonPrimitive?.contentOrNull
+                val pageType = extractPageType(browseEndpoint)
+
+                val parts = rawText.split("•", "·")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+
+                for (token in parts) {
+                    if (isIgnoredMetadataToken(token) || DURATION_REGEX.matches(token)) continue
+                    when {
+                        isArtistBrowse(browseId, pageType) -> {
+                            if (artist == null) artist = token else if (!artist.contains(token)) artist += ", $token"
+                            if (artistId == null && !browseId.isNullOrBlank()) artistId = browseId
+                        }
+                        isAlbumBrowse(browseId, pageType) -> {
+                            if (album == null) album = token
+                            if (albumId == null && !browseId.isNullOrBlank()) albumId = browseId
+                        }
+                        !YEAR_REGEX.matches(token) && !COUNT_SUFFIX_REGEX.matches(token) -> {
+                            fallbackTokens.add(token)
+                        }
+                    }
+                }
+            }
+
+            val lengthText = panelObj["lengthText"]?.jsonObject
+                ?.get("runs")?.jsonArray
+                ?.let(::joinRunsText)
+            val durationSeconds = lengthText?.let(::parseDurationSeconds)
+            val mvt = extractMusicVideoType(panelObj)
+
+            return Track(
+                videoId = videoId,
+                title = title,
+                artist = artist ?: fallbackTokens.firstOrNull() ?: "Unknown Artist",
+                album = album ?: fallbackTokens.getOrNull(1),
+                artistId = artistId,
+                albumId = albumId,
+                durationSeconds = durationSeconds,
+                thumbnailUrl = extractBestThumbnailUrl(panelObj),
+                isExplicit = hasExplicitBadge(panelObj),
+                musicVideoType = mvt
+            )
+        }
+
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["tabRenderer"]?.jsonObject?.let { tab ->
+                        val title = tab["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val bId = tab["endpoint"]?.jsonObject
+                            ?.get("browseEndpoint")?.jsonObject
+                            ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                        if (bId != null) {
+                            when {
+                                title.contains("Lyric", ignoreCase = true) || bId.startsWith("MPLYt") -> {
+                                    lyricsBrowseId = bId
+                                }
+                                title.contains("Related", ignoreCase = true) || bId.startsWith("MPTRt") -> {
+                                    relatedBrowseId = bId
+                                }
+                            }
+                        }
+                    }
+
+                    val wrapper = node["playlistPanelVideoWrapperRenderer"]?.jsonObject
+                    if (wrapper != null) {
+                        val primaryObj = wrapper["primaryRenderer"]?.jsonObject
+                            ?.get("playlistPanelVideoRenderer")?.jsonObject
+                        val counterpartObjs = wrapper["counterpart"]?.jsonArray.orEmpty().mapNotNull { entry ->
+                            entry.jsonObject["counterpartRenderer"]
+                                ?.jsonObject?.get("playlistPanelVideoRenderer")?.jsonObject
+                        }
+                        val allCandidates = (listOfNotNull(primaryObj) + counterpartObjs)
+                            .mapNotNull(::parsePanelVideoRenderer)
+                        val preferred = allCandidates.firstOrNull { it.isOfficialAudio }
+                            ?: allCandidates.firstOrNull()
+                        if (preferred != null && seenVideoIds.add(preferred.videoId)) {
+                            radioTracks.add(preferred)
+                        }
+                        return
+                    }
+
+                    node["playlistPanelVideoRenderer"]?.jsonObject?.let { panelVideo ->
+                        parsePanelVideoRenderer(panelVideo)?.let { track ->
+                            if (seenVideoIds.add(track.videoId)) {
+                                radioTracks.add(track)
+                            }
+                        }
+                    }
+
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        return NextResponseData(
+            lyricsBrowseId = lyricsBrowseId,
+            relatedBrowseId = relatedBrowseId,
+            radioTracks = radioTracks
+        )
+    }
+
+    /**
+     * Parses a `/youtubei/v1/browse` response for a Lyrics endpoint (`MPLYt_...`)
+     * into `(plainLyricsText, sourceFooter)`.
+     */
+    fun parseLyricsBrowse(root: JsonObject): Pair<String, String?>? {
+        var lyricsText: String? = null
+        var footerText: String? = null
+
+        fun visit(node: JsonElement?) {
+            if (lyricsText != null) return
+            when (node) {
+                is JsonObject -> {
+                    node["musicDescriptionShelfRenderer"]?.jsonObject?.let { shelf ->
+                        val desc = shelf["description"]?.jsonObject
+                            ?.get("runs")?.jsonArray
+                            ?.let(::joinRunsText)
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                        if (desc != null) {
+                            lyricsText = desc
+                            footerText = shelf["footer"]?.jsonObject
+                                ?.get("runs")?.jsonArray
+                                ?.let(::joinRunsText)
+                                ?.trim()
+                            return
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        val resolvedLyrics = lyricsText ?: return null
+        return resolvedLyrics to footerText
+    }
+
+    private val LRC_LINE_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)""")
+
+    /**
+     * Parses standard LRC time-coded lyrics (`[mm:ss.xx] Lyric line`) into sorted [SyncedLyricLine] items.
+     */
+    fun parseLrcSyncedLyrics(lrcText: String?): List<SyncedLyricLine> {
+        if (lrcText.isNullOrBlank()) return emptyList()
+        val lines = mutableListOf<SyncedLyricLine>()
+        for (rawLine in lrcText.lines()) {
+            val match = LRC_LINE_REGEX.find(rawLine.trim()) ?: continue
+            val minutes = match.groupValues[1].toLongOrNull() ?: continue
+            val seconds = match.groupValues[2].toLongOrNull() ?: continue
+            val fractionStr = match.groupValues[3]
+            val fractionMs = when (fractionStr.length) {
+                1 -> (fractionStr.toLongOrNull() ?: 0L) * 100L
+                2 -> (fractionStr.toLongOrNull() ?: 0L) * 10L
+                3 -> fractionStr.toLongOrNull() ?: 0L
+                else -> 0L
+            }
+            val lyricText = match.groupValues[4].trim()
+            val timestampMs = (minutes * 60_000L) + (seconds * 1_000L) + fractionMs
+            lines.add(
+                SyncedLyricLine(
+                    timeMs = timestampMs,
+                    text = lyricText
+                )
+            )
+        }
+        return lines
+            .sortedBy { it.timeMs }
+            .filterIndexed { index, item ->
+                item.text.isNotEmpty() || (index > 0 && lines[index - 1].text.isNotEmpty())
+            }
     }
 
     /**

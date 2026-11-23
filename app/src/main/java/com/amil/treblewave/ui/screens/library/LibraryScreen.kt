@@ -117,6 +117,7 @@ fun LibraryScreen(
                     viewModel.playTrack(first, tracks)
                 }
             },
+            onShuffleAll = viewModel::shuffleTracks,
             onDownloadAll = viewModel::downloadAll,
             onToggleLike = viewModel::toggleLike,
             onToggleDownload = viewModel::toggleDownload,

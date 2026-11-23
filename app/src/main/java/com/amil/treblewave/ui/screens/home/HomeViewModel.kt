@@ -28,7 +28,9 @@ import kotlinx.coroutines.launch
 data class HomeUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val isMoodLoading: Boolean = false,
     val selectedMood: HomeMoodChip? = null,
+    val activeFeedMood: HomeMoodChip? = null,
     val feed: HomeFeed = HomeFeed(),
     val errorMessage: String? = null,
     val detailStack: List<SearchDetailDestination> = emptyList()
@@ -87,31 +89,37 @@ class HomeViewModel(
             mood
         }
         _uiState.update { it.copy(selectedMood = nextMood) }
-        loadHomeFeed(isPullRefresh = !_uiState.value.feed.isEmpty)
+        loadHomeFeed(isPullRefresh = false, isMoodSwitch = true)
     }
 
     fun refreshHomeFeed() {
-        loadHomeFeed(isPullRefresh = true)
+        loadHomeFeed(isPullRefresh = true, isMoodSwitch = false)
     }
 
-    fun loadHomeFeed(isPullRefresh: Boolean = false) {
+    fun loadHomeFeed(
+        isPullRefresh: Boolean = false,
+        isMoodSwitch: Boolean = false
+    ) {
         feedJob?.cancel()
-        val activeMood = _uiState.value.selectedMood
+        val requestedMood = _uiState.value.selectedMood
         feedJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = !isPullRefresh && it.feed.isEmpty,
-                    isRefreshing = isPullRefresh || !it.feed.isEmpty,
+                    isLoading = !isPullRefresh && !isMoodSwitch && it.feed.isEmpty,
+                    isRefreshing = isPullRefresh,
+                    isMoodLoading = isMoodSwitch,
                     errorMessage = null
                 )
             }
-            val result = musicRepository.fetchHomeFeed(selectedMood = activeMood)
+            val result = musicRepository.fetchHomeFeed(selectedMood = requestedMood)
             result.fold(
                 onSuccess = { homeFeed ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
+                            isMoodLoading = false,
+                            activeFeedMood = requestedMood,
                             feed = homeFeed,
                             errorMessage = null
                         )
@@ -122,6 +130,7 @@ class HomeViewModel(
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
+                            isMoodLoading = false,
                             errorMessage = err.localizedMessage ?: "Failed to load Home feed"
                         )
                     }
@@ -138,6 +147,11 @@ class HomeViewModel(
     fun playAllTracks(tracks: List<Track>) {
         val first = tracks.firstOrNull() ?: return
         playerConnection.playTrack(track = first, queue = tracks)
+    }
+
+    fun shuffleAllTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        playerConnection.playShuffled(tracks)
     }
 
     fun openArtist(artist: ArtistItem) {

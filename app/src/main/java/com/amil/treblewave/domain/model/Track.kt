@@ -7,6 +7,8 @@ data class Track(
     val title: String,
     val artist: String,
     val album: String? = null,
+    val artistId: String? = null,
+    val albumId: String? = null,
     val durationSeconds: Int? = null,
     val thumbnailUrl: String? = null,
     val isExplicit: Boolean = false,

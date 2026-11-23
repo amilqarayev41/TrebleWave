@@ -9,14 +9,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +53,18 @@ import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+
+data class TrackActionHandler(
+    val onPlayNext: (Track) -> Unit,
+    val onAddToQueue: (Track) -> Unit,
+    val onAddToPlaylist: (Track) -> Unit,
+    val onGoToArtist: (Track) -> Unit,
+    val onGoToAlbum: (Track) -> Unit,
+    val onStartRadio: (Track) -> Unit,
+    val onShareTrack: (Track) -> Unit
+)
+
+val LocalTrackActionHandler = staticCompositionLocalOf<TrackActionHandler?> { null }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +81,7 @@ fun TrackListItem(
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
+    val actionHandler = LocalTrackActionHandler.current
     var showMenuSheet by remember { mutableStateOf(false) }
 
     if (showMenuSheet) {
@@ -71,6 +94,24 @@ fun TrackListItem(
                 showMenuSheet = false
                 onTrackClick(track)
             },
+            onPlayNext = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onPlayNext(track)
+                }
+            },
+            onAddToQueue = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onAddToQueue(track)
+                }
+            },
+            onAddToPlaylist = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onAddToPlaylist(track)
+                }
+            },
             onToggleLike = onToggleLike?.let { callback ->
                 {
                     callback(track)
@@ -81,6 +122,30 @@ fun TrackListItem(
                 {
                     callback(track)
                     showMenuSheet = false
+                }
+            },
+            onGoToArtist = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onGoToArtist(track)
+                }
+            },
+            onGoToAlbum = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onGoToAlbum(track)
+                }
+            },
+            onStartRadio = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onStartRadio(track)
+                }
+            },
+            onShareTrack = actionHandler?.let { handler ->
+                {
+                    showMenuSheet = false
+                    handler.onShareTrack(track)
                 }
             }
         )
@@ -217,16 +282,23 @@ fun TrackListItem(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TrackOptionsBottomSheet(
+fun TrackOptionsBottomSheet(
     track: Track,
     effectiveDownloadState: DownloadState,
     downloadProgress: TrackDownloadProgress?,
     onDismiss: () -> Unit,
-    onPlayClick: () -> Unit,
-    onToggleLike: (() -> Unit)?,
-    onToggleDownload: (() -> Unit)?
+    onPlayClick: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onToggleLike: (() -> Unit)? = null,
+    onToggleDownload: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
+    onGoToAlbum: (() -> Unit)? = null,
+    onStartRadio: (() -> Unit)? = null,
+    onShareTrack: (() -> Unit)? = null
 ) {
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -237,6 +309,7 @@ private fun TrackOptionsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp)
         ) {
             Row(
@@ -247,7 +320,7 @@ private fun TrackOptionsBottomSheet(
             ) {
                 ArtworkImage(
                     videoId = track.videoId,
-                    thumbnailUrl = track.highResThumbnailUrl,
+                    thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
                     cornerRadius = 10.dp,
                     targetSizePx = 512,
@@ -286,19 +359,53 @@ private fun TrackOptionsBottomSheet(
             }
 
             HorizontalDivider(color = TrebleWaveColors.Gray40)
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-            SheetOptionRow(
-                icon = Icons.Default.PlayArrow,
-                label = "Play song",
-                onClick = onPlayClick
-            )
+            if (onPlayClick != null) {
+                SheetOptionRow(
+                    icon = Icons.Default.PlayArrow,
+                    label = "Play song",
+                    onClick = onPlayClick
+                )
+            }
+
+            if (onPlayNext != null) {
+                SheetOptionRow(
+                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                    label = "Play next",
+                    onClick = onPlayNext
+                )
+            }
+
+            if (onAddToQueue != null) {
+                SheetOptionRow(
+                    icon = Icons.AutoMirrored.Filled.QueueMusic,
+                    label = "Add to queue",
+                    onClick = onAddToQueue
+                )
+            }
+
+            if (onStartRadio != null) {
+                SheetOptionRow(
+                    icon = Icons.Default.Radio,
+                    label = "Start radio",
+                    onClick = onStartRadio
+                )
+            }
 
             if (onToggleLike != null) {
                 SheetOptionRow(
                     icon = if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
                     onClick = onToggleLike
+                )
+            }
+
+            if (onAddToPlaylist != null) {
+                SheetOptionRow(
+                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    label = "Add to playlist",
+                    onClick = onAddToPlaylist
                 )
             }
 
@@ -322,6 +429,30 @@ private fun TrackOptionsBottomSheet(
                     onClick = onToggleDownload
                 )
             }
+
+            if (onGoToArtist != null && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
+                SheetOptionRow(
+                    icon = Icons.Default.Person,
+                    label = "Go to artist",
+                    onClick = onGoToArtist
+                )
+            }
+
+            if (onGoToAlbum != null) {
+                SheetOptionRow(
+                    icon = Icons.Default.Album,
+                    label = "Go to album",
+                    onClick = onGoToAlbum
+                )
+            }
+
+            if (onShareTrack != null) {
+                SheetOptionRow(
+                    icon = Icons.Default.Share,
+                    label = "Share",
+                    onClick = onShareTrack
+                )
+            }
         }
     }
 }
@@ -336,7 +467,7 @@ private fun SheetOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

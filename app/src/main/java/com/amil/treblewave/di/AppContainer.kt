@@ -90,6 +90,9 @@ class AppContainer(context: Context) {
             streamResolver = streamResolver,
             onTrackPlayed = { track ->
                 musicRepository.recordRecentTrack(track)
+            },
+            onFetchRadioTracks = { seedTrack, excludeIds ->
+                musicRepository.fetchRadioTracks(seedTrack, excludeIds).getOrDefault(emptyList())
             }
         )
     }
