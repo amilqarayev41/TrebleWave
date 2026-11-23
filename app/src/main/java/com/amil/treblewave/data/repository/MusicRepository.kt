@@ -582,7 +582,7 @@ class MusicRepository(
                     )
                 }
 
-                SearchFilter.SONGS -> {
+                SearchFilter.SONGS -> coroutineScope {
                     val filteredDeferred = async {
                         val root = innerTubeClient.search(
                             trimmed,
