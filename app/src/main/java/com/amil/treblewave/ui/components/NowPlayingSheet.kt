@@ -1,6 +1,8 @@
 package com.amil.treblewave.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -27,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -156,6 +160,12 @@ fun NowPlayingSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             if (durationMs > 0L) {
+                val sliderColors = SliderDefaults.colors(
+                    thumbColor = TrebleWaveColors.White,
+                    activeTrackColor = TrebleWaveColors.White,
+                    inactiveTrackColor = TrebleWaveColors.Gray40
+                )
+
                 Slider(
                     value = displayPositionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
                     onValueChange = { newVal ->
@@ -169,6 +179,23 @@ fun NowPlayingSheet(
                         onSeekTo(targetMs)
                     },
                     valueRange = 0f..durationMs.toFloat(),
+                    colors = sliderColors,
+                    thumb = {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(TrebleWaveColors.White, CircleShape)
+                        )
+                    },
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            colors = sliderColors,
+                            thumbTrackGapSize = 0.dp,
+                            drawStopIndicator = null,
+                            modifier = Modifier.height(4.dp)
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 

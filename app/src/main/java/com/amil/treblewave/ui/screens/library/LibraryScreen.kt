@@ -72,56 +72,47 @@ fun LibraryScreen(
 
     val selectedPlaylist = uiState.selectedPlaylist
     if (selectedPlaylist != null) {
-        if (selectedPlaylist.isAlbum) {
-            val albumPage = AlbumPage(
-                albumId = selectedPlaylist.playlistId,
-                title = selectedPlaylist.title,
-                artistName = uiState.playlistTracks.firstOrNull()?.artist
-                    ?: selectedPlaylist.cleanArtistSubtitle,
-                yearOrSubtitle = selectedPlaylist.subtitle,
-                thumbnailUrl = selectedPlaylist.highResThumbnailUrl
-                    ?: uiState.playlistTracks.firstOrNull()?.highResThumbnailUrl,
-                isExplicit = selectedPlaylist.isExplicit || uiState.playlistTracks.any { it.isExplicit },
-                tracks = uiState.playlistTracks
-            )
-            AlbumDetailPage(
-                albumPage = albumPage,
-                isLoading = uiState.isLoadingPlaylistTracks,
-                errorMessage = uiState.playlistErrorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::closePlaylistDetail,
-                onRetry = { viewModel.openPlaylist(selectedPlaylist) },
-                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-                onPlayAll = { tracks ->
-                    tracks.firstOrNull()?.let { first ->
-                        viewModel.playTrack(first, tracks)
-                    }
-                },
-                onDownloadAll = viewModel::downloadAll,
-                onToggleLike = viewModel::toggleLike,
-                onToggleDownload = viewModel::toggleDownload,
-                modifier = modifier
-            )
-            return
-        }
+        val isPlaylist = !selectedPlaylist.isAlbum ||
+            selectedPlaylist.playlistId.startsWith("VL") ||
+            selectedPlaylist.playlistId.startsWith("PL") ||
+            selectedPlaylist.playlistId.startsWith("RDCLAK5uy_")
 
-        PlaylistDetailContent(
-            playlist = selectedPlaylist,
-            tracks = uiState.playlistTracks,
+        val detailPage = AlbumPage(
+            albumId = selectedPlaylist.playlistId,
+            title = selectedPlaylist.title,
+            artistName = if (isPlaylist) {
+                selectedPlaylist.cleanArtistSubtitle
+            } else {
+                selectedPlaylist.cleanArtistSubtitle.takeIf {
+                    !it.equals("Album", ignoreCase = true)
+                } ?: uiState.playlistTracks.firstOrNull()?.artist ?: "Album"
+            },
+            yearOrSubtitle = selectedPlaylist.subtitle,
+            thumbnailUrl = selectedPlaylist.highResThumbnailUrl
+                ?: uiState.playlistTracks.firstOrNull()?.highResThumbnailUrl,
+            isExplicit = if (isPlaylist) {
+                false
+            } else {
+                selectedPlaylist.isExplicit || uiState.playlistTracks.any { it.isExplicit }
+            },
+            isPlaylist = isPlaylist,
+            tracks = uiState.playlistTracks
+        )
+        AlbumDetailPage(
+            albumPage = detailPage,
             isLoading = uiState.isLoadingPlaylistTracks,
             errorMessage = uiState.playlistErrorMessage,
             currentPlayingVideoId = playerState.currentTrack?.videoId,
             downloadProgressMap = downloadProgressMap,
             onBack = viewModel::closePlaylistDetail,
             onRetry = { viewModel.openPlaylist(selectedPlaylist) },
-            onTrackClick = { track -> viewModel.playTrack(track, uiState.playlistTracks) },
-            onPlayAll = {
-                uiState.playlistTracks.firstOrNull()?.let { first ->
-                    viewModel.playTrack(first, uiState.playlistTracks)
+            onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayAll = { tracks ->
+                tracks.firstOrNull()?.let { first ->
+                    viewModel.playTrack(first, tracks)
                 }
             },
-            onDownloadAll = { viewModel.downloadAll(uiState.playlistTracks) },
+            onDownloadAll = viewModel::downloadAll,
             onToggleLike = viewModel::toggleLike,
             onToggleDownload = viewModel::toggleDownload,
             modifier = modifier
@@ -129,8 +120,17 @@ fun LibraryScreen(
         return
     }
 
-    val playlists = allPlaylists.filter { !it.isAlbum }
-    val albums = allPlaylists.filter { it.isAlbum }
+    val playlists = allPlaylists.filter {
+        !it.isAlbum &&
+            !it.playlistId.startsWith("MPREb_") &&
+            !it.playlistId.startsWith("OLAK5uy_")
+    }
+    val albums = allPlaylists.filter {
+        it.isAlbum &&
+            !it.playlistId.startsWith("VL") &&
+            !it.playlistId.startsWith("PL") &&
+            !it.playlistId.startsWith("RDCLAK5uy_")
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -153,16 +153,22 @@ fun LibraryScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                uiState.syncMessage?.let { msg ->
-                    Text(
-                        text = msg,
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        color = TrebleWaveColors.Gray80,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                val subtitleStatus = when {
+                    uiState.isSyncing -> "Syncing library..."
+                    !uiState.syncMessage.isNullOrBlank() -> uiState.syncMessage!!
+                    authState is AuthState.SignedIn -> {
+                        "Synced ${likedTracks.size} liked, ${playlists.size} playlists, ${albums.size} albums"
+                    }
+                    else -> "Sign in on the Profile tab to sync your YouTube Music library"
                 }
+                Text(
+                    text = subtitleStatus,
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = TrebleWaveColors.Gray80,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (authState is AuthState.SignedIn) {
@@ -185,11 +191,19 @@ fun LibraryScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
-                    Text("Sync")
+                    Text(
+                        text = "Sync",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             } else {
                 OutlinedButton(onClick = onNavigateToAccount) {
-                    Text("Sign In")
+                    Text(
+                        text = "Sign In",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -326,7 +340,11 @@ private fun LikedSongsList(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Download All")
+                        Text(
+                            text = "Download All",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Button(onClick = { onTrackClick(tracks.first()) }) {
                         Icon(
@@ -335,7 +353,11 @@ private fun LikedSongsList(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Play All")
+                        Text(
+                            text = "Play All",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -511,7 +533,7 @@ private fun PlaylistsList(
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (playlist.isExplicit) {
+                            if (playlist.isAlbum && playlist.isExplicit) {
                                 ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
                             }
                             Text(
@@ -532,170 +554,6 @@ private fun PlaylistsList(
                     )
                 }
                 HorizontalDivider(color = TrebleWaveColors.Gray20)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaylistDetailContent(
-    playlist: Playlist,
-    tracks: List<Track>,
-    isLoading: Boolean,
-    errorMessage: String?,
-    currentPlayingVideoId: String?,
-    downloadProgressMap: Map<String, TrackDownloadProgress>,
-    onBack: () -> Unit,
-    onRetry: () -> Unit,
-    onTrackClick: (Track) -> Unit,
-    onPlayAll: () -> Unit,
-    onDownloadAll: () -> Unit,
-    onToggleLike: (Track) -> Unit,
-    onToggleDownload: (Track) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler(onBack = onBack)
-
-    val headerThumb = playlist.highResThumbnailUrl
-        ?: tracks.firstOrNull()?.highResThumbnailUrl
-
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to Library"
-                )
-            }
-
-            ArtworkImage(
-                videoId = tracks.firstOrNull()?.videoId,
-                thumbnailUrl = headerThumb,
-                contentDescription = playlist.title,
-                cornerRadius = 8.dp,
-                targetSizePx = 512,
-                placeholderIcon = if (playlist.isAlbum) {
-                    Icons.Default.Album
-                } else {
-                    Icons.Default.QueueMusic
-                },
-                modifier = Modifier.size(48.dp)
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-            ) {
-                Text(
-                    text = playlist.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                playlist.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-                    Text(
-                        text = sub,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TrebleWaveColors.Gray80,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (tracks.isNotEmpty()) {
-                IconButton(onClick = onDownloadAll) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = "Download all tracks"
-                    )
-                }
-                Button(
-                    onClick = onPlayAll,
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Play All")
-                }
-            }
-        }
-
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
-
-        when {
-            isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = TrebleWaveColors.White)
-                }
-            }
-
-            errorMessage != null -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = onRetry) {
-                        Text("Retry")
-                    }
-                }
-            }
-
-            tracks.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No playable tracks found in this ${if (playlist.isAlbum) "album" else "playlist"}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TrebleWaveColors.Gray80
-                    )
-                }
-            }
-
-            else -> {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(
-                        items = tracks,
-                        key = { "pl_track_${it.videoId}" }
-                    ) { track ->
-                        TrackListItem(
-                            track = track,
-                            isCurrentTrack = currentPlayingVideoId == track.videoId,
-                            onTrackClick = onTrackClick,
-                            onToggleLike = onToggleLike,
-                            onToggleDownload = onToggleDownload,
-                            downloadProgress = downloadProgressMap[track.videoId]
-                        )
-                    }
-                }
             }
         }
     }

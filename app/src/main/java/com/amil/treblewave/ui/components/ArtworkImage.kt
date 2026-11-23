@@ -41,20 +41,26 @@ fun ArtworkImage(
     placeholderIcon: ImageVector = Icons.Default.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
+    val identityKey = thumbnailUrl?.takeIf { it.isNotBlank() } ?: videoId
 
-    // Synchronously check in-memory cache during composition so cached images never flash a placeholder
+    // Synchronously check in-memory cache (including 512px preview for 1080px detail headers)
+    // during composition so cached images render immediately on frame 0 without flashing a placeholder.
     val memCached = remember(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
         artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
 
-    var asyncBitmap by remember(videoId, thumbnailUrl, targetSizePx) {
+    var asyncBitmap by remember(identityKey) {
         mutableStateOf<Bitmap?>(memCached)
     }
 
-    val effectiveBitmap = memCached ?: asyncBitmap
+    val effectiveBitmap = asyncBitmap ?: memCached
 
     LaunchedEffect(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
-        if (effectiveBitmap == null && artworkLoader != null) {
+        if (artworkLoader == null) return@LaunchedEffect
+        if (thumbnailUrl.isNullOrBlank() && videoId.isNullOrBlank()) return@LaunchedEffect
+
+        val hasExact = artworkLoader.hasExactMemoryCached(videoId, thumbnailUrl, targetSizePx)
+        if (effectiveBitmap == null || !hasExact) {
             val loaded = artworkLoader.loadBitmapForTrack(
                 videoId = videoId,
                 remoteUrl = thumbnailUrl,

@@ -181,7 +181,10 @@ class HomeViewModel(
             albumId = playlist.playlistId,
             title = playlist.title,
             artistName = playlist.cleanArtistSubtitle,
-            thumbnailUrl = playlist.highResThumbnailUrl
+            yearOrSubtitle = playlist.subtitle,
+            thumbnailUrl = playlist.highResThumbnailUrl,
+            isExplicit = if (playlist.isAlbum) playlist.isExplicit else false,
+            isPlaylist = !playlist.isAlbum
         )
         val destination = SearchDetailDestination.Album(
             albumItem = playlist,

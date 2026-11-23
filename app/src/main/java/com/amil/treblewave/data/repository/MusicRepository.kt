@@ -480,15 +480,24 @@ class MusicRepository(
         }
 
         val cachedTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
+        val isPlaylist = (fallbackAlbum != null && !fallbackAlbum.isAlbum) ||
+            albumId.startsWith("VL") ||
+            albumId.startsWith("PL") ||
+            albumId.startsWith("RDCLAK5uy_")
         return if (cachedTracks.isNotEmpty()) {
             Result.success(
                 AlbumPage(
                     albumId = albumId,
-                    title = fallbackAlbum?.title ?: cachedTracks.firstOrNull()?.album ?: "Album",
-                    artistName = cachedTracks.firstOrNull()?.artist ?: "Unknown Artist",
+                    title = fallbackAlbum?.title ?: cachedTracks.firstOrNull()?.album ?: if (isPlaylist) "Playlist" else "Album",
+                    artistName = if (isPlaylist) {
+                        fallbackAlbum?.cleanArtistSubtitle ?: "Playlist"
+                    } else {
+                        cachedTracks.firstOrNull()?.artist ?: fallbackAlbum?.cleanArtistSubtitle ?: "Unknown Artist"
+                    },
                     yearOrSubtitle = fallbackAlbum?.subtitle,
                     thumbnailUrl = fallbackAlbum?.highResThumbnailUrl
                         ?: cachedTracks.firstOrNull()?.highResThumbnailUrl,
+                    isPlaylist = isPlaylist,
                     tracks = cachedTracks
                 )
             )
@@ -536,9 +545,9 @@ class MusicRepository(
 
     /**
      * Synchronizes the authenticated user's Liked Songs (`FEmusic_liked_videos` / `VLLM` / `LM`),
-     * Saved Playlists (`FEmusic_liked_playlists` / `FEmusic_library_landing`), and Saved Albums
-     * (`FEmusic_liked_albums` / `FEmusic_library_corpus_track_albums` / `FEmusic_library_landing`
-     * + albums from Liked Songs) from YouTube Music into Room.
+     * Saved Playlists (`FEmusic_liked_playlists`), and Saved Albums (`FEmusic_liked_albums`)
+     * from YouTube Music into Room, strictly separating Playlists (`VL...` / `PL...`) from
+     * Saved Albums (`MPREb_...` / `OLAK5uy_...`).
      */
     suspend fun syncLibrary(): Result<LibrarySyncSummary> = runCatching {
         innerTubeClient.syncAuthenticatedSessionConfig()
@@ -569,49 +578,43 @@ class MusicRepository(
                     isAlbum = false,
                     maxContinuationPages = 1
                 )
-                val landing = runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
-                    InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
-                }.getOrDefault(emptyList())
-                (primary + landing).distinctBy { it.playlistId }
+                val source = if (primary.isNotEmpty()) {
+                    primary
+                } else {
+                    runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
+                        InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
+                    }.getOrDefault(emptyList())
+                }
+                source
+                    .filter { item ->
+                        !item.playlistId.startsWith("MPREb_") &&
+                            !item.playlistId.startsWith("OLAK5uy_")
+                    }
+                    .map { it.copy(isAlbum = false, isExplicit = false) }
+                    .distinctBy { it.playlistId }
             }
 
             val albumsDeferred = async {
-                val likedAlbums = fetchMultiPagePlaylists(
+                fetchMultiPagePlaylists(
                     browseId = InnerTubeClient.BROWSE_LIKED_ALBUMS,
                     isAlbum = true,
                     maxContinuationPages = 1
                 )
-                val corpusAlbums = fetchMultiPagePlaylists(
-                    browseId = InnerTubeClient.BROWSE_LIBRARY_CORPUS_ALBUMS,
-                    isAlbum = true,
-                    maxContinuationPages = 1
-                )
-                val landingAlbums = runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
-                    InnerTubeParser.parseBrowsePlaylists(root, isAlbum = true)
-                }.getOrDefault(emptyList())
-                (likedAlbums + corpusAlbums + landingAlbums).distinctBy { it.playlistId }
-            }
-
-            val historyAlbumsDeferred = async {
-                runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HISTORY)
-                    InnerTubeParser.parseBrowseMixedEntities(root).referencedAlbums
-                }.getOrDefault(emptyList())
+                    .filter { item ->
+                        item.playlistId.startsWith("MPREb_") ||
+                            item.playlistId.startsWith("OLAK5uy_")
+                    }
+                    .map { it.copy(isAlbum = true) }
+                    .distinctBy { it.playlistId }
             }
 
             val likedBrowse = likedEntitiesDeferred.await()
             val remoteLiked = likedBrowse.tracks
             val remotePlaylists = playlistsDeferred.await()
-            val directAlbums = albumsDeferred.await()
-            val historyAlbums = historyAlbumsDeferred.await()
-
-            val remoteAlbums = (
-                directAlbums +
-                    likedBrowse.referencedAlbums +
-                    historyAlbums
-                ).distinctBy { it.playlistId }
+            val playlistIdSet = remotePlaylists.map { it.playlistId }.toSet()
+            val remoteAlbums = albumsDeferred.await()
+                .filter { it.playlistId !in playlistIdSet }
 
             if (remoteLiked.isNotEmpty()) {
                 val existingById = trackDao
@@ -629,13 +632,13 @@ class MusicRepository(
                 trackDao.upsertTracks(likedEntities)
             }
 
+            playlistDao.clearPlaylistsByType(isAlbum = false)
             if (remotePlaylists.isNotEmpty()) {
-                playlistDao.clearPlaylistsByType(isAlbum = false)
                 playlistDao.upsertPlaylists(remotePlaylists.map { it.toEntity() })
             }
 
+            playlistDao.clearPlaylistsByType(isAlbum = true)
             if (remoteAlbums.isNotEmpty()) {
-                playlistDao.clearPlaylistsByType(isAlbum = true)
                 playlistDao.upsertPlaylists(remoteAlbums.map { it.toEntity() })
             }
 

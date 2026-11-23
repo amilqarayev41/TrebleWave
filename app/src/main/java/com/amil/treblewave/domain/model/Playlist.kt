@@ -15,19 +15,53 @@ data class Playlist(
         get() = ThumbnailUtils.toHighResUrl(thumbnailUrl, size = 1080)
 
     /**
-     * Returns the artist name or clean subtitle without leading "Album • ", "Single • ", or "EP • " prefixes.
+     * Returns the artist name or clean subtitle without leading media-type labels
+     * ("Song", "Single", "Album", "EP", "Video", "Playlist", "Explicit", "E"),
+     * bullet separators ("•"), or track durations.
      */
     val cleanArtistSubtitle: String
         get() {
             val raw = subtitle?.trim().orEmpty()
             if (raw.isEmpty()) return if (isAlbum) "Album" else "Playlist"
-            val parts = raw.split("•").map { it.trim() }.filter {
-                it.isNotEmpty() &&
-                    !it.equals("Album", ignoreCase = true) &&
-                    !it.equals("Single", ignoreCase = true) &&
-                    !it.equals("EP", ignoreCase = true) &&
-                    !it.equals("Explicit", ignoreCase = true)
+
+            val rawParts = raw
+                .split("•", "·")
+                .map { token ->
+                    token.trim()
+                        .removePrefix("Explicit ")
+                        .removePrefix("E ")
+                        .removePrefix("🅴 ")
+                        .trim()
+                }
+                .filter { it.isNotEmpty() }
+
+            val nonTypeParts = rawParts.filter { token ->
+                !token.equals("Album", ignoreCase = true) &&
+                    !token.equals("Single", ignoreCase = true) &&
+                    !token.equals("EP", ignoreCase = true) &&
+                    !token.equals("Song", ignoreCase = true) &&
+                    !token.equals("Video", ignoreCase = true) &&
+                    !token.equals("Playlist", ignoreCase = true) &&
+                    !token.equals("Podcast", ignoreCase = true) &&
+                    !token.equals("Episode", ignoreCase = true) &&
+                    !token.equals("Artist", ignoreCase = true) &&
+                    !token.equals("Explicit", ignoreCase = true) &&
+                    !token.equals("E", ignoreCase = true) &&
+                    !token.equals("🅴", ignoreCase = true) &&
+                    !DURATION_TOKEN_REGEX.matches(token)
             }
-            return parts.firstOrNull() ?: raw
+
+            val artistPart = nonTypeParts.firstOrNull { token ->
+                !YEAR_TOKEN_REGEX.matches(token)
+            }
+
+            return artistPart
+                ?: nonTypeParts.firstOrNull()
+                ?: if (isAlbum) "Album" else "Playlist"
         }
+
+    companion object {
+        private val DURATION_TOKEN_REGEX = Regex("""^\d+[:.]\d{2}([:.]\d{2})?$""")
+        private val YEAR_TOKEN_REGEX = Regex("""^(19|20)\d{2}$""")
+    }
 }

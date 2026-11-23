@@ -135,6 +135,7 @@ class PlayerConnection(
         _uiState.update {
             it.copy(
                 currentTrack = track,
+                isPlaying = true,
                 positionMs = 0L,
                 isBuffering = true,
                 errorMessage = null
@@ -154,10 +155,15 @@ class PlayerConnection(
 
     fun togglePlayPause() {
         val mediaController = controller ?: return
-        if (mediaController.isPlaying) {
+        val isActivelyPlayingOrStarting = mediaController.isPlaying ||
+            (mediaController.playWhenReady &&
+                mediaController.playbackState != Player.STATE_IDLE &&
+                mediaController.playbackState != Player.STATE_ENDED)
+
+        if (isActivelyPlayingOrStarting) {
             mediaController.pause()
         } else {
-            _uiState.update { it.copy(errorMessage = null) }
+            _uiState.update { it.copy(errorMessage = null, isPlaying = true) }
             if (mediaController.playbackState == Player.STATE_IDLE ||
                 mediaController.playbackState == Player.STATE_ENDED
             ) {
@@ -171,7 +177,7 @@ class PlayerConnection(
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {
             lastSeekAtMs = 0L
-            _uiState.update { it.copy(errorMessage = null, positionMs = 0L) }
+            _uiState.update { it.copy(errorMessage = null, positionMs = 0L, isPlaying = true) }
             mediaController.seekToNextMediaItem()
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
@@ -183,7 +189,7 @@ class PlayerConnection(
     fun skipToPrevious() {
         val mediaController = controller ?: return
         lastSeekAtMs = 0L
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, isPlaying = true) }
         if (mediaController.currentPosition > 3_000L || !mediaController.hasPreviousMediaItem()) {
             mediaController.seekTo(0L)
             _uiState.update { it.copy(positionMs = 0L) }
@@ -224,8 +230,11 @@ class PlayerConnection(
         val currentTrack = currentItem?.let { item ->
             trackLookup[item.mediaId] ?: item.toFallbackTrack()
         }
-        val isPlaying = player.isPlaying
-        val isBuffering = player.playbackState == Player.STATE_BUFFERING
+        val playbackState = player.playbackState
+        val isPlaying = player.isPlaying ||
+            (player.playWhenReady &&
+                (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING))
+        val isBuffering = playbackState == Player.STATE_BUFFERING && !player.isPlaying
         val duration = player.duration.takeIf { it > 0 } ?: 0L
         val position = resolveEffectivePosition(player.currentPosition)
 
@@ -250,7 +259,7 @@ class PlayerConnection(
             )
         }
 
-        if (isPlaying) {
+        if (player.isPlaying) {
             startProgressTicker()
         } else {
             stopProgressTicker()

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +43,8 @@ import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
+private val TRACK_OR_SONG_COUNT_REGEX = Regex("""\b\d+\s+(track|song)s?\b""", RegexOption.IGNORE_CASE)
+
 @Composable
 fun AlbumDetailPage(
     albumPage: AlbumPage?,
@@ -60,6 +64,8 @@ fun AlbumDetailPage(
 ) {
     BackHandler(onBack = onBack)
 
+    val isPlaylist = albumPage?.isPlaylist == true
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -74,7 +80,7 @@ fun AlbumDetailPage(
                 )
             }
             Text(
-                text = albumPage?.title ?: "Album",
+                text = albumPage?.title ?: if (isPlaylist) "Playlist" else "Album",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -135,7 +141,11 @@ fun AlbumDetailPage(
                                 contentDescription = albumPage.title,
                                 cornerRadius = 16.dp,
                                 targetSizePx = 1080,
-                                placeholderIcon = Icons.Default.Album,
+                                placeholderIcon = if (isPlaylist) {
+                                    Icons.Default.QueueMusic
+                                } else {
+                                    Icons.Default.Album
+                                },
                                 modifier = Modifier.size(216.dp)
                             )
 
@@ -177,19 +187,28 @@ fun AlbumDetailPage(
                                 }
                             )
 
-                            val metaLine = listOfNotNull(
-                                albumPage.yearOrSubtitle?.takeIf { it.isNotBlank() },
-                                albumPage.secondSubtitle?.takeIf { it.isNotBlank() }
-                                    ?: tracks.size.takeIf { it > 0 }?.let { "$it songs" }
-                            ).joinToString(" • ")
+                            val primarySub = albumPage.yearOrSubtitle
+                                ?.takeIf { it.isNotBlank() && !it.equals(albumPage.artistName, ignoreCase = true) }
+                            val primaryHasCount = primarySub != null &&
+                                TRACK_OR_SONG_COUNT_REGEX.containsMatchIn(primarySub)
+                            val secondarySub = when {
+                                primaryHasCount -> null
+                                !albumPage.secondSubtitle.isNullOrBlank() -> albumPage.secondSubtitle
+                                tracks.isNotEmpty() -> "${tracks.size} songs"
+                                else -> null
+                            }
 
-                            if (metaLine.isNotEmpty() || albumPage.isExplicit) {
+                            val metaLine = listOfNotNull(primarySub, secondarySub)
+                                .distinct()
+                                .joinToString(" • ")
+
+                            if (metaLine.isNotEmpty() || (!isPlaylist && albumPage.isExplicit)) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    if (albumPage.isExplicit) {
+                                    if (!isPlaylist && albumPage.isExplicit) {
                                         ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
                                     }
                                     if (metaLine.isNotEmpty()) {
@@ -206,27 +225,46 @@ fun AlbumDetailPage(
                             if (tracks.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Button(onClick = { onPlayAll(tracks) }) {
+                                    Button(
+                                        onClick = { onPlayAll(tracks) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Play Album")
+                                        Text(
+                                            text = if (isPlaylist) "Play Playlist" else "Play Album",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
 
-                                    OutlinedButton(onClick = { onDownloadAll(tracks) }) {
+                                    OutlinedButton(
+                                        onClick = { onDownloadAll(tracks) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.Download,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Download All")
+                                        Text(
+                                            text = "Download All",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -244,7 +282,7 @@ fun AlbumDetailPage(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "No playable tracks found in this album.",
+                                    text = "No playable tracks found in this ${if (isPlaylist) "playlist" else "album"}.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = TrebleWaveColors.Gray80
                                 )

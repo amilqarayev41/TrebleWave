@@ -12,6 +12,7 @@ data class AlbumPage(
     val description: String? = null,
     val thumbnailUrl: String? = null,
     val isExplicit: Boolean = false,
+    val isPlaylist: Boolean = false,
     val tracks: List<Track> = emptyList()
 ) {
     val highResThumbnailUrl: String?

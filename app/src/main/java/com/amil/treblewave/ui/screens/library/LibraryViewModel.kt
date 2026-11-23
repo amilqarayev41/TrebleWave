@@ -91,7 +91,7 @@ class LibraryViewModel(
             _uiState.update {
                 it.copy(
                     isSyncing = true,
-                    syncMessage = null
+                    syncMessage = "Syncing library..."
                 )
             }
             val result = musicRepository.syncLibrary()
