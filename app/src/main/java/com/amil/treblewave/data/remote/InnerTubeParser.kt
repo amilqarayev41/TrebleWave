@@ -1593,6 +1593,15 @@ object InnerTubeParser {
         )
     }
 
+    data class ParsedHomeShelf(
+        val title: String,
+        val strapline: String? = null,
+        val tracks: List<Track> = emptyList(),
+        val artists: List<ArtistItem> = emptyList(),
+        val albums: List<Playlist> = emptyList(),
+        val playlists: List<Playlist> = emptyList()
+    )
+
     data class BrowseEntities(
         val tracks: List<Track> = emptyList(),
         val artists: List<ArtistItem> = emptyList(),
@@ -1600,8 +1609,18 @@ object InnerTubeParser {
         val playlists: List<Playlist> = emptyList(),
         val referencedAlbums: List<Playlist> = emptyList(),
         val moodChips: List<HomeMoodChip> = emptyList(),
+        val shelves: List<ParsedHomeShelf> = emptyList(),
         val nextContinuationToken: String? = null
     )
+
+    private fun extractCarouselHeaderTitleAndStrapline(carousel: JsonObject): Pair<String?, String?> {
+        val header = carousel["header"]?.jsonObject
+            ?.get("musicCarouselShelfBasicHeaderRenderer")?.jsonObject
+            ?: return null to null
+        val title = header["title"]?.jsonObject?.get("runs")?.jsonArray?.let(::joinRunsText)
+        val strapline = header["strapline"]?.jsonObject?.get("runs")?.jsonArray?.let(::joinRunsText)
+        return title to strapline
+    }
 
     private fun extractCarouselHeaderArtist(carousel: JsonObject): String? {
         val header = carousel["header"]?.jsonObject
@@ -1625,8 +1644,9 @@ object InnerTubeParser {
     }
 
     /**
-     * Parses a mixed `/youtubei/v1/browse` response (such as `FEmusic_home` or `FEmusic_history`,
-     * including continuation responses) into tracks, artists, albums, playlists, mood chips, and continuation token.
+     * Parses a mixed `/youtubei/v1/browse` response (such as `FEmusic_home`, `FEmusic_explore`,
+     * or `FEmusic_history`, including continuation responses) into tracks, artists, albums,
+     * playlists, mood chips, titled shelves, and continuation token.
      */
     fun parseBrowseMixedEntities(root: JsonObject): BrowseEntities {
         val tracks = mutableListOf<Track>()
@@ -1635,6 +1655,7 @@ object InnerTubeParser {
         val playlists = mutableListOf<Playlist>()
         val referencedAlbums = mutableListOf<Playlist>()
         val moodChips = parseHomeMoodChips(root)
+        val shelves = mutableListOf<ParsedHomeShelf>()
         var continuationToken: String? = null
 
         val seenTrackIds = mutableSetOf<String>()
@@ -1642,6 +1663,34 @@ object InnerTubeParser {
         val seenAlbumIds = mutableSetOf<String>()
         val seenPlaylistIds = mutableSetOf<String>()
         val seenReferencedAlbumIds = mutableSetOf<String>()
+
+        class ShelfAccumulator(val title: String, val strapline: String?) {
+            val tracks = mutableListOf<Track>()
+            val artists = mutableListOf<ArtistItem>()
+            val albums = mutableListOf<Playlist>()
+            val playlists = mutableListOf<Playlist>()
+            private val sTracks = mutableSetOf<String>()
+            private val sArtists = mutableSetOf<String>()
+            private val sAlbums = mutableSetOf<String>()
+            private val sPlaylists = mutableSetOf<String>()
+
+            fun addTrack(t: Track) { if (sTracks.add(t.videoId)) tracks.add(t) }
+            fun addArtist(a: ArtistItem) { if (sArtists.add(a.artistId)) artists.add(a) }
+            fun addAlbum(a: Playlist) { if (sAlbums.add(a.playlistId)) albums.add(a) }
+            fun addPlaylist(p: Playlist) { if (sPlaylists.add(p.playlistId)) playlists.add(p) }
+
+            fun toParsed(): ParsedHomeShelf? {
+                if (tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()) return null
+                return ParsedHomeShelf(
+                    title = title,
+                    strapline = strapline,
+                    tracks = tracks,
+                    artists = artists,
+                    albums = albums,
+                    playlists = playlists
+                )
+            }
+        }
 
         fun extractInlineReferencesFromTrackRow(renderer: JsonObject, parsedTrack: Track) {
             val flexColumns = renderer["flexColumns"]?.jsonArray ?: return
@@ -1660,7 +1709,7 @@ object InnerTubeParser {
                         Playlist(
                             playlistId = bId,
                             title = text,
-                            subtitle = parsedTrack.artist,
+                            subtitle = parsedTrack.cleanArtist,
                             thumbnailUrl = parsedTrack.highResThumbnailUrl,
                             isAlbum = true,
                             isExplicit = parsedTrack.isExplicit
@@ -1670,7 +1719,11 @@ object InnerTubeParser {
             }
         }
 
-        fun visit(node: JsonElement?, shelfFallbackArtist: String? = null) {
+        fun visit(
+            node: JsonElement?,
+            shelfFallbackArtist: String? = null,
+            activeShelf: ShelfAccumulator? = null
+        ) {
             when (node) {
                 is JsonObject -> {
                     if (continuationToken == null) {
@@ -1680,9 +1733,38 @@ object InnerTubeParser {
                             ?.takeIf { it.isNotBlank() }
                     }
 
-                    val carouselArtist = node["musicCarouselShelfRenderer"]?.jsonObject
-                        ?.let(::extractCarouselHeaderArtist)
-                        ?: shelfFallbackArtist
+                    val carouselObj = node["musicCarouselShelfRenderer"]?.jsonObject
+                    if (carouselObj != null) {
+                        val (cTitle, cStrap) = extractCarouselHeaderTitleAndStrapline(carouselObj)
+                        val carouselArtist = extractCarouselHeaderArtist(carouselObj) ?: shelfFallbackArtist
+                        val acc = if (!cTitle.isNullOrBlank()) ShelfAccumulator(cTitle, cStrap) else activeShelf
+                        visit(carouselObj["contents"], carouselArtist, acc)
+                        if (acc != null && acc !== activeShelf) {
+                            acc.toParsed()?.let(shelves::add)
+                        }
+                        for ((k, v) in node.entries) {
+                            if (k != "musicCarouselShelfRenderer") {
+                                visit(v, shelfFallbackArtist, activeShelf)
+                            }
+                        }
+                        return
+                    }
+
+                    val shelfObj = node["musicShelfRenderer"]?.jsonObject
+                    if (shelfObj != null) {
+                        val sTitle = shelfObj["title"]?.jsonObject?.get("runs")?.jsonArray?.let(::joinRunsText)
+                        val acc = if (!sTitle.isNullOrBlank()) ShelfAccumulator(sTitle, null) else activeShelf
+                        visit(shelfObj["contents"], shelfFallbackArtist, acc)
+                        if (acc != null && acc !== activeShelf) {
+                            acc.toParsed()?.let(shelves::add)
+                        }
+                        for ((k, v) in node.entries) {
+                            if (k != "musicShelfRenderer") {
+                                visit(v, shelfFallbackArtist, activeShelf)
+                            }
+                        }
+                        return
+                    }
 
                     node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
                         if (isPodcastOrEpisodeRenderer(renderer)) return@let
@@ -1696,6 +1778,7 @@ object InnerTubeParser {
                         when {
                             isArtistBrowse(browseId, pageType) -> {
                                 parseResponsiveArtistItem(renderer)?.let { artist ->
+                                    activeShelf?.addArtist(artist)
                                     if (seenArtistIds.add(artist.artistId)) artists.add(artist)
                                 }
                             }
@@ -1703,21 +1786,24 @@ object InnerTubeParser {
                                 parseResponsivePlaylistItem(
                                     renderer = renderer,
                                     isAlbum = true,
-                                    fallbackArtist = carouselArtist
+                                    fallbackArtist = shelfFallbackArtist
                                 )?.let { album ->
+                                    activeShelf?.addAlbum(album)
                                     if (seenAlbumIds.add(album.playlistId)) albums.add(album)
                                 }
                             }
                             isPlaylistBrowse(browseId, pageType) -> {
                                 parseResponsivePlaylistItem(renderer, isAlbum = false)?.let { pl ->
+                                    activeShelf?.addPlaylist(pl)
                                     if (seenPlaylistIds.add(pl.playlistId)) playlists.add(pl)
                                 }
                             }
                             else -> {
                                 parseResponsiveListItem(
                                     renderer = renderer,
-                                    fallbackArtist = carouselArtist
+                                    fallbackArtist = shelfFallbackArtist
                                 )?.let { track ->
+                                    activeShelf?.addTrack(track)
                                     if (seenTrackIds.add(track.videoId)) {
                                         tracks.add(track)
                                         extractInlineReferencesFromTrackRow(renderer, track)
@@ -1739,6 +1825,7 @@ object InnerTubeParser {
                         when {
                             isArtistBrowse(browseId, pageType) -> {
                                 parseTwoRowArtistItem(renderer)?.let { artist ->
+                                    activeShelf?.addArtist(artist)
                                     if (seenArtistIds.add(artist.artistId)) artists.add(artist)
                                 }
                             }
@@ -1746,27 +1833,30 @@ object InnerTubeParser {
                                 parseTwoRowPlaylistItem(
                                     renderer = renderer,
                                     isAlbum = true,
-                                    fallbackArtist = carouselArtist
+                                    fallbackArtist = shelfFallbackArtist
                                 )?.let { album ->
+                                    activeShelf?.addAlbum(album)
                                     if (seenAlbumIds.add(album.playlistId)) albums.add(album)
                                 }
                             }
                             isPlaylistBrowse(browseId, pageType) -> {
                                 parseTwoRowPlaylistItem(renderer, isAlbum = false)?.let { pl ->
+                                    activeShelf?.addPlaylist(pl)
                                     if (seenPlaylistIds.add(pl.playlistId)) playlists.add(pl)
                                 }
                             }
                             else -> {
-                                parseTwoRowTrackItem(renderer, fallbackArtist = carouselArtist)?.let { track ->
+                                parseTwoRowTrackItem(renderer, fallbackArtist = shelfFallbackArtist)?.let { track ->
+                                    activeShelf?.addTrack(track)
                                     if (seenTrackIds.add(track.videoId)) tracks.add(track)
                                 }
                             }
                         }
                     }
 
-                    node.values.forEach { child -> visit(child, carouselArtist) }
+                    node.values.forEach { child -> visit(child, shelfFallbackArtist, activeShelf) }
                 }
-                is JsonArray -> node.forEach { child -> visit(child, shelfFallbackArtist) }
+                is JsonArray -> node.forEach { child -> visit(child, shelfFallbackArtist, activeShelf) }
                 else -> Unit
             }
         }
@@ -1781,6 +1871,7 @@ object InnerTubeParser {
             playlists = playlists,
             referencedAlbums = referencedAlbums,
             moodChips = moodChips,
+            shelves = shelves,
             nextContinuationToken = continuationToken
         )
     }

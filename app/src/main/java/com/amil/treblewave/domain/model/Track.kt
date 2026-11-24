@@ -15,8 +15,12 @@ data class Track(
     val musicVideoType: String? = null,
     val isLiked: Boolean = false,
     val downloadState: DownloadState = DownloadState.NOT_DOWNLOADED,
-    val preserveOriginalVideo: Boolean = false
+    val preserveOriginalVideo: Boolean = false,
+    val localContentUri: String? = null
 ) {
+    val isLocalFile: Boolean
+        get() = !localContentUri.isNullOrBlank()
+
     val isOfficialAudio: Boolean
         get() = musicVideoType == MUSIC_VIDEO_TYPE_ATV
 

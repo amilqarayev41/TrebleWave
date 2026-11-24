@@ -703,6 +703,12 @@ class InnerTubeClient(
         val requestBody = json.encodeToString(JsonObject.serializer(), body)
             .toRequestBody(JSON_MEDIA_TYPE)
 
+        val requestOrigin = if (url.startsWith("https://www.youtube.com")) {
+            "https://www.youtube.com"
+        } else {
+            AuthManager.YTM_ORIGIN
+        }
+
         val requestBuilder = Request.Builder()
             .url(url)
             .post(requestBody)
@@ -712,13 +718,16 @@ class InnerTubeClient(
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("X-YouTube-Client-Name", clientNameId)
             .header("X-YouTube-Client-Version", clientVersion)
-            .header("Origin", AuthManager.YTM_ORIGIN)
-            .header("X-Origin", AuthManager.YTM_ORIGIN)
-            .header("Referer", "${AuthManager.YTM_ORIGIN}/")
+            .header("Origin", requestOrigin)
+            .header("X-Origin", requestOrigin)
+            .header("Referer", "$requestOrigin/")
 
         if (includeAuth) {
-            authManager.buildAuthHeaders().forEach { (key, value) ->
+            authManager.buildAuthHeaders(origin = requestOrigin).forEach { (key, value) ->
                 requestBuilder.header(key, value)
+            }
+            visitorDataOverride?.takeIf { it.isNotBlank() }?.let {
+                requestBuilder.header("X-Goog-Visitor-Id", it)
             }
         } else {
             val visitor = visitorDataOverride ?: authManager.currentVisitorData

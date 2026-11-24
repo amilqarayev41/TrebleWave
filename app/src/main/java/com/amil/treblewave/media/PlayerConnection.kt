@@ -237,7 +237,7 @@ class PlayerConnection(
             )
         }
 
-        if (onTrackPlayed != null) {
+        if (onTrackPlayed != null && !targetTrack.isLocalFile) {
             scope.launch(Dispatchers.IO) {
                 runCatching { onTrackPlayed.invoke(targetTrack) }
             }
@@ -245,12 +245,15 @@ class PlayerConnection(
 
         // Pre-warm the next track's official ATV ID + audio stream in background
         activeQueue.getOrNull(targetIndex + 1)?.let { nextTrack ->
-            streamResolver?.prefetchTrackAsync(nextTrack)
+            if (!nextTrack.isLocalFile) {
+                streamResolver?.prefetchTrackAsync(nextTrack)
+            }
         }
 
         activeCommandJob = scope.launch {
             val resolvedStartVideoId = if (
                 streamResolver != null &&
+                !targetTrack.isLocalFile &&
                 !targetTrack.preserveOriginalVideo &&
                 streamResolver.shouldAttemptAtvReplacement(targetTrack)
             ) {
@@ -264,15 +267,17 @@ class PlayerConnection(
 
             registerTrackInLookup(targetTrack, resolvedStartVideoId)
             expectedMediaId = resolvedStartVideoId
-            if (targetTrack.preserveOriginalVideo) {
-                streamResolver?.prefetchTrackAsync(targetTrack)
-            } else {
-                streamResolver?.prefetchAsync(resolvedStartVideoId)
+            if (!targetTrack.isLocalFile) {
+                if (targetTrack.preserveOriginalVideo) {
+                    streamResolver?.prefetchTrackAsync(targetTrack)
+                } else {
+                    streamResolver?.prefetchAsync(resolvedStartVideoId)
+                }
             }
 
             val mediaItems = activeQueue.mapIndexed { idx, item ->
                 val playbackId = when {
-                    item.preserveOriginalVideo -> item.videoId
+                    item.isLocalFile || item.preserveOriginalVideo -> item.videoId
                     idx == targetIndex -> resolvedStartVideoId
                     else -> {
                         streamResolver?.getCachedAtvVideoId(item.videoId)
@@ -959,6 +964,14 @@ class PlayerConnection(
 
         artworkLoader.getEffectiveArtworkUri(videoId, thumbnailUrl)?.let { uri ->
             metadataBuilder.setArtworkUri(uri)
+        }
+
+        if (!localContentUri.isNullOrBlank()) {
+            return MediaItem.Builder()
+                .setMediaId(videoId)
+                .setUri(android.net.Uri.parse(localContentUri))
+                .setMediaMetadata(metadataBuilder.build())
+                .build()
         }
 
         val uri = if (preserveOriginalVideo) {

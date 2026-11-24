@@ -22,12 +22,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+import android.content.Context
+import com.amil.treblewave.data.local.LocalAudioScanner
+
 enum class LibraryTab(val title: String) {
-    LIKED_SONGS("Liked"),
     DOWNLOADS("Downloads"),
     PLAYLISTS("Playlists"),
+    SONGS("Songs"),
     ALBUMS("Albums"),
-    ARTISTS("Artists")
+    ARTISTS("Artists"),
+    LOCAL_FILES("Local files")
 }
 
 enum class DownloadsSubView(val label: String) {
@@ -38,7 +42,7 @@ enum class DownloadsSubView(val label: String) {
 }
 
 data class LibraryUiState(
-    val selectedTab: LibraryTab = LibraryTab.LIKED_SONGS,
+    val selectedTab: LibraryTab = LibraryTab.DOWNLOADS,
     val selectedDownloadsSubView: DownloadsSubView = DownloadsSubView.ALL_SONGS,
     val isSyncing: Boolean = false,
     val syncMessage: String? = null,
@@ -49,7 +53,9 @@ data class LibraryUiState(
     val selectedArtist: ArtistItem? = null,
     val artistPage: ArtistPage? = null,
     val isLoadingArtistPage: Boolean = false,
-    val artistErrorMessage: String? = null
+    val artistErrorMessage: String? = null,
+    val localAudioTracks: List<Track> = emptyList(),
+    val isScanningLocalFiles: Boolean = false
 )
 
 class LibraryViewModel(
@@ -93,6 +99,7 @@ class LibraryViewModel(
             authManager.authState.collect { state ->
                 if (state is AuthState.SignedIn && !hasAutoSyncedSession) {
                     hasAutoSyncedSession = true
+                    launch { runCatching { musicRepository.fetchAccountProfile() } }
                     syncLibrary()
                 } else if (state is AuthState.SignedOut) {
                     hasAutoSyncedSession = false
@@ -116,6 +123,20 @@ class LibraryViewModel(
         }
     }
 
+    fun scanLocalAudioFiles(context: Context) {
+        if (_uiState.value.isScanningLocalFiles) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningLocalFiles = true) }
+            val scanned = LocalAudioScanner.scanDeviceAudioTracks(context)
+            _uiState.update {
+                it.copy(
+                    localAudioTracks = scanned,
+                    isScanningLocalFiles = false
+                )
+            }
+        }
+    }
+
     fun selectDownloadsSubView(subView: DownloadsSubView) {
         if (subView == DownloadsSubView.CACHED_SONGS) {
             downloadRepository.refreshCacheSize()
@@ -132,6 +153,7 @@ class LibraryViewModel(
                     syncMessage = "Syncing library..."
                 )
             }
+            launch { runCatching { musicRepository.fetchAccountProfile() } }
             val result = musicRepository.syncLibrary()
             result.fold(
                 onSuccess = { summary ->

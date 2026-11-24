@@ -53,16 +53,28 @@ data class HomeMoodChip(
 
 data class HomeFeed(
     val recents: List<Track> = emptyList(),
+    val newReleases: List<Playlist> = emptyList(),
     val topPicks: List<Track> = emptyList(),
     val favouriteArtists: List<ArtistItem> = emptyList(),
     val recommendedAlbums: List<Playlist> = emptyList(),
+    val trendingsForYou: List<Track> = emptyList(),
+    val fromYourLibrary: List<Playlist> = emptyList(),
+    val fromTheCommunity: List<Playlist> = emptyList(),
+    val forgottenFavorites: List<Track> = emptyList(),
     val featuredPlaylists: List<Playlist> = emptyList(),
+    val mixesForYou: List<Playlist> = emptyList(),
     val moodChips: List<HomeMoodChip> = HomeMoodChip.DEFAULT_MOOD_CHIPS
 ) {
     val isEmpty: Boolean
         get() = recents.isEmpty() &&
+            newReleases.isEmpty() &&
             topPicks.isEmpty() &&
             favouriteArtists.isEmpty() &&
             recommendedAlbums.isEmpty() &&
-            featuredPlaylists.isEmpty()
+            trendingsForYou.isEmpty() &&
+            fromYourLibrary.isEmpty() &&
+            fromTheCommunity.isEmpty() &&
+            forgottenFavorites.isEmpty() &&
+            featuredPlaylists.isEmpty() &&
+            mixesForYou.isEmpty()
 }

@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val isLoading: Boolean = true,
+    val hasLoadedRemoteFeed: Boolean = false,
     val isRefreshing: Boolean = false,
     val isMoodLoading: Boolean = false,
     val selectedMood: HomeMoodChip? = null,
@@ -115,7 +116,7 @@ class HomeViewModel(
         feedJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = !isPullRefresh && !isMoodSwitch && it.feed.isEmpty,
+                    isLoading = !isPullRefresh && !isMoodSwitch && !it.hasLoadedRemoteFeed,
                     isRefreshing = isPullRefresh,
                     isMoodLoading = isMoodSwitch,
                     errorMessage = null
@@ -127,6 +128,7 @@ class HomeViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            hasLoadedRemoteFeed = true,
                             isRefreshing = false,
                             isMoodLoading = false,
                             activeFeedMood = requestedMood,
@@ -139,6 +141,7 @@ class HomeViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            hasLoadedRemoteFeed = true,
                             isRefreshing = false,
                             isMoodLoading = false,
                             errorMessage = err.localizedMessage ?: "Failed to load Home feed"

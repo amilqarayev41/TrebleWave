@@ -1,5 +1,10 @@
 package com.amil.treblewave.ui.screens.home
 
+import androidx.compose.animation.animateColor
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,12 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -143,20 +149,12 @@ fun HomeScreen(
 
     when {
         uiState.isLoading && uiState.feed.isEmpty -> {
-            Column(modifier = modifier.fillMaxSize()) {
-                TrebleWaveBrandHeader()
-                HomeMoodChipsRow(
-                    moodChips = uiState.feed.moodChips,
-                    selectedMood = uiState.selectedMood,
-                    onMoodSelected = viewModel::onMoodSelected
-                )
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = TrebleWaveColors.White)
-                }
-            }
+            HomeLoadingSkeletonFeed(
+                moodChips = uiState.feed.moodChips,
+                selectedMood = uiState.selectedMood,
+                onMoodSelected = viewModel::onMoodSelected,
+                modifier = modifier
+            )
         }
 
         uiState.errorMessage != null && uiState.feed.isEmpty -> {
@@ -241,7 +239,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // 1. Recents (4-row horizontal paging columns with right-edge peek)
+                    // 1. Recents
                     if (recentColumns.isNotEmpty()) {
                         item(key = "section_recents") {
                             HomeSectionTitle(title = "Recents")
@@ -274,7 +272,28 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2. Top picks for you (Square song cards) — title updates only once activeFeedMood arrives
+                    // 2. New releases
+                    if (feed.newReleases.isNotEmpty()) {
+                        item(key = "section_new_releases") {
+                            HomeSectionTitle(title = "New releases")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.newReleases,
+                                    key = { "new_rel_${it.playlistId}" }
+                                ) { release ->
+                                    HomeAlbumCard(
+                                        album = release,
+                                        onClick = { viewModel.openAlbumOrPlaylist(release) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Top picks for you
                     if (feed.topPicks.isNotEmpty()) {
                         item(key = "section_top_picks") {
                             val title = uiState.activeFeedMood?.let { "${it.title} picks for you" }
@@ -297,7 +316,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // 3. Your favourite artists (Circular artist avatars)
+                    // 4. Your favourite artists
                     if (feed.favouriteArtists.isNotEmpty()) {
                         item(key = "section_favourite_artists") {
                             HomeSectionTitle(title = "Your favourite artists")
@@ -318,7 +337,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // 4. Albums you might like (Square album cards)
+                    // 5. Albums you might like
                     if (feed.recommendedAlbums.isNotEmpty()) {
                         item(key = "section_recommended_albums") {
                             HomeSectionTitle(title = "Albums you might like")
@@ -339,12 +358,101 @@ fun HomeScreen(
                         }
                     }
 
-                    // 5. Playlists from YouTube Music (Square playlist cards) — title updates only once activeFeedMood arrives
+                    // 6. Trendings for you
+                    if (feed.trendingsForYou.isNotEmpty()) {
+                        item(key = "section_trendings_for_you") {
+                            HomeSectionTitle(title = "Trendings for you")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.trendingsForYou,
+                                    key = { "trending_${it.videoId}" }
+                                ) { track ->
+                                    TopPickSongCard(
+                                        track = track,
+                                        onClick = { viewModel.onTrackSelected(track, feed.trendingsForYou) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. From your library
+                    if (feed.fromYourLibrary.isNotEmpty()) {
+                        item(key = "section_from_your_library") {
+                            HomeSectionTitle(title = "From your library")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.fromYourLibrary,
+                                    key = { "from_lib_${it.playlistId}" }
+                                ) { item ->
+                                    if (item.isAlbum) {
+                                        HomeAlbumCard(
+                                            album = item,
+                                            onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                        )
+                                    } else {
+                                        HomePlaylistCard(
+                                            playlist = item,
+                                            onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 8. From the community
+                    if (feed.fromTheCommunity.isNotEmpty()) {
+                        item(key = "section_from_the_community") {
+                            HomeSectionTitle(title = "From the community")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.fromTheCommunity,
+                                    key = { "community_${it.playlistId}" }
+                                ) { playlist ->
+                                    HomePlaylistCard(
+                                        playlist = playlist,
+                                        onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 9. Forgotten favorites
+                    if (feed.forgottenFavorites.isNotEmpty()) {
+                        item(key = "section_forgotten_favorites") {
+                            HomeSectionTitle(title = "Forgotten favorites")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.forgottenFavorites,
+                                    key = { "forgotten_${it.videoId}" }
+                                ) { track ->
+                                    TopPickSongCard(
+                                        track = track,
+                                        onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 10. Featured playlists
                     if (feed.featuredPlaylists.isNotEmpty()) {
                         item(key = "section_featured_playlists") {
-                            val title = uiState.activeFeedMood?.let { "${it.title} playlists" }
-                                ?: "Playlists from YouTube Music"
-                            HomeSectionTitle(title = title)
+                            HomeSectionTitle(title = "Featured playlists")
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -361,7 +469,265 @@ fun HomeScreen(
                             }
                         }
                     }
+
+                    // 11. Mixes for you
+                    if (feed.mixesForYou.isNotEmpty()) {
+                        item(key = "section_mixes_for_you") {
+                            HomeSectionTitle(title = "Mixes for you")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(
+                                    items = feed.mixesForYou,
+                                    key = { "mix_${it.playlistId}" }
+                                ) { mix ->
+                                    HomePlaylistCard(
+                                        playlist = mix,
+                                        onClick = { viewModel.openAlbumOrPlaylist(mix) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Show pulsing gray loading placeholders for remote sections while
+                    // initial YouTube Music feed is still loading (e.g. when local Recents loaded first)
+                    if (uiState.isLoading && !uiState.hasLoadedRemoteFeed) {
+                        item(key = "remote_sections_loading_skeleton") {
+                            HomeRemoteSectionsSkeletonBlock()
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeRemoteSectionsSkeletonBlock() {
+    val infiniteTransition = rememberInfiniteTransition(label = "home_inline_skeleton_pulse")
+    val placeholderColor by infiniteTransition.animateColor(
+        initialValue = Color(0xFF1C1C1C),
+        targetValue = Color(0xFF2E2E2E),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "home_inline_skeleton_color"
+    )
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SkeletonSectionTitleBar(widthDp = 175, color = placeholderColor)
+        SkeletonSquareCardRow(color = placeholderColor)
+
+        SkeletonSectionTitleBar(widthDp = 200, color = placeholderColor)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            userScrollEnabled = false
+        ) {
+            items(5) {
+                Column(
+                    modifier = Modifier.width(100.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(100.dp)
+                            .clip(CircleShape)
+                            .background(placeholderColor)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(placeholderColor)
+                    )
+                }
+            }
+        }
+
+        SkeletonSectionTitleBar(widthDp = 210, color = placeholderColor)
+        SkeletonSquareCardRow(color = placeholderColor)
+
+        SkeletonSectionTitleBar(widthDp = 185, color = placeholderColor)
+        SkeletonSquareCardRow(color = placeholderColor)
+    }
+}
+
+@Composable
+private fun HomeLoadingSkeletonFeed(
+    moodChips: List<HomeMoodChip>,
+    selectedMood: HomeMoodChip?,
+    onMoodSelected: (HomeMoodChip?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "home_skeleton_pulse")
+    val placeholderColor by infiniteTransition.animateColor(
+        initialValue = Color(0xFF1C1C1C),
+        targetValue = Color(0xFF2E2E2E),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "home_skeleton_color"
+    )
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 112.dp),
+        userScrollEnabled = false
+    ) {
+        item(key = "skel_header") {
+            TrebleWaveBrandHeader()
+            HomeMoodChipsRow(
+                moodChips = moodChips,
+                selectedMood = selectedMood,
+                onMoodSelected = onMoodSelected
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        // Recents track rows skeleton
+        item(key = "skel_recents") {
+            SkeletonSectionTitleBar(widthDp = 110, color = placeholderColor)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                repeat(4) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(placeholderColor)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(170.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(placeholderColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(115.dp)
+                                    .height(11.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(placeholderColor)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // New releases / Top picks square cards skeleton
+        item(key = "skel_top_picks") {
+            SkeletonSectionTitleBar(widthDp = 175, color = placeholderColor)
+            SkeletonSquareCardRow(color = placeholderColor)
+        }
+
+        // Your favourite artists circular avatars skeleton
+        item(key = "skel_artists") {
+            SkeletonSectionTitleBar(widthDp = 200, color = placeholderColor)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                userScrollEnabled = false
+            ) {
+                items(5) {
+                    Column(
+                        modifier = Modifier.width(100.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(100.dp)
+                                .clip(CircleShape)
+                                .background(placeholderColor)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(72.dp)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(placeholderColor)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Albums you might like square cards skeleton
+        item(key = "skel_albums") {
+            SkeletonSectionTitleBar(widthDp = 210, color = placeholderColor)
+            SkeletonSquareCardRow(color = placeholderColor)
+        }
+
+        // Featured playlists square cards skeleton
+        item(key = "skel_playlists") {
+            SkeletonSectionTitleBar(widthDp = 185, color = placeholderColor)
+            SkeletonSquareCardRow(color = placeholderColor)
+        }
+    }
+}
+
+@Composable
+private fun SkeletonSectionTitleBar(widthDp: Int, color: Color) {
+    Box(
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 14.dp)
+            .width(widthDp.dp)
+            .height(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(color)
+    )
+}
+
+@Composable
+private fun SkeletonSquareCardRow(color: Color) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        userScrollEnabled = false
+    ) {
+        items(5) {
+            Column(modifier = Modifier.width(108.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(108.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(color)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(92.dp)
+                        .height(13.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(color)
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .width(66.dp)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(color)
+                )
             }
         }
     }

@@ -1,5 +1,10 @@
 package com.amil.treblewave.ui.screens.library
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -51,6 +57,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,11 +66,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.entity.PlaylistTrackCrossRef
@@ -266,22 +275,30 @@ fun LibraryScreen(
             !it.playlistId.startsWith("LOCAL_PL_")
     }
 
+    val context = LocalContext.current
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val headerTitle = when (val state = authState) {
+                    is AuthState.SignedIn -> {
+                        state.accountName
+                            .substringBefore(" (")
+                            .trim()
+                            .ifEmpty { state.accountName }
+                    }
+                    AuthState.SignedOut -> "Library"
+                }
                 Text(
-                    text = when (val state = authState) {
-                        is AuthState.SignedIn -> "Library • ${state.accountName}"
-                        AuthState.SignedOut -> "Library (Local / Guest Mode)"
-                    },
+                    text = headerTitle,
                     fontFamily = InterFontFamily,
-                    fontSize = 16.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = TrebleWaveColors.White,
                     maxLines = 1,
@@ -290,10 +307,8 @@ fun LibraryScreen(
                 val subtitleStatus = when {
                     uiState.isSyncing -> "Syncing library..."
                     !uiState.syncMessage.isNullOrBlank() -> uiState.syncMessage!!
-                    authState is AuthState.SignedIn -> {
-                        "Synced ${likedTracks.size} liked, ${playlists.size} playlists, ${albums.size} albums, ${subscribedArtists.size} artists"
-                    }
-                    else -> "Sign in on the Profile tab to sync your YouTube Music library"
+                    authState is AuthState.SignedIn -> "Library"
+                    else -> "Sign in on Profile to sync your YouTube Music library"
                 }
                 Text(
                     text = subtitleStatus,
@@ -308,7 +323,8 @@ fun LibraryScreen(
             if (authState is AuthState.SignedIn) {
                 OutlinedButton(
                     onClick = viewModel::syncLibrary,
-                    enabled = !uiState.isSyncing
+                    enabled = !uiState.isSyncing,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     if (uiState.isSyncing) {
                         CircularProgressIndicator(
@@ -332,7 +348,10 @@ fun LibraryScreen(
                     )
                 }
             } else {
-                OutlinedButton(onClick = onNavigateToAccount) {
+                OutlinedButton(
+                    onClick = onNavigateToAccount,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
                     Text(
                         text = "Sign In",
                         maxLines = 1,
@@ -356,11 +375,12 @@ fun LibraryScreen(
         ) {
             LibraryTab.entries.forEach { tab ->
                 val count = when (tab) {
-                    LibraryTab.LIKED_SONGS -> likedTracks.size
                     LibraryTab.DOWNLOADS -> downloadedTracks.size
                     LibraryTab.PLAYLISTS -> playlists.size
+                    LibraryTab.SONGS -> likedTracks.size
                     LibraryTab.ALBUMS -> albums.size
                     LibraryTab.ARTISTS -> subscribedArtists.size
+                    LibraryTab.LOCAL_FILES -> uiState.localAudioTracks.size
                 }
                 val isSelected = uiState.selectedTab == tab
                 val label = if (count > 0) "${tab.title} ($count)" else tab.title
@@ -390,9 +410,18 @@ fun LibraryScreen(
         val pullRefreshState = rememberPullToRefreshState()
 
         PullToRefreshBox(
-            isRefreshing = uiState.isSyncing,
+            isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
             onRefresh = {
-                if (authState is AuthState.SignedIn) {
+                if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
+                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Manifest.permission.READ_MEDIA_AUDIO
+                    } else {
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    }
+                    if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+                        viewModel.scanLocalAudioFiles(context)
+                    }
+                } else if (authState is AuthState.SignedIn) {
                     viewModel.syncLibrary()
                 }
             },
@@ -400,7 +429,7 @@ fun LibraryScreen(
             indicator = {
                 PullToRefreshDefaults.Indicator(
                     state = pullRefreshState,
-                    isRefreshing = uiState.isSyncing,
+                    isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
                     containerColor = TrebleWaveColors.Gray20,
                     color = TrebleWaveColors.White,
                     modifier = Modifier.align(Alignment.TopCenter)
@@ -409,19 +438,6 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             when (uiState.selectedTab) {
-                LibraryTab.LIKED_SONGS -> {
-                    LikedSongsList(
-                        tracks = likedTracks,
-                        currentPlayingVideoId = playerState.currentTrack?.videoId,
-                        downloadProgressMap = downloadProgressMap,
-                        onTrackClick = { track -> viewModel.playTrack(track, likedTracks) },
-                        onShuffleAll = { viewModel.shuffleTracks(likedTracks) },
-                        onDownloadAll = { viewModel.downloadAll(likedTracks) },
-                        onToggleLike = viewModel::toggleLike,
-                        onToggleDownload = viewModel::toggleDownload
-                    )
-                }
-
                 LibraryTab.DOWNLOADS -> {
                     OrganizedDownloadsSection(
                         selectedSubView = uiState.selectedDownloadsSubView,
@@ -462,6 +478,19 @@ fun LibraryScreen(
                     )
                 }
 
+                LibraryTab.SONGS -> {
+                    LikedSongsList(
+                        tracks = likedTracks,
+                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        downloadProgressMap = downloadProgressMap,
+                        onTrackClick = { track -> viewModel.playTrack(track, likedTracks) },
+                        onShuffleAll = { viewModel.shuffleTracks(likedTracks) },
+                        onDownloadAll = { viewModel.downloadAll(likedTracks) },
+                        onToggleLike = viewModel::toggleLike,
+                        onToggleDownload = viewModel::toggleDownload
+                    )
+                }
+
                 LibraryTab.ALBUMS -> {
                     PlaylistsList(
                         items = albums,
@@ -491,6 +520,17 @@ fun LibraryScreen(
                         },
                         onArtistClick = viewModel::openArtist,
                         onUnsubscribeClick = viewModel::toggleSubscribeArtist
+                    )
+                }
+
+                LibraryTab.LOCAL_FILES -> {
+                    LocalFilesSection(
+                        tracks = uiState.localAudioTracks,
+                        isScanning = uiState.isScanningLocalFiles,
+                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        onScanLocalFiles = { viewModel.scanLocalAudioFiles(context) },
+                        onTrackClick = { track -> viewModel.playTrack(track, uiState.localAudioTracks) },
+                        onShuffleAll = { viewModel.shuffleTracks(uiState.localAudioTracks) }
                     )
                 }
             }
@@ -1529,3 +1569,235 @@ private fun DeletePlaylistConfirmDialog(
         }
     )
 }
+
+@Composable
+private fun LocalFilesSection(
+    tracks: List<Track>,
+    isScanning: Boolean,
+    currentPlayingVideoId: String?,
+    onScanLocalFiles: () -> Unit,
+    onTrackClick: (Track) -> Unit,
+    onShuffleAll: () -> Unit
+) {
+    val context = LocalContext.current
+    val audioPermission = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    }
+
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasTriggeredInitialScan by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPermission = granted
+        if (granted) {
+            hasTriggeredInitialScan = true
+            onScanLocalFiles()
+        }
+    }
+
+    LaunchedEffect(hasPermission) {
+        if (hasPermission && !hasTriggeredInitialScan && tracks.isEmpty() && !isScanning) {
+            hasTriggeredInitialScan = true
+            onScanLocalFiles()
+        }
+    }
+
+    if (!hasPermission) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    tint = TrebleWaveColors.Gray80,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = "Access local audio files",
+                    fontFamily = InterFontFamily,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrebleWaveColors.White,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Grant audio permission to scan and play music stored on your device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TrebleWaveColors.Gray80,
+                    textAlign = TextAlign.Center
+                )
+                Button(onClick = { permissionLauncher.launch(audioPermission) }) {
+                    Text(
+                        text = "Allow Audio Access",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    if (isScanning && tracks.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = TrebleWaveColors.White,
+                    strokeWidth = 2.dp
+                )
+                Text(
+                    text = "Scanning local audio files...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TrebleWaveColors.Gray80
+                )
+            }
+        }
+        return
+    }
+
+    if (tracks.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    tint = TrebleWaveColors.Gray80,
+                    modifier = Modifier.size(40.dp)
+                )
+                Text(
+                    text = "No local audio files found on this device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TrebleWaveColors.Gray80,
+                    textAlign = TextAlign.Center
+                )
+                OutlinedButton(onClick = onScanLocalFiles) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Rescan",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp)
+    ) {
+        item(key = "local_files_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${tracks.size} local files",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TrebleWaveColors.Gray80,
+                    maxLines = 1
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onScanLocalFiles,
+                        enabled = !isScanning,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Rescan local files",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onShuffleAll,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Shuffle",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Button(
+                        onClick = { onTrackClick(tracks.first()) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Play All",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = TrebleWaveColors.Gray20)
+        }
+
+        items(
+            items = tracks,
+            key = { "local_${it.videoId}" }
+        ) { track ->
+            TrackListItem(
+                track = track,
+                isCurrentTrack = currentPlayingVideoId == track.videoId,
+                onTrackClick = onTrackClick
+            )
+        }
+    }
+}
+

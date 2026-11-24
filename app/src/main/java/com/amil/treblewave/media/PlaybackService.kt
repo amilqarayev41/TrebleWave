@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -61,12 +62,17 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
 
+        val combinedDataSourceFactory = DefaultDataSource.Factory(
+            this,
+            downloadUtil.mediaDataSourceFactory
+        )
+
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(downloadUtil.mediaDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(combinedDataSourceFactory))
             .build()
 
         player.addListener(object : Player.Listener {
