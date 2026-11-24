@@ -592,7 +592,7 @@ private fun CompactPlayingHeader(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = track.artist,
+                    text = track.cleanArtist,
                     fontFamily = InterFontFamily,
                     fontSize = 13.sp,
                     color = TrebleWaveColors.Gray80,
@@ -708,14 +708,14 @@ private fun FullPlayerMainContent(
             Spacer(modifier = Modifier.height(6.dp))
 
             val artistAndAlbum = buildList {
-                add(track.artist)
-                track.album?.takeIf { it.isNotBlank() }?.let { add(it) }
+                add(track.cleanArtist)
+                track.cleanAlbum?.let { add(it) }
             }.joinToString(" • ")
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = if (onGoToArtist != null && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
+                modifier = if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
                     Modifier.clickable(onClick = onGoToArtist)
                 } else {
                     Modifier

@@ -27,10 +27,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 data class TrackDownloadProgress(
     val videoId: String,
@@ -48,6 +50,8 @@ class DownloadRepository(
     private val trackDao: TrackDao
 ) {
     private val appContext = context.applicationContext
+    private val cachedOrderPrefs = appContext.getSharedPreferences(CACHED_ORDER_PREFS_NAME, Context.MODE_PRIVATE)
+    private val firstCachedAtMap = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _downloadProgress = MutableStateFlow<Map<String, TrackDownloadProgress>>(emptyMap())
@@ -122,6 +126,13 @@ class DownloadRepository(
     }
 
     init {
+        runCatching {
+            cachedOrderPrefs.all.forEach { (key, value) ->
+                if (value is Long && value > 0L) {
+                    firstCachedAtMap[key] = value
+                }
+            }
+        }
         downloadUtil.downloadManager.addListener(downloadListener)
         downloadUtil.onStreamAccessedCallback = {
             scope.launch {
@@ -146,11 +157,13 @@ class DownloadRepository(
 
     /**
      * Observes tracks whose audio streams are cached in ExoPlayer's persistent [SimpleCache]
-     * from recent streaming (allowing offline replay without manual downloading).
+     * from recent streaming, sorted by immutable initial `firstCachedAt` timestamp descending
+     * (with alphabetical title + videoId tie-breakers) so tapping or replaying a song never
+     * reshuffles or jumps the list.
      */
     fun observeCachedTracks(): Flow<List<Track>> {
         return combine(
-            trackDao.observeAllTracks(),
+            trackDao.observeAllTracksStable(),
             _cachedVideoIds
         ) { entities, cachedIds ->
             if (cachedIds.isEmpty()) {
@@ -164,9 +177,18 @@ class DownloadRepository(
                     } else {
                         null
                     }
-                }
+                }.sortedWith(
+                    compareByDescending<Track> { track ->
+                        val effectiveKey = streamResolver.getEffectiveCacheKey(track.videoId)
+                        firstCachedAtMap[track.videoId]
+                            ?: firstCachedAtMap[effectiveKey]
+                            ?: 0L
+                    }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        .thenBy { it.videoId }
+                )
             }
-        }
+        }.distinctUntilChanged()
     }
 
     /**
@@ -316,6 +338,14 @@ class DownloadRepository(
     fun removeCachedStream(videoId: String) {
         scope.launch {
             val effectiveKey = streamResolver.getEffectiveCacheKey(videoId)
+            firstCachedAtMap.remove(videoId)
+            firstCachedAtMap.remove(effectiveKey)
+            runCatching {
+                cachedOrderPrefs.edit()
+                    .remove(videoId)
+                    .remove(effectiveKey)
+                    .apply()
+            }
             runCatching { downloadUtil.downloadCache.removeResource(videoId) }
             runCatching { downloadUtil.downloadCache.removeResource(effectiveKey) }
             refreshCacheSize()
@@ -325,7 +355,24 @@ class DownloadRepository(
     fun refreshCacheSize() {
         runCatching {
             _cacheSizeBytes.value = downloadUtil.downloadCache.cacheSpace
-            _cachedVideoIds.value = downloadUtil.getCachedStreamVideoIds()
+            val currentCachedIds = downloadUtil.getCachedStreamVideoIds()
+            if (currentCachedIds.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                var changedPrefs = false
+                val editor = cachedOrderPrefs.edit()
+                currentCachedIds.sorted().forEachIndexed { idx, id ->
+                    if (!firstCachedAtMap.containsKey(id)) {
+                        val assigned = now - idx
+                        firstCachedAtMap[id] = assigned
+                        editor.putLong(id, assigned)
+                        changedPrefs = true
+                    }
+                }
+                if (changedPrefs) {
+                    editor.apply()
+                }
+            }
+            _cachedVideoIds.value = currentCachedIds
         }
     }
 
@@ -412,5 +459,9 @@ class DownloadRepository(
             Download.STATE_FAILED -> DownloadState.FAILED
             else -> DownloadState.NOT_DOWNLOADED
         }
+    }
+
+    companion object {
+        private const val CACHED_ORDER_PREFS_NAME = "treblewave_cached_songs_order"
     }
 }

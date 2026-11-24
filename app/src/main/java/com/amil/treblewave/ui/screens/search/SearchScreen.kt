@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +85,7 @@ fun SearchScreen(
     val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     when (val activeDetail = uiState.activeDetail) {
         is SearchDetailDestination.Artist -> {
@@ -591,8 +593,11 @@ fun SearchScreen(
                                 track = video,
                                 isCurrentTrack = playerState.currentTrack?.videoId == video.videoId,
                                 onClick = {
+                                    focusManager.clearFocus()
                                     keyboardController?.hide()
-                                    viewModel.onTrackSelected(video, results.videos)
+                                    val explicitVideo = video.copy(preserveOriginalVideo = true)
+                                    val explicitVideoQueue = results.videos.map { it.copy(preserveOriginalVideo = true) }
+                                    viewModel.onTrackSelected(explicitVideo, explicitVideoQueue)
                                 }
                             )
                         }

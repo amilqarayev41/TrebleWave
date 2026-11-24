@@ -906,6 +906,10 @@ class MusicRepository(
             }
 
             val artistsDeferred = async {
+                val likedSubscriptionsBrowse = fetchMultiPageBrowseEntities(
+                    browseId = InnerTubeClient.BROWSE_LIKED_ARTISTS_SUBSCRIPTIONS,
+                    maxContinuationPages = 1
+                ).artists
                 val subscribedBrowse = fetchMultiPageBrowseEntities(
                     browseId = InnerTubeClient.BROWSE_SUBSCRIBED_ARTISTS,
                     maxContinuationPages = 1
@@ -914,7 +918,7 @@ class MusicRepository(
                     browseId = InnerTubeClient.BROWSE_LIKED_ARTISTS,
                     maxContinuationPages = 1
                 ).artists
-                (subscribedBrowse + corpusBrowse).distinctBy { it.artistId }
+                (likedSubscriptionsBrowse + subscribedBrowse + corpusBrowse).distinctBy { it.artistId }
             }
 
             val likedBrowse = likedEntitiesDeferred.await()

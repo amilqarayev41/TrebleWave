@@ -249,7 +249,11 @@ class PlayerConnection(
         }
 
         activeCommandJob = scope.launch {
-            val resolvedStartVideoId = if (streamResolver != null && !targetTrack.isOfficialAudio) {
+            val resolvedStartVideoId = if (
+                streamResolver != null &&
+                !targetTrack.preserveOriginalVideo &&
+                streamResolver.shouldAttemptAtvReplacement(targetTrack)
+            ) {
                 streamResolver.resolveOfficialAudioVideoId(targetTrack)
             } else {
                 targetTrack.videoId
@@ -260,15 +264,21 @@ class PlayerConnection(
 
             registerTrackInLookup(targetTrack, resolvedStartVideoId)
             expectedMediaId = resolvedStartVideoId
-            streamResolver?.prefetchAsync(resolvedStartVideoId)
+            if (targetTrack.preserveOriginalVideo) {
+                streamResolver?.prefetchTrackAsync(targetTrack)
+            } else {
+                streamResolver?.prefetchAsync(resolvedStartVideoId)
+            }
 
             val mediaItems = activeQueue.mapIndexed { idx, item ->
-                val playbackId = if (idx == targetIndex) {
-                    resolvedStartVideoId
-                } else {
-                    streamResolver?.getCachedAtvVideoId(item.videoId)
-                        ?: trackToPlaybackId[item.videoId]
-                        ?: item.videoId
+                val playbackId = when {
+                    item.preserveOriginalVideo -> item.videoId
+                    idx == targetIndex -> resolvedStartVideoId
+                    else -> {
+                        streamResolver?.getCachedAtvVideoId(item.videoId)
+                            ?: trackToPlaybackId[item.videoId]
+                            ?: item.videoId
+                    }
                 }
                 registerTrackInLookup(item, playbackId)
                 item.toMediaItem(playbackVideoId = playbackId)
@@ -944,17 +954,28 @@ class PlayerConnection(
     private fun Track.toMediaItem(playbackVideoId: String = videoId): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
+            .setArtist(cleanArtist)
+            .setAlbumTitle(cleanAlbum)
 
         artworkLoader.getEffectiveArtworkUri(videoId, thumbnailUrl)?.let { uri ->
             metadataBuilder.setArtworkUri(uri)
         }
 
+        val uri = if (preserveOriginalVideo) {
+            DownloadUtil.buildVideoUri(playbackVideoId)
+        } else {
+            DownloadUtil.buildTrackUri(playbackVideoId)
+        }
+        val cacheKey = if (preserveOriginalVideo) {
+            "${StreamResolver.RAW_VIDEO_CACHE_PREFIX}$playbackVideoId"
+        } else {
+            playbackVideoId
+        }
+
         return MediaItem.Builder()
             .setMediaId(playbackVideoId)
-            .setUri(DownloadUtil.buildTrackUri(playbackVideoId))
-            .setCustomCacheKey(playbackVideoId)
+            .setUri(uri)
+            .setCustomCacheKey(cacheKey)
             .setMediaMetadata(metadataBuilder.build())
             .build()
     }

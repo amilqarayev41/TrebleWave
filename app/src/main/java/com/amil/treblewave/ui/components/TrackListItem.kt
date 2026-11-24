@@ -230,7 +230,7 @@ fun TrackListItem(
                 }
 
                 val subtitle = buildList {
-                    add(track.artist)
+                    add(track.cleanArtist)
                     when (effectiveDownloadState) {
                         DownloadState.DOWNLOADING -> {
                             val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
@@ -398,8 +398,8 @@ fun TrackOptionsBottomSheet(
                         }
                         Text(
                             text = listOfNotNull(
-                                track.artist,
-                                track.album?.takeIf { it.isNotBlank() },
+                                track.cleanArtist,
+                                track.cleanAlbum,
                                 track.formattedDuration
                             ).joinToString(" • "),
                             fontFamily = InterFontFamily,

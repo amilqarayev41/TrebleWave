@@ -14,7 +14,8 @@ data class Track(
     val isExplicit: Boolean = false,
     val musicVideoType: String? = null,
     val isLiked: Boolean = false,
-    val downloadState: DownloadState = DownloadState.NOT_DOWNLOADED
+    val downloadState: DownloadState = DownloadState.NOT_DOWNLOADED,
+    val preserveOriginalVideo: Boolean = false
 ) {
     val isOfficialAudio: Boolean
         get() = musicVideoType == MUSIC_VIDEO_TYPE_ATV
@@ -22,6 +23,18 @@ data class Track(
     val isVideoType: Boolean
         get() = musicVideoType == MUSIC_VIDEO_TYPE_OMV ||
             musicVideoType == MUSIC_VIDEO_TYPE_UGC
+
+    /**
+     * Sanitized artist string with any trailing/leading dangling connectors (`&`, `,`, `•`) removed.
+     */
+    val cleanArtist: String
+        get() = sanitizeDisplayMetadata(artist) ?: "Unknown Artist"
+
+    /**
+     * Sanitized album string (`null` if empty or a dangling connector token like `"&"`).
+     */
+    val cleanAlbum: String?
+        get() = sanitizeDisplayMetadata(album)
 
     /**
      * Always returns an upscaled 1080x1080 artwork URL even if an older small thumbnail
@@ -43,5 +56,20 @@ data class Track(
         const val MUSIC_VIDEO_TYPE_UGC = "MUSIC_VIDEO_TYPE_UGC"
         const val MUSIC_VIDEO_TYPE_PODCAST_EPISODE = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
         const val MUSIC_VIDEO_TYPE_NON_MUSIC_AUDIO = "MUSIC_VIDEO_TYPE_NON_MUSIC_AUDIO"
+
+        private val DANGLING_CONNECTORS = setOf("&", ",", "+", "•", "·", "|", "-", "–", "—", "/", ":", ";", "and")
+        private val EDGE_JUNK_REGEX = Regex("""^[\s•·|,&+/:;\-–—]+|[\s•·|,&+/:;\-–—]+$""")
+
+        fun sanitizeDisplayMetadata(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val cleaned = raw
+                .replace(Regex("""\s+"""), " ")
+                .replace(EDGE_JUNK_REGEX, "")
+                .trim()
+            if (cleaned.isEmpty() || cleaned.lowercase() in DANGLING_CONNECTORS) {
+                return null
+            }
+            return cleaned
+        }
     }
 }

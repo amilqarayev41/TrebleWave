@@ -32,8 +32,11 @@ interface TrackDao {
     )
     fun observeDownloadedTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks ORDER BY updatedAtEpochMs DESC")
+    @Query("SELECT * FROM tracks ORDER BY updatedAtEpochMs DESC, videoId ASC")
     fun observeAllTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE ASC, videoId ASC")
+    fun observeAllTracksStable(): Flow<List<TrackEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrack(track: TrackEntity)

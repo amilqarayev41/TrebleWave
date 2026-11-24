@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -46,9 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -62,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,7 +78,9 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
+import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
@@ -343,12 +342,17 @@ fun LibraryScreen(
             }
         }
 
-        ScrollableTabRow(
-            selectedTabIndex = uiState.selectedTab.ordinal,
-            edgePadding = 16.dp,
-            containerColor = TrebleWaveColors.Black,
-            contentColor = TrebleWaveColors.White,
-            divider = { HorizontalDivider(color = TrebleWaveColors.Gray20) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .height(40.dp)
+                .clip(RoundedCornerShape(50))
+                .background(TrebleWaveColors.Gray20)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             LibraryTab.entries.forEach { tab ->
                 val count = when (tab) {
@@ -359,23 +363,29 @@ fun LibraryScreen(
                     LibraryTab.ARTISTS -> subscribedArtists.size
                 }
                 val isSelected = uiState.selectedTab == tab
-                Tab(
-                    selected = isSelected,
-                    onClick = { viewModel.selectTab(tab) },
-                    text = {
-                        Text(
-                            text = "${tab.title} ($count)",
-                            fontFamily = InterFontFamily,
-                            fontSize = 14.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                )
+                val label = if (count > 0) "${tab.title} ($count)" else tab.title
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) TrebleWaveColors.White else Color.Transparent)
+                        .clickable { viewModel.selectTab(tab) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) TrebleWaveColors.Black else TrebleWaveColors.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
+        HorizontalDivider(color = TrebleWaveColors.Gray20)
 
         val pullRefreshState = rememberPullToRefreshState()
 
@@ -1421,33 +1431,17 @@ fun CreatePlaylistDialog(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
 
-    AlertDialog(
+    OpaqueModalDialog(
+        title = "Create new playlist",
         onDismissRequest = onDismiss,
-        containerColor = TrebleWaveColors.Gray20,
-        titleContentColor = TrebleWaveColors.White,
-        textContentColor = TrebleWaveColors.White,
-        title = {
-            Text(
-                text = "Create new playlist",
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
+        content = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     singleLine = true,
                     label = { Text("Playlist title") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TrebleWaveColors.White,
-                        unfocusedTextColor = TrebleWaveColors.White,
-                        focusedBorderColor = TrebleWaveColors.White,
-                        unfocusedBorderColor = TrebleWaveColors.Gray40,
-                        focusedLabelColor = TrebleWaveColors.White,
-                        unfocusedLabelColor = TrebleWaveColors.Gray80
-                    ),
+                    colors = opaqueDialogTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1455,29 +1449,20 @@ fun CreatePlaylistDialog(
                     onValueChange = { description = it },
                     maxLines = 2,
                     label = { Text("Description (optional)") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TrebleWaveColors.White,
-                        unfocusedTextColor = TrebleWaveColors.White,
-                        focusedBorderColor = TrebleWaveColors.White,
-                        unfocusedBorderColor = TrebleWaveColors.Gray40,
-                        focusedLabelColor = TrebleWaveColors.White,
-                        unfocusedLabelColor = TrebleWaveColors.Gray80
-                    ),
+                    colors = opaqueDialogTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
-        confirmButton = {
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TrebleWaveColors.Gray80)
+            }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onCreate(title.trim(), description.trim()) }
             ) {
                 Text("Create", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TrebleWaveColors.Gray80)
             }
         }
     )
@@ -1490,46 +1475,28 @@ private fun RenamePlaylistDialog(
     onRename: (String) -> Unit
 ) {
     var title by remember(playlist.title) { mutableStateOf(playlist.title) }
-    AlertDialog(
+    OpaqueModalDialog(
+        title = "Rename playlist",
         onDismissRequest = onDismiss,
-        containerColor = TrebleWaveColors.Gray20,
-        titleContentColor = TrebleWaveColors.White,
-        textContentColor = TrebleWaveColors.White,
-        title = {
-            Text(
-                text = "Rename playlist",
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
+        content = {
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 singleLine = true,
                 label = { Text("Playlist name") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TrebleWaveColors.White,
-                    unfocusedTextColor = TrebleWaveColors.White,
-                    focusedBorderColor = TrebleWaveColors.White,
-                    unfocusedBorderColor = TrebleWaveColors.Gray40,
-                    focusedLabelColor = TrebleWaveColors.White,
-                    unfocusedLabelColor = TrebleWaveColors.Gray80
-                ),
+                colors = opaqueDialogTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
         },
-        confirmButton = {
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TrebleWaveColors.Gray80)
+            }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onRename(title.trim()) }
             ) {
                 Text("Save", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TrebleWaveColors.Gray80)
             }
         }
     )
@@ -1541,32 +1508,23 @@ private fun DeletePlaylistConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmDelete: () -> Unit
 ) {
-    AlertDialog(
+    OpaqueModalDialog(
+        title = "Delete playlist?",
         onDismissRequest = onDismiss,
-        containerColor = TrebleWaveColors.Gray20,
-        titleContentColor = TrebleWaveColors.White,
-        textContentColor = TrebleWaveColors.Gray80,
-        title = {
-            Text(
-                text = "Delete playlist?",
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
+        content = {
             Text(
                 text = "Are you sure you want to delete \"${playlist.title}\"?",
-                fontFamily = InterFontFamily
+                fontFamily = InterFontFamily,
+                color = TrebleWaveColors.Gray80,
+                fontSize = 14.sp
             )
         },
-        confirmButton = {
-            TextButton(onClick = onConfirmDelete) {
-                Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
+        actions = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = TrebleWaveColors.Gray80)
+            }
+            TextButton(onClick = onConfirmDelete) {
+                Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             }
         }
     )

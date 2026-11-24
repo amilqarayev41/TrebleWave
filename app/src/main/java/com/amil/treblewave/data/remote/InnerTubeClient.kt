@@ -109,34 +109,44 @@ class InnerTubeClient(
 
     /**
      * Ensures a valid decoded `visitorData` token is available for unauthenticated `/player` calls,
-     * fetching one from `https://music.youtube.com/sw.js_data` if none is cached yet.
+     * fetching from `https://www.youtube.com/sw.js_data` (with `music.youtube.com` fallback) so
+     * `/player` never hits unauthenticated bot-check `LOGIN_REQUIRED` errors.
      */
     suspend fun ensureVisitorData(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (!forceRefresh) {
             guestPlayerVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
             authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         }
-        runCatching {
-            val request = Request.Builder()
-                .url("https://music.youtube.com/sw.js_data")
-                .get()
-                .header("User-Agent", WEB_REMIX_USER_AGENT)
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                val rawMatch = VISITOR_DATA_REGEX.find(body)?.value ?: return@use null
-                val decoded = if (rawMatch.contains("%")) {
-                    URLDecoder.decode(rawMatch, "UTF-8")
-                } else {
-                    rawMatch
+        val endpoints = listOf(
+            "https://www.youtube.com/sw.js_data",
+            "https://music.youtube.com/sw.js_data"
+        )
+        for (endpoint in endpoints) {
+            val resolved = runCatching {
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .get()
+                    .header("User-Agent", WEB_REMIX_USER_AGENT)
+                    .build()
+                okHttpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    val rawMatch = VISITOR_DATA_REGEX.find(body)?.value ?: return@use null
+                    if (rawMatch.contains("%")) {
+                        URLDecoder.decode(rawMatch, "UTF-8")
+                    } else {
+                        rawMatch
+                    }
                 }
-                guestPlayerVisitorData = decoded
+            }.getOrNull()
+            if (!resolved.isNullOrBlank()) {
+                guestPlayerVisitorData = resolved
                 if (!authManager.isSignedIn) {
-                    authManager.updateVisitorData(decoded)
+                    authManager.updateVisitorData(resolved)
                 }
-                decoded
+                return@withContext resolved
             }
-        }.getOrNull()
+        }
+        authManager.currentVisitorData
     }
 
     /**
@@ -553,12 +563,42 @@ class InnerTubeClient(
         }
 
         postJson(
-            url = "$YTM_BASE_URL/player?prettyPrint=false",
+            url = "$YT_BASE_URL/player?prettyPrint=false",
             body = payload,
             userAgent = profile.userAgent,
             clientNameId = profile.clientIdHeader,
             clientVersion = profile.clientVersion,
             includeAuth = profile.loginSupported && authManager.isSignedIn,
+            visitorDataOverride = visitorData
+        )
+    }
+
+    /**
+     * Queries standard YouTube InnerTube `/search` (`www.youtube.com/youtubei/v1/search`)
+     * used strictly when an official `- Topic` Art Track fails `/player` with a
+     * `"Music Premium"` geo-restriction so an exact-duration playable stream can be verified.
+     */
+    suspend fun youtubeWebSearch(query: String): JsonObject = withContext(Dispatchers.IO) {
+        val visitorData = ensureVisitorData()
+        val payload = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB")
+                    put("clientVersion", YT_WEB_VERSION)
+                    put("hl", "en")
+                    put("gl", "US")
+                    visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
+            }
+            put("query", query)
+        }
+        postJson(
+            url = "$YT_BASE_URL/search?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "1",
+            clientVersion = YT_WEB_VERSION,
+            includeAuth = false,
             visitorDataOverride = visitorData
         )
     }
@@ -706,7 +746,9 @@ class InnerTubeClient(
 
     companion object {
         private const val YTM_BASE_URL = "https://music.youtube.com/youtubei/v1"
+        private const val YT_BASE_URL = "https://www.youtube.com/youtubei/v1"
         private const val WEB_REMIX_VERSION = "1.20260707.12.00"
+        private const val YT_WEB_VERSION = "2.20260707.01.00"
         private const val WEB_REMIX_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -737,5 +779,6 @@ class InnerTubeClient(
         const val BROWSE_LIBRARY_LANDING = "FEmusic_library_landing"
         const val BROWSE_LIKED_ARTISTS = "FEmusic_library_corpus_track_artists"
         const val BROWSE_SUBSCRIBED_ARTISTS = "FEmusic_library_corpus_artists"
+        const val BROWSE_LIKED_ARTISTS_SUBSCRIPTIONS = "FEmusic_liked_artists"
     }
 }

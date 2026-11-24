@@ -1,6 +1,7 @@
 package com.amil.treblewave.data.remote
 
 import android.content.Context
+import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.StreamInfo
 import com.amil.treblewave.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +26,7 @@ class StreamResolver(
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
     private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<StreamInfo>>>()
 
-    // Maps original (OMV/UGC) videoId -> official MUSIC_VIDEO_TYPE_ATV videoId
+    // Maps original OMV videoId -> strictly verified MUSIC_VIDEO_TYPE_ATV videoId
     private val resolvedAtvIdCache = ConcurrentHashMap<String, String>()
     private val inFlightAtvLookups = ConcurrentHashMap<String, Deferred<String>>()
     private val trackRegistry = ConcurrentHashMap<String, Track>()
@@ -39,13 +40,19 @@ class StreamResolver(
     )
 
     init {
-        // Hydrate persisted OMV -> ATV mappings so repeat plays are instant.
-        // Ignore identity mappings (key == value) from older sessions so previously unresolved
-        // OMV tracks can be upgraded by the 3-stage ATV resolver.
+        // Bump ATV cache schema version to wipe any previously poisoned mappings (e.g. Hotline Bling / Views)
         runCatching {
-            atvPrefs.all.forEach { (key, value) ->
-                if (value is String && value.isNotBlank() && value != key) {
-                    resolvedAtvIdCache[key] = value
+            val savedVersion = atvPrefs.getInt(ATV_CACHE_SCHEMA_KEY, 0)
+            if (savedVersion < ATV_CACHE_SCHEMA_VERSION) {
+                atvPrefs.edit()
+                    .clear()
+                    .putInt(ATV_CACHE_SCHEMA_KEY, ATV_CACHE_SCHEMA_VERSION)
+                    .apply()
+            } else {
+                atvPrefs.all.forEach { (key, value) ->
+                    if (key != ATV_CACHE_SCHEMA_KEY && value is String && value.isNotBlank() && value != key) {
+                        resolvedAtvIdCache[key] = value
+                    }
                 }
             }
         }
@@ -60,17 +67,18 @@ class StreamResolver(
         val existing = trackRegistry[track.videoId]
         val merged = if (existing != null) {
             track.copy(
-                album = track.album ?: existing.album,
+                album = track.cleanAlbum ?: existing.cleanAlbum,
                 artistId = track.artistId ?: existing.artistId,
                 albumId = track.albumId ?: existing.albumId,
                 durationSeconds = track.durationSeconds ?: existing.durationSeconds,
-                musicVideoType = track.musicVideoType ?: existing.musicVideoType
+                musicVideoType = track.musicVideoType ?: existing.musicVideoType,
+                preserveOriginalVideo = track.preserveOriginalVideo
             )
         } else {
             track
         }
         trackRegistry[track.videoId] = merged
-        if (merged.isOfficialAudio) {
+        if (merged.isOfficialAudio && !merged.preserveOriginalVideo) {
             resolvedAtvIdCache[merged.videoId] = merged.videoId
         }
     }
@@ -89,17 +97,20 @@ class StreamResolver(
 
     /**
      * Returns the official ATV videoId if one has been resolved for [videoId], ensuring
-     * `SimpleCache` never serves stale cached OMV audio when an ATV stream exists.
+     * `SimpleCache` never serves stale cached OMV audio when a verified ATV stream exists.
      */
     fun getEffectiveCacheKey(videoId: String): String {
+        if (videoId.startsWith(RAW_VIDEO_CACHE_PREFIX)) {
+            return videoId
+        }
         return resolvedAtvIdCache[videoId]?.takeIf { it.isNotBlank() } ?: videoId
     }
 
-    fun getCachedStream(videoId: String): StreamInfo? {
-        val effectiveId = getEffectiveCacheKey(videoId)
-        val cached = streamCache[effectiveId] ?: streamCache[videoId] ?: return null
+    fun getCachedStream(videoId: String, allowAtvReplacement: Boolean = true): StreamInfo? {
+        val lookupKey = if (allowAtvReplacement) getEffectiveCacheKey(videoId) else videoId
+        val cached = streamCache[lookupKey] ?: streamCache[videoId] ?: return null
         if (cached.isExpired()) {
-            streamCache.remove(effectiveId)
+            streamCache.remove(lookupKey)
             streamCache.remove(videoId)
             return null
         }
@@ -113,18 +124,31 @@ class StreamResolver(
     }
 
     /**
-     * Resolves the official Album/Topic Audio (`MUSIC_VIDEO_TYPE_ATV`) `videoId` for [track].
-     * 1. Returns immediately if [track] is already `MUSIC_VIDEO_TYPE_ATV` or cached.
-     * 2. Fetches InnerTube `/next` (with the album's `OLAK5uy_...` playlistId or `RDAMVM<videoId>`)
-     *    and inspects `playlistPanelVideoWrapperRenderer` for a `MUSIC_VIDEO_TYPE_ATV` `primaryRenderer` or `counterpart`.
-     * 3. Searches YouTube Music with the `Songs` filter (`"{title} {artist} {album}"` and `"{title} {artist}"`).
-     * 4. As a final fallback for tracks whose ATV entry is hidden from `Songs` search (e.g. Drake - "Hotline Bling"),
-     *    searches for the auto-generated Art Track / Official Album Audio (`"{title}" "{artist}" "Provided to YouTube"`
-     *    and `"{artist} {title} Official Audio"`), matching title, artist, and album duration (~4:27 vs 4:56 OMV).
+     * Determines whether [track] is eligible for `OMV -> ATV` counterpart replacement.
+     * Never runs when:
+     * - [track.preserveOriginalVideo] is `true` (user explicitly tapped from the `Videos` tab), OR
+     * - [track.musicVideoType] is already `MUSIC_VIDEO_TYPE_ATV`, OR
+     * - [track.musicVideoType] is `null` on an official album track (no `OMV` flag).
+     */
+    fun shouldAttemptAtvReplacement(track: Track): Boolean {
+        if (track.preserveOriginalVideo) return false
+        if (track.isOfficialAudio) return false
+        if (track.musicVideoType == Track.MUSIC_VIDEO_TYPE_OMV) return true
+        // Official album tracks on album pages carry musicVideoType == null unless explicitly flagged OMV
+        return false
+    }
+
+    /**
+     * Resolves the official Album/Topic Audio (`MUSIC_VIDEO_TYPE_ATV`) `videoId` for [track]
+     * ONLY when [shouldAttemptAtvReplacement] is `true`:
+     * 1. Checks InnerTube `/next` `playlistPanelVideoWrapperRenderer.counterpart` for a linked `MUSIC_VIDEO_TYPE_ATV` `videoId`.
+     * 2. Otherwise queries YouTube Music `Songs`-filtered search (`"{title} {artist}"`) and strictly
+     *    verifies `MUSIC_VIDEO_TYPE_ATV`, exact artist match, close title match, duration match, and playability.
+     * 3. Always falls back to [track.videoId] if no strictly verified `ATV` match exists.
      */
     suspend fun resolveOfficialAudioVideoId(track: Track): String {
         registerTrack(track)
-        if (track.isOfficialAudio) {
+        if (!shouldAttemptAtvReplacement(track)) {
             return track.videoId
         }
         resolvedAtvIdCache[track.videoId]?.let { return it }
@@ -135,7 +159,7 @@ class StreamResolver(
 
         val deferred = scope.async {
             try {
-                performAtvLookup(track)
+                performStrictOmvToAtvLookup(track)
             } finally {
                 inFlightAtvLookups.remove(track.videoId)
             }
@@ -144,8 +168,8 @@ class StreamResolver(
         return runCatching { deferred.await() }.getOrDefault(track.videoId)
     }
 
-    private suspend fun performAtvLookup(track: Track): String {
-        // Stage 1: Check /next counterpart wrapper first (with OLAK5uy_... album audioPlaylistId or RDAMVM radio playlistId)
+    private suspend fun performStrictOmvToAtvLookup(track: Track): String {
+        // Stage 1: Check /next counterpart wrapper first (unauthenticated)
         val nextPlaylistId = track.albumId?.takeIf { it.startsWith("OLAK5uy_") }
             ?: "RDAMVM${track.videoId}"
         val counterpartAtvId = runCatching {
@@ -161,110 +185,64 @@ class StreamResolver(
         }.getOrNull()
 
         if (!counterpartAtvId.isNullOrBlank() && counterpartAtvId != track.videoId) {
-            cacheAtvMapping(
-                originalVideoId = track.videoId,
-                resolvedAtvId = counterpartAtvId,
-                sourceTrack = track,
-                persistToDisk = true
-            )
-            return counterpartAtvId
+            val directAttempt = performDirectPlayerResolution(counterpartAtvId)
+            if (directAttempt.isSuccess) {
+                streamCache[counterpartAtvId] = directAttempt.getOrThrow()
+                cacheAtvMapping(
+                    originalVideoId = track.videoId,
+                    resolvedAtvId = counterpartAtvId,
+                    sourceTrack = track,
+                    persistToDisk = true
+                )
+                return counterpartAtvId
+            }
         }
 
-        // Stage 2: Query YouTube Music Songs-filtered search ("{title} {artist} {album}" and "{title} {artist}") without user cookies
+        // Stage 2: Strictly validated YouTube Music Songs-filtered search ("{title} {artist}")
         val cleanTitle = cleanSearchSegment(track.title)
-        val cleanArtist = track.artist
+        val cleanArtist = track.cleanArtist
             .takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
             ?.let(::cleanSearchSegment)
             .orEmpty()
-        val cleanAlbum = track.album
-            ?.takeIf {
-                it.isNotBlank() &&
-                    !it.equals("Album", ignoreCase = true) &&
-                    !it.equals("Single", ignoreCase = true) &&
-                    !it.equals("Playlist", ignoreCase = true)
-            }
-            ?.let(::cleanSearchSegment)
-            .orEmpty()
 
-        val primaryQuery = listOf(cleanTitle, cleanArtist, cleanAlbum)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-        val fallbackQuery = listOf(cleanTitle, cleanArtist)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-
-        val queries = listOf(primaryQuery, fallbackQuery)
-            .filter { it.isNotBlank() }
-            .distinct()
-
-        for (query in queries) {
+        if (cleanTitle.isNotBlank() && cleanArtist.isNotBlank()) {
+            val query = "$cleanTitle $cleanArtist"
             val candidates = runCatching {
                 val searchRoot = innerTubeClient.search(
                     query = query,
                     params = InnerTubeClient.SONGS_SEARCH_PARAMS,
                     includeAuth = false
                 )
-                InnerTubeParser.parseSearchResults(searchRoot, filterHint = com.amil.treblewave.domain.model.SearchFilter.SONGS).songs
+                InnerTubeParser.parseSearchResults(
+                    root = searchRoot,
+                    filterHint = SearchFilter.SONGS
+                ).songs
             }.getOrDefault(emptyList())
 
-            val bestAtv = candidates
-                .filter { it.isOfficialAudio && it.videoId.isNotBlank() }
-                .map { candidate -> candidate to scoreAtvCandidate(target = track, candidate = candidate) }
-                .maxByOrNull { it.second }
+            val verifiedCandidates = candidates
+                .filter { it.videoId.isNotBlank() && it.videoId != track.videoId }
+                .mapNotNull { candidate ->
+                    val score = scoreStrictAtvCandidate(target = track, candidate = candidate)
+                    if (score >= MIN_STRICT_ATV_SCORE) candidate to score else null
+                }
+                .sortedByDescending { it.second }
 
-            if (bestAtv != null && bestAtv.second >= MIN_ATV_MATCH_SCORE) {
-                val resolvedId = bestAtv.first.videoId
-                cacheAtvMapping(
-                    originalVideoId = track.videoId,
-                    resolvedAtvId = resolvedId,
-                    sourceTrack = track,
-                    persistToDisk = true
-                )
-                return resolvedId
-            }
-        }
-
-        // Stage 3: Final fallback for edge-case tracks (e.g. Drake - "Hotline Bling") whose official album audio
-        // is not indexed under `MUSIC_VIDEO_TYPE_ATV` in Songs search.
-        if (cleanTitle.isNotBlank() && cleanArtist.isNotBlank()) {
-            val artTrackQueries = listOf(
-                "\"$cleanTitle\" \"$cleanArtist\" \"Provided to YouTube\"",
-                "$cleanArtist $cleanTitle Official Audio"
-            )
-            for (artQuery in artTrackQueries) {
-                val parsed = runCatching {
-                    val searchRoot = innerTubeClient.search(
-                        query = artQuery,
-                        params = null,
-                        includeAuth = false
-                    )
-                    InnerTubeParser.parseSearchResults(searchRoot)
-                }.getOrNull() ?: continue
-
-                val allCandidates = (parsed.songs + parsed.videos)
-                    .distinctBy { it.videoId }
-                    .filter { it.videoId.isNotBlank() && it.videoId != track.videoId }
-
-                val bestFallback = allCandidates
-                    .map { candidate ->
-                        candidate to scoreOfficialAudioFallbackCandidate(target = track, candidate = candidate)
-                    }
-                    .maxByOrNull { it.second }
-
-                if (bestFallback != null && bestFallback.second >= MIN_OFFICIAL_AUDIO_FALLBACK_SCORE) {
-                    val resolvedId = bestFallback.first.videoId
+            for ((candidate, _) in verifiedCandidates.take(2)) {
+                val directAttempt = performDirectPlayerResolution(candidate.videoId)
+                if (directAttempt.isSuccess) {
+                    streamCache[candidate.videoId] = directAttempt.getOrThrow()
                     cacheAtvMapping(
                         originalVideoId = track.videoId,
-                        resolvedAtvId = resolvedId,
+                        resolvedAtvId = candidate.videoId,
                         sourceTrack = track,
                         persistToDisk = true
                     )
-                    return resolvedId
+                    return candidate.videoId
                 }
             }
         }
 
-        // No separate ATV/Official Audio counterpart found; keep original videoId in session memory only
+        // No strictly verified & playable ATV match exists — always play the original videoId
         cacheAtvMapping(
             originalVideoId = track.videoId,
             resolvedAtvId = track.videoId,
@@ -278,209 +256,160 @@ class StreamResolver(
         originalVideoId: String,
         resolvedAtvId: String,
         sourceTrack: Track,
-        persistToDisk: Boolean = true
+        persistToDisk: Boolean
     ) {
         resolvedAtvIdCache[originalVideoId] = resolvedAtvId
-        resolvedAtvIdCache[resolvedAtvId] = resolvedAtvId
-        trackRegistry[resolvedAtvId] = sourceTrack.copy(
-            videoId = resolvedAtvId,
-            musicVideoType = Track.MUSIC_VIDEO_TYPE_ATV
-        )
-        if (persistToDisk && originalVideoId != resolvedAtvId) {
-            runCatching {
-                atvPrefs.edit().putString(originalVideoId, resolvedAtvId).apply()
+        if (originalVideoId != resolvedAtvId) {
+            resolvedAtvIdCache[resolvedAtvId] = resolvedAtvId
+            trackRegistry[resolvedAtvId] = sourceTrack.copy(
+                videoId = resolvedAtvId,
+                musicVideoType = Track.MUSIC_VIDEO_TYPE_ATV
+            )
+            if (persistToDisk) {
+                runCatching {
+                    atvPrefs.edit().putString(originalVideoId, resolvedAtvId).apply()
+                }
             }
         }
     }
 
-    private fun scoreOfficialAudioFallbackCandidate(target: Track, candidate: Track): Int {
-        val lowerCandTitle = candidate.title.lowercase()
-        val lowerTargetTitle = target.title.lowercase()
+    /**
+     * Strictly validates a `Songs`-filtered search candidate before allowing `OMV -> ATV` replacement:
+     * 1. `candidate.musicVideoType` MUST be `MUSIC_VIDEO_TYPE_ATV`.
+     * 2. Rejects covers, karaoke, instrumentals, tributes, remixes, live, slowed/sped-up, acoustic, etc.
+     * 3. Candidate artist MUST match the original artist (rejecting unknown or different artists).
+     * 4. Candidate base title MUST match the original base title.
+     * 5. Candidate duration MUST NOT be drastically shorter or mismatched (e.g. rejects 2:34 vs 4:28).
+     */
+    private fun scoreStrictAtvCandidate(target: Track, candidate: Track): Int {
+        if (candidate.musicVideoType != Track.MUSIC_VIDEO_TYPE_ATV) return -1000
 
-        // Reject covers, remixes, karaoke, instrumentals, slowed, sped-up, parody, live, etc.
-        for (unwanted in FALLBACK_UNWANTED_KEYWORDS) {
-            if (lowerCandTitle.contains(unwanted) && !lowerTargetTitle.contains(unwanted)) {
+        val lowerCandTitle = candidate.title.lowercase()
+        val lowerCandAlbum = candidate.cleanAlbum?.lowercase().orEmpty()
+        val lowerTargetTitle = target.title.lowercase()
+        for (unwanted in STRICT_UNWANTED_KEYWORDS) {
+            val inCand = lowerCandTitle.contains(unwanted) || lowerCandAlbum.contains(unwanted)
+            if (inCand && !lowerTargetTitle.contains(unwanted)) {
                 return -1000
             }
         }
 
-        // Candidate must either be ATV, a "- Topic" channel, or explicitly labeled "(Official Audio)" / "Official Audio"
-        val isExplicitOfficialAudio = candidate.isOfficialAudio ||
-            candidate.artist.endsWith("- Topic", ignoreCase = true) ||
-            candidate.artist.equals("Release - Topic", ignoreCase = true) ||
-            lowerCandTitle.contains("official audio") ||
-            lowerCandTitle.contains("(audio)")
-        if (!isExplicitOfficialAudio) {
-            return -1000
+        // Strict artist match — reject unknown or mismatched artists
+        val targetArtists = splitNormalizedArtists(target.cleanArtist)
+        val candidateArtists = splitNormalizedArtists(candidate.cleanArtist)
+        if (targetArtists.isEmpty() || candidateArtists.isEmpty()) return -1000
+
+        val primaryTarget = targetArtists.first()
+        val artistMatches = candidateArtists.any { cand ->
+            strictArtistTokenMatch(primaryTarget, cand)
+        } || targetArtists.any { t ->
+            candidateArtists.any { c -> strictArtistTokenMatch(t, c) }
         }
+        if (!artistMatches) return -1000
 
-        val targetArtists = splitNormalizedArtists(target.artist)
-        val primaryTargetArtist = targetArtists.firstOrNull().orEmpty()
-        if (primaryTargetArtist.isEmpty()) return -1000
-
-        // Strip leading "Artist - " prefix from candidate title (e.g. "Drake - Hotline Bling (Official Audio)")
-        val normalizedCandRawTitle = normalizeText(candidate.title)
-        val strippedCandTitle = normalizeText(
-            stripTitleDecorations(candidate.title)
-                .replace(Regex("""^(?i)\Q${target.artist.trim()}\E\s*[-–—:]\s*"""), "")
-        )
-        val targetTitleBase = normalizeText(stripTitleDecorations(target.title))
-
-        val titleMatches = strippedCandTitle == targetTitleBase ||
-            (targetTitleBase.isNotEmpty() && strippedCandTitle.contains(targetTitleBase))
-        if (!titleMatches) {
-            return -1000
-        }
-
-        val candidateArtists = splitNormalizedArtists(candidate.artist)
-        val artistMatchesInChannel = candidateArtists.any { cand ->
-            cand == primaryTargetArtist || cand.contains(primaryTargetArtist) || primaryTargetArtist.contains(cand)
-        }
-        val artistMatchesInTitle = normalizedCandRawTitle.startsWith("$primaryTargetArtist ") ||
-            normalizedCandRawTitle.contains(" $primaryTargetArtist ")
-
-        if (!artistMatchesInChannel && !artistMatchesInTitle) {
-            return -1000
-        }
-
-        var score = 60
-        if (strippedCandTitle == targetTitleBase) score += 25
-        if (lowerCandTitle.contains("official audio")) score += 25
-        if (candidate.isOfficialAudio || candidate.artist.endsWith("- Topic", ignoreCase = true)) score += 25
-
-        val targetDur = target.durationSeconds
-        val candidateDur = candidate.durationSeconds
-        if (targetDur != null && candidateDur != null && targetDur > 0 && candidateDur > 0) {
-            val diff = abs(targetDur - candidateDur)
-            when {
-                // Exact match to album track duration (e.g. Views lists Hotline Bling as 4:28 / 268s)
-                diff <= 5 -> score += 25
-                // Or ~15-40s shorter than an OMV with an intro/outro skit (e.g. 4:28 audio vs 4:56 OMV)
-                targetDur > candidateDur && (targetDur - candidateDur) in 12..45 -> score += 20
-                diff > 60 -> score -= 40
-            }
-        }
-
-        return score
-    }
-
-    private fun scoreAtvCandidate(target: Track, candidate: Track): Int {
+        // Strict title match
         val targetTitleFull = normalizeText(target.title)
         val candidateTitleFull = normalizeText(candidate.title)
         val targetTitleBase = normalizeText(stripTitleDecorations(target.title))
         val candidateTitleBase = normalizeText(stripTitleDecorations(candidate.title))
+        if (targetTitleBase.isEmpty() || candidateTitleBase.isEmpty()) return -1000
 
         val titleScore = when {
-            targetTitleFull.isNotEmpty() && targetTitleFull == candidateTitleFull -> 60
-            targetTitleBase.isNotEmpty() && targetTitleBase == candidateTitleBase -> 50
-            targetTitleBase.isNotEmpty() &&
-                candidateTitleBase.isNotEmpty() &&
-                (candidateTitleBase.contains(targetTitleBase) || targetTitleBase.contains(candidateTitleBase)) -> 35
-            wordOverlapRatio(targetTitleBase, candidateTitleBase) >= 0.70 -> 25
+            targetTitleFull == candidateTitleFull -> 60
+            targetTitleBase == candidateTitleBase -> 55
             else -> return -1000
         }
 
-        var score = titleScore
-
-        // Artist match
-        val targetArtists = splitNormalizedArtists(target.artist)
-        val candidateArtists = splitNormalizedArtists(candidate.artist)
-        if (targetArtists.isNotEmpty() && candidateArtists.isNotEmpty()) {
-            val primaryTarget = targetArtists.first()
-            val artistMatches = candidateArtists.any { cand ->
-                cand == primaryTarget || cand.contains(primaryTarget) || primaryTarget.contains(cand)
-            } || targetArtists.any { t ->
-                candidateArtists.any { c -> c == t || c.contains(t) || t.contains(c) }
-            }
-            if (artistMatches) {
-                score += 40
-            } else {
-                return -1000
-            }
-        }
-
-        // Album match
-        val targetAlbum = normalizeText(target.album.orEmpty())
-        val candidateAlbum = normalizeText(candidate.album.orEmpty())
-        if (targetAlbum.isNotEmpty() && candidateAlbum.isNotEmpty()) {
-            when {
-                targetAlbum == candidateAlbum -> score += 25
-                candidateAlbum.contains(targetAlbum) || targetAlbum.contains(candidateAlbum) -> score += 18
-            }
-        }
-
-        // Explicitness match (prefer matching explicit vs clean album release)
-        if (candidate.isExplicit == target.isExplicit) {
-            score += 15
-        } else {
-            score -= 15
-        }
-
-        // Duration proximity when both durations are known
+        // Strict duration check — reject drastically shorter/mismatched tracks (e.g. 2:34 vs 4:28-4:56)
         val targetDur = target.durationSeconds
         val candidateDur = candidate.durationSeconds
-        if (targetDur != null && candidateDur != null && targetDur > 0 && candidateDur > 0) {
+        var durationScore = 0
+        if (targetDur != null && targetDur > 0) {
+            if (candidateDur == null || candidateDur <= 0) return -1000
             val diff = abs(targetDur - candidateDur)
-            when {
-                diff <= 5 -> score += 20
-                diff <= 15 -> score += 10
-                diff > 35 -> score -= 10
+            val minAllowedForSkitOmv = (targetDur * 0.78).toInt()
+            durationScore = when {
+                diff <= 6 -> 30
+                diff <= 14 -> 20
+                targetDur > candidateDur && (targetDur - candidateDur) in 15..42 && candidateDur >= minAllowedForSkitOmv -> 15
+                else -> return -1000
             }
         }
 
-        // Penalize karaoke / instrumental / slowed / sped-up covers unless requested in target title
-        val lowerCand = candidate.title.lowercase()
-        val lowerTarget = target.title.lowercase()
-        for (unwanted in UNWANTED_VARIANT_KEYWORDS) {
-            if (lowerCand.contains(unwanted) && !lowerTarget.contains(unwanted)) {
-                score -= 50
-            }
+        var score = titleScore + 40 + durationScore
+
+        val targetAlbum = normalizeText(target.cleanAlbum.orEmpty())
+        val candidateAlbum = normalizeText(candidate.cleanAlbum.orEmpty())
+        if (targetAlbum.isNotEmpty() && candidateAlbum.isNotEmpty() && targetAlbum == candidateAlbum) {
+            score += 20
+        }
+
+        if (candidate.isExplicit == target.isExplicit) {
+            score += 10
+        } else if (target.isExplicit && !candidate.isExplicit) {
+            score -= 10
         }
 
         return score
     }
 
+    private fun strictArtistTokenMatch(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        if (a.length < 4 || b.length < 4) return false
+        val wordsA = a.split(" ").filter { it.isNotBlank() }.toSet()
+        val wordsB = b.split(" ").filter { it.isNotBlank() }.toSet()
+        if (wordsA.isEmpty() || wordsB.isEmpty()) return false
+        return wordsA.containsAll(wordsB) || wordsB.containsAll(wordsA)
+    }
+
     /**
-     * Asynchronously pre-resolves the official ATV videoId and audio stream URL for [track]
+     * Asynchronously pre-resolves the official ATV videoId (if OMV) and audio stream URL for [track]
      * in the background so playback starts immediately when ExoPlayer opens the data source.
      */
     fun prefetchTrackAsync(track: Track) {
         registerTrack(track)
         if (track.videoId.isBlank()) return
         scope.launch {
-            val effectiveId = resolveOfficialAudioVideoId(track)
-            prefetchAsync(effectiveId)
+            if (track.preserveOriginalVideo) {
+                resolveAudioStream(track.videoId, allowAtvReplacement = false)
+            } else {
+                val effectiveId = resolveOfficialAudioVideoId(track)
+                prefetchAsync(effectiveId)
+            }
         }
     }
 
-    /**
-     * Asynchronously pre-resolves the audio stream URL for [videoId] in the background
-     * so playback starts immediately when ExoPlayer opens the data source.
-     */
     fun prefetchAsync(videoId: String) {
         if (videoId.isBlank() || getCachedStream(videoId) != null) return
         if (inFlightResolutions.containsKey(videoId)) return
         scope.launch {
-            resolveAudioStream(videoId)
+            resolveAudioStream(videoId, allowAtvReplacement = true)
         }
     }
 
     /**
-     * Resolves an ad-free official audio-only stream for [videoId] directly via InnerTube `/player`.
-     * If [videoId] corresponds to a non-ATV track (e.g. `MUSIC_VIDEO_TYPE_OMV`), it first resolves
-     * and switches to the official `MUSIC_VIDEO_TYPE_ATV` `videoId`.
+     * Resolves an ad-free audio-only stream for [videoId].
+     * When [allowAtvReplacement] is `false` (e.g. `Videos` search tab), plays [videoId] directly without
+     * any `OMV -> ATV` lookup or cache remapping.
      */
-    suspend fun resolveAudioStream(videoId: String): Result<StreamInfo> {
+    suspend fun resolveAudioStream(
+        videoId: String,
+        allowAtvReplacement: Boolean = true
+    ): Result<StreamInfo> {
         val registeredTrack = trackRegistry[videoId]
         val effectiveVideoId = when {
+            !allowAtvReplacement || registeredTrack?.preserveOriginalVideo == true -> videoId
             resolvedAtvIdCache[videoId] != null -> resolvedAtvIdCache[videoId]!!
-            registeredTrack != null && !registeredTrack.isOfficialAudio -> {
+            registeredTrack != null && shouldAttemptAtvReplacement(registeredTrack) -> {
                 resolveOfficialAudioVideoId(registeredTrack)
             }
             else -> videoId
         }
 
-        getCachedStream(effectiveVideoId)?.let { return Result.success(it) }
+        getCachedStream(effectiveVideoId, allowAtvReplacement = allowAtvReplacement)?.let {
+            return Result.success(it)
+        }
 
         inFlightResolutions[effectiveVideoId]?.let { existing ->
             return runCatching { existing.await() }.getOrElse { err ->
@@ -490,7 +419,13 @@ class StreamResolver(
 
         val deferred = scope.async {
             try {
-                performResolution(effectiveVideoId)
+                val result = performResolution(effectiveVideoId, registeredTrack)
+                // If a remapped ATV ID failed for any reason, fall back cleanly to the original videoId
+                if (result.isFailure && effectiveVideoId != videoId) {
+                    performResolution(videoId, registeredTrack)
+                } else {
+                    result
+                }
             } finally {
                 inFlightResolutions.remove(effectiveVideoId)
             }
@@ -499,15 +434,18 @@ class StreamResolver(
         return deferred.await()
     }
 
-    private suspend fun performResolution(videoId: String): Result<StreamInfo> {
-        val errors = mutableListOf<String>()
-
+    private suspend fun performDirectPlayerResolution(
+        videoId: String,
+        capturedDetailsOut: MutableList<InnerTubeParser.PlayerVideoDetails>? = null,
+        errorsOut: MutableList<String>? = null
+    ): Result<StreamInfo> {
         for (profile in clientProfiles) {
             val attempt = runCatching {
                 val response = innerTubeClient.player(
                     videoId = videoId,
                     profile = profile
                 )
+                capturedDetailsOut?.add(InnerTubeParser.extractPlayerVideoDetails(response))
                 InnerTubeParser.parsePlayerStreamInfo(
                     videoId = videoId,
                     root = response,
@@ -516,35 +454,179 @@ class StreamResolver(
             }
 
             if (attempt.isSuccess) {
-                val info = attempt.getOrThrow()
-                streamCache[videoId] = info
-                return Result.success(info)
+                return attempt
             } else {
                 val msg = attempt.exceptionOrNull()?.message ?: "unknown error"
-                errors.add("${profile.clientName}(${profile.clientVersion}): $msg")
+                errorsOut?.add("${profile.clientName}(${profile.clientVersion}): $msg")
             }
         }
 
-        // If all profiles failed due to a stale visitorData token, refresh visitorData once and retry VISIONOS_1_02
+        // Refresh visitorData once and retry VISIONOS_1_02 if all profiles failed
         innerTubeClient.ensureVisitorData(forceRefresh = true)
         val retryAttempt = runCatching {
             val profile = InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
             val response = innerTubeClient.player(videoId = videoId, profile = profile)
+            capturedDetailsOut?.add(InnerTubeParser.extractPlayerVideoDetails(response))
             InnerTubeParser.parsePlayerStreamInfo(
                 videoId = videoId,
                 root = response,
                 userAgent = profile.userAgent
             ).getOrThrow()
         }
-        if (retryAttempt.isSuccess) {
-            val info = retryAttempt.getOrThrow()
+        return retryAttempt
+    }
+
+    private suspend fun performResolution(
+        videoId: String,
+        registeredTrack: Track?
+    ): Result<StreamInfo> {
+        val errors = mutableListOf<String>()
+        val capturedDetails = mutableListOf<InnerTubeParser.PlayerVideoDetails>()
+
+        val directResult = performDirectPlayerResolution(
+            videoId = videoId,
+            capturedDetailsOut = capturedDetails,
+            errorsOut = errors
+        )
+        if (directResult.isSuccess) {
+            val info = directResult.getOrThrow()
             streamCache[videoId] = info
             return Result.success(info)
+        }
+
+        // If all InnerTube /player profiles failed specifically because the "- Topic" Art Track is
+        // geo-gated behind Music Premium (e.g. "Summers Over Interlude" ShwYOEHFMAk / "Views" eZMX5YjnorQ),
+        // locate an exact-duration (+/-5s), exact-artist/title playable YouTube audio upload.
+        val isMusicPremiumRestricted = capturedDetails.any {
+            it.reason?.contains("Music Premium", ignoreCase = true) == true
+        } || errors.any {
+            it.contains("Music Premium", ignoreCase = true)
+        }
+
+        if (isMusicPremiumRestricted) {
+            val bestDetails = capturedDetails.firstOrNull { !it.title.isNullOrBlank() }
+            val rescued = resolveStrictPlayableStreamForPremiumRestrictedTrack(
+                originalVideoId = videoId,
+                registeredTrack = registeredTrack,
+                playerDetails = bestDetails
+            )
+            if (rescued != null) {
+                streamCache[videoId] = rescued
+                return Result.success(rescued)
+            }
         }
 
         return Result.failure(
             IOException("Unable to resolve audio stream for $videoId. Attempts: ${errors.joinToString("; ")}")
         )
+    }
+
+    /**
+     * Strictly verified fallback used ONLY when YouTube's `/player` blocks an official `- Topic`
+     * album Art Track with `"This video is only available to Music Premium members"`.
+     * Requires exact title match, artist match, zero cover/remix/extended keywords, view count >= 5,000,
+     * and duration within ±5 seconds of the authoritative track length.
+     */
+    private suspend fun resolveStrictPlayableStreamForPremiumRestrictedTrack(
+        originalVideoId: String,
+        registeredTrack: Track?,
+        playerDetails: InnerTubeParser.PlayerVideoDetails?
+    ): StreamInfo? {
+        val rawTitle = registeredTrack?.title?.takeIf { it.isNotBlank() }
+            ?: playerDetails?.title?.takeIf { it.isNotBlank() }
+            ?: return null
+        val rawArtist = registeredTrack?.cleanArtist
+            ?.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            ?: playerDetails?.author
+                ?.removeSuffix("- Topic")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val expectedDuration = playerDetails?.lengthSeconds?.takeIf { it > 0 }
+            ?: registeredTrack?.durationSeconds?.takeIf { it > 0 }
+            ?: return null
+
+        val primaryArtistDisplay = rawArtist
+            .split(ARTIST_SPLIT_REGEX)
+            .firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: rawArtist
+        val primaryArtistNorm = normalizeText(primaryArtistDisplay)
+        val targetTitleBase = normalizeText(stripTitleDecorations(rawTitle))
+        if (primaryArtistNorm.isEmpty() || targetTitleBase.isEmpty()) return null
+
+        val query = "$primaryArtistDisplay - ${cleanSearchSegment(rawTitle)} audio"
+        val candidates = runCatching {
+            val root = innerTubeClient.youtubeWebSearch(query)
+            InnerTubeParser.parseYouTubeWebSearchCandidates(root)
+        }.getOrDefault(emptyList())
+
+        val lowerTargetTitle = rawTitle.lowercase()
+        val isTargetExplicit = registeredTrack?.isExplicit == true
+
+        val scored = candidates
+            .filter { it.videoId != originalVideoId }
+            .mapNotNull { cand ->
+                val candDur = cand.durationSeconds ?: return@mapNotNull null
+                val durDiff = abs(expectedDuration - candDur)
+                if (durDiff > 5) return@mapNotNull null
+                if (cand.viewCount < 5_000L) return@mapNotNull null
+
+                val lowerCandTitle = cand.title.lowercase()
+                for (unwanted in PREMIUM_RESCUE_UNWANTED_KEYWORDS) {
+                    if (lowerCandTitle.contains(unwanted) && !lowerTargetTitle.contains(unwanted)) {
+                        return@mapNotNull null
+                    }
+                }
+                if (isTargetExplicit && lowerCandTitle.contains("(clean)") && !lowerTargetTitle.contains("clean")) {
+                    return@mapNotNull null
+                }
+
+                // Strip "(Official Audio)", "(Audio)", "(Lyrics)", "[HQ]", album parentheticals, and artist prefix/suffix
+                val strippedTitle = stripTitleDecorations(cand.title)
+                val dashParts = strippedTitle.split(Regex("""\s*[-–—]\s*"""))
+                    .map(::normalizeText)
+                    .filter { it.isNotBlank() }
+
+                val normFullStripped = normalizeText(strippedTitle)
+                val titleMatches = normFullStripped == targetTitleBase ||
+                    dashParts.any { it == targetTitleBase }
+                if (!titleMatches) return@mapNotNull null
+
+                val normOwner = normalizeText(cand.owner.removeSuffix("- Topic"))
+                val artistInOwner = strictArtistTokenMatch(primaryArtistNorm, normOwner) ||
+                    (primaryArtistNorm.length >= 4 && normOwner.contains(primaryArtistNorm))
+                val artistInDash = dashParts.any { part ->
+                    strictArtistTokenMatch(primaryArtistNorm, part) ||
+                        (primaryArtistNorm.length >= 4 && part.split(" ").contains(primaryArtistNorm))
+                }
+                if (!artistInOwner && !artistInDash) return@mapNotNull null
+
+                var score = 100 - (durDiff * 8)
+                if (lowerCandTitle.contains("official audio") || lowerCandTitle.contains("(audio)")) {
+                    score += 25
+                }
+                if (artistInOwner) {
+                    score += 20
+                }
+                if (cand.viewCount >= 100_000L) {
+                    score += 20
+                } else if (cand.viewCount >= 25_000L) {
+                    score += 10
+                }
+                cand to score
+            }
+            .sortedByDescending { it.second }
+
+        for ((cand, _) in scored.take(3)) {
+            val attempt = performDirectPlayerResolution(cand.videoId)
+            if (attempt.isSuccess) {
+                val resolved = attempt.getOrThrow()
+                return resolved.copy(videoId = originalVideoId)
+            }
+        }
+        return null
     }
 
     private fun cleanSearchSegment(text: String): String {
@@ -577,17 +659,9 @@ class StreamResolver(
         return artist
             .split(ARTIST_SPLIT_REGEX)
             .map(::normalizeText)
-            .filter { it.isNotBlank() && it != "topic" }
+            .filter { it.isNotBlank() && it != "topic" && it != "release" }
             .map { it.removeSuffix(" topic").trim() }
-            .filter { it.isNotBlank() }
-    }
-
-    private fun wordOverlapRatio(a: String, b: String): Double {
-        val wordsA = a.split(" ").filter { it.isNotBlank() }.toSet()
-        val wordsB = b.split(" ").filter { it.isNotBlank() }.toSet()
-        if (wordsA.isEmpty() || wordsB.isEmpty()) return 0.0
-        val overlap = wordsA.intersect(wordsB).size
-        return overlap.toDouble() / minOf(wordsA.size, wordsB.size).toDouble()
+            .filter { it.isNotBlank() && it != "release" }
     }
 
     /**
@@ -596,9 +670,10 @@ class StreamResolver(
      * that map to that cache key.
      */
     fun getMatchingVideoIdsForCacheKey(cacheKey: String): Set<String> {
-        val result = mutableSetOf(cacheKey)
+        val cleanKey = cacheKey.removePrefix(RAW_VIDEO_CACHE_PREFIX)
+        val result = mutableSetOf(cleanKey)
         for ((orig, resolved) in resolvedAtvIdCache.entries) {
-            if (resolved == cacheKey) {
+            if (resolved == cleanKey) {
                 result.add(orig)
             }
         }
@@ -606,9 +681,11 @@ class StreamResolver(
     }
 
     companion object {
+        const val RAW_VIDEO_CACHE_PREFIX = "rawvideo_"
         private const val ATV_PREFS_NAME = "treblewave_atv_video_id_cache"
-        private const val MIN_ATV_MATCH_SCORE = 60
-        private const val MIN_OFFICIAL_AUDIO_FALLBACK_SCORE = 85
+        private const val ATV_CACHE_SCHEMA_KEY = "__atv_cache_schema_version__"
+        private const val ATV_CACHE_SCHEMA_VERSION = 2
+        private const val MIN_STRICT_ATV_SCORE = 95
         private val PAREN_BRACKET_REGEX = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
         private val OFFICIAL_VIDEO_SUFFIX_REGEX = Regex(
             """\b(official\s+(music\s+)?video|official\s+audio|lyric\s+video|music\s+video|hd|4k)\b""",
@@ -616,13 +693,16 @@ class StreamResolver(
         )
         private val DIACRITICS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
         private val NON_ALNUM_REGEX = Regex("""[^a-z0-9\s]""")
-        private val ARTIST_SPLIT_REGEX = Regex("""(?i)\s*(?:,|&|feat\.?|ft\.?|×|•)\s*""")
-        private val UNWANTED_VARIANT_KEYWORDS = listOf(
-            "karaoke", "instrumental", "slowed", "sped up", "nightcore", "8d audio", "tribute", "cover"
+        private val ARTIST_SPLIT_REGEX = Regex("""(?i)\s*(?:,|&|feat\.?|ft\.?|×|•|with)\s*""")
+        private val STRICT_UNWANTED_KEYWORDS = listOf(
+            "karaoke", "instrumental", "originally performed", "tribute", "cover",
+            "parody", "slowed", "sped up", "nightcore", "8d", "remix", "live",
+            "acoustic", "ringtone", "reaction", "1 hour", "hour version"
         )
-        private val FALLBACK_UNWANTED_KEYWORDS = listOf(
-            "karaoke", "instrumental", "slowed", "sped up", "nightcore", "8d audio", "tribute",
-            "cover", "parody", "remix", "live", "reaction", "1 hour", "hour version", "ringtone"
+        private val PREMIUM_RESCUE_UNWANTED_KEYWORDS = listOf(
+            "karaoke", "instrumental", "originally performed", "tribute", "cover",
+            "parody", "slowed", "sped up", "nightcore", "8d", "remix", "live",
+            "extended", "reaction", "sample", "1 hour", "hour version", "ringtone"
         )
     }
 }

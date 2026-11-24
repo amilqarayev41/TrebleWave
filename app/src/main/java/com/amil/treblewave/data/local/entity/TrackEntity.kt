@@ -26,8 +26,8 @@ data class TrackEntity(
     fun toDomain(): Track = Track(
         videoId = videoId,
         title = title,
-        artist = artist,
-        album = album,
+        artist = Track.sanitizeDisplayMetadata(artist) ?: "Unknown Artist",
+        album = Track.sanitizeDisplayMetadata(album),
         artistId = artistId,
         albumId = albumId,
         durationSeconds = durationSeconds,

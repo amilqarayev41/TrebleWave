@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -35,15 +39,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -57,7 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,7 +110,18 @@ fun AlbumDetailPage(
     onRemoveTrackFromPlaylist: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun dismissSearchKeyboardAndFocus() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    BackHandler {
+        dismissSearchKeyboardAndFocus()
+        onBack()
+    }
 
     val isPlaylist = albumPage?.isPlaylist == true
     var inPlaylistSearchQuery by remember(albumPage?.albumId) { mutableStateOf("") }
@@ -112,37 +131,25 @@ fun AlbumDetailPage(
     var renameText by remember(albumPage?.title) { mutableStateOf(albumPage?.title.orEmpty()) }
 
     if (showRenameDialog && onRenamePlaylist != null) {
-        AlertDialog(
+        OpaqueModalDialog(
+            title = "Rename playlist",
             onDismissRequest = { showRenameDialog = false },
-            containerColor = TrebleWaveColors.Gray20,
-            titleContentColor = TrebleWaveColors.White,
-            textContentColor = TrebleWaveColors.White,
-            title = {
-                Text(
-                    text = "Rename playlist",
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
+            content = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     singleLine = true,
                     label = { Text("Playlist name") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TrebleWaveColors.White,
-                        unfocusedTextColor = TrebleWaveColors.White,
-                        focusedBorderColor = TrebleWaveColors.White,
-                        unfocusedBorderColor = TrebleWaveColors.Gray40,
-                        focusedLabelColor = TrebleWaveColors.White,
-                        unfocusedLabelColor = TrebleWaveColors.Gray80
-                    ),
+                    colors = opaqueDialogTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
-            confirmButton = {
+            actions = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                }
                 TextButton(
+                    enabled = renameText.trim().isNotEmpty(),
                     onClick = {
                         val trimmed = renameText.trim()
                         if (trimmed.isNotEmpty()) {
@@ -153,35 +160,26 @@ fun AlbumDetailPage(
                 ) {
                     Text("Save", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
-                }
             }
         )
     }
 
     if (showDeleteConfirmDialog && onDeletePlaylist != null) {
-        AlertDialog(
+        OpaqueModalDialog(
+            title = "Delete playlist?",
             onDismissRequest = { showDeleteConfirmDialog = false },
-            containerColor = TrebleWaveColors.Gray20,
-            titleContentColor = TrebleWaveColors.White,
-            textContentColor = TrebleWaveColors.Gray80,
-            title = {
-                Text(
-                    text = "Delete playlist?",
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
+            content = {
                 Text(
                     text = "Are you sure you want to delete \"${albumPage?.title.orEmpty()}\"?",
-                    fontFamily = InterFontFamily
+                    fontFamily = InterFontFamily,
+                    color = TrebleWaveColors.Gray80,
+                    fontSize = 14.sp
                 )
             },
-            confirmButton = {
+            actions = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                }
                 TextButton(
                     onClick = {
                         showDeleteConfirmDialog = false
@@ -189,11 +187,6 @@ fun AlbumDetailPage(
                     }
                 ) {
                     Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
                 }
             }
         )
@@ -206,7 +199,12 @@ fun AlbumDetailPage(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = {
+                    dismissSearchKeyboardAndFocus()
+                    onBack()
+                }
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back"
@@ -444,9 +442,14 @@ fun AlbumDetailPage(
                                 ) {
                                     if (tracks.isNotEmpty()) {
                                         Button(
-                                            onClick = { onPlayAll(activeQueue) },
-                                            modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                            onClick = {
+                                                dismissSearchKeyboardAndFocus()
+                                                onPlayAll(activeQueue)
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.PlayArrow,
@@ -456,6 +459,7 @@ fun AlbumDetailPage(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Play",
+                                                fontSize = 14.sp,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -463,14 +467,17 @@ fun AlbumDetailPage(
 
                                         OutlinedButton(
                                             onClick = {
+                                                dismissSearchKeyboardAndFocus()
                                                 if (onShuffleAll != null) {
                                                     onShuffleAll(activeQueue)
                                                 } else {
                                                     onPlayAll(activeQueue.shuffled())
                                                 }
                                             },
-                                            modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Shuffle,
@@ -480,27 +487,27 @@ fun AlbumDetailPage(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Shuffle",
+                                                fontSize = 14.sp,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
                                     }
 
-                                    // Save to Library / Saved toggle button on Album pages
+                                    // Compact circular Save-to-Library icon button on Album pages so Play & Shuffle never truncate
                                     if (!isPlaylist && onToggleSaveAlbum != null) {
-                                        OutlinedButton(
-                                            onClick = onToggleSaveAlbum,
-                                            colors = if (isSaved) {
-                                                ButtonDefaults.outlinedButtonColors(
-                                                    containerColor = TrebleWaveColors.Gray20,
-                                                    contentColor = TrebleWaveColors.White
-                                                )
-                                            } else {
-                                                ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = TrebleWaveColors.White
-                                                )
+                                        OutlinedIconButton(
+                                            onClick = {
+                                                dismissSearchKeyboardAndFocus()
+                                                onToggleSaveAlbum()
                                             },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
+                                            colors = IconButtonDefaults.outlinedIconButtonColors(
+                                                containerColor = if (isSaved) TrebleWaveColors.Gray20 else Color.Transparent,
+                                                contentColor = TrebleWaveColors.White
+                                            ),
+                                            modifier = Modifier.size(42.dp)
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
@@ -509,71 +516,107 @@ fun AlbumDetailPage(
                                                     Icons.Default.BookmarkBorder
                                                 },
                                                 contentDescription = if (isSaved) "Saved to Library" else "Save to Library",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = if (isSaved) "Saved" else "Save",
-                                                maxLines = 1,
-                                                softWrap = false
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
 
-                                    // Compact non-truncating batch Download button with aggregate progress ring/percentage
+                                    // Batch Download button:
+                                    // - On Album pages (with Save icon): compact circular icon button (with progress ring)
+                                    // - On Playlist pages: labeled 'Download' (changing to 'Offline' when downloaded)
                                     if (tracks.isNotEmpty()) {
-                                        OutlinedButton(
-                                            onClick = { onDownloadAll(tracks) },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            when {
-                                                isBatchDownloading -> {
-                                                    CircularProgressIndicator(
-                                                        progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
-                                                        modifier = Modifier.size(16.dp),
-                                                        strokeWidth = 2.dp,
-                                                        color = TrebleWaveColors.White,
-                                                        trackColor = TrebleWaveColors.Gray40
-                                                    )
-                                                    Spacer(modifier = Modifier.width(5.dp))
-                                                    Text(
-                                                        text = "${aggregateDownloadPercent.toInt()}%",
-                                                        fontSize = 12.sp,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
+                                        if (!isPlaylist && onToggleSaveAlbum != null) {
+                                            OutlinedIconButton(
+                                                onClick = {
+                                                    dismissSearchKeyboardAndFocus()
+                                                    onDownloadAll(tracks)
+                                                },
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
+                                                colors = IconButtonDefaults.outlinedIconButtonColors(
+                                                    containerColor = if (isAllDownloaded) TrebleWaveColors.Gray20 else Color.Transparent,
+                                                    contentColor = TrebleWaveColors.White
+                                                ),
+                                                modifier = Modifier.size(42.dp)
+                                            ) {
+                                                when {
+                                                    isBatchDownloading -> {
+                                                        CircularProgressIndicator(
+                                                            progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
+                                                            modifier = Modifier.size(18.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = TrebleWaveColors.White,
+                                                            trackColor = TrebleWaveColors.Gray40
+                                                        )
+                                                    }
+                                                    isAllDownloaded -> {
+                                                        Icon(
+                                                            imageVector = Icons.Default.DownloadDone,
+                                                            contentDescription = "Offline",
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                    else -> {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Download,
+                                                            contentDescription = "Download album",
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
                                                 }
-
-                                                isAllDownloaded -> {
-                                                    Icon(
-                                                        imageVector = Icons.Default.DownloadDone,
-                                                        contentDescription = "All songs downloaded",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    if (isPlaylist || onToggleSaveAlbum == null) {
-                                                        Spacer(modifier = Modifier.width(4.dp))
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    dismissSearchKeyboardAndFocus()
+                                                    onDownloadAll(tracks)
+                                                },
+                                                modifier = Modifier.height(42.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                            ) {
+                                                when {
+                                                    isBatchDownloading -> {
+                                                        CircularProgressIndicator(
+                                                            progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
+                                                            modifier = Modifier.size(16.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = TrebleWaveColors.White,
+                                                            trackColor = TrebleWaveColors.Gray40
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
                                                         Text(
-                                                            text = "Offline",
+                                                            text = "${aggregateDownloadPercent.toInt()}%",
+                                                            fontSize = 13.sp,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
                                                     }
-                                                }
 
-                                                else -> {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Download,
-                                                        contentDescription = "Download all",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    if (isPlaylist || onToggleSaveAlbum == null) {
+                                                    isAllDownloaded -> {
+                                                        Icon(
+                                                            imageVector = Icons.Default.DownloadDone,
+                                                            contentDescription = "Offline",
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            text = if (downloadedTracksCount > 0) {
-                                                                "$downloadedTracksCount/${tracks.size}"
-                                                            } else {
-                                                                "Save"
-                                                            },
+                                                            text = "Offline",
+                                                            fontSize = 13.sp,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+
+                                                    else -> {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Download,
+                                                            contentDescription = "Download",
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = "Download",
+                                                            fontSize = 13.sp,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -601,6 +644,10 @@ fun AlbumDetailPage(
                                     value = inPlaylistSearchQuery,
                                     onValueChange = { inPlaylistSearchQuery = it },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { dismissSearchKeyboardAndFocus() }
+                                    ),
                                     placeholder = {
                                         Text(
                                             text = "Find in ${if (isPlaylist) "playlist" else "album"}...",
@@ -619,7 +666,12 @@ fun AlbumDetailPage(
                                     },
                                     trailingIcon = if (inPlaylistSearchQuery.isNotEmpty()) {
                                         {
-                                            IconButton(onClick = { inPlaylistSearchQuery = "" }) {
+                                            IconButton(
+                                                onClick = {
+                                                    inPlaylistSearchQuery = ""
+                                                    dismissSearchKeyboardAndFocus()
+                                                }
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Clear,
                                                     contentDescription = "Clear search",
@@ -666,7 +718,10 @@ fun AlbumDetailPage(
                                                 .background(
                                                     if (selected) TrebleWaveColors.White else TrebleWaveColors.Gray20
                                                 )
-                                                .clickable { sortOrder = option }
+                                                .clickable {
+                                                    dismissSearchKeyboardAndFocus()
+                                                    sortOrder = option
+                                                }
                                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -715,7 +770,10 @@ fun AlbumDetailPage(
                                 track = track,
                                 trackNumber = index + 1,
                                 isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                onTrackClick = { clicked -> onTrackClick(clicked, displayedTracks) },
+                                onTrackClick = { clicked ->
+                                    dismissSearchKeyboardAndFocus()
+                                    onTrackClick(clicked, displayedTracks)
+                                },
                                 onToggleLike = onToggleLike,
                                 onToggleDownload = onToggleDownload,
                                 onRemoveFromPlaylist = if (isPlaylist) onRemoveTrackFromPlaylist else null,

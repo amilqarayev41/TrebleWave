@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +90,8 @@ fun YtmNavHost(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: Screen.HOME.route
@@ -98,6 +103,13 @@ fun YtmNavHost(
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
+
+    LaunchedEffect(showNowPlayingSheet) {
+        if (showNowPlayingSheet) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     val homeViewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.provideFactory(
@@ -131,6 +143,8 @@ fun YtmNavHost(
     }
 
     fun navigateToTab(screen: Screen) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (currentRoute != screen.route) {
             navController.navigate(screen.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
@@ -326,7 +340,11 @@ fun YtmNavHost(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         MiniPlayerBar(
                             playerState = playerState,
-                            onOpenNowPlaying = { showNowPlayingSheet = true },
+                            onOpenNowPlaying = {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                showNowPlayingSheet = true
+                            },
                             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                             onSkipNext = appContainer.playerConnection::skipToNext,

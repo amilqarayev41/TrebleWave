@@ -70,7 +70,12 @@ class DownloadUtil(
         val rawKey = dataSpec.key
             ?: dataSpec.uri.lastPathSegment
             ?: dataSpec.uri.toString()
-        streamResolver.getEffectiveCacheKey(rawKey)
+        if (dataSpec.uri.host == YTM_VIDEO_HOST || rawKey.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX)) {
+            val cleanId = rawKey.removePrefix(StreamResolver.RAW_VIDEO_CACHE_PREFIX)
+            "${StreamResolver.RAW_VIDEO_CACHE_PREFIX}$cleanId"
+        } else {
+            streamResolver.getEffectiveCacheKey(rawKey)
+        }
     }
 
     private val okHttpDataSourceFactory: DataSource.Factory by lazy {
@@ -78,21 +83,23 @@ class DownloadUtil(
     }
 
     /**
-     * Resolves `ytm://track/<videoId>` URIs (or cached redirect URIs keyed by `videoId`) into real
-     * adaptive audio stream URLs right before network opens.
-     * Also keeps the reported URI as `ytm://track/<videoId>` so [SimpleCache] metadata never persists
-     * an expiring `googlevideo.com` URL across sessions.
+     * Resolves `ytm://track/<videoId>` and `ytm://video/<videoId>` URIs into real adaptive audio
+     * stream URLs right before network opens.
      */
     val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
         ResolvingDataSource.Factory(
             okHttpDataSourceFactory,
             object : ResolvingDataSource.Resolver {
                 override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                    val isExplicitVideo = isExplicitVideoRequest(dataSpec)
                     val videoId = extractVideoId(dataSpec)
                         ?: throw IOException("Missing videoId in DataSpec: ${dataSpec.uri}")
 
                     val streamInfo = runBlocking {
-                        streamResolver.resolveAudioStream(videoId).getOrElse { error ->
+                        streamResolver.resolveAudioStream(
+                            videoId = videoId,
+                            allowAtvReplacement = !isExplicitVideo
+                        ).getOrElse { error ->
                             throw IOException(
                                 "Stream resolution failed for $videoId: ${error.message}",
                                 error
@@ -102,9 +109,15 @@ class DownloadUtil(
 
                     onStreamAccessedCallback?.invoke()
 
+                    val resolvedCacheKey = if (isExplicitVideo) {
+                        "${StreamResolver.RAW_VIDEO_CACHE_PREFIX}$videoId"
+                    } else {
+                        streamInfo.videoId
+                    }
+
                     return dataSpec.buildUpon()
                         .setUri(Uri.parse(streamInfo.streamUrl))
-                        .setKey(streamInfo.videoId)
+                        .setKey(resolvedCacheKey)
                         .setHttpRequestHeaders(
                             mapOf("User-Agent" to streamInfo.userAgent)
                         )
@@ -148,20 +161,37 @@ class DownloadUtil(
         }
     }
 
+    private fun isExplicitVideoRequest(dataSpec: DataSpec): Boolean {
+        if (dataSpec.uri.scheme == YTM_URI_SCHEME && dataSpec.uri.host == YTM_VIDEO_HOST) {
+            return true
+        }
+        return dataSpec.key?.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) == true
+    }
+
     private fun extractVideoId(dataSpec: DataSpec): String? {
-        dataSpec.key?.takeIf { it.isNotBlank() }?.let { return it }
+        dataSpec.key
+            ?.removePrefix(StreamResolver.RAW_VIDEO_CACHE_PREFIX)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
         if (dataSpec.uri.scheme == YTM_URI_SCHEME) {
-            return dataSpec.uri.lastPathSegment?.takeIf { it.isNotBlank() }
+            return dataSpec.uri.lastPathSegment
+                ?.removePrefix(StreamResolver.RAW_VIDEO_CACHE_PREFIX)
+                ?.takeIf { it.isNotBlank() }
         }
         return null
     }
 
     companion object {
         const val YTM_URI_SCHEME = "ytm"
+        const val YTM_TRACK_HOST = "track"
+        const val YTM_VIDEO_HOST = "video"
         const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "ytm_download_channel"
         private const val MIN_CACHED_STREAM_BYTES = 32 * 1024L // 32 KB minimum to count as cached audio
 
         fun buildTrackUri(videoId: String): Uri =
-            Uri.parse("$YTM_URI_SCHEME://track/$videoId")
+            Uri.parse("$YTM_URI_SCHEME://$YTM_TRACK_HOST/$videoId")
+
+        fun buildVideoUri(videoId: String): Uri =
+            Uri.parse("$YTM_URI_SCHEME://$YTM_VIDEO_HOST/$videoId")
     }
 }
