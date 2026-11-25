@@ -27,10 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -522,7 +519,7 @@ private fun AddToPlaylistBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    imageVector = MaterialSymbolsRounded.PlaylistAdd,
                     contentDescription = null,
                     tint = TrebleWaveColors.White,
                     modifier = Modifier.size(24.dp)
@@ -550,7 +547,7 @@ private fun AddToPlaylistBottomSheet(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = MaterialSymbolsRounded.Add,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -577,7 +574,7 @@ private fun AddToPlaylistBottomSheet(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                        imageVector = MaterialSymbolsRounded.QueueMusic,
                         contentDescription = null,
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(36.dp)

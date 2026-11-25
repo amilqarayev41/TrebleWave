@@ -22,19 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.NorthWest
-import androidx.compose.material.icons.rounded.OndemandVideo
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -179,7 +167,7 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = MaterialSymbolsRounded.Search,
                     contentDescription = "Search",
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(20.dp)
@@ -227,7 +215,7 @@ fun SearchScreen(
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Clear,
+                            imageVector = MaterialSymbolsRounded.Close,
                             contentDescription = "Clear search",
                             tint = TrebleWaveColors.Gray80,
                             modifier = Modifier.size(18.dp)
@@ -639,7 +627,7 @@ private fun LiveSuggestionsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = MaterialSymbolsRounded.Search,
                     contentDescription = null,
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(18.dp)
@@ -659,7 +647,7 @@ private fun LiveSuggestionsPanel(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.NorthWest,
+                        imageVector = MaterialSymbolsRounded.NorthWest,
                         contentDescription = "Fill query",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(16.dp)
@@ -729,7 +717,7 @@ private fun RecentSearchesList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.History,
+                    imageVector = MaterialSymbolsRounded.History,
                     contentDescription = null,
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(20.dp)
@@ -749,7 +737,7 @@ private fun RecentSearchesList(
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.NorthWest,
+                        imageVector = MaterialSymbolsRounded.NorthWest,
                         contentDescription = "Edit search query",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(16.dp)
@@ -760,7 +748,7 @@ private fun RecentSearchesList(
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = MaterialSymbolsRounded.Close,
                         contentDescription = "Remove from recent searches",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(18.dp)
@@ -800,9 +788,9 @@ private fun SectionMoreButton(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = if (expanded) {
-                    Icons.Rounded.KeyboardArrowUp
+                    MaterialSymbolsRounded.KeyboardArrowUp
                 } else {
-                    Icons.Rounded.KeyboardArrowDown
+                    MaterialSymbolsRounded.KeyboardArrowDown
                 },
                 contentDescription = null,
                 tint = TrebleWaveColors.Gray80,
@@ -838,7 +826,7 @@ private fun ArtistSearchResultRow(
             contentDescription = artist.name,
             cornerRadius = 24.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.Rounded.Person,
+            placeholderIcon = MaterialSymbolsRounded.Person,
             modifier = Modifier.size(48.dp)
         )
 
@@ -885,7 +873,7 @@ private fun AlbumSearchResultRow(
             contentDescription = album.title,
             cornerRadius = 10.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.Rounded.Album,
+            placeholderIcon = MaterialSymbolsRounded.Album,
             modifier = Modifier.size(48.dp)
         )
 
@@ -939,7 +927,7 @@ private fun PlaylistSearchResultRow(
             contentDescription = playlist.title,
             cornerRadius = 10.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+            placeholderIcon = MaterialSymbolsRounded.QueueMusic,
             modifier = Modifier.size(48.dp)
         )
 
@@ -993,7 +981,7 @@ private fun VideoSearchResultRow(
                 contentDescription = track.title,
                 cornerRadius = 8.dp,
                 targetSizePx = 512,
-                placeholderIcon = Icons.Rounded.OndemandVideo,
+                placeholderIcon = MaterialSymbolsRounded.OndemandVideo,
                 modifier = Modifier.fillMaxSize()
             )
             track.formattedDuration?.let { duration ->
@@ -1022,7 +1010,7 @@ private fun VideoSearchResultRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isCurrentTrack) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = MaterialSymbolsRounded.GraphicEq,
                         contentDescription = "Currently playing",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier

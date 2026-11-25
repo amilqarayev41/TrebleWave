@@ -38,27 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ClearAll
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -546,7 +526,7 @@ private fun NowPlayingTopBar(
     ) {
         IconButton(onClick = onCollapse) {
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
                 contentDescription = "Collapse player",
                 tint = TrebleWaveColors.White,
                 modifier = Modifier.size(30.dp)
@@ -564,7 +544,7 @@ private fun NowPlayingTopBar(
 
         IconButton(onClick = onOpenTrackMenu) {
             Icon(
-                imageVector = Icons.Rounded.MoreVert,
+                imageVector = MaterialSymbolsRounded.MoreVert,
                 contentDescription = "Track options",
                 tint = TrebleWaveColors.White,
                 modifier = Modifier.size(24.dp)
@@ -638,7 +618,7 @@ private fun CompactPlayingHeader(
                     )
                 } else {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        imageVector = if (isPlaying) MaterialSymbolsRounded.Pause else MaterialSymbolsRounded.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier.size(26.dp)
@@ -782,7 +762,7 @@ private fun FullPlayerMainContent(
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
-                    imageVector = if (track.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    imageVector = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
                     contentDescription = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
                     tint = if (track.isLiked) TrebleWaveColors.White else TrebleWaveColors.Gray80,
                     modifier = Modifier.size(26.dp)
@@ -862,7 +842,7 @@ private fun FullPlayerMainContent(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = Icons.Rounded.Shuffle,
+                        imageVector = MaterialSymbolsRounded.Shuffle,
                         contentDescription = "Toggle shuffle",
                         tint = if (playerState.shuffleEnabled) {
                             TrebleWaveColors.White
@@ -887,7 +867,7 @@ private fun FullPlayerMainContent(
                 modifier = Modifier.size(52.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
+                    imageVector = MaterialSymbolsRounded.SkipPrevious,
                     contentDescription = "Previous",
                     tint = TrebleWaveColors.White,
                     modifier = Modifier.size(36.dp)
@@ -912,9 +892,9 @@ private fun FullPlayerMainContent(
                 } else {
                     Icon(
                         imageVector = if (playerState.isPlaying) {
-                            Icons.Rounded.Pause
+                            MaterialSymbolsRounded.Pause
                         } else {
-                            Icons.Rounded.PlayArrow
+                            MaterialSymbolsRounded.PlayArrow
                         },
                         contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                         tint = Color.Black,
@@ -929,7 +909,7 @@ private fun FullPlayerMainContent(
                 modifier = Modifier.size(52.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipNext,
+                    imageVector = MaterialSymbolsRounded.SkipNext,
                     contentDescription = "Next",
                     tint = if (playerState.hasNext) {
                         TrebleWaveColors.White
@@ -942,9 +922,9 @@ private fun FullPlayerMainContent(
 
             val isRepeatActive = playerState.repeatMode != Player.REPEAT_MODE_OFF
             val repeatIcon = if (playerState.repeatMode == Player.REPEAT_MODE_ONE) {
-                Icons.Rounded.RepeatOne
+                MaterialSymbolsRounded.RepeatOne
             } else {
-                Icons.Rounded.Repeat
+                MaterialSymbolsRounded.Repeat
             }
             IconButton(
                 onClick = onCycleRepeatMode,
@@ -1097,7 +1077,7 @@ private fun UpNextQueuePanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Radio,
+                        imageVector = MaterialSymbolsRounded.Radio,
                         contentDescription = "Autoplay",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier.size(15.dp)
@@ -1131,7 +1111,7 @@ private fun UpNextQueuePanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ClearAll,
+                            imageVector = MaterialSymbolsRounded.ClearAll,
                             contentDescription = "Clear Queue",
                             tint = TrebleWaveColors.Gray80,
                             modifier = Modifier.size(16.dp)
@@ -1262,7 +1242,7 @@ private fun UpNextQueuePanel(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DragHandle,
+                                imageVector = MaterialSymbolsRounded.DragHandle,
                                 contentDescription = "Drag to reorder",
                                 tint = if (isBeingDragged) TrebleWaveColors.White else TrebleWaveColors.Gray80,
                                 modifier = Modifier.size(22.dp)
@@ -1286,7 +1266,7 @@ private fun UpNextQueuePanel(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (isCurrent) {
                                     Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
+                                        imageVector = MaterialSymbolsRounded.GraphicEq,
                                         contentDescription = "Now playing",
                                         tint = TrebleWaveColors.White,
                                         modifier = Modifier
@@ -1324,7 +1304,7 @@ private fun UpNextQueuePanel(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = MaterialSymbolsRounded.Close,
                                 contentDescription = "Remove from queue",
                                 tint = TrebleWaveColors.Gray80,
                                 modifier = Modifier.size(16.dp)
@@ -1365,7 +1345,7 @@ private fun LyricsPanel(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lyrics,
+                    imageVector = MaterialSymbolsRounded.Lyrics,
                     contentDescription = null,
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(44.dp)
@@ -1518,7 +1498,7 @@ private fun LyricsPanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lyrics,
+                            imageVector = MaterialSymbolsRounded.Lyrics,
                             contentDescription = "Re-sync lyrics",
                             tint = TrebleWaveColors.White,
                             modifier = Modifier.size(14.dp)
@@ -1680,9 +1660,9 @@ private fun RelatedPanel(
                                         cornerRadius = 12.dp,
                                         targetSizePx = 512,
                                         placeholderIcon = if (pl.isAlbum) {
-                                            Icons.Rounded.Album
+                                            MaterialSymbolsRounded.Album
                                         } else {
-                                            Icons.AutoMirrored.Rounded.QueueMusic
+                                            MaterialSymbolsRounded.QueueMusic
                                         },
                                         modifier = Modifier.size(116.dp)
                                     )
@@ -1745,7 +1725,7 @@ private fun RelatedPanel(
                                         contentDescription = artist.name,
                                         cornerRadius = 46.dp,
                                         targetSizePx = 512,
-                                        placeholderIcon = Icons.Rounded.Person,
+                                        placeholderIcon = MaterialSymbolsRounded.Person,
                                         modifier = Modifier.size(92.dp)
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))

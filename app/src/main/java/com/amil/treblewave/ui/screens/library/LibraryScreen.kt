@@ -24,25 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Storage
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -416,7 +398,7 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = MaterialSymbolsRounded.Refresh,
                             contentDescription = "Sync Library",
                             modifier = Modifier.size(16.dp)
                         )
@@ -505,7 +487,7 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                        imageVector = MaterialSymbolsRounded.Sort,
                         contentDescription = "Sort library",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier.size(16.dp)
@@ -522,7 +504,7 @@ fun LibraryScreen(
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(16.dp)
@@ -548,7 +530,7 @@ fun LibraryScreen(
                             trailingIcon = if (isActive) {
                                 {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = MaterialSymbolsRounded.Check,
                                         contentDescription = "Selected",
                                         tint = TrebleWaveColors.White,
                                         modifier = Modifier.size(18.dp)
@@ -752,7 +734,7 @@ private fun LikedSongsList(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Download,
+                            imageVector = MaterialSymbolsRounded.Download,
                             contentDescription = "Download All",
                             modifier = Modifier.size(16.dp)
                         )
@@ -762,7 +744,7 @@ private fun LikedSongsList(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shuffle,
+                            imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -778,7 +760,7 @@ private fun LikedSongsList(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -996,7 +978,7 @@ private fun DownloadedCollectionsList(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = Icons.Rounded.DownloadDone,
+                imageVector = MaterialSymbolsRounded.DownloadDone,
                 contentDescription = null,
                 tint = TrebleWaveColors.Gray80,
                 modifier = Modifier.size(42.dp)
@@ -1043,7 +1025,7 @@ private fun DownloadedCollectionsList(
                     contentDescription = collection.title,
                     cornerRadius = 10.dp,
                     targetSizePx = 512,
-                    placeholderIcon = if (collection.isAlbum) Icons.Rounded.Album else Icons.AutoMirrored.Rounded.QueueMusic,
+                    placeholderIcon = if (collection.isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                     modifier = Modifier.size(52.dp)
                 )
                 Spacer(modifier = Modifier.width(14.dp))
@@ -1067,7 +1049,7 @@ private fun DownloadedCollectionsList(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.DownloadDone,
+                    imageVector = MaterialSymbolsRounded.DownloadDone,
                     contentDescription = "Offline",
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier
@@ -1075,7 +1057,7 @@ private fun DownloadedCollectionsList(
                         .size(18.dp)
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                     contentDescription = "Open",
                     tint = TrebleWaveColors.Gray80
                 )
@@ -1105,7 +1087,7 @@ private fun DownloadedSongsList(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = if (isCachedSection) Icons.Rounded.Storage else Icons.Rounded.DownloadDone,
+                imageVector = if (isCachedSection) MaterialSymbolsRounded.Storage else MaterialSymbolsRounded.DownloadDone,
                 contentDescription = null,
                 tint = TrebleWaveColors.Gray80,
                 modifier = Modifier.size(44.dp)
@@ -1167,7 +1149,7 @@ private fun DownloadedSongsList(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shuffle,
+                            imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1183,7 +1165,7 @@ private fun DownloadedSongsList(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1255,7 +1237,7 @@ private fun PlaylistsList(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = MaterialSymbolsRounded.Add,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1341,9 +1323,9 @@ private fun PlaylistsList(
                             cornerRadius = 10.dp,
                             targetSizePx = 512,
                             placeholderIcon = if (playlist.isAlbum) {
-                                Icons.Rounded.Album
+                                MaterialSymbolsRounded.Album
                             } else {
-                                Icons.AutoMirrored.Rounded.QueueMusic
+                                MaterialSymbolsRounded.QueueMusic
                             },
                             modifier = Modifier.size(52.dp)
                         )
@@ -1396,7 +1378,7 @@ private fun PlaylistsList(
                             )
                         } else if (dlCount > 0) {
                             Icon(
-                                imageVector = Icons.Rounded.DownloadDone,
+                                imageVector = MaterialSymbolsRounded.DownloadDone,
                                 contentDescription = "Downloaded",
                                 tint = TrebleWaveColors.Gray80,
                                 modifier = Modifier
@@ -1412,7 +1394,7 @@ private fun PlaylistsList(
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
+                                        imageVector = MaterialSymbolsRounded.MoreVert,
                                         contentDescription = "Options",
                                         tint = TrebleWaveColors.Gray80,
                                         modifier = Modifier.size(20.dp)
@@ -1434,7 +1416,7 @@ private fun PlaylistsList(
                                             },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Edit,
+                                                    imageVector = MaterialSymbolsRounded.Edit,
                                                     contentDescription = null,
                                                     tint = TrebleWaveColors.White
                                                 )
@@ -1456,7 +1438,7 @@ private fun PlaylistsList(
                                             },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    imageVector = MaterialSymbolsRounded.Delete,
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.error
                                                 )
@@ -1471,7 +1453,7 @@ private fun PlaylistsList(
                             }
                         } else {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                                 contentDescription = "Open",
                                 tint = TrebleWaveColors.Gray80
                             )
@@ -1500,7 +1482,7 @@ private fun SavedArtistsList(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = Icons.Rounded.Person,
+                imageVector = MaterialSymbolsRounded.Person,
                 contentDescription = null,
                 tint = TrebleWaveColors.Gray80,
                 modifier = Modifier.size(44.dp)
@@ -1555,7 +1537,7 @@ private fun SavedArtistsList(
                         contentDescription = artist.name,
                         cornerRadius = 26.dp,
                         targetSizePx = 512,
-                        placeholderIcon = Icons.Rounded.Person,
+                        placeholderIcon = MaterialSymbolsRounded.Person,
                         modifier = Modifier.size(52.dp)
                     )
                     Spacer(modifier = Modifier.width(14.dp))
@@ -1585,7 +1567,7 @@ private fun SavedArtistsList(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreVert,
+                                imageVector = MaterialSymbolsRounded.MoreVert,
                                 contentDescription = "Artist options",
                                 tint = TrebleWaveColors.Gray80,
                                 modifier = Modifier.size(20.dp)
@@ -1606,7 +1588,7 @@ private fun SavedArtistsList(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        imageVector = MaterialSymbolsRounded.Delete,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error
                                     )
@@ -1786,7 +1768,7 @@ private fun LocalFilesSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
+                    imageVector = MaterialSymbolsRounded.FolderOpen,
                     contentDescription = null,
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(44.dp)
@@ -1854,7 +1836,7 @@ private fun LocalFilesSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
+                    imageVector = MaterialSymbolsRounded.FolderOpen,
                     contentDescription = null,
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(40.dp)
@@ -1867,7 +1849,7 @@ private fun LocalFilesSection(
                 )
                 OutlinedButton(onClick = onScanLocalFiles) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = MaterialSymbolsRounded.Refresh,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1908,7 +1890,7 @@ private fun LocalFilesSection(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = MaterialSymbolsRounded.Refresh,
                             contentDescription = "Rescan local files",
                             modifier = Modifier.size(16.dp)
                         )
@@ -1918,7 +1900,7 @@ private fun LocalFilesSection(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shuffle,
+                            imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1934,7 +1916,7 @@ private fun LocalFilesSection(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )

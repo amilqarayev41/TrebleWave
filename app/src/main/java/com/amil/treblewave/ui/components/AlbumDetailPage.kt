@@ -25,21 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -215,7 +201,7 @@ fun AlbumDetailPage(
                 }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    imageVector = MaterialSymbolsRounded.ArrowBack,
                     contentDescription = "Back"
                 )
             }
@@ -235,7 +221,7 @@ fun AlbumDetailPage(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Edit,
+                        imageVector = MaterialSymbolsRounded.Edit,
                         contentDescription = "Rename playlist",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier.size(20.dp)
@@ -245,7 +231,7 @@ fun AlbumDetailPage(
             if (isPlaylist && onDeletePlaylist != null) {
                 IconButton(onClick = { showDeleteConfirmDialog = true }) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        imageVector = MaterialSymbolsRounded.Delete,
                         contentDescription = "Delete playlist",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(20.dp)
@@ -360,9 +346,9 @@ fun AlbumDetailPage(
                                 cornerRadius = 16.dp,
                                 targetSizePx = 1080,
                                 placeholderIcon = if (isPlaylist) {
-                                    Icons.AutoMirrored.Rounded.QueueMusic
+                                    MaterialSymbolsRounded.QueueMusic
                                 } else {
-                                    Icons.Rounded.Album
+                                    MaterialSymbolsRounded.Album
                                 },
                                 modifier = Modifier.size(204.dp)
                             )
@@ -461,7 +447,7 @@ fun AlbumDetailPage(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
+                                                imageVector = MaterialSymbolsRounded.PlayArrow,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -489,7 +475,7 @@ fun AlbumDetailPage(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Shuffle,
+                                                imageVector = MaterialSymbolsRounded.Shuffle,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -520,9 +506,9 @@ fun AlbumDetailPage(
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
-                                                    Icons.Rounded.Bookmark
+                                                    MaterialSymbolsRounded.BookmarkFilled
                                                 } else {
-                                                    Icons.Rounded.BookmarkBorder
+                                                    MaterialSymbolsRounded.Bookmark
                                                 },
                                                 contentDescription = if (isSaved) "Saved to Library" else "Save to Library",
                                                 modifier = Modifier.size(19.dp)
@@ -560,14 +546,14 @@ fun AlbumDetailPage(
                                                     }
                                                     isAllDownloaded -> {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.DownloadDone,
+                                                            imageVector = MaterialSymbolsRounded.DownloadDone,
                                                             contentDescription = "Offline",
                                                             modifier = Modifier.size(19.dp)
                                                         )
                                                     }
                                                     else -> {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Download,
+                                                            imageVector = MaterialSymbolsRounded.Download,
                                                             contentDescription = "Download album",
                                                             modifier = Modifier.size(19.dp)
                                                         )
@@ -603,7 +589,7 @@ fun AlbumDetailPage(
 
                                                     isAllDownloaded -> {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.DownloadDone,
+                                                            imageVector = MaterialSymbolsRounded.DownloadDone,
                                                             contentDescription = "Offline",
                                                             modifier = Modifier.size(17.dp)
                                                         )
@@ -618,7 +604,7 @@ fun AlbumDetailPage(
 
                                                     else -> {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Download,
+                                                            imageVector = MaterialSymbolsRounded.Download,
                                                             contentDescription = "Download",
                                                             modifier = Modifier.size(17.dp)
                                                         )
@@ -663,7 +649,7 @@ fun AlbumDetailPage(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Search,
+                                            imageVector = MaterialSymbolsRounded.Search,
                                             contentDescription = "Search tracks",
                                             tint = TrebleWaveColors.Gray80,
                                             modifier = Modifier.size(20.dp)
@@ -711,7 +697,7 @@ fun AlbumDetailPage(
                                                 modifier = Modifier.size(28.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Clear,
+                                                    imageVector = MaterialSymbolsRounded.Close,
                                                     contentDescription = "Clear search",
                                                     tint = TrebleWaveColors.Gray80,
                                                     modifier = Modifier.size(18.dp)
@@ -731,7 +717,7 @@ fun AlbumDetailPage(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                        imageVector = MaterialSymbolsRounded.Sort,
                                         contentDescription = "Sort order",
                                         tint = TrebleWaveColors.Gray80,
                                         modifier = Modifier.size(16.dp)

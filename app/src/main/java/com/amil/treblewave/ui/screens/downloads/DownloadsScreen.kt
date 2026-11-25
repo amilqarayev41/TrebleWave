@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 
 @Composable
 fun DownloadsScreen(
@@ -80,7 +78,7 @@ fun DownloadsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = viewModel::clearAllDownloads) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = MaterialSymbolsRounded.Delete,
                             contentDescription = "Clear all downloads",
                             modifier = Modifier.size(18.dp)
                         )
@@ -97,7 +95,7 @@ fun DownloadsScreen(
                         enabled = downloadedCount > 0
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )

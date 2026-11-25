@@ -18,15 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Shuffle
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,7 +84,7 @@ fun ArtistDetailPage(
         ) {
             IconButton(onClick = onBack) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    imageVector = MaterialSymbolsRounded.ArrowBack,
                     contentDescription = "Back"
                 )
             }
@@ -121,7 +113,7 @@ fun ArtistDetailPage(
                     modifier = Modifier.padding(end = 6.dp)
                 ) {
                     Icon(
-                        imageVector = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.PersonAdd,
+                        imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -192,7 +184,7 @@ fun ArtistDetailPage(
                                 contentDescription = artistPage.name,
                                 cornerRadius = 18.dp,
                                 targetSizePx = 1080,
-                                placeholderIcon = Icons.Rounded.Person,
+                                placeholderIcon = MaterialSymbolsRounded.Person,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(210.dp)
@@ -234,7 +226,7 @@ fun ArtistDetailPage(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
+                                            imageVector = MaterialSymbolsRounded.PlayArrow,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -258,7 +250,7 @@ fun ArtistDetailPage(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Shuffle,
+                                            imageVector = MaterialSymbolsRounded.Shuffle,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -283,7 +275,7 @@ fun ArtistDetailPage(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Radio,
+                                            imageVector = MaterialSymbolsRounded.Radio,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -452,7 +444,7 @@ private fun DiscographyCarouselSection(
                         contentDescription = album.title,
                         cornerRadius = 12.dp,
                         targetSizePx = 512,
-                        placeholderIcon = Icons.Rounded.Album,
+                        placeholderIcon = MaterialSymbolsRounded.Album,
                         modifier = Modifier.size(148.dp)
                     )
 

@@ -13,23 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Share
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -211,7 +195,7 @@ fun TrackListItem(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrentTrack) {
                         Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
+                            imageVector = MaterialSymbolsRounded.GraphicEq,
                             contentDescription = "Currently playing",
                             tint = TrebleWaveColors.White,
                             modifier = Modifier
@@ -304,7 +288,7 @@ fun TrackListItem(
 
                 DownloadState.DOWNLOADED -> {
                     Icon(
-                        imageVector = Icons.Rounded.DownloadDone,
+                        imageVector = MaterialSymbolsRounded.DownloadDone,
                         contentDescription = "Downloaded offline",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier
@@ -321,7 +305,7 @@ fun TrackListItem(
                 modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
+                    imageVector = MaterialSymbolsRounded.MoreVert,
                     contentDescription = "Track options",
                     tint = TrebleWaveColors.Gray80,
                     modifier = Modifier.size(20.dp)
@@ -421,7 +405,7 @@ fun TrackOptionsBottomSheet(
 
             if (onPlayClick != null) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.PlayArrow,
+                    icon = MaterialSymbolsRounded.PlayArrow,
                     label = "Play song",
                     onClick = onPlayClick
                 )
@@ -429,7 +413,7 @@ fun TrackOptionsBottomSheet(
 
             if (onPlayNext != null) {
                 SheetOptionRow(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    icon = MaterialSymbolsRounded.PlaylistPlay,
                     label = "Play next",
                     onClick = onPlayNext
                 )
@@ -437,7 +421,7 @@ fun TrackOptionsBottomSheet(
 
             if (onAddToQueue != null) {
                 SheetOptionRow(
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    icon = MaterialSymbolsRounded.QueueMusic,
                     label = "Add to queue",
                     onClick = onAddToQueue
                 )
@@ -445,7 +429,7 @@ fun TrackOptionsBottomSheet(
 
             if (onStartRadio != null) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.Radio,
+                    icon = MaterialSymbolsRounded.Radio,
                     label = "Start radio",
                     onClick = onStartRadio
                 )
@@ -453,7 +437,7 @@ fun TrackOptionsBottomSheet(
 
             if (onToggleLike != null) {
                 SheetOptionRow(
-                    icon = if (track.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    icon = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
                     label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
                     onClick = onToggleLike
                 )
@@ -461,7 +445,7 @@ fun TrackOptionsBottomSheet(
 
             if (onAddToPlaylist != null) {
                 SheetOptionRow(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    icon = MaterialSymbolsRounded.PlaylistAdd,
                     label = "Add to playlist",
                     onClick = onAddToPlaylist
                 )
@@ -469,7 +453,7 @@ fun TrackOptionsBottomSheet(
 
             if (onRemoveFromPlaylist != null) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.DeleteOutline,
+                    icon = MaterialSymbolsRounded.Delete,
                     label = "Remove from playlist",
                     onClick = onRemoveFromPlaylist
                 )
@@ -486,8 +470,8 @@ fun TrackOptionsBottomSheet(
                     DownloadState.FAILED -> "Retry offline download"
                 }
                 val downloadIcon = when (effectiveDownloadState) {
-                    DownloadState.DOWNLOADED -> Icons.Rounded.DownloadDone
-                    else -> Icons.Rounded.Download
+                    DownloadState.DOWNLOADED -> MaterialSymbolsRounded.DownloadDone
+                    else -> MaterialSymbolsRounded.Download
                 }
                 SheetOptionRow(
                     icon = downloadIcon,
@@ -503,7 +487,7 @@ fun TrackOptionsBottomSheet(
                     "Sleep timer"
                 }
                 SheetOptionRow(
-                    icon = Icons.Rounded.Bedtime,
+                    icon = MaterialSymbolsRounded.Bedtime,
                     label = timerText,
                     onClick = onSleepTimerClick
                 )
@@ -511,7 +495,7 @@ fun TrackOptionsBottomSheet(
 
             if (onGoToArtist != null && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.Person,
+                    icon = MaterialSymbolsRounded.Person,
                     label = "Go to artist",
                     onClick = onGoToArtist
                 )
@@ -519,7 +503,7 @@ fun TrackOptionsBottomSheet(
 
             if (onGoToAlbum != null) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.Album,
+                    icon = MaterialSymbolsRounded.Album,
                     label = "Go to album",
                     onClick = onGoToAlbum
                 )
@@ -527,7 +511,7 @@ fun TrackOptionsBottomSheet(
 
             if (onShareTrack != null) {
                 SheetOptionRow(
-                    icon = Icons.Rounded.Share,
+                    icon = MaterialSymbolsRounded.Share,
                     label = "Share",
                     onClick = onShareTrack
                 )

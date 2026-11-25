@@ -1,11 +1,7 @@
 package com.amil.treblewave.ui.navigation
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 
 enum class Screen(
     val route: String,
@@ -16,25 +12,25 @@ enum class Screen(
     HOME(
         route = "home",
         label = "Home",
-        selectedIcon = Icons.Rounded.Home,
-        unselectedIcon = Icons.Rounded.Home
+        selectedIcon = MaterialSymbolsRounded.HomeFilled,
+        unselectedIcon = MaterialSymbolsRounded.Home
     ),
     SEARCH(
         route = "search",
         label = "Search",
-        selectedIcon = Icons.Rounded.Search,
-        unselectedIcon = Icons.Rounded.Search
+        selectedIcon = MaterialSymbolsRounded.SearchBold,
+        unselectedIcon = MaterialSymbolsRounded.Search
     ),
     LIBRARY(
         route = "library",
         label = "Library",
-        selectedIcon = Icons.Rounded.LibraryMusic,
-        unselectedIcon = Icons.Rounded.LibraryMusic
+        selectedIcon = MaterialSymbolsRounded.LibraryMusicFilled,
+        unselectedIcon = MaterialSymbolsRounded.LibraryMusic
     ),
     PROFILE(
         route = "profile",
         label = "Profile",
-        selectedIcon = Icons.Rounded.AccountCircle,
-        unselectedIcon = Icons.Rounded.AccountCircle
+        selectedIcon = MaterialSymbolsRounded.AccountCircleFilled,
+        unselectedIcon = MaterialSymbolsRounded.AccountCircle
     )
 }

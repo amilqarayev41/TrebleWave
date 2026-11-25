@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.amil.treblewave.domain.util.ThumbnailUtils
 import com.amil.treblewave.media.ArtworkLoader
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
 
@@ -39,7 +38,7 @@ fun ArtworkImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
     targetSizePx: Int = 512,
-    placeholderIcon: ImageVector = Icons.Rounded.MusicNote
+    placeholderIcon: ImageVector = MaterialSymbolsRounded.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
     val identityKey = ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
