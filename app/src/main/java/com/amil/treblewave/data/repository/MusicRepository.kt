@@ -483,7 +483,7 @@ class MusicRepository(
             } else {
                 emptyList()
             }
-            val wave2CommunityDeferred = if (communityShelfItems.size < 6) {
+            val wave2CommunityDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? = if (communityShelfItems.size < 6) {
                 async {
                     val communityQuery = topTasteArtistNames.firstOrNull()?.let { "$it playlist" } ?: "top hits"
                     runCatching {
