@@ -366,10 +366,13 @@ class SearchViewModel(
 
     fun openAlbum(album: Playlist) {
         recordCurrentQueryInHistory()
+        musicRepository.recordPlaylistListened(album.playlistId)
         val isPlaylist = !album.isAlbum ||
             album.playlistId.startsWith("VL") ||
             album.playlistId.startsWith("PL") ||
-            album.playlistId.startsWith("RDCLAK5uy_")
+            album.playlistId.startsWith("RDCLAK5uy_") ||
+            album.playlistId.startsWith("RDTMAK5uy_") ||
+            album.playlistId.startsWith("RDEM")
         val initialPage = AlbumPage(
             albumId = album.playlistId,
             title = album.title,

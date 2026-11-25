@@ -2,6 +2,13 @@ package com.amil.treblewave.ui.navigation
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,8 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -116,7 +123,8 @@ fun YtmNavHost(
             musicRepository = appContainer.musicRepository,
             downloadRepository = appContainer.downloadRepository,
             authManager = appContainer.authManager,
-            playerConnection = appContainer.playerConnection
+            playerConnection = appContainer.playerConnection,
+            artworkLoader = appContainer.artworkLoader
         )
     )
 
@@ -133,7 +141,8 @@ fun YtmNavHost(
             musicRepository = appContainer.musicRepository,
             downloadRepository = appContainer.downloadRepository,
             authManager = appContainer.authManager,
-            playerConnection = appContainer.playerConnection
+            playerConnection = appContainer.playerConnection,
+            artworkLoader = appContainer.artworkLoader
         )
     )
 
@@ -423,7 +432,17 @@ fun YtmNavHost(
                 }
             }
 
-            if (showNowPlayingSheet && playerState.currentTrack != null) {
+            AnimatedVisibility(
+                visible = showNowPlayingSheet && playerState.currentTrack != null,
+                enter = slideInVertically(
+                    initialOffsetY = { fullHeight -> fullHeight },
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                exit = slideOutVertically(
+                    targetOffsetY = { fullHeight -> fullHeight },
+                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+                ) + fadeOut(animationSpec = tween(durationMillis = 180))
+            ) {
                 val activeVideoId = playerState.currentTrack?.videoId
                 NowPlayingSheet(
                     playerState = playerState,
@@ -531,7 +550,7 @@ private fun AddToPlaylistBottomSheet(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Rounded.Add,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -558,7 +577,7 @@ private fun AddToPlaylistBottomSheet(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = null,
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(36.dp)

@@ -1,14 +1,10 @@
 package com.amil.treblewave.ui.navigation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class Screen(
@@ -20,25 +16,25 @@ enum class Screen(
     HOME(
         route = "home",
         label = "Home",
-        selectedIcon = Icons.Filled.Home,
-        unselectedIcon = Icons.Outlined.Home
+        selectedIcon = Icons.Rounded.Home,
+        unselectedIcon = Icons.Rounded.Home
     ),
     SEARCH(
         route = "search",
         label = "Search",
-        selectedIcon = Icons.Filled.Search,
-        unselectedIcon = Icons.Outlined.Search
+        selectedIcon = Icons.Rounded.Search,
+        unselectedIcon = Icons.Rounded.Search
     ),
     LIBRARY(
         route = "library",
         label = "Library",
-        selectedIcon = Icons.Filled.LibraryMusic,
-        unselectedIcon = Icons.Outlined.LibraryMusic
+        selectedIcon = Icons.Rounded.LibraryMusic,
+        unselectedIcon = Icons.Rounded.LibraryMusic
     ),
     PROFILE(
         route = "profile",
         label = "Profile",
-        selectedIcon = Icons.Filled.AccountCircle,
-        unselectedIcon = Icons.Outlined.AccountCircle
+        selectedIcon = Icons.Rounded.AccountCircle,
+        unselectedIcon = Icons.Rounded.AccountCircle
     )
 }

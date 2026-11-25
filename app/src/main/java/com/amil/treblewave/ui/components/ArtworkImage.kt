@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.amil.treblewave.domain.util.ThumbnailUtils
 import com.amil.treblewave.media.ArtworkLoader
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
@@ -38,14 +39,16 @@ fun ArtworkImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
     targetSizePx: Int = 512,
-    placeholderIcon: ImageVector = Icons.Default.MusicNote
+    placeholderIcon: ImageVector = Icons.Rounded.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
-    val identityKey = thumbnailUrl?.takeIf { it.isNotBlank() } ?: videoId
+    val identityKey = ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
+        ?: thumbnailUrl?.takeIf { it.isNotBlank() }
+        ?: videoId
 
     // Synchronously check in-memory cache (including 512px preview for 1080px detail headers)
     // during composition so cached images render immediately on frame 0 without flashing a placeholder.
-    val memCached = remember(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
+    val memCached = remember(identityKey, targetSizePx, artworkLoader) {
         artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
 

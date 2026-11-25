@@ -15,6 +15,7 @@ import com.amil.treblewave.domain.model.HomeFeed
 import com.amil.treblewave.domain.model.HomeMoodChip
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.media.PlayerConnection
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import kotlinx.coroutines.Job
@@ -46,7 +47,8 @@ class HomeViewModel(
     private val musicRepository: MusicRepository,
     private val downloadRepository: DownloadRepository,
     private val authManager: AuthManager,
-    private val playerConnection: PlayerConnection
+    private val playerConnection: PlayerConnection,
+    private val artworkLoader: ArtworkLoader
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -74,6 +76,18 @@ class HomeViewModel(
                     (state as? AuthState.SignedIn)?.sapisid ?: "signed_out"
                 }
                 .collect {
+                    val cached = musicRepository.loadCachedHomeFeed()
+                    if (cached != null && !cached.isEmpty) {
+                        warmFeedCovers(cached, fetchMissingFromNetwork = false)
+                        _uiState.update { state ->
+                            state.copy(
+                                isLoading = false,
+                                hasLoadedRemoteFeed = true,
+                                feed = cached,
+                                errorMessage = null
+                            )
+                        }
+                    }
                     loadHomeFeed()
                 }
         }
@@ -90,6 +104,27 @@ class HomeViewModel(
                 }
             }
         }
+    }
+
+    private fun warmFeedCovers(feed: HomeFeed, fetchMissingFromNetwork: Boolean) {
+        val coverPairs = buildList<Pair<String?, String?>> {
+            feed.recents.take(12).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.newReleases.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.topPicks.take(10).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.favouriteArtists.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.recommendedAlbums.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.trendingsForYou.take(8).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.fromYourLibrary.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.fromTheCommunity.take(8).forEach { add(null to it.thumbnailUrl) }
+            feed.forgottenFavorites.take(8).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.featuredPlaylists.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.mixesForYou.take(10).forEach { add(null to it.thumbnailUrl) }
+        }
+        artworkLoader.warmFromDiskOrPrefetch(
+            items = coverPairs,
+            size = 512,
+            fetchMissingFromNetwork = fetchMissingFromNetwork
+        )
     }
 
     fun onMoodSelected(mood: HomeMoodChip?) {
@@ -125,6 +160,7 @@ class HomeViewModel(
             val result = musicRepository.fetchHomeFeed(selectedMood = requestedMood)
             result.fold(
                 onSuccess = { homeFeed ->
+                    warmFeedCovers(homeFeed, fetchMissingFromNetwork = true)
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -231,14 +267,22 @@ class HomeViewModel(
     }
 
     fun openAlbumOrPlaylist(playlist: Playlist) {
+        musicRepository.recordPlaylistListened(playlist.playlistId)
+        val isPl = !playlist.isAlbum ||
+            playlist.playlistId.startsWith("VL") ||
+            playlist.playlistId.startsWith("PL") ||
+            playlist.playlistId.startsWith("RDCLAK5uy_") ||
+            playlist.playlistId.startsWith("RDTMAK5uy_") ||
+            playlist.playlistId.startsWith("RDEM") ||
+            playlist.playlistId.startsWith("LOCAL_PL_")
         val initialPage = AlbumPage(
             albumId = playlist.playlistId,
             title = playlist.title,
             artistName = playlist.cleanArtistSubtitle,
             yearOrSubtitle = playlist.subtitle,
             thumbnailUrl = playlist.highResThumbnailUrl,
-            isExplicit = if (playlist.isAlbum) playlist.isExplicit else false,
-            isPlaylist = !playlist.isAlbum
+            isExplicit = if (!isPl) playlist.isExplicit else false,
+            isPlaylist = isPl
         )
         val destination = SearchDetailDestination.Album(
             albumItem = playlist,
@@ -371,7 +415,8 @@ class HomeViewModel(
             musicRepository: MusicRepository,
             downloadRepository: DownloadRepository,
             authManager: AuthManager,
-            playerConnection: PlayerConnection
+            playerConnection: PlayerConnection,
+            artworkLoader: ArtworkLoader
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -379,7 +424,8 @@ class HomeViewModel(
                     musicRepository = musicRepository,
                     downloadRepository = downloadRepository,
                     authManager = authManager,
-                    playerConnection = playerConnection
+                    playerConnection = playerConnection,
+                    artworkLoader = artworkLoader
                 ) as T
             }
         }

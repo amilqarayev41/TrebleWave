@@ -13,6 +13,7 @@ import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.media.PlayerConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,9 +42,18 @@ enum class DownloadsSubView(val label: String) {
     CACHED_SONGS("Cached Songs")
 }
 
+enum class LibrarySortOrder(val label: String) {
+    RECENTLY_ADDED("Recently added"),
+    LAST_LISTENED("Last listened"),
+    NAME_ASC("Name (A–Z)"),
+    NAME_DESC("Name (Z–A)"),
+    MOST_TRACKS("Most tracks")
+}
+
 data class LibraryUiState(
     val selectedTab: LibraryTab = LibraryTab.DOWNLOADS,
     val selectedDownloadsSubView: DownloadsSubView = DownloadsSubView.ALL_SONGS,
+    val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
     val isSyncing: Boolean = false,
     val syncMessage: String? = null,
     val selectedPlaylist: Playlist? = null,
@@ -62,7 +72,8 @@ class LibraryViewModel(
     private val musicRepository: MusicRepository,
     private val downloadRepository: DownloadRepository,
     private val authManager: AuthManager,
-    private val playerConnection: PlayerConnection
+    private val playerConnection: PlayerConnection,
+    private val artworkLoader: ArtworkLoader
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -92,6 +103,9 @@ class LibraryViewModel(
         musicRepository.observeAllPlaylistTrackCrossRefs()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val playlistLastListened: StateFlow<Map<String, Long>> = musicRepository.playlistLastListened
+    val recentVideoIds: StateFlow<List<String>> = musicRepository.recentVideoIds
+
     private var hasAutoSyncedSession = false
 
     init {
@@ -103,6 +117,40 @@ class LibraryViewModel(
                     syncLibrary()
                 } else if (state is AuthState.SignedOut) {
                     hasAutoSyncedSession = false
+                }
+            }
+        }
+        // Pre-warm Library playlist, album, artist, and song covers from persistent disk cache
+        viewModelScope.launch {
+            allPlaylists.collect { items ->
+                if (items.isNotEmpty()) {
+                    artworkLoader.warmFromDiskOrPrefetch(
+                        items = items.take(40).map { null to it.thumbnailUrl },
+                        size = 512,
+                        fetchMissingFromNetwork = true
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            subscribedArtists.collect { artists ->
+                if (artists.isNotEmpty()) {
+                    artworkLoader.warmFromDiskOrPrefetch(
+                        items = artists.take(30).map { null to it.thumbnailUrl },
+                        size = 512,
+                        fetchMissingFromNetwork = true
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            likedTracks.collect { tracks ->
+                if (tracks.isNotEmpty()) {
+                    artworkLoader.warmFromDiskOrPrefetch(
+                        items = tracks.take(30).map { it.videoId to it.thumbnailUrl },
+                        size = 512,
+                        fetchMissingFromNetwork = true
+                    )
                 }
             }
         }
@@ -121,6 +169,10 @@ class LibraryViewModel(
                 artistErrorMessage = null
             )
         }
+    }
+
+    fun selectSortOrder(order: LibrarySortOrder) {
+        _uiState.update { it.copy(selectedSortOrder = order) }
     }
 
     fun scanLocalAudioFiles(context: Context) {
@@ -179,6 +231,7 @@ class LibraryViewModel(
     }
 
     fun openPlaylist(playlist: Playlist) {
+        musicRepository.recordPlaylistListened(playlist.playlistId)
         _uiState.update {
             it.copy(
                 selectedPlaylist = playlist,
@@ -369,11 +422,13 @@ class LibraryViewModel(
     }
 
     fun playTrack(track: Track, queue: List<Track>) {
+        _uiState.value.selectedPlaylist?.let { musicRepository.recordPlaylistListened(it.playlistId) }
         playerConnection.playTrack(track = track, queue = queue)
     }
 
     fun shuffleTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
+        _uiState.value.selectedPlaylist?.let { musicRepository.recordPlaylistListened(it.playlistId) }
         playerConnection.playShuffled(tracks)
     }
 
@@ -422,7 +477,8 @@ class LibraryViewModel(
             musicRepository: MusicRepository,
             downloadRepository: DownloadRepository,
             authManager: AuthManager,
-            playerConnection: PlayerConnection
+            playerConnection: PlayerConnection,
+            artworkLoader: ArtworkLoader
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -430,7 +486,8 @@ class LibraryViewModel(
                     musicRepository = musicRepository,
                     downloadRepository = downloadRepository,
                     authManager = authManager,
-                    playerConnection = playerConnection
+                    playerConnection = playerConnection,
+                    artworkLoader = artworkLoader
                 ) as T
             }
         }

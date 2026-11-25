@@ -149,14 +149,34 @@ class InnerTubeClient(
         authManager.currentVisitorData
     }
 
+    @Volatile
+    private var lastSessionSyncSapisid: String? = null
+
+    @Volatile
+    private var lastSessionSyncEpochMs: Long = 0L
+
     /**
      * Synchronizes the authenticated user's `VISITOR_DATA`, `DELEGATED_SESSION_ID` (`X-Goog-PageId` /
      * `onBehalfOfUser`), and `SESSION_INDEX` (`X-Goog-AuthUser`) from `https://music.youtube.com/`
      * so Liked Songs (`LM` / `FEmusic_liked_videos`), Saved Albums, and personalized Home feeds
      * target the active YouTube Music profile/channel.
+     *
+     * Skips redundant full-HTML downloads when session metadata was already synced recently or
+     * persisted across launches unless [forceRefresh] is `true`.
      */
-    suspend fun syncAuthenticatedSessionConfig() = withContext(Dispatchers.IO) {
+    suspend fun syncAuthenticatedSessionConfig(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         val state = authManager.authState.value as? AuthState.SignedIn ?: return@withContext
+        val now = System.currentTimeMillis()
+        val hasPersistedConfig = !state.visitorData.isNullOrBlank()
+        val recentlySynced = lastSessionSyncSapisid == state.sapisid &&
+            (now - lastSessionSyncEpochMs) < 30L * 60L * 1000L
+        if (!forceRefresh && (recentlySynced || (hasPersistedConfig && lastSessionSyncEpochMs == 0L))) {
+            if (lastSessionSyncEpochMs == 0L) {
+                lastSessionSyncSapisid = state.sapisid
+                lastSessionSyncEpochMs = now
+            }
+            return@withContext
+        }
         runCatching {
             val request = Request.Builder()
                 .url("https://music.youtube.com/")
@@ -176,6 +196,8 @@ class InnerTubeClient(
                         sessionIndex = sessionIndex,
                         visitorData = visitorData
                     )
+                    lastSessionSyncSapisid = state.sapisid
+                    lastSessionSyncEpochMs = System.currentTimeMillis()
                 }
             }
         }
@@ -777,6 +799,7 @@ class InnerTubeClient(
         // Standard YouTube Music Home, Explore & Library browse IDs
         const val BROWSE_HOME = "FEmusic_home"
         const val BROWSE_EXPLORE = "FEmusic_explore"
+        const val BROWSE_NEW_RELEASES_ALBUMS = "FEmusic_new_releases_albums"
         const val BROWSE_CHARTS = "FEmusic_charts"
         const val BROWSE_HISTORY = "FEmusic_history"
         const val BROWSE_LIKED_SONGS = "FEmusic_liked_videos"

@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -49,12 +50,20 @@ class ArtworkLoader(
     }
 
     /**
-     * Persistent disk cache for all browsed/streamed thumbnails (songs, albums, artists, playlists).
+     * Persistent disk cache for all browsed/streamed covers (songs, albums, artists, playlists).
+     * Stored in `filesDir` so Android cache-cleaner never purges covers between app launches.
      */
     private val diskCacheDir: File by lazy {
-        File(appContext.cacheDir, "treblewave_image_disk_cache").apply {
+        File(appContext.filesDir, "treblewave_artwork_disk_cache").apply {
             if (!exists()) mkdirs()
         }
+    }
+
+    /**
+     * Legacy cache dir kept as a read-through fallback so previously cached images aren't wasted.
+     */
+    private val legacyDiskCacheDir: File by lazy {
+        File(appContext.cacheDir, "treblewave_image_disk_cache")
     }
 
     private val memoryCacheBytes: Int = run {
@@ -73,6 +82,9 @@ class ArtworkLoader(
     private val inFlightFetches = ConcurrentHashMap<String, Deferred<ByteArray?>>()
     private val inFlightLock = Any()
 
+    @Volatile
+    private var writesSinceLastPrune = 0
+
     fun getLocalArtworkFile(videoId: String): File {
         return File(offlineArtworkDir, "$videoId.jpg")
     }
@@ -82,9 +94,14 @@ class ArtworkLoader(
         return file.exists() && file.length() > 0L
     }
 
-    private fun getDiskCacheFileForUrl(url: String): File {
-        val hash = sha256Hex(url)
+    private fun getDiskCacheFileForKey(stableKey: String): File {
+        val hash = sha256Hex(stableKey)
         return File(diskCacheDir, "$hash.jpg")
+    }
+
+    private fun getLegacyDiskCacheFileForUrl(url: String): File {
+        val hash = sha256Hex(url)
+        return File(legacyDiskCacheDir, "$hash.jpg")
     }
 
     /**
@@ -141,13 +158,72 @@ class ArtworkLoader(
     }
 
     /**
+     * Pre-warms in-memory bitmaps from the persistent disk cache (instantaneous, zero network)
+     * and optionally prefetches uncached covers in the background so Home & Library covers appear
+     * without waiting on subsequent launches.
+     */
+    fun warmFromDiskOrPrefetch(
+        items: List<Pair<String?, String?>>,
+        size: Int = 512,
+        fetchMissingFromNetwork: Boolean = true
+    ) {
+        if (items.isEmpty()) return
+        val distinctItems = items
+            .filter { !it.first.isNullOrBlank() || !it.second.isNullOrBlank() }
+            .distinctBy { ThumbnailUtils.stableCacheId(it.second, it.first) ?: "${it.first}:${it.second}" }
+
+        scope.launch {
+            // Pass 1: Fast disk-only warmup for already-cached covers
+            val missing = mutableListOf<Pair<String?, String?>>()
+            for ((vid, url) in distinctItems) {
+                if (getMemoryCached(vid, url, size) != null) continue
+                val loadedFromDisk = loadBitmapFromDiskOnly(vid, url, size)
+                if (loadedFromDisk == null) {
+                    missing.add(vid to url)
+                }
+            }
+            // Pass 2: Prefetch missing covers in background so next launch is 100% cached on disk
+            if (fetchMissingFromNetwork && missing.isNotEmpty()) {
+                for ((vid, url) in missing.take(36)) {
+                    scope.launch {
+                        runCatching { loadBitmapForTrack(vid, url, size) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadBitmapFromDiskOnly(videoId: String?, remoteUrl: String?, size: Int): Bitmap? {
+        val cacheKey = buildCacheKey(videoId, remoteUrl, size) ?: return null
+        memoryCache.get(cacheKey)?.let { return it }
+
+        if (!videoId.isNullOrBlank() && hasLocalArtwork(videoId)) {
+            decodeSampledFile(getLocalArtworkFile(videoId), size)?.let { bmp ->
+                memoryCache.put(cacheKey, bmp)
+                memoryCache.put("local:$videoId", bmp)
+                return bmp
+            }
+        }
+
+        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId)
+        val diskFile = stableId?.let(::getDiskCacheFileForKey)
+        if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
+            decodeSampledFile(diskFile, size)?.let { bmp ->
+                diskFile.setLastModified(System.currentTimeMillis())
+                memoryCache.put(cacheKey, bmp)
+                return bmp
+            }
+        }
+        return null
+    }
+
+    /**
      * Loads a [Bitmap] for in-app Compose views or notifications:
      * 1. Checks in-memory [LruCache] at the exact requested [size] (or 1080).
      * 2. Checks permanent offline artwork file (`filesDir/ytm_artwork_cache/<videoId>.jpg`).
-     * 3. Checks persistent disk cache (`cacheDir/treblewave_image_disk_cache/<sha256>.jpg`).
-     * 4. Fetches from network (throttled & deduplicated, falling back cleanly from upscaled URL
-     *    to the unmodified raw URL, 544px URL, and `i.ytimg.com` track cover), validates decoding,
-     *    persists to disk cache, and caches in memory.
+     * 3. Checks persistent disk cache (`filesDir/treblewave_artwork_disk_cache/<sha256(stableId)>.jpg`).
+     * 4. Loads local `content://` artwork via ContentResolver or fetches from network across candidate
+     *    fallback URLs, validates decoding, persists to disk cache, and caches in memory.
      */
     suspend fun loadBitmapForTrack(
         videoId: String?,
@@ -176,6 +252,19 @@ class ArtworkLoader(
             }
         }
 
+        // 1b. Handle Android content:// URIs (e.g. local device audio album art)
+        val normalizedRemote = ThumbnailUtils.normalizeUrl(remoteUrl)
+        if (normalizedRemote != null && normalizedRemote.startsWith("content://")) {
+            val bytes = runCatching {
+                appContext.contentResolver.openInputStream(Uri.parse(normalizedRemote))?.use { it.readBytes() }
+            }.getOrNull()
+            val decoded = bytes?.let { decodeSampledBytes(it, size) }
+            if (decoded != null) {
+                memoryCache.put(cacheKey, decoded)
+            }
+            return@withContext decoded
+        }
+
         val candidateUrls = ThumbnailUtils.buildCandidateUrls(
             rawUrl = remoteUrl,
             videoId = videoId,
@@ -183,24 +272,36 @@ class ArtworkLoader(
         )
         if (candidateUrls.isEmpty()) return@withContext null
 
-        val canonicalDiskKeyUrl = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
+        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId)
+            ?: ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
             ?: candidateUrls.first()
-        val diskFilePrimary = getDiskCacheFileForUrl(canonicalDiskKeyUrl)
+        val diskFilePrimary = getDiskCacheFileForKey(stableId)
 
-        // 2. Check persistent disk cache across primary & candidate URLs
-        val existingDiskFile = (listOf(canonicalDiskKeyUrl) + candidateUrls)
-            .distinct()
-            .map(::getDiskCacheFileForUrl)
-            .firstOrNull { it.exists() && it.length() > 0L }
-
-        if (existingDiskFile != null) {
-            val diskBitmap = decodeSampledFile(existingDiskFile, size)
+        // 2. Check persistent disk cache (stable key first, then legacy cacheDir fallback)
+        if (diskFilePrimary.exists() && diskFilePrimary.length() > 0L) {
+            val diskBitmap = decodeSampledFile(diskFilePrimary, size)
             if (diskBitmap != null) {
+                diskFilePrimary.setLastModified(System.currentTimeMillis())
                 memoryCache.put(cacheKey, diskBitmap)
                 return@withContext diskBitmap
             } else {
-                // Corrupted disk file; delete so it can be re-fetched cleanly
-                runCatching { existingDiskFile.delete() }
+                runCatching { diskFilePrimary.delete() }
+            }
+        }
+
+        val canonicalLegacyUrl = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080) ?: candidateUrls.first()
+        val legacyFile = (listOf(canonicalLegacyUrl) + candidateUrls)
+            .distinct()
+            .map(::getLegacyDiskCacheFileForUrl)
+            .firstOrNull { it.exists() && it.length() > 0L }
+
+        if (legacyFile != null) {
+            val legacyBytes = runCatching { legacyFile.readBytes() }.getOrNull()
+            val legacyBitmap = legacyBytes?.let { decodeSampledBytes(it, size) }
+            if (legacyBytes != null && legacyBitmap != null) {
+                persistToDiskCache(diskFilePrimary, legacyBytes)
+                memoryCache.put(cacheKey, legacyBitmap)
+                return@withContext legacyBitmap
             }
         }
 
@@ -234,7 +335,8 @@ class ArtworkLoader(
             )
             if (candidateUrls.isEmpty()) return@withContext null
 
-            val diskCachedFile = getDiskCacheFileForUrl(candidateUrls.first())
+            val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId) ?: candidateUrls.first()
+            val diskCachedFile = getDiskCacheFileForKey(stableId)
             val pair: Pair<ByteArray, Bitmap>? = if (diskCachedFile.exists() && diskCachedFile.length() > 0L) {
                 val diskBytes = runCatching { diskCachedFile.readBytes() }.getOrNull()
                 val diskBmp = diskBytes?.let { decodeSampledBytes(it, 1080) }
@@ -302,6 +404,17 @@ class ArtworkLoader(
                 return@future decoded
             }
 
+            if (uri.scheme == "content") {
+                val key = "content:$uri"
+                memoryCache.get(key)?.let { return@future it }
+                val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IOException("Failed to open content URI: $uri")
+                val decoded = decodeSampledBytes(bytes, 1080)
+                    ?: throw IOException("Failed to decode content artwork: $uri")
+                memoryCache.put(key, decoded)
+                return@future decoded
+            }
+
             val rawUrl = uri.toString()
             val candidateUrls = ThumbnailUtils.buildCandidateUrls(
                 rawUrl = rawUrl,
@@ -312,9 +425,11 @@ class ArtworkLoader(
             val cacheKey = buildCacheKey(null, rawUrl, 1080) ?: primaryUrl
             memoryCache.get(cacheKey)?.let { return@future it }
 
-            val diskFile = getDiskCacheFileForUrl(primaryUrl)
+            val stableId = ThumbnailUtils.stableCacheId(rawUrl, null) ?: primaryUrl
+            val diskFile = getDiskCacheFileForKey(stableId)
             if (diskFile.exists() && diskFile.length() > 0L) {
                 decodeSampledFile(diskFile, 1080)?.let { diskBmp ->
+                    diskFile.setLastModified(System.currentTimeMillis())
                     memoryCache.put(cacheKey, diskBmp)
                     return@future diskBmp
                 }
@@ -398,6 +513,27 @@ class ArtworkLoader(
                 val tmp = File(diskCacheDir, "${targetFile.name}.${System.nanoTime()}.tmp")
                 tmp.writeBytes(bytes)
                 tmp.renameTo(targetFile)
+                writesSinceLastPrune++
+                if (writesSinceLastPrune >= 50) {
+                    writesSinceLastPrune = 0
+                    scope.launch { pruneDiskCacheIfNeeded() }
+                }
+            }
+        }
+    }
+
+    private fun pruneDiskCacheIfNeeded() {
+        runCatching {
+            val files = diskCacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (totalBytes <= MAX_DISK_CACHE_BYTES) return
+            val targetBytes = (MAX_DISK_CACHE_BYTES * 8L) / 10L
+            for (file in files.sortedBy { it.lastModified() }) {
+                if (totalBytes <= targetBytes) break
+                val len = file.length()
+                if (file.delete()) {
+                    totalBytes -= len
+                }
             }
         }
     }
@@ -477,10 +613,9 @@ class ArtworkLoader(
     }
 
     private fun buildCacheKey(videoId: String?, remoteUrl: String?, size: Int): String? {
-        val canonicalBase = ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
-            ?: ThumbnailUtils.normalizeUrl(remoteUrl)
+        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId)
         return when {
-            !canonicalBase.isNullOrBlank() -> "$canonicalBase@$size"
+            !stableId.isNullOrBlank() -> "$stableId@$size"
             !videoId.isNullOrBlank() -> "local:$videoId@$size"
             else -> null
         }
@@ -490,5 +625,9 @@ class ArtworkLoader(
         val digest = MessageDigest.getInstance("SHA-256")
         val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private const val MAX_DISK_CACHE_BYTES = 160L * 1024L * 1024L // 160 MB persistent cover cache
     }
 }

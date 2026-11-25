@@ -5,6 +5,40 @@ object ThumbnailUtils {
     private val GOOGLE_WH_SIZE_REGEX = Regex("""=w\d+-h\d+""")
     private val GOOGLE_S_SIZE_REGEX = Regex("""=s\d+""")
     private val YTIMG_LOW_RES_REGEX = Regex("""/(default|mqdefault)\.jpg$""")
+    private val YTIMG_VIDEO_ID_REGEX = Regex("""ytimg\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,})""")
+
+    /**
+     * Produces a stable, session-independent identity string for persistent disk & memory caching.
+     * Strips rotating YouTube CDN signature query parameters (`?sqp=...&rs=...`) and varying
+     * Google image size/crop suffixes (`=w226-h226-l90-rj`, `=s544-c-k-...`) so covers for
+     * tracks, albums, playlists, and artists hit the local cache across every app launch.
+     */
+    fun stableCacheId(url: String?, videoId: String? = null): String? {
+        val normalized = normalizeUrl(url)
+        if (normalized != null) {
+            if (normalized.startsWith("content://") || normalized.startsWith("file://")) {
+                return normalized
+            }
+            YTIMG_VIDEO_ID_REGEX.find(normalized)?.groupValues?.getOrNull(1)?.let { ytId ->
+                return "ytimg:$ytId"
+            }
+            if (normalized.contains("googleusercontent.com") || normalized.contains("ggpht.com")) {
+                val noQuery = normalized.substringBefore("?")
+                val lastSlash = noQuery.lastIndexOf('/')
+                val stablePath = if (lastSlash >= 0) {
+                    val prefix = noQuery.substring(0, lastSlash + 1)
+                    val tail = noQuery.substring(lastSlash + 1).substringBefore("=")
+                    prefix + tail
+                } else {
+                    noQuery.substringBefore("=")
+                }
+                return "gimg:$stablePath"
+            }
+            val noQuery = normalized.substringBefore("?")
+            if (noQuery.isNotBlank()) return "url:$noQuery"
+        }
+        return videoId?.takeIf { it.isNotBlank() }?.let { "vid:$it" }
+    }
 
     /**
      * Normalizes a thumbnail URL (adding `https:` to protocol-relative `//` URLs) without changing its size parameters.
@@ -21,6 +55,10 @@ object ThumbnailUtils {
      */
     fun toHighResUrl(url: String?, size: Int = 1080): String? {
         val normalized = normalizeUrl(url) ?: return null
+
+        if (normalized.startsWith("content://") || normalized.startsWith("file://")) {
+            return normalized
+        }
 
         if (normalized.contains("googleusercontent.com") || normalized.contains("ggpht.com")) {
             return when {
@@ -58,6 +96,9 @@ object ThumbnailUtils {
         requestedSize: Int = 512
     ): List<String> {
         val normalized = normalizeUrl(rawUrl)
+        if (normalized != null && (normalized.startsWith("content://") || normalized.startsWith("file://"))) {
+            return listOf(normalized)
+        }
         val candidates = mutableListOf<String>()
 
         if (normalized != null) {
@@ -72,7 +113,7 @@ object ThumbnailUtils {
             }
         }
 
-        if (!videoId.isNullOrBlank()) {
+        if (!videoId.isNullOrBlank() && !videoId.startsWith("local_")) {
             candidates.add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
             candidates.add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
         }

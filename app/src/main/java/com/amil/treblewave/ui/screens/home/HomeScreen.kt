@@ -25,9 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -897,7 +897,7 @@ private fun FavouriteArtistCircleItem(
             contentDescription = artist.name,
             cornerRadius = 50.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.Default.Person,
+            placeholderIcon = Icons.Rounded.Person,
             modifier = Modifier.size(100.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -930,7 +930,7 @@ private fun HomeAlbumCard(
             contentDescription = album.title,
             cornerRadius = 16.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.Default.Album,
+            placeholderIcon = Icons.Rounded.Album,
             modifier = Modifier.size(108.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -978,7 +978,7 @@ private fun HomePlaylistCard(
             contentDescription = playlist.title,
             cornerRadius = 16.dp,
             targetSizePx = 512,
-            placeholderIcon = Icons.Default.QueueMusic,
+            placeholderIcon = Icons.AutoMirrored.Rounded.QueueMusic,
             modifier = Modifier.size(108.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -988,8 +988,7 @@ private fun HomePlaylistCard(
             fontSize = 16.sp, // 32px design token
             fontWeight = FontWeight.Bold,
             color = TrebleWaveColors.White,
-            maxLines = 2,
-            lineHeight = 20.sp,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }

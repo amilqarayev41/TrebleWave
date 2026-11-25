@@ -22,23 +22,24 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,8 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -123,7 +125,14 @@ fun AlbumDetailPage(
         onBack()
     }
 
-    val isPlaylist = albumPage?.isPlaylist == true
+    val albumIdRaw = albumPage?.albumId.orEmpty()
+    val isPlaylist = albumPage?.isPlaylist == true ||
+        albumIdRaw.startsWith("VL") ||
+        albumIdRaw.startsWith("PL") ||
+        albumIdRaw.startsWith("RDCLAK5uy_") ||
+        albumIdRaw.startsWith("RDTMAK5uy_") ||
+        albumIdRaw.startsWith("RDEM") ||
+        albumIdRaw.startsWith("LOCAL_PL_")
     var inPlaylistSearchQuery by remember(albumPage?.albumId) { mutableStateOf("") }
     var sortOrder by remember(albumPage?.albumId) { mutableStateOf(PlaylistTrackSortOrder.DEFAULT) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -206,7 +215,7 @@ fun AlbumDetailPage(
                 }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back"
                 )
             }
@@ -226,7 +235,7 @@ fun AlbumDetailPage(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Edit,
+                        imageVector = Icons.Rounded.Edit,
                         contentDescription = "Rename playlist",
                         tint = TrebleWaveColors.White,
                         modifier = Modifier.size(20.dp)
@@ -236,7 +245,7 @@ fun AlbumDetailPage(
             if (isPlaylist && onDeletePlaylist != null) {
                 IconButton(onClick = { showDeleteConfirmDialog = true }) {
                     Icon(
-                        imageVector = Icons.Default.DeleteOutline,
+                        imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete playlist",
                         tint = TrebleWaveColors.Gray80,
                         modifier = Modifier.size(20.dp)
@@ -351,9 +360,9 @@ fun AlbumDetailPage(
                                 cornerRadius = 16.dp,
                                 targetSizePx = 1080,
                                 placeholderIcon = if (isPlaylist) {
-                                    Icons.Default.QueueMusic
+                                    Icons.AutoMirrored.Rounded.QueueMusic
                                 } else {
-                                    Icons.Default.Album
+                                    Icons.Rounded.Album
                                 },
                                 modifier = Modifier.size(204.dp)
                             )
@@ -452,7 +461,7 @@ fun AlbumDetailPage(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.PlayArrow,
+                                                imageVector = Icons.Rounded.PlayArrow,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -480,7 +489,7 @@ fun AlbumDetailPage(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Shuffle,
+                                                imageVector = Icons.Rounded.Shuffle,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -511,9 +520,9 @@ fun AlbumDetailPage(
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
-                                                    Icons.Default.Bookmark
+                                                    Icons.Rounded.Bookmark
                                                 } else {
-                                                    Icons.Default.BookmarkBorder
+                                                    Icons.Rounded.BookmarkBorder
                                                 },
                                                 contentDescription = if (isSaved) "Saved to Library" else "Save to Library",
                                                 modifier = Modifier.size(19.dp)
@@ -551,14 +560,14 @@ fun AlbumDetailPage(
                                                     }
                                                     isAllDownloaded -> {
                                                         Icon(
-                                                            imageVector = Icons.Default.DownloadDone,
+                                                            imageVector = Icons.Rounded.DownloadDone,
                                                             contentDescription = "Offline",
                                                             modifier = Modifier.size(19.dp)
                                                         )
                                                     }
                                                     else -> {
                                                         Icon(
-                                                            imageVector = Icons.Default.Download,
+                                                            imageVector = Icons.Rounded.Download,
                                                             contentDescription = "Download album",
                                                             modifier = Modifier.size(19.dp)
                                                         )
@@ -594,7 +603,7 @@ fun AlbumDetailPage(
 
                                                     isAllDownloaded -> {
                                                         Icon(
-                                                            imageVector = Icons.Default.DownloadDone,
+                                                            imageVector = Icons.Rounded.DownloadDone,
                                                             contentDescription = "Offline",
                                                             modifier = Modifier.size(17.dp)
                                                         )
@@ -609,7 +618,7 @@ fun AlbumDetailPage(
 
                                                     else -> {
                                                         Icon(
-                                                            imageVector = Icons.Default.Download,
+                                                            imageVector = Icons.Rounded.Download,
                                                             contentDescription = "Download",
                                                             modifier = Modifier.size(17.dp)
                                                         )
@@ -632,7 +641,7 @@ fun AlbumDetailPage(
                         HorizontalDivider(color = TrebleWaveColors.Gray20)
                     }
 
-                    // In-playlist / in-album Search & Sort Bar when there are tracks to filter/sort
+                    // In-playlist / in-album Search & Sort Bar (matching exact 46.dp pill height of Search page)
                     if (tracks.size > 1) {
                         item(key = "playlist_search_and_sort_bar") {
                             Column(
@@ -640,62 +649,79 @@ fun AlbumDetailPage(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = inPlaylistSearchQuery,
-                                    onValueChange = { inPlaylistSearchQuery = it },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = { dismissSearchKeyboardAndFocus() }
-                                    ),
-                                    placeholder = {
-                                        Text(
-                                            text = "Find in ${if (isPlaylist) "playlist" else "album"}...",
-                                            fontFamily = InterFontFamily,
-                                            fontSize = 14.sp,
-                                            color = TrebleWaveColors.Gray80
-                                        )
-                                    },
-                                    leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(TrebleWaveColors.Gray20)
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Default.Search,
+                                            imageVector = Icons.Rounded.Search,
                                             contentDescription = "Search tracks",
                                             tint = TrebleWaveColors.Gray80,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                    },
-                                    trailingIcon = if (inPlaylistSearchQuery.isNotEmpty()) {
-                                        {
+
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            if (inPlaylistSearchQuery.isEmpty()) {
+                                                Text(
+                                                    text = "Find in ${if (isPlaylist) "playlist" else "album"}...",
+                                                    fontFamily = InterFontFamily,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Normal,
+                                                    color = TrebleWaveColors.Gray80,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = inPlaylistSearchQuery,
+                                                onValueChange = { inPlaylistSearchQuery = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(
+                                                    fontFamily = InterFontFamily,
+                                                    color = TrebleWaveColors.White,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Normal
+                                                ),
+                                                cursorBrush = SolidColor(TrebleWaveColors.White),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                keyboardActions = KeyboardActions(
+                                                    onSearch = { dismissSearchKeyboardAndFocus() }
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+
+                                        if (inPlaylistSearchQuery.isNotEmpty()) {
                                             IconButton(
                                                 onClick = {
                                                     inPlaylistSearchQuery = ""
                                                     dismissSearchKeyboardAndFocus()
-                                                }
+                                                },
+                                                modifier = Modifier.size(28.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Clear,
+                                                    imageVector = Icons.Rounded.Clear,
                                                     contentDescription = "Clear search",
                                                     tint = TrebleWaveColors.Gray80,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
-                                    } else {
-                                        null
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = TrebleWaveColors.Gray20,
-                                        unfocusedContainerColor = TrebleWaveColors.Gray20,
-                                        focusedTextColor = TrebleWaveColors.White,
-                                        unfocusedTextColor = TrebleWaveColors.White,
-                                        focusedBorderColor = TrebleWaveColors.Gray40,
-                                        unfocusedBorderColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
                                 Row(
                                     modifier = Modifier
@@ -705,7 +731,7 @@ fun AlbumDetailPage(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                                        imageVector = Icons.AutoMirrored.Rounded.Sort,
                                         contentDescription = "Sort order",
                                         tint = TrebleWaveColors.Gray80,
                                         modifier = Modifier.size(16.dp)
@@ -768,7 +794,7 @@ fun AlbumDetailPage(
                         ) { index, track ->
                             TrackListItem(
                                 track = track,
-                                trackNumber = index + 1,
+                                trackNumber = if (isPlaylist) null else index + 1,
                                 isCurrentTrack = currentPlayingVideoId == track.videoId,
                                 onTrackClick = { clicked ->
                                     dismissSearchKeyboardAndFocus()

@@ -2,6 +2,8 @@ package com.amil.treblewave.data.repository
 
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.local.HomeFeedCache
 import com.amil.treblewave.data.local.dao.ArtistDao
 import com.amil.treblewave.data.local.dao.PlaylistDao
 import com.amil.treblewave.data.local.dao.TrackDao
@@ -24,7 +26,9 @@ import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 data class LibrarySyncSummary(
     val likedSongsCount: Int,
@@ -49,7 +54,9 @@ class MusicRepository(
     private val artistDao: ArtistDao
 ) {
 
-    private val recentPrefs = context.applicationContext
+    private val appContext = context.applicationContext
+
+    private val recentPrefs = appContext
         .getSharedPreferences(RECENT_PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _recentVideoIds = MutableStateFlow(loadRecentVideoIds())
@@ -57,6 +64,18 @@ class MusicRepository(
 
     private val _recentSearches = MutableStateFlow(loadRecentSearches())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private val _playlistLastListened = MutableStateFlow(loadPlaylistLastListened())
+    val playlistLastListened: StateFlow<Map<String, Long>> = _playlistLastListened.asStateFlow()
+
+    private fun accountCacheKey(): String {
+        val state = authManager.authState.value
+        return if (state is AuthState.SignedIn) {
+            "signed_in_${state.sapisid.take(12)}"
+        } else {
+            "signed_out"
+        }
+    }
 
     private fun loadRecentVideoIds(): List<String> {
         val raw = recentPrefs.getString(KEY_RECENT_VIDEO_IDS, null).orEmpty()
@@ -68,6 +87,41 @@ class MusicRepository(
         val raw = recentPrefs.getString(KEY_RECENT_SEARCHES, null).orEmpty()
         if (raw.isBlank()) return emptyList()
         return raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun loadPlaylistLastListened(): Map<String, Long> {
+        val raw = recentPrefs.getString(KEY_PLAYLIST_LAST_LISTENED, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val result = linkedMapOf<String, Long>()
+        for (entry in raw.split(",")) {
+            val idx = entry.indexOf(':')
+            if (idx > 0) {
+                val id = entry.substring(0, idx).trim()
+                val ts = entry.substring(idx + 1).trim().toLongOrNull()
+                if (id.isNotEmpty() && ts != null && ts > 0L) {
+                    result[id] = ts
+                }
+            }
+        }
+        return result
+    }
+
+    fun recordPlaylistListened(playlistId: String) {
+        val cleanId = playlistId.trim()
+        if (cleanId.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val updated = _playlistLastListened.value.toMutableMap()
+        updated[cleanId] = now
+        val normalized = cleanId.removePrefix("VL")
+        if (normalized != cleanId) {
+            updated[normalized] = now
+        }
+        _playlistLastListened.value = updated
+        val serialized = updated.entries
+            .sortedByDescending { it.value }
+            .take(200)
+            .joinToString(",") { "${it.key}:${it.value}" }
+        recentPrefs.edit().putString(KEY_PLAYLIST_LAST_LISTENED, serialized).apply()
     }
 
     fun addRecentSearch(query: String) {
@@ -114,6 +168,21 @@ class MusicRepository(
     }
 
     /**
+     * Loads the last persisted [HomeFeed] snapshot from local app storage so the Home screen
+     * displays immediately on launch while a fresh feed loads silently in the background.
+     */
+    suspend fun loadCachedHomeFeed(): HomeFeed? = withContext(Dispatchers.IO) {
+        val cached = HomeFeedCache.load(appContext, accountCacheKey()) ?: return@withContext null
+        val localRecents = getLocalRecentTracks()
+        val mergedRecents = if (localRecents.isNotEmpty()) {
+            (localRecents + cached.recents).distinctBy { it.videoId }.take(16)
+        } else {
+            cached.recents
+        }
+        cached.copy(recents = mergedRecents)
+    }
+
+    /**
      * Fetches the exact 11 YouTube Music Home sections:
      * 1. Recents
      * 2. New releases
@@ -135,23 +204,33 @@ class MusicRepository(
             return@runCatching fetchMoodFilteredHomeFeed(selectedMood)
         }
         coroutineScope {
+            val isSignedIn = authManager.isSignedIn
             val homePagesDeferred = async {
-                fetchMultiPageHomeEntities(maxContinuationPages = 4)
+                fetchMultiPageHomeEntities(maxContinuationPages = 2)
+            }
+            val newReleasesDeferred = async {
+                runCatching {
+                    val root = innerTubeClient.browse(
+                        InnerTubeClient.BROWSE_NEW_RELEASES_ALBUMS,
+                        includeAuth = isSignedIn
+                    )
+                    InnerTubeParser.parseBrowseMixedEntities(root)
+                }.getOrDefault(InnerTubeParser.BrowseEntities())
             }
             val exploreDeferred = async {
                 runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_EXPLORE, includeAuth = authManager.isSignedIn)
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_EXPLORE, includeAuth = isSignedIn)
                     InnerTubeParser.parseBrowseMixedEntities(root)
                 }.getOrDefault(InnerTubeParser.BrowseEntities())
             }
             val chartsDeferred = async {
                 runCatching {
-                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_CHARTS, includeAuth = false)
+                    val root = innerTubeClient.browse(InnerTubeClient.BROWSE_CHARTS, includeAuth = isSignedIn)
                     InnerTubeParser.parseBrowseMixedEntities(root)
                 }.getOrDefault(InnerTubeParser.BrowseEntities())
             }
             val historyDeferred = async {
-                if (authManager.isSignedIn) {
+                if (isSignedIn) {
                     runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_HISTORY)
                         InnerTubeParser.parseBrowseMixedEntities(root)
@@ -161,7 +240,7 @@ class MusicRepository(
                 }
             }
             val likedSongsDeferred = async {
-                if (authManager.isSignedIn) {
+                if (isSignedIn) {
                     val primary = runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS)
                         InnerTubeParser.parseBrowseMixedEntities(root)
@@ -178,27 +257,33 @@ class MusicRepository(
                     InnerTubeParser.BrowseEntities()
                 }
             }
-            val likedArtistsDeferred = async {
-                if (authManager.isSignedIn) {
-                    val likedSubs = runCatching {
+            // Fetch user's own subscribed/library artists in parallel (never global charts!)
+            val likedSubsArtistsDeferred = async {
+                if (isSignedIn) {
+                    runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ARTISTS_SUBSCRIPTIONS)
                         InnerTubeParser.parseBrowseMixedEntities(root).artists
                     }.getOrDefault(emptyList())
-                    val corpus = runCatching {
+                } else emptyList()
+            }
+            val corpusArtistsDeferred = async {
+                if (isSignedIn) {
+                    runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ARTISTS)
                         InnerTubeParser.parseBrowseMixedEntities(root).artists
                     }.getOrDefault(emptyList())
-                    val tracked = runCatching {
+                } else emptyList()
+            }
+            val trackedArtistsDeferred = async {
+                if (isSignedIn) {
+                    runCatching {
                         val root = innerTubeClient.browse("FEmusic_tracked_artists")
                         InnerTubeParser.parseBrowseMixedEntities(root).artists
                     }.getOrDefault(emptyList())
-                    (likedSubs + tracked + corpus).distinctBy { it.artistId }
-                } else {
-                    emptyList()
-                }
+                } else emptyList()
             }
             val likedAlbumsDeferred = async {
-                if (authManager.isSignedIn) {
+                if (isSignedIn) {
                     runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_ALBUMS)
                         InnerTubeParser.parseBrowsePlaylists(root, isAlbum = true)
@@ -208,7 +293,7 @@ class MusicRepository(
                 }
             }
             val likedPlaylistsDeferred = async {
-                if (authManager.isSignedIn) {
+                if (isSignedIn) {
                     runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_PLAYLISTS)
                         InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
@@ -219,16 +304,31 @@ class MusicRepository(
             }
 
             val home = homePagesDeferred.await()
+            val newReleasesBrowse = newReleasesDeferred.await()
             val explore = exploreDeferred.await()
             val charts = chartsDeferred.await()
             val history = historyDeferred.await()
             val liked = likedSongsDeferred.await()
-            val remoteLikedArtists = likedArtistsDeferred.await()
+            val localSubscribedArtists = artistDao.getSubscribedArtists().map(ArtistEntity::toDomain)
+            val remoteLikedArtists = (
+                likedSubsArtistsDeferred.await() +
+                    trackedArtistsDeferred.await() +
+                    corpusArtistsDeferred.await() +
+                    localSubscribedArtists
+                ).distinctBy { it.artistId }
             val remoteLikedAlbums = likedAlbumsDeferred.await()
             val remoteLikedPlaylists = likedPlaylistsDeferred.await()
 
             val localRecents = getLocalRecentTracks()
+            val homeShelves = home.shelves
             val allShelves = home.shelves + explore.shelves + charts.shelves
+
+            fun homeShelvesMatching(vararg keywords: String): List<InnerTubeParser.ParsedHomeShelf> {
+                return homeShelves.filter { shelf ->
+                    val t = shelf.title.lowercase()
+                    keywords.any { kw -> t.contains(kw) }
+                }
+            }
 
             fun shelvesMatching(vararg keywords: String): List<InnerTubeParser.ParsedHomeShelf> {
                 return allShelves.filter { shelf ->
@@ -258,23 +358,36 @@ class MusicRepository(
             val resolvedLikedTracks = liked.tracks.map(::resolveTrack)
 
             // 1. Recents (Listen again shelf + local recents + YouTube Music listening history)
-            val listenAgainTracks = shelvesMatching("listen again", "recent", "speed dial")
+            val listenAgainTracks = homeShelvesMatching("listen again", "recent", "speed dial")
                 .flatMap { it.tracks }
                 .map(::resolveTrack)
             val recents = (localRecents + listenAgainTracks + resolvedHistoryTracks + resolvedLikedTracks.take(6) + resolvedHomeTracks)
                 .distinctBy { it.videoId }
                 .take(16)
 
-            // 2. New releases (FEmusic_home "New releases" + FEmusic_explore "New albums & singles")
-            val newReleaseShelves = shelvesMatching("new release", "new album", "fresh")
+            // 2. New releases (Strictly genuine new releases from FEmusic_new_releases_albums + explicit
+            //    "New releases" / "New albums & singles" shelves; never old albums from 2006/2014!)
+            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+            val minRecentReleaseYear = currentYear - 1
+            fun isGenuineNewRelease(item: Playlist): Boolean {
+                val sub = item.subtitle.orEmpty()
+                val foundYear = RELEASE_YEAR_REGEX.find(sub)?.value?.toIntOrNull()
+                return foundYear == null || foundYear >= minRecentReleaseYear
+            }
+            val explicitNewReleaseShelves = (home.shelves + explore.shelves).filter { shelf ->
+                val t = shelf.title.lowercase()
+                t.contains("new release") || t.contains("new album") || t.contains("new single")
+            }
             val newReleases = mergeAlbumLists(
-                newReleaseShelves.flatMap { it.albums + it.playlists },
-                explore.albums
+                newReleasesBrowse.albums.filter(::isGenuineNewRelease),
+                explicitNewReleaseShelves
+                    .flatMap { it.albums }
+                    .filter(::isGenuineNewRelease)
             ).distinctBy { it.playlistId }.take(16)
 
             // 3. Top picks for you (Quick picks / Top picks shelves + personalized home tracks)
             val topFourRecentIds = recents.take(4).map { it.videoId }.toSet()
-            val shelfQuickPicks = shelvesMatching("quick pick", "top pick", "pick", "recommended song")
+            val shelfQuickPicks = homeShelvesMatching("quick pick", "top pick", "pick", "recommended song")
                 .flatMap { it.tracks }
                 .map(::resolveTrack)
             val topPicksCandidates = (shelfQuickPicks + resolvedHomeTracks + resolvedHistoryTracks + resolvedLikedTracks)
@@ -284,46 +397,79 @@ class MusicRepository(
                     topPicksCandidates.filter { it.videoId in topFourRecentIds }
                 ).distinctBy { it.videoId }.take(16)
 
-            // Extract user taste artist names for supplementing sparse shelves
-            val userTasteTracks = localRecents + resolvedHistoryTracks + resolvedLikedTracks + resolvedHomeTracks
-            val topTasteArtistNames = extractTopArtistNames(userTasteTracks, limit = 8)
+            // Extract user's actual listened artists (prioritizing local plays, history, liked songs, Listen Again)
+            val personalListeningTracks = localRecents + resolvedHistoryTracks + resolvedLikedTracks + listenAgainTracks
+            val topTasteArtistNames = extractTopArtistNames(
+                tracks = personalListeningTracks.ifEmpty { resolvedHomeTracks },
+                limit = 10
+            )
+            val topTasteRank = topTasteArtistNames
+                .mapIndexed { idx, name -> name.lowercase() to idx }
+                .toMap()
 
-            // 4. Your favourite artists (Home artist shelves + subscribed/library artists + taste artists)
-            val shelfArtists = shelvesMatching("artist").flatMap { it.artists }
-            var favouriteArtists = (remoteLikedArtists + shelfArtists + home.artists)
+            // 4. Your favourite artists — STRICTLY from the user's own listening history, liked songs,
+            //    subscribed/library artists, and personal home artist shelves (NEVER global charts!)
+            val personalHomeArtists = homeShelves
+                .filter { shelf ->
+                    val t = shelf.title.lowercase()
+                    (t.contains("your fav") || t.contains("artists you") || t.contains("from your library") || t.contains("listen again")) &&
+                        !t.contains("top artist") &&
+                        !t.contains("chart")
+                }
+                .flatMap { it.artists }
+
+            val candidateKnownArtists = (remoteLikedArtists + personalHomeArtists)
                 .distinctBy { it.artistId }
-            if (favouriteArtists.size < 10 && topTasteArtistNames.isNotEmpty()) {
-                val existingNamesLower = favouriteArtists.map { it.name.lowercase() }.toSet()
-                val namesToLookup = topTasteArtistNames
-                    .filter { it.lowercase() !in existingNamesLower }
-                    .take(8)
-                val lookedUpArtists = namesToLookup.map { artistName ->
-                    async {
-                        runCatching {
-                            val root = innerTubeClient.search(
-                                artistName,
-                                params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS).artists.firstOrNull()
-                        }.getOrNull()
-                    }
-                }.mapNotNull { it.await() }
-                favouriteArtists = (favouriteArtists + lookedUpArtists).distinctBy { it.artistId }
+
+            // Sort known artists so artists the user actually listens to most come first
+            val rankedKnownArtists = candidateKnownArtists.sortedBy { artist ->
+                topTasteRank[artist.name.lowercase()] ?: Int.MAX_VALUE
             }
 
-            // 5. Albums you might like (Home album shelves + referenced albums)
+            // Prepare any sparse Wave-2 lookups to run CONCURRENTLY in one single wave
+            val existingKnownNamesLower = rankedKnownArtists.map { it.name.lowercase() }.toSet()
+            val missingTasteArtistNames = topTasteArtistNames
+                .filter { it.lowercase() !in existingKnownNamesLower }
+                .take(if (rankedKnownArtists.size < 6) 6 else 4)
+
             val newReleaseIds = newReleases.map { it.playlistId }.toSet()
-            val shelfRecommendedAlbums = shelvesMatching("album for you", "albums you might", "recommended album", "similar to")
+            val shelfRecommendedAlbums = homeShelvesMatching("album for you", "albums you might", "recommended album", "similar to")
                 .flatMap { it.albums }
-            var recommendedAlbums = mergeAlbumLists(
+            val initialRecommendedAlbums = mergeAlbumLists(
                 shelfRecommendedAlbums +
                     home.albums.filter { it.playlistId !in newReleaseIds } +
                     history.referencedAlbums +
                     liked.referencedAlbums,
                 home.referencedAlbums
             )
-            if (recommendedAlbums.size < 10 && topTasteArtistNames.isNotEmpty()) {
-                val lookedUpAlbums = topTasteArtistNames.take(4).map { artistName ->
+
+            val communityShelfItems = shelvesMatching("community")
+                .flatMap { it.playlists + it.albums }
+                .distinctBy { it.playlistId }
+
+            // Wave 2: All supplemental lookups run in parallel (bounded to a single round-trip!)
+            val wave2ArtistsDeferred = missingTasteArtistNames.map { artistName ->
+                async {
+                    runCatching {
+                        val root = innerTubeClient.search(
+                            artistName,
+                            params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                        )
+                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS)
+                            .artists
+                            .firstOrNull { candidate ->
+                                candidate.name.equals(artistName, ignoreCase = true) ||
+                                    candidate.name.contains(artistName, ignoreCase = true) ||
+                                    artistName.contains(candidate.name, ignoreCase = true)
+                            }
+                            ?: InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS)
+                                .artists
+                                .firstOrNull()
+                    }.getOrNull()
+                }
+            }
+            val wave2AlbumsDeferred = if (initialRecommendedAlbums.size < 8 && topTasteArtistNames.isNotEmpty()) {
+                topTasteArtistNames.take(3).map { artistName ->
                     async {
                         runCatching {
                             val root = innerTubeClient.search(
@@ -333,9 +479,42 @@ class MusicRepository(
                             InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums.take(2)
                         }.getOrDefault(emptyList())
                     }
-                }.flatMap { it.await() }
-                recommendedAlbums = mergeAlbumLists(recommendedAlbums, lookedUpAlbums)
+                }
+            } else {
+                emptyList()
             }
+            val wave2CommunityDeferred = if (communityShelfItems.size < 6) {
+                async {
+                    val communityQuery = topTasteArtistNames.firstOrNull()?.let { "$it playlist" } ?: "top hits"
+                    runCatching {
+                        val root = innerTubeClient.search(
+                            query = communityQuery,
+                            params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
+                            includeAuth = false
+                        )
+                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                    }.getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
+
+            val lookedUpTasteArtists = wave2ArtistsDeferred.mapNotNull { it.await() }
+            // Combine user's top listened artists first, then remaining subscribed/personal artists
+            val favouriteArtists = (lookedUpTasteArtists + rankedKnownArtists)
+                .distinctBy { it.artistId }
+                .distinctBy { it.name.lowercase() }
+                .sortedBy { artist ->
+                    topTasteRank[artist.name.lowercase()] ?: Int.MAX_VALUE
+                }
+                .ifEmpty { home.artists.distinctBy { it.artistId } }
+                .take(16)
+
+            // 5. Albums you might like
+            val extraAlbums = wave2AlbumsDeferred.flatMap { it.await() }
+            val recommendedAlbums = mergeAlbumLists(initialRecommendedAlbums, extraAlbums)
+                .distinctBy { it.playlistId }
+                .take(16)
 
             // 6. Trendings for you (Trending shelves from Home / Explore / Charts)
             val trendingShelfTracks = shelvesMatching("trending", "top song", "chart", "hotlist", "viral")
@@ -346,31 +525,20 @@ class MusicRepository(
                 .take(16)
 
             // 7. From your library (Home "From your library" shelf + user's synced albums & playlists)
-            val libraryShelfItems = shelvesMatching("from your library", "your library")
+            val libraryShelfItems = homeShelvesMatching("from your library", "your library")
                 .flatMap { it.albums + it.playlists }
             val fromYourLibrary = (libraryShelfItems + remoteLikedAlbums + remoteLikedPlaylists)
                 .distinctBy { it.playlistId }
                 .take(16)
 
-            // 8. From the community (Home "From the community" shelf + YTM community playlists search)
-            val communityShelfItems = shelvesMatching("community")
-                .flatMap { it.playlists + it.albums }
-            var fromTheCommunity = communityShelfItems.distinctBy { it.playlistId }
-            if (fromTheCommunity.size < 6) {
-                val communityQuery = topTasteArtistNames.firstOrNull()?.let { "$it playlist" } ?: "top hits"
-                val extraCommunity = runCatching {
-                    val root = innerTubeClient.search(
-                        query = communityQuery,
-                        params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
-                        includeAuth = false
-                    )
-                    InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
-                }.getOrDefault(emptyList())
-                fromTheCommunity = (fromTheCommunity + extraCommunity).distinctBy { it.playlistId }
-            }
+            // 8. From the community (Home "From the community" shelf + YTM community playlists)
+            val extraCommunity = wave2CommunityDeferred?.await().orEmpty()
+            val fromTheCommunity = (communityShelfItems + extraCommunity)
+                .distinctBy { it.playlistId }
+                .take(16)
 
             // 9. Forgotten favorites (Home "Forgotten favorites" shelf + older history / liked tracks)
-            val forgottenShelfTracks = shelvesMatching("forgotten", "throwback", "revisit", "back in")
+            val forgottenShelfTracks = homeShelvesMatching("forgotten", "throwback", "revisit", "back in")
                 .flatMap { it.tracks }
                 .map(::resolveTrack)
             val recentIdSet = recents.take(8).map { it.videoId }.toSet()
@@ -413,20 +581,22 @@ class MusicRepository(
                 }
                 .take(16)
 
-            HomeFeed(
+            val resultFeed = HomeFeed(
                 recents = recents,
                 newReleases = newReleases,
                 topPicks = topPicks,
-                favouriteArtists = favouriteArtists.take(16),
-                recommendedAlbums = recommendedAlbums.take(16),
+                favouriteArtists = favouriteArtists,
+                recommendedAlbums = recommendedAlbums,
                 trendingsForYou = trendingsForYou,
                 fromYourLibrary = fromYourLibrary,
-                fromTheCommunity = fromTheCommunity.take(16),
+                fromTheCommunity = fromTheCommunity,
                 forgottenFavorites = forgottenFavorites,
                 featuredPlaylists = featuredPlaylists,
                 mixesForYou = mixesForYou,
                 moodChips = home.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
             )
+            HomeFeedCache.save(appContext, accountCacheKey(), resultFeed)
+            resultFeed
         }
     }
 
@@ -1817,7 +1987,9 @@ class MusicRepository(
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
         private const val KEY_RECENT_SEARCHES = "recent_search_queries"
+        private const val KEY_PLAYLIST_LAST_LISTENED = "playlist_last_listened_ms"
         private const val MAX_RECENT_TRACKS = 32
         private const val MAX_RECENT_SEARCHES = 20
+        private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
     }
 }
