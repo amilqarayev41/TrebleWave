@@ -3,7 +3,6 @@ package com.amil.treblewave.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -11,13 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.media.PlayerUiState
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlin.math.abs
@@ -86,103 +86,20 @@ fun MiniPlayerBar(
         label = "mini_player_swipe_up_y"
     )
 
-    val durationMs = playerState.durationMs.takeIf { it > 0L }
-        ?: ((currentTrack?.durationSeconds ?: 0) * 1000L)
-    val progressFraction = if (durationMs > 0L) {
-        (playerState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = animatedSwipeUpLiftY
-            }
-            .pointerInput(currentTrack?.videoId) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragAxis = MiniPlayerDragAxis.NONE
-                        rawTextDragX = 0f
-                        rawVerticalDragY = 0f
-                    },
-                    onDragCancel = {
-                        dragAxis = MiniPlayerDragAxis.NONE
-                        rawTextDragX = 0f
-                        rawVerticalDragY = 0f
-                    },
-                    onDragEnd = {
-                        when (dragAxis) {
-                            MiniPlayerDragAxis.HORIZONTAL -> {
-                                when {
-                                    rawTextDragX < -85f -> onSkipNext()
-                                    rawTextDragX > 85f -> onSkipPrevious()
-                                }
-                            }
-                            MiniPlayerDragAxis.VERTICAL -> {
-                                if (rawVerticalDragY < -55f && currentTrack != null) {
-                                    onOpenNowPlaying()
-                                }
-                            }
-                            MiniPlayerDragAxis.NONE -> Unit
-                        }
-                        dragAxis = MiniPlayerDragAxis.NONE
-                        rawTextDragX = 0f
-                        rawVerticalDragY = 0f
-                    },
-                    onDrag = { change, dragAmount ->
-                        if (dragAxis == MiniPlayerDragAxis.NONE) {
-                            if (abs(dragAmount.x) > 4f || abs(dragAmount.y) > 4f) {
-                                dragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                                    MiniPlayerDragAxis.HORIZONTAL
-                                } else {
-                                    MiniPlayerDragAxis.VERTICAL
-                                }
-                            }
-                        }
-                        when (dragAxis) {
-                            MiniPlayerDragAxis.HORIZONTAL -> {
-                                change.consume()
-                                rawTextDragX += dragAmount.x
-                            }
-                            MiniPlayerDragAxis.VERTICAL -> {
-                                if (dragAmount.y < 0f || rawVerticalDragY < 0f) {
-                                    change.consume()
-                                    rawVerticalDragY = (rawVerticalDragY + dragAmount.y).coerceAtMost(0f)
-                                }
-                            }
-                            MiniPlayerDragAxis.NONE -> Unit
-                        }
-                    }
-                )
-            }
-            .clickable(enabled = currentTrack != null) { onOpenNowPlaying() },
-        color = TrebleWaveColors.Gray20
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Thin live playback progress bar along the top edge (stays completely still)
-            if (currentTrack != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(TrebleWaveColors.Gray40)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progressFraction)
-                            .background(TrebleWaveColors.White)
-                    )
-                }
-            }
-
-            if (playerState.errorMessage != null) {
+        if (playerState.errorMessage != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = TrebleWaveColors.Gray20
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -202,27 +119,98 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = MaterialSymbolsRounded.Close,
                             contentDescription = "Dismiss error",
-                            tint = MaterialTheme.colorScheme.error
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
+        }
 
-            if (currentTrack != null) {
+        if (currentTrack != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .graphicsLayer {
+                        translationY = animatedSwipeUpLiftY
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .pointerInput(currentTrack.videoId) {
+                        detectDragGestures(
+                            onDragStart = {
+                                dragAxis = MiniPlayerDragAxis.NONE
+                                rawTextDragX = 0f
+                                rawVerticalDragY = 0f
+                            },
+                            onDragCancel = {
+                                dragAxis = MiniPlayerDragAxis.NONE
+                                rawTextDragX = 0f
+                                rawVerticalDragY = 0f
+                            },
+                            onDragEnd = {
+                                when (dragAxis) {
+                                    MiniPlayerDragAxis.HORIZONTAL -> {
+                                        when {
+                                            rawTextDragX < -85f -> onSkipNext()
+                                            rawTextDragX > 85f -> onSkipPrevious()
+                                        }
+                                    }
+                                    MiniPlayerDragAxis.VERTICAL -> {
+                                        if (rawVerticalDragY < -55f) {
+                                            onOpenNowPlaying()
+                                        }
+                                    }
+                                    MiniPlayerDragAxis.NONE -> Unit
+                                }
+                                dragAxis = MiniPlayerDragAxis.NONE
+                                rawTextDragX = 0f
+                                rawVerticalDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (dragAxis == MiniPlayerDragAxis.NONE) {
+                                    if (abs(dragAmount.x) > 4f || abs(dragAmount.y) > 4f) {
+                                        dragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
+                                            MiniPlayerDragAxis.HORIZONTAL
+                                        } else {
+                                            MiniPlayerDragAxis.VERTICAL
+                                        }
+                                    }
+                                }
+                                when (dragAxis) {
+                                    MiniPlayerDragAxis.HORIZONTAL -> {
+                                        change.consume()
+                                        rawTextDragX += dragAmount.x
+                                    }
+                                    MiniPlayerDragAxis.VERTICAL -> {
+                                        if (dragAmount.y < 0f || rawVerticalDragY < 0f) {
+                                            change.consume()
+                                            rawVerticalDragY = (rawVerticalDragY + dragAmount.y).coerceAtMost(0f)
+                                        }
+                                    }
+                                    MiniPlayerDragAxis.NONE -> Unit
+                                }
+                            }
+                        )
+                    }
+                    .clickable { onOpenNowPlaying() },
+                shape = RoundedCornerShape(50),
+                color = TrebleWaveColors.Gray20
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 14.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Album artwork remains completely stationary during horizontal swipes
+                    // Album artwork stays completely stationary during horizontal text swipes
                     ArtworkImage(
                         videoId = currentTrack.videoId,
                         thumbnailUrl = currentTrack.thumbnailUrl,
                         contentDescription = currentTrack.title,
-                        cornerRadius = 10.dp,
+                        cornerRadius = 9.dp,
                         targetSizePx = 512,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(38.dp)
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -240,12 +228,13 @@ fun MiniPlayerBar(
                                 .graphicsLayer {
                                     translationX = animatedTextOffsetX
                                     alpha = (1f - (abs(animatedTextOffsetX) / 220f)).coerceIn(0.35f, 1f)
-                                }
+                                },
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 text = currentTrack.title,
                                 fontFamily = InterFontFamily,
-                                fontSize = 16.sp, // 32px design token
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TrebleWaveColors.White,
                                 maxLines = 1,
@@ -253,12 +242,12 @@ fun MiniPlayerBar(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (currentTrack.isExplicit) {
-                                    ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                                    ExplicitBadge(modifier = Modifier.padding(end = 4.dp))
                                 }
                                 Text(
                                     text = currentTrack.cleanArtist,
                                     fontFamily = InterFontFamily,
-                                    fontSize = 14.sp, // 28px design token
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Normal,
                                     color = TrebleWaveColors.Gray80,
                                     maxLines = 1,
@@ -269,10 +258,13 @@ fun MiniPlayerBar(
                     }
 
                     // Single Play/Pause button (horizontal swipe skips Previous/Next)
-                    IconButton(onClick = onTogglePlayPause) {
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(44.dp)
+                    ) {
                         if (playerState.isBuffering) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
                                 color = TrebleWaveColors.White
                             )
@@ -285,7 +277,7 @@ fun MiniPlayerBar(
                                 },
                                 contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                                 tint = TrebleWaveColors.White,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
@@ -294,3 +286,4 @@ fun MiniPlayerBar(
         }
     }
 }
+

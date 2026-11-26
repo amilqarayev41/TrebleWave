@@ -3,6 +3,7 @@ package com.amil.treblewave.ui.navigation
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,10 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,11 +35,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -369,61 +370,37 @@ fun YtmNavHost(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = TrebleWaveColors.Black,
                 bottomBar = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        MiniPlayerBar(
-                            playerState = playerState,
-                            onOpenNowPlaying = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                showNowPlayingSheet = true
-                            },
-                            onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-                            onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-                            onSkipNext = appContainer.playerConnection::skipToNext,
-                            onStopAndDismiss = {
-                                showNowPlayingSheet = false
-                                appContainer.playerConnection.stopAndClear()
-                            },
-                            onDismissError = appContainer.playerConnection::clearError
-                        )
-
-                        NavigationBar(
-                            containerColor = TrebleWaveColors.Gray20,
-                            tonalElevation = 0.dp
-                        ) {
-                            Screen.entries.forEach { screen ->
-                                val isSelected = currentRoute == screen.route
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = { navigateToTab(screen) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isSelected) {
-                                                screen.selectedIcon
-                                            } else {
-                                                screen.unselectedIcon
-                                            },
-                                            contentDescription = screen.label
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = screen.label,
-                                            fontFamily = InterFontFamily,
-                                            fontSize = 12.sp, // 24px design token
-                                            fontWeight = FontWeight.Normal
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = TrebleWaveColors.White,
-                                        selectedTextColor = TrebleWaveColors.White,
-                                        unselectedIconColor = TrebleWaveColors.Gray80,
-                                        unselectedTextColor = TrebleWaveColors.Gray80,
-                                        indicatorColor = Color.Transparent
-                                    )
-                                )
-                            }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(TrebleWaveColors.Black)
+                            .navigationBarsPadding()
+                            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (playerState.currentTrack != null || playerState.errorMessage != null) {
+                            MiniPlayerBar(
+                                playerState = playerState,
+                                onOpenNowPlaying = {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    showNowPlayingSheet = true
+                                },
+                                onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
+                                onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+                                onSkipNext = appContainer.playerConnection::skipToNext,
+                                onStopAndDismiss = {
+                                    showNowPlayingSheet = false
+                                    appContainer.playerConnection.stopAndClear()
+                                },
+                                onDismissError = appContainer.playerConnection::clearError
+                            )
                         }
+
+                        FloatingPillNavigationBar(
+                            currentRoute = currentRoute,
+                            onNavigateToTab = ::navigateToTab
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -514,6 +491,78 @@ fun YtmNavHost(
                         appContainer.downloadRepository.toggleDownload(track)
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingPillNavigationBar(
+    currentRoute: String,
+    onNavigateToTab: (Screen) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        shape = RoundedCornerShape(50),
+        color = TrebleWaveColors.Gray20
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Screen.entries.forEach { screen ->
+                val isSelected = currentRoute == screen.route
+                val indicatorColor by animateColorAsState(
+                    targetValue = if (isSelected) TrebleWaveColors.Gray80 else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "nav_pill_indicator_${screen.route}"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "nav_pill_content_${screen.route}"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(indicatorColor)
+                        .clickable { onNavigateToTab(screen) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) {
+                                screen.selectedIcon
+                            } else {
+                                screen.unselectedIcon
+                            },
+                            contentDescription = screen.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(23.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = screen.label,
+                            fontFamily = InterFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
