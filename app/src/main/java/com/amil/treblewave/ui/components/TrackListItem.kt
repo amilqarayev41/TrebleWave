@@ -216,15 +216,17 @@ fun TrackListItem(
 
                 val subtitle = buildList {
                     add(track.cleanArtist)
-                    when (effectiveDownloadState) {
-                        DownloadState.DOWNLOADING -> {
-                            val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
-                            if (pct > 0) add("Downloading $pct%") else add("Downloading...")
-                        }
-                        DownloadState.DOWNLOADED -> add("Offline")
-                        DownloadState.FAILED -> add("Download failed")
-                        DownloadState.NOT_DOWNLOADED -> {
-                            if (isCachedOffline) add("Cached")
+                    if (!track.isLocalFile) {
+                        when (effectiveDownloadState) {
+                            DownloadState.DOWNLOADING -> {
+                                val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
+                                if (pct > 0) add("Downloading $pct%") else add("Downloading...")
+                            }
+                            DownloadState.DOWNLOADED -> add("Offline")
+                            DownloadState.FAILED -> add("Download failed")
+                            DownloadState.NOT_DOWNLOADED -> {
+                                if (isCachedOffline) add("Cached")
+                            }
                         }
                     }
                 }.joinToString(" • ")
@@ -238,7 +240,7 @@ fun TrackListItem(
                         fontFamily = InterFontFamily,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Normal,
-                        color = if (effectiveDownloadState == DownloadState.FAILED) {
+                        color = if (!track.isLocalFile && effectiveDownloadState == DownloadState.FAILED) {
                             MaterialTheme.colorScheme.error
                         } else {
                             TrebleWaveColors.Gray80
@@ -249,55 +251,57 @@ fun TrackListItem(
                 }
             }
 
-            when (effectiveDownloadState) {
-                DownloadState.DOWNLOADING -> {
-                    val pct = (downloadProgress?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(end = 4.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (pct > 1f) {
-                                CircularProgressIndicator(
-                                    progress = { (pct / 100f).coerceIn(0.05f, 1f) },
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = TrebleWaveColors.White,
-                                    trackColor = TrebleWaveColors.Gray40
-                                )
-                            } else {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
+            if (!track.isLocalFile) {
+                when (effectiveDownloadState) {
+                    DownloadState.DOWNLOADING -> {
+                        val pct = (downloadProgress?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (pct > 1f) {
+                                    CircularProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0.05f, 1f) },
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = TrebleWaveColors.White,
+                                        trackColor = TrebleWaveColors.Gray40
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = TrebleWaveColors.White
+                                    )
+                                }
+                            }
+                            if (pct >= 1f) {
+                                Text(
+                                    text = "${pct.toInt()}%",
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
                                     color = TrebleWaveColors.White
                                 )
                             }
                         }
-                        if (pct >= 1f) {
-                            Text(
-                                text = "${pct.toInt()}%",
-                                fontFamily = InterFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White
-                            )
-                        }
                     }
-                }
 
-                DownloadState.DOWNLOADED -> {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.DownloadDone,
-                        contentDescription = "Downloaded offline",
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(16.dp)
-                    )
-                }
+                    DownloadState.DOWNLOADED -> {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.DownloadDone,
+                            contentDescription = "Downloaded offline",
+                            tint = TrebleWaveColors.Gray80,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(16.dp)
+                        )
+                    }
 
-                else -> Unit
+                    else -> Unit
+                }
             }
 
             IconButton(
@@ -427,7 +431,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onStartRadio != null) {
+            if (onStartRadio != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Radio,
                     label = "Start radio",
@@ -435,7 +439,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onToggleLike != null) {
+            if (onToggleLike != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
                     label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
@@ -443,7 +447,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onAddToPlaylist != null) {
+            if (onAddToPlaylist != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.PlaylistAdd,
                     label = "Add to playlist",
@@ -459,7 +463,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onToggleDownload != null) {
+            if (onToggleDownload != null && !track.isLocalFile) {
                 val downloadLabel = when (effectiveDownloadState) {
                     DownloadState.NOT_DOWNLOADED -> "Download for offline listening"
                     DownloadState.DOWNLOADING -> {
@@ -493,7 +497,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onGoToArtist != null && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
+            if (onGoToArtist != null && !track.isLocalFile && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Person,
                     label = "Go to artist",
@@ -501,7 +505,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onGoToAlbum != null) {
+            if (onGoToAlbum != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Album,
                     label = "Go to album",
@@ -509,7 +513,7 @@ fun TrackOptionsBottomSheet(
                 )
             }
 
-            if (onShareTrack != null) {
+            if (onShareTrack != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Share,
                     label = "Share",

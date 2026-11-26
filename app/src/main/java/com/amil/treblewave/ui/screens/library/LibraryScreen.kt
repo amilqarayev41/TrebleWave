@@ -134,119 +134,116 @@ fun LibraryScreen(
         )
     }
 
-    val selectedPlaylist = uiState.selectedPlaylist
-    if (selectedPlaylist != null) {
-        val isPlaylist = !selectedPlaylist.isAlbum ||
-            selectedPlaylist.playlistId.startsWith("VL") ||
-            selectedPlaylist.playlistId.startsWith("PL") ||
-            selectedPlaylist.playlistId.startsWith("RDCLAK5uy_") ||
-            selectedPlaylist.playlistId.startsWith("LOCAL_PL_")
+    when (val activeDetail = uiState.activeDetail) {
+        is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Album -> {
+            val selectedPlaylist = activeDetail.albumItem
+            val isPlaylist = activeDetail.page?.isPlaylist ?: (
+                !selectedPlaylist.isAlbum ||
+                    selectedPlaylist.playlistId.startsWith("VL") ||
+                    selectedPlaylist.playlistId.startsWith("PL") ||
+                    selectedPlaylist.playlistId.startsWith("RDCLAK5uy_") ||
+                    selectedPlaylist.playlistId.startsWith("LOCAL_PL_")
+                )
 
-        val isSavedAlbum = allPlaylists.any {
-            it.playlistId == selectedPlaylist.playlistId ||
-                it.playlistId == "VL${selectedPlaylist.playlistId}" ||
-                "VL${it.playlistId}" == selectedPlaylist.playlistId
+            val isSavedAlbum = allPlaylists.any {
+                it.playlistId == selectedPlaylist.playlistId ||
+                    it.playlistId == "VL${selectedPlaylist.playlistId}" ||
+                    "VL${it.playlistId}" == selectedPlaylist.playlistId
+            }
+
+            val currentAlbumItem = activeDetail.page?.let { page ->
+                selectedPlaylist.copy(
+                    title = page.title,
+                    subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
+                    thumbnailUrl = page.thumbnailUrl ?: selectedPlaylist.thumbnailUrl,
+                    trackCount = page.tracks.size.takeIf { it > 0 } ?: selectedPlaylist.trackCount,
+                    isAlbum = !page.isPlaylist,
+                    isExplicit = page.isExplicit
+                )
+            } ?: selectedPlaylist
+
+            AlbumDetailPage(
+                albumPage = activeDetail.page,
+                isLoading = activeDetail.isLoading,
+                errorMessage = activeDetail.errorMessage,
+                currentPlayingVideoId = playerState.currentTrack?.videoId,
+                downloadProgressMap = downloadProgressMap,
+                onBack = viewModel::navigateBackFromDetail,
+                onRetry = viewModel::retryActiveAlbum,
+                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                onPlayAll = { tracks ->
+                    tracks.firstOrNull()?.let { first ->
+                        viewModel.playTrack(first, tracks)
+                    }
+                },
+                onShuffleAll = viewModel::shuffleTracks,
+                onDownloadAll = viewModel::downloadAll,
+                onToggleLike = viewModel::toggleLike,
+                onToggleDownload = viewModel::toggleDownload,
+                onArtistClick = viewModel::openArtist,
+                onAlbumClick = viewModel::openPlaylist,
+                isSaved = isSavedAlbum,
+                onToggleSaveAlbum = if (!isPlaylist) {
+                    { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) }
+                } else {
+                    null
+                },
+                onRenamePlaylist = if (isPlaylist) {
+                    { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
+                } else {
+                    null
+                },
+                onDeletePlaylist = if (isPlaylist) {
+                    { viewModel.deletePlaylist(selectedPlaylist) }
+                } else {
+                    null
+                },
+                onRemoveTrackFromPlaylist = if (isPlaylist) {
+                    { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
+                } else {
+                    null
+                },
+                modifier = modifier
+            )
+            return
         }
 
-        val detailPage = AlbumPage(
-            albumId = selectedPlaylist.playlistId,
-            title = selectedPlaylist.title,
-            artistName = if (isPlaylist) {
-                selectedPlaylist.cleanArtistSubtitle
-            } else {
-                selectedPlaylist.cleanArtistSubtitle.takeIf {
-                    !it.equals("Album", ignoreCase = true)
-                } ?: uiState.playlistTracks.firstOrNull()?.artist ?: "Album"
-            },
-            yearOrSubtitle = selectedPlaylist.subtitle,
-            thumbnailUrl = selectedPlaylist.highResThumbnailUrl
-                ?: uiState.playlistTracks.firstOrNull()?.highResThumbnailUrl,
-            isExplicit = if (isPlaylist) {
-                false
-            } else {
-                selectedPlaylist.isExplicit || uiState.playlistTracks.any { it.isExplicit }
-            },
-            isPlaylist = isPlaylist,
-            tracks = uiState.playlistTracks
-        )
-        AlbumDetailPage(
-            albumPage = detailPage,
-            isLoading = uiState.isLoadingPlaylistTracks,
-            errorMessage = uiState.playlistErrorMessage,
-            currentPlayingVideoId = playerState.currentTrack?.videoId,
-            downloadProgressMap = downloadProgressMap,
-            onBack = viewModel::closePlaylistDetail,
-            onRetry = { viewModel.openPlaylist(selectedPlaylist) },
-            onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-            onPlayAll = { tracks ->
-                tracks.firstOrNull()?.let { first ->
-                    viewModel.playTrack(first, tracks)
-                }
-            },
-            onShuffleAll = viewModel::shuffleTracks,
-            onDownloadAll = viewModel::downloadAll,
-            onToggleLike = viewModel::toggleLike,
-            onToggleDownload = viewModel::toggleDownload,
-            onArtistClick = viewModel::openArtist,
-            isSaved = isSavedAlbum,
-            onToggleSaveAlbum = if (!isPlaylist) {
-                { viewModel.toggleSaveAlbum(selectedPlaylist) }
-            } else {
-                null
-            },
-            onRenamePlaylist = if (isPlaylist) {
-                { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
-            } else {
-                null
-            },
-            onDeletePlaylist = if (isPlaylist) {
-                { viewModel.deletePlaylist(selectedPlaylist) }
-            } else {
-                null
-            },
-            onRemoveTrackFromPlaylist = if (isPlaylist) {
-                { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
-            } else {
-                null
-            },
-            modifier = modifier
-        )
-        return
-    }
+        is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Artist -> {
+            val selectedArtist = activeDetail.artistItem
+            val isSubscribed = subscribedArtists.any { it.artistId == selectedArtist.artistId }
+            val currentArtistItem = activeDetail.page?.let { page ->
+                selectedArtist.copy(
+                    name = page.name,
+                    subtitle = page.subscriberCountText ?: selectedArtist.subtitle,
+                    thumbnailUrl = page.bannerUrl ?: selectedArtist.thumbnailUrl
+                )
+            } ?: selectedArtist
 
-    val selectedArtist = uiState.selectedArtist
-    if (selectedArtist != null) {
-        val isSubscribed = subscribedArtists.any { it.artistId == selectedArtist.artistId }
-        val currentArtistItem = uiState.artistPage?.let { page ->
-            selectedArtist.copy(
-                name = page.name,
-                subtitle = page.subscriberCountText ?: selectedArtist.subtitle,
-                thumbnailUrl = page.bannerUrl ?: selectedArtist.thumbnailUrl
+            ArtistDetailPage(
+                artistPage = activeDetail.page,
+                isLoading = activeDetail.isLoading,
+                errorMessage = activeDetail.errorMessage,
+                currentPlayingVideoId = playerState.currentTrack?.videoId,
+                downloadProgressMap = downloadProgressMap,
+                onBack = viewModel::navigateBackFromDetail,
+                onRetry = viewModel::retryActiveArtist,
+                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                onPlayTopSongs = { tracks ->
+                    tracks.firstOrNull()?.let { first -> viewModel.playTrack(first, tracks) }
+                },
+                onShuffleTopSongs = viewModel::shuffleTracks,
+                onStartArtistRadio = viewModel::startRadio,
+                isSubscribed = isSubscribed,
+                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
+                onAlbumClick = viewModel::openPlaylist,
+                onToggleLike = viewModel::toggleLike,
+                onToggleDownload = viewModel::toggleDownload,
+                modifier = modifier
             )
-        } ?: selectedArtist
+            return
+        }
 
-        ArtistDetailPage(
-            artistPage = uiState.artistPage,
-            isLoading = uiState.isLoadingArtistPage,
-            errorMessage = uiState.artistErrorMessage,
-            currentPlayingVideoId = playerState.currentTrack?.videoId,
-            downloadProgressMap = downloadProgressMap,
-            onBack = viewModel::closeArtistDetail,
-            onRetry = { viewModel.openArtist(selectedArtist) },
-            onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-            onPlayTopSongs = { tracks ->
-                tracks.firstOrNull()?.let { first -> viewModel.playTrack(first, tracks) }
-            },
-            onShuffleTopSongs = viewModel::shuffleTracks,
-            onStartArtistRadio = viewModel::startRadio,
-            isSubscribed = isSubscribed,
-            onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
-            onAlbumClick = viewModel::openPlaylist,
-            onToggleLike = viewModel::toggleLike,
-            onToggleDownload = viewModel::toggleDownload,
-            modifier = modifier
-        )
-        return
+        null -> Unit
     }
 
     val rawPlaylists = allPlaylists.filter {
@@ -340,6 +337,20 @@ fun LibraryScreen(
         }
     }
 
+    val activeTabItemCount = when (uiState.selectedTab) {
+        LibraryTab.DOWNLOADS -> when (uiState.selectedDownloadsSubView) {
+            DownloadsSubView.ALL_SONGS -> sortedDownloadedTracks.size
+            DownloadsSubView.PLAYLISTS -> playlists.size
+            DownloadsSubView.ALBUMS -> albums.size
+            DownloadsSubView.CACHED_SONGS -> cachedTracks.size
+        }
+        LibraryTab.PLAYLISTS -> playlists.size
+        LibraryTab.SONGS -> sortedLikedTracks.size
+        LibraryTab.ALBUMS -> albums.size
+        LibraryTab.ARTISTS -> sortedArtists.size
+        LibraryTab.LOCAL_FILES -> sortedLocalFiles.size
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -348,7 +359,11 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp)
+            ) {
                 val headerTitle = when (val state = authState) {
                     is AuthState.SignedIn -> {
                         state.accountName
@@ -377,8 +392,9 @@ fun LibraryScreen(
                     text = subtitleStatus,
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = TrebleWaveColors.Gray80,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -469,81 +485,83 @@ fun LibraryScreen(
             }
         }
 
-        // Library Sort Bar (sort by Recently added, Last listened, Name A–Z, Name Z–A, Most tracks / Artist)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(TrebleWaveColors.Gray20)
-                        .clickable { showSortMenu = true }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Sort,
-                        contentDescription = "Sort library",
-                        tint = TrebleWaveColors.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = sortOptionLabel(sortOrder),
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TrebleWaveColors.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showSortMenu,
-                    onDismissRequest = { showSortMenu = false },
-                    modifier = Modifier.background(Color(0xFF1A1A1A))
-                ) {
-                    LibrarySortOrder.entries.forEach { option ->
-                        val isActive = option == sortOrder
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = sortOptionLabel(option),
-                                    fontFamily = InterFontFamily,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                    color = TrebleWaveColors.White
-                                )
-                            },
-                            trailingIcon = if (isActive) {
-                                {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Check,
-                                        contentDescription = "Selected",
-                                        tint = TrebleWaveColors.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                showSortMenu = false
-                                viewModel.selectSortOrder(option)
-                            }
+        // Library Sort Bar (hidden when active Library tab has 0 items to avoid clutter)
+        if (activeTabItemCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(TrebleWaveColors.Gray20)
+                            .clickable { showSortMenu = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Sort,
+                            contentDescription = "Sort library",
+                            tint = TrebleWaveColors.White,
+                            modifier = Modifier.size(16.dp)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = sortOptionLabel(sortOrder),
+                            fontFamily = InterFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TrebleWaveColors.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = TrebleWaveColors.Gray80,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                        modifier = Modifier.background(Color(0xFF1A1A1A))
+                    ) {
+                        LibrarySortOrder.entries.forEach { option ->
+                            val isActive = option == sortOrder
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = sortOptionLabel(option),
+                                        fontFamily = InterFontFamily,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                        color = TrebleWaveColors.White
+                                    )
+                                },
+                                trailingIcon = if (isActive) {
+                                    {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = TrebleWaveColors.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    viewModel.selectSortOrder(option)
+                                }
+                            )
+                        }
                     }
                 }
             }

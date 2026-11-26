@@ -148,10 +148,12 @@ fun YtmNavHost(
         allPlaylists.filter { !it.isAlbum }
     }
 
+    val latestRoute by androidx.compose.runtime.rememberUpdatedState(currentRoute)
+
     fun navigateToTab(screen: Screen) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (currentRoute != screen.route) {
+        if (latestRoute != screen.route) {
             navController.navigate(screen.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -164,9 +166,10 @@ fun YtmNavHost(
 
     fun openArtistDestination(artist: ArtistItem) {
         showNowPlayingSheet = false
-        when (currentRoute) {
+        when (latestRoute) {
             Screen.HOME.route -> homeViewModel.openArtist(artist)
             Screen.LIBRARY.route -> libraryViewModel.openArtist(artist)
+            Screen.SEARCH.route -> searchViewModel.openArtist(artist)
             else -> {
                 navigateToTab(Screen.SEARCH)
                 searchViewModel.openArtist(artist)
@@ -176,9 +179,10 @@ fun YtmNavHost(
 
     fun openAlbumOrPlaylistDestination(playlist: Playlist) {
         showNowPlayingSheet = false
-        when (currentRoute) {
+        when (latestRoute) {
             Screen.HOME.route -> homeViewModel.openAlbumOrPlaylist(playlist)
             Screen.LIBRARY.route -> libraryViewModel.openPlaylist(playlist)
+            Screen.SEARCH.route -> searchViewModel.openAlbum(playlist)
             else -> {
                 navigateToTab(Screen.SEARCH)
                 searchViewModel.openAlbum(playlist)
@@ -186,7 +190,61 @@ fun YtmNavHost(
         }
     }
 
-    val trackActionHandler = remember(currentRoute) {
+    fun navigateToArtistForTrack(track: Track) {
+        showNowPlayingSheet = false
+        scope.launch {
+            val result = appContainer.musicRepository.resolveArtistForTrack(track)
+            result.fold(
+                onSuccess = { artist ->
+                    openArtistDestination(artist)
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Could not find artist for ${track.title}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+    }
+
+    fun navigateToAlbumForTrack(track: Track) {
+        showNowPlayingSheet = false
+        val directAlbumId = track.albumId?.takeIf { it.startsWith("MPREb_") }
+        if (directAlbumId != null) {
+            openAlbumOrPlaylistDestination(
+                Playlist(
+                    playlistId = directAlbumId,
+                    title = track.cleanAlbum ?: track.title,
+                    subtitle = track.cleanArtist,
+                    thumbnailUrl = track.thumbnailUrl,
+                    isAlbum = true,
+                    isExplicit = track.isExplicit
+                )
+            )
+            return
+        }
+        scope.launch {
+            val result = appContainer.musicRepository.resolveAlbumForTrack(track)
+            result.fold(
+                onSuccess = { album ->
+                    openAlbumOrPlaylistDestination(album)
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Could not find album for ${track.title}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+    }
+
+    val trackActionHandler = remember {
         TrackActionHandler(
             onPlayNext = { track ->
                 appContainer.playerConnection.playNext(track)
@@ -207,40 +265,8 @@ fun YtmNavHost(
             onAddToPlaylist = { track ->
                 trackForPlaylistPicker = track
             },
-            onGoToArtist = { track ->
-                scope.launch {
-                    val result = appContainer.musicRepository.resolveArtistForTrack(track)
-                    result.fold(
-                        onSuccess = { artist ->
-                            openArtistDestination(artist)
-                        },
-                        onFailure = { err ->
-                            Toast.makeText(
-                                context,
-                                err.localizedMessage ?: "Could not find artist for ${track.title}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    )
-                }
-            },
-            onGoToAlbum = { track ->
-                scope.launch {
-                    val result = appContainer.musicRepository.resolveAlbumForTrack(track)
-                    result.fold(
-                        onSuccess = { album ->
-                            openAlbumOrPlaylistDestination(album)
-                        },
-                        onFailure = { err ->
-                            Toast.makeText(
-                                context,
-                                err.localizedMessage ?: "Could not find album for ${track.title}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    )
-                }
-            },
+            onGoToArtist = ::navigateToArtistForTrack,
+            onGoToAlbum = ::navigateToAlbumForTrack,
             onStartRadio = { track ->
                 appContainer.playerConnection.startRadio(track)
                 Toast.makeText(
@@ -479,6 +505,8 @@ fun YtmNavHost(
                     onOpenAlbumOrPlaylistFromRelated = { playlist ->
                         openAlbumOrPlaylistDestination(playlist)
                     },
+                    onGoToArtist = ::navigateToArtistForTrack,
+                    onGoToAlbum = ::navigateToAlbumForTrack,
                     onToggleLike = { track ->
                         scope.launch { appContainer.musicRepository.toggleLike(track) }
                     },

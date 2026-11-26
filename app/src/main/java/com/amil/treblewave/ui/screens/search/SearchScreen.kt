@@ -115,8 +115,9 @@ fun SearchScreen(
             val currentAlbumItem = activeDetail.page?.let { page ->
                 activeDetail.albumItem.copy(
                     title = page.title,
-                    subtitle = page.artistName,
+                    subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
                     thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
+                    trackCount = page.tracks.size.takeIf { it > 0 } ?: activeDetail.albumItem.trackCount,
                     isAlbum = !page.isPlaylist,
                     isExplicit = page.isExplicit
                 )
@@ -136,8 +137,9 @@ fun SearchScreen(
                 onToggleLike = viewModel::onToggleLike,
                 onToggleDownload = viewModel::onToggleDownload,
                 onArtistClick = viewModel::openArtist,
+                onAlbumClick = viewModel::openAlbum,
                 isSaved = isSaved,
-                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem) },
+                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
                 modifier = modifier
             )
             return

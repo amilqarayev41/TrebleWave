@@ -1,20 +1,26 @@
 package com.amil.treblewave.ui.screens.library
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.local.entity.PlaylistTrackCrossRef
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.repository.TrackDownloadProgress
+import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.media.PlayerConnection
+import com.amil.treblewave.ui.screens.search.SearchDetailDestination
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,9 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-import android.content.Context
-import com.amil.treblewave.data.local.LocalAudioScanner
 
 enum class LibraryTab(val title: String) {
     DOWNLOADS("Downloads"),
@@ -56,17 +59,13 @@ data class LibraryUiState(
     val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
     val isSyncing: Boolean = false,
     val syncMessage: String? = null,
-    val selectedPlaylist: Playlist? = null,
-    val playlistTracks: List<Track> = emptyList(),
-    val isLoadingPlaylistTracks: Boolean = false,
-    val playlistErrorMessage: String? = null,
-    val selectedArtist: ArtistItem? = null,
-    val artistPage: ArtistPage? = null,
-    val isLoadingArtistPage: Boolean = false,
-    val artistErrorMessage: String? = null,
+    val detailStack: List<SearchDetailDestination> = emptyList(),
     val localAudioTracks: List<Track> = emptyList(),
     val isScanningLocalFiles: Boolean = false
-)
+) {
+    val activeDetail: SearchDetailDestination?
+        get() = detailStack.lastOrNull()
+}
 
 class LibraryViewModel(
     private val musicRepository: MusicRepository,
@@ -107,6 +106,7 @@ class LibraryViewModel(
     val recentVideoIds: StateFlow<List<String>> = musicRepository.recentVideoIds
 
     private var hasAutoSyncedSession = false
+    private var detailJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -160,13 +160,11 @@ class LibraryViewModel(
         if (tab == LibraryTab.DOWNLOADS) {
             downloadRepository.refreshCacheSize()
         }
+        detailJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedTab = tab,
-                selectedPlaylist = null,
-                playlistErrorMessage = null,
-                selectedArtist = null,
-                artistErrorMessage = null
+                detailStack = emptyList()
             )
         }
     }
@@ -212,13 +210,15 @@ class LibraryViewModel(
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
-                            syncMessage = "Synced ${summary.likedSongsCount} liked, " +
-                                "${summary.playlistsCount} playlists, ${summary.albumsCount} albums, " +
+                            syncMessage = "${summary.likedSongsCount} liked • " +
+                                "${summary.playlistsCount} playlists • " +
+                                "${summary.albumsCount} albums • " +
                                 "${summary.artistsCount} artists"
                         )
                     }
                 },
                 onFailure = { error ->
+                    if (error is CancellationException) throw error
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
@@ -232,32 +232,85 @@ class LibraryViewModel(
 
     fun openPlaylist(playlist: Playlist) {
         musicRepository.recordPlaylistListened(playlist.playlistId)
-        _uiState.update {
-            it.copy(
-                selectedPlaylist = playlist,
-                playlistTracks = emptyList(),
-                isLoadingPlaylistTracks = true,
-                playlistErrorMessage = null
-            )
+        val isPl = !playlist.isAlbum ||
+            playlist.playlistId.startsWith("VL") ||
+            playlist.playlistId.startsWith("PL") ||
+            playlist.playlistId.startsWith("RDCLAK5uy_") ||
+            playlist.playlistId.startsWith("RDTMAK5uy_") ||
+            playlist.playlistId.startsWith("RDEM") ||
+            playlist.playlistId.startsWith("LOCAL_PL_")
+        val initialPage = AlbumPage(
+            albumId = playlist.playlistId,
+            title = playlist.title,
+            artistName = playlist.cleanArtistSubtitle,
+            yearOrSubtitle = playlist.subtitle,
+            thumbnailUrl = playlist.highResThumbnailUrl,
+            isExplicit = if (!isPl) playlist.isExplicit else false,
+            isPlaylist = isPl
+        )
+        val destination = SearchDetailDestination.Album(
+            albumItem = playlist,
+            page = initialPage,
+            isLoading = true,
+            errorMessage = null
+        )
+        _uiState.update { state ->
+            val currentTop = state.detailStack.lastOrNull()
+            val nextStack = if (currentTop is SearchDetailDestination.Album &&
+                currentTop.albumItem.playlistId == playlist.playlistId
+            ) {
+                state.detailStack.dropLast(1) + destination
+            } else {
+                state.detailStack + destination
+            }
+            state.copy(detailStack = nextStack)
         }
-        viewModelScope.launch {
-            val result = musicRepository.fetchPlaylistTracks(playlist)
+        loadAlbumOrPlaylistDestination(playlist)
+    }
+
+    fun retryActiveAlbum() {
+        val active = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        updateTopDetail { active.copy(isLoading = true, errorMessage = null) }
+        loadAlbumOrPlaylistDestination(active.albumItem)
+    }
+
+    private fun loadAlbumOrPlaylistDestination(playlist: Playlist) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val result = musicRepository.fetchAlbumPage(
+                albumId = playlist.playlistId,
+                fallbackAlbum = playlist
+            )
             result.fold(
-                onSuccess = { tracks ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingPlaylistTracks = false,
-                            playlistTracks = tracks,
-                            playlistErrorMessage = null
-                        )
+                onSuccess = { page ->
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Album &&
+                            current.albumItem.playlistId == playlist.playlistId
+                        ) {
+                            current.copy(
+                                page = page,
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        } else {
+                            current
+                        }
                     }
                 },
                 onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingPlaylistTracks = false,
-                            playlistErrorMessage = error.localizedMessage ?: "Failed to load tracks"
-                        )
+                    if (error is CancellationException) throw error
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Album &&
+                            current.albumItem.playlistId == playlist.playlistId
+                        ) {
+                            current.copy(
+                                page = null,
+                                isLoading = false,
+                                errorMessage = error.localizedMessage ?: "Failed to load tracks"
+                            )
+                        } else {
+                            current
+                        }
                     }
                 }
             )
@@ -265,24 +318,30 @@ class LibraryViewModel(
     }
 
     fun openVirtualDownloadPlaylist(playlist: Playlist, offlineTracks: List<Track>) {
-        _uiState.update {
-            it.copy(
-                selectedPlaylist = playlist,
-                playlistTracks = offlineTracks,
-                isLoadingPlaylistTracks = false,
-                playlistErrorMessage = null
-            )
-        }
-    }
-
-    fun closePlaylistDetail() {
-        _uiState.update {
-            it.copy(
-                selectedPlaylist = null,
-                playlistTracks = emptyList(),
-                isLoadingPlaylistTracks = false,
-                playlistErrorMessage = null
-            )
+        detailJob?.cancel()
+        val isPl = !playlist.isAlbum ||
+            playlist.playlistId.startsWith("VL") ||
+            playlist.playlistId.startsWith("PL") ||
+            playlist.playlistId.startsWith("RDCLAK5uy_") ||
+            playlist.playlistId.startsWith("LOCAL_PL_")
+        val page = AlbumPage(
+            albumId = playlist.playlistId,
+            title = playlist.title,
+            artistName = playlist.cleanArtistSubtitle,
+            yearOrSubtitle = playlist.subtitle,
+            thumbnailUrl = playlist.highResThumbnailUrl ?: offlineTracks.firstOrNull()?.highResThumbnailUrl,
+            isExplicit = !isPl && (playlist.isExplicit || offlineTracks.any { it.isExplicit }),
+            isPlaylist = isPl,
+            tracks = offlineTracks
+        )
+        val destination = SearchDetailDestination.Album(
+            albumItem = playlist,
+            page = page,
+            isLoading = false,
+            errorMessage = null
+        )
+        _uiState.update { state ->
+            state.copy(detailStack = state.detailStack + destination)
         }
     }
 
@@ -293,44 +352,68 @@ class LibraryViewModel(
             subscriberCountText = artist.subtitle,
             bannerUrl = artist.highResThumbnailUrl
         )
-        _uiState.update {
-            it.copy(
-                selectedArtist = artist,
-                artistPage = initialPage,
-                isLoadingArtistPage = true,
-                artistErrorMessage = null,
-                selectedPlaylist = null
-            )
+        val destination = SearchDetailDestination.Artist(
+            artistItem = artist,
+            page = initialPage,
+            isLoading = true,
+            errorMessage = null
+        )
+        _uiState.update { state ->
+            val currentTop = state.detailStack.lastOrNull()
+            val nextStack = if (currentTop is SearchDetailDestination.Artist &&
+                currentTop.artistItem.artistId == artist.artistId
+            ) {
+                state.detailStack.dropLast(1) + destination
+            } else {
+                state.detailStack + destination
+            }
+            state.copy(detailStack = nextStack)
         }
-        viewModelScope.launch {
+        loadArtistDestination(artist)
+    }
+
+    fun retryActiveArtist() {
+        val active = _uiState.value.activeDetail as? SearchDetailDestination.Artist ?: return
+        updateTopDetail { active.copy(isLoading = true, errorMessage = null) }
+        loadArtistDestination(active.artistItem)
+    }
+
+    private fun loadArtistDestination(artist: ArtistItem) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
             val result = musicRepository.fetchArtistPage(
                 artistId = artist.artistId,
                 fallbackArtist = artist
             )
             result.fold(
                 onSuccess = { page ->
-                    _uiState.update {
-                        if (it.selectedArtist?.artistId == artist.artistId) {
-                            it.copy(
-                                artistPage = page,
-                                isLoadingArtistPage = false,
-                                artistErrorMessage = null
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Artist &&
+                            current.artistItem.artistId == artist.artistId
+                        ) {
+                            current.copy(
+                                page = page,
+                                isLoading = false,
+                                errorMessage = null
                             )
                         } else {
-                            it
+                            current
                         }
                     }
                 },
                 onFailure = { err ->
-                    _uiState.update {
-                        if (it.selectedArtist?.artistId == artist.artistId) {
-                            it.copy(
-                                artistPage = null,
-                                isLoadingArtistPage = false,
-                                artistErrorMessage = err.localizedMessage ?: "Failed to load artist"
+                    if (err is CancellationException) throw err
+                    updateTopDetail { current ->
+                        if (current is SearchDetailDestination.Artist &&
+                            current.artistItem.artistId == artist.artistId
+                        ) {
+                            current.copy(
+                                page = null,
+                                isLoading = false,
+                                errorMessage = err.localizedMessage ?: "Failed to load artist"
                             )
                         } else {
-                            it
+                            current
                         }
                     }
                 }
@@ -338,14 +421,21 @@ class LibraryViewModel(
         }
     }
 
-    fun closeArtistDetail() {
-        _uiState.update {
-            it.copy(
-                selectedArtist = null,
-                artistPage = null,
-                isLoadingArtistPage = false,
-                artistErrorMessage = null
-            )
+    fun navigateBackFromDetail() {
+        detailJob?.cancel()
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) state
+            else state.copy(detailStack = state.detailStack.dropLast(1))
+        }
+    }
+
+    private fun updateTopDetail(transform: (SearchDetailDestination) -> SearchDetailDestination) {
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) state
+            else {
+                val updated = state.detailStack.dropLast(1) + transform(state.detailStack.last())
+                state.copy(detailStack = updated)
+            }
         }
     }
 
@@ -363,15 +453,24 @@ class LibraryViewModel(
     }
 
     fun renamePlaylist(playlist: Playlist, newTitle: String) {
+        val trimmed = newTitle.trim()
         viewModelScope.launch {
-            val result = musicRepository.renamePlaylist(playlist, newTitle)
+            val result = musicRepository.renamePlaylist(playlist, trimmed)
             result.onSuccess {
                 _uiState.update { state ->
-                    if (state.selectedPlaylist?.playlistId == playlist.playlistId) {
-                        state.copy(selectedPlaylist = state.selectedPlaylist.copy(title = newTitle.trim()))
-                    } else {
-                        state
+                    val updatedStack = state.detailStack.map { dest ->
+                        if (dest is SearchDetailDestination.Album &&
+                            dest.albumItem.playlistId == playlist.playlistId
+                        ) {
+                            dest.copy(
+                                albumItem = dest.albumItem.copy(title = trimmed),
+                                page = dest.page?.copy(title = trimmed)
+                            )
+                        } else {
+                            dest
+                        }
                     }
+                    state.copy(detailStack = updatedStack)
                 }
             }
         }
@@ -382,36 +481,42 @@ class LibraryViewModel(
             val result = musicRepository.deletePlaylist(playlist)
             result.onSuccess {
                 _uiState.update { state ->
-                    if (state.selectedPlaylist?.playlistId == playlist.playlistId) {
-                        state.copy(
-                            selectedPlaylist = null,
-                            playlistTracks = emptyList()
-                        )
-                    } else {
-                        state
-                    }
-                }
-            }
-        }
-    }
-
-    fun removeTrackFromSelectedPlaylist(track: Track) {
-        val currentPlaylist = _uiState.value.selectedPlaylist ?: return
-        viewModelScope.launch {
-            val result = musicRepository.removeTrackFromPlaylist(currentPlaylist.playlistId, track)
-            result.onSuccess {
-                _uiState.update { state ->
                     state.copy(
-                        playlistTracks = state.playlistTracks.filterNot { it.videoId == track.videoId }
+                        detailStack = state.detailStack.filterNot { dest ->
+                            dest is SearchDetailDestination.Album &&
+                                dest.albumItem.playlistId == playlist.playlistId
+                        }
                     )
                 }
             }
         }
     }
 
-    fun toggleSaveAlbum(album: Playlist) {
+    fun removeTrackFromSelectedPlaylist(track: Track) {
+        val activeAlbum = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        val playlistId = activeAlbum.albumItem.playlistId
         viewModelScope.launch {
-            musicRepository.toggleSaveAlbum(album)
+            val result = musicRepository.removeTrackFromPlaylist(playlistId, track)
+            result.onSuccess {
+                updateTopDetail { dest ->
+                    if (dest is SearchDetailDestination.Album &&
+                        dest.albumItem.playlistId == playlistId
+                    ) {
+                        val updatedPage = dest.page?.copy(
+                            tracks = dest.page.tracks.filterNot { it.videoId == track.videoId }
+                        )
+                        dest.copy(page = updatedPage)
+                    } else {
+                        dest
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleSaveAlbum(album: Playlist, albumPage: AlbumPage? = null) {
+        viewModelScope.launch {
+            musicRepository.toggleSaveAlbum(album, albumPage)
         }
     }
 
@@ -422,13 +527,17 @@ class LibraryViewModel(
     }
 
     fun playTrack(track: Track, queue: List<Track>) {
-        _uiState.value.selectedPlaylist?.let { musicRepository.recordPlaylistListened(it.playlistId) }
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playTrack(track = track, queue = queue)
     }
 
     fun shuffleTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        _uiState.value.selectedPlaylist?.let { musicRepository.recordPlaylistListened(it.playlistId) }
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playShuffled(tracks)
     }
 
@@ -440,26 +549,31 @@ class LibraryViewModel(
         viewModelScope.launch {
             musicRepository.toggleLike(track)
             _uiState.update { state ->
-                state.copy(
-                    playlistTracks = state.playlistTracks.map { item ->
-                        if (item.videoId == track.videoId) {
-                            item.copy(isLiked = !item.isLiked)
-                        } else {
-                            item
+                val updatedStack = state.detailStack.map { dest ->
+                    when (dest) {
+                        is SearchDetailDestination.Album -> {
+                            val page = dest.page ?: return@map dest
+                            dest.copy(
+                                page = page.copy(
+                                    tracks = page.tracks.map { item ->
+                                        if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                                    }
+                                )
+                            )
                         }
-                    },
-                    artistPage = state.artistPage?.let { page ->
-                        page.copy(
-                            topSongs = page.topSongs.map { item ->
-                                if (item.videoId == track.videoId) {
-                                    item.copy(isLiked = !item.isLiked)
-                                } else {
-                                    item
-                                }
-                            }
-                        )
+                        is SearchDetailDestination.Artist -> {
+                            val page = dest.page ?: return@map dest
+                            dest.copy(
+                                page = page.copy(
+                                    topSongs = page.topSongs.map { item ->
+                                        if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                                    }
+                                )
+                            )
+                        }
                     }
-                )
+                }
+                state.copy(detailStack = updatedStack)
             }
         }
     }

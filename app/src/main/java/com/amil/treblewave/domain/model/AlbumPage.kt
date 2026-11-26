@@ -13,7 +13,11 @@ data class AlbumPage(
     val thumbnailUrl: String? = null,
     val isExplicit: Boolean = false,
     val isPlaylist: Boolean = false,
-    val tracks: List<Track> = emptyList()
+    val audioPlaylistId: String? = null,
+    val addToLibraryFeedbackToken: String? = null,
+    val removeFromLibraryFeedbackToken: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val otherVersions: List<Playlist> = emptyList()
 ) {
     val highResThumbnailUrl: String?
         get() = ThumbnailUtils.toHighResUrl(thumbnailUrl, size = 1080)

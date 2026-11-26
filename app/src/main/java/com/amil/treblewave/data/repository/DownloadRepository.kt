@@ -196,6 +196,7 @@ class DownloadRepository(
      * 1080x1080 cover artwork locally, and dispatching a [DownloadRequest] to [OfflineDownloadService].
      */
     fun downloadTrack(track: Track) {
+        if (track.isLocalFile) return
         scope.launch {
             streamResolver.registerTrack(track)
             val existingEntity = trackDao.getTrackById(track.videoId)
@@ -265,7 +266,7 @@ class DownloadRepository(
      */
     fun downloadTracks(tracks: List<Track>) {
         tracks
-            .filter { it.downloadState != DownloadState.DOWNLOADED && it.downloadState != DownloadState.DOWNLOADING }
+            .filter { !it.isLocalFile && it.downloadState != DownloadState.DOWNLOADED && it.downloadState != DownloadState.DOWNLOADING }
             .forEach(::downloadTrack)
     }
 
@@ -274,6 +275,7 @@ class DownloadRepository(
      * currently downloading or already downloaded.
      */
     fun toggleDownload(track: Track) {
+        if (track.isLocalFile) return
         val liveState = _downloadProgress.value[track.videoId]?.state ?: track.downloadState
         when (liveState) {
             DownloadState.NOT_DOWNLOADED, DownloadState.FAILED -> downloadTrack(track)
@@ -440,7 +442,7 @@ class DownloadRepository(
                     updated
                 }
                 refreshCacheSize()
-                delay(500L)
+                delay(250L)
             }
         }
     }

@@ -19,7 +19,7 @@ data class Track(
     val localContentUri: String? = null
 ) {
     val isLocalFile: Boolean
-        get() = !localContentUri.isNullOrBlank()
+        get() = !localContentUri.isNullOrBlank() || videoId.startsWith(LOCAL_TRACK_PREFIX)
 
     val isOfficialAudio: Boolean
         get() = musicVideoType == MUSIC_VIDEO_TYPE_ATV
@@ -55,6 +55,7 @@ data class Track(
         }
 
     companion object {
+        const val LOCAL_TRACK_PREFIX = "local_"
         const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
         const val MUSIC_VIDEO_TYPE_OMV = "MUSIC_VIDEO_TYPE_OMV"
         const val MUSIC_VIDEO_TYPE_UGC = "MUSIC_VIDEO_TYPE_UGC"

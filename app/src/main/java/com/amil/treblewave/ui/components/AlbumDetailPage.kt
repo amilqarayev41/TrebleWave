@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +64,7 @@ import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.DownloadState
+import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
@@ -91,6 +94,7 @@ fun AlbumDetailPage(
     onToggleDownload: (Track) -> Unit,
     onShuffleAll: ((List<Track>) -> Unit)? = null,
     onArtistClick: ((ArtistItem) -> Unit)? = null,
+    onAlbumClick: ((Playlist) -> Unit)? = null,
     isSaved: Boolean = false,
     onToggleSaveAlbum: (() -> Unit)? = null,
     onRenamePlaylist: ((String) -> Unit)? = null,
@@ -299,6 +303,7 @@ fun AlbumDetailPage(
                     }
                 }
                 val isAllDownloaded = totalTracksCount > 0 && downloadedTracksCount == totalTracksCount
+                val isPartiallyDownloaded = totalTracksCount > 0 && downloadedTracksCount in 1 until totalTracksCount
                 val isBatchDownloading = downloadingTracksCount > 0
                 val aggregateDownloadPercent = if (totalTracksCount > 0) {
                     (progressSum / totalTracksCount.toFloat()).coerceIn(0f, 100f)
@@ -517,8 +522,8 @@ fun AlbumDetailPage(
                                     }
 
                                     // Batch Download button:
-                                    // - On Album pages (with Save icon): compact circular icon button (with progress ring)
-                                    // - On Playlist pages: labeled 'Download' (changing to 'Offline' when downloaded)
+                                    // - On Album pages (with Save icon): compact circular icon button (with partial/full progress ring)
+                                    // - On Playlist pages: labeled 'Download' / 'X/Y offline' / 'Offline'
                                     if (tracks.isNotEmpty()) {
                                         if (!isPlaylist && onToggleSaveAlbum != null) {
                                             OutlinedIconButton(
@@ -529,7 +534,11 @@ fun AlbumDetailPage(
                                                 shape = CircleShape,
                                                 border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
                                                 colors = IconButtonDefaults.outlinedIconButtonColors(
-                                                    containerColor = if (isAllDownloaded) TrebleWaveColors.Gray20 else Color.Transparent,
+                                                    containerColor = if (isAllDownloaded || isPartiallyDownloaded) {
+                                                        TrebleWaveColors.Gray20
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
                                                     contentColor = TrebleWaveColors.White
                                                 ),
                                                 modifier = Modifier.size(42.dp)
@@ -551,6 +560,25 @@ fun AlbumDetailPage(
                                                             modifier = Modifier.size(19.dp)
                                                         )
                                                     }
+                                                    isPartiallyDownloaded -> {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            CircularProgressIndicator(
+                                                                progress = {
+                                                                    (downloadedTracksCount.toFloat() / totalTracksCount.toFloat())
+                                                                        .coerceIn(0.08f, 0.95f)
+                                                                },
+                                                                modifier = Modifier.size(26.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = TrebleWaveColors.White,
+                                                                trackColor = TrebleWaveColors.Gray40
+                                                            )
+                                                            Icon(
+                                                                imageVector = MaterialSymbolsRounded.Download,
+                                                                contentDescription = "$downloadedTracksCount of $totalTracksCount offline",
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     else -> {
                                                         Icon(
                                                             imageVector = MaterialSymbolsRounded.Download,
@@ -565,6 +593,16 @@ fun AlbumDetailPage(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
                                                     onDownloadAll(tracks)
+                                                },
+                                                colors = if (isAllDownloaded || isPartiallyDownloaded) {
+                                                    ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = TrebleWaveColors.Gray20,
+                                                        contentColor = TrebleWaveColors.White
+                                                    )
+                                                } else {
+                                                    ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = TrebleWaveColors.White
+                                                    )
                                                 },
                                                 modifier = Modifier.height(42.dp),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
@@ -602,6 +640,21 @@ fun AlbumDetailPage(
                                                         )
                                                     }
 
+                                                    isPartiallyDownloaded -> {
+                                                        Icon(
+                                                            imageVector = MaterialSymbolsRounded.Download,
+                                                            contentDescription = "Download remaining tracks",
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = "$downloadedTracksCount/$totalTracksCount offline",
+                                                            fontSize = 13.sp,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+
                                                     else -> {
                                                         Icon(
                                                             imageVector = MaterialSymbolsRounded.Download,
@@ -627,8 +680,8 @@ fun AlbumDetailPage(
                         HorizontalDivider(color = TrebleWaveColors.Gray20)
                     }
 
-                    // In-playlist / in-album Search & Sort Bar (matching exact 46.dp pill height of Search page)
-                    if (tracks.size > 1) {
+                    // In-playlist / in-album Search & Sort Bar (only shown when > 5 tracks to avoid clutter on singles)
+                    if (tracks.size > 5) {
                         item(key = "playlist_search_and_sort_bar") {
                             Column(
                                 modifier = Modifier
@@ -792,6 +845,92 @@ fun AlbumDetailPage(
                                 downloadProgress = downloadProgressMap[track.videoId]
                             )
                         }
+                    }
+
+                    // Album "Other versions" shelf (Deluxe, Refill, Clean, Explicit editions)
+                    if (!isPlaylist && albumPage.otherVersions.isNotEmpty() && onAlbumClick != null) {
+                        item(key = "album_other_versions_shelf") {
+                            OtherVersionsCarouselSection(
+                                versions = albumPage.otherVersions,
+                                onAlbumClick = { edition ->
+                                    dismissSearchKeyboardAndFocus()
+                                    onAlbumClick(edition)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherVersionsCarouselSection(
+    versions: List<Playlist>,
+    onAlbumClick: (Playlist) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 20.dp)
+    ) {
+        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Other versions",
+            fontFamily = InterFontFamily,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = TrebleWaveColors.White,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(
+                items = versions,
+                key = { "other_ver_${it.playlistId}" }
+            ) { edition ->
+                Column(
+                    modifier = Modifier
+                        .width(142.dp)
+                        .clickable { onAlbumClick(edition) }
+                ) {
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = edition.highResThumbnailUrl,
+                        contentDescription = edition.title,
+                        cornerRadius = 12.dp,
+                        targetSizePx = 512,
+                        placeholderIcon = MaterialSymbolsRounded.Album,
+                        modifier = Modifier.size(142.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = edition.title,
+                        fontFamily = InterFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrebleWaveColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (edition.isExplicit) {
+                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                        }
+                        val sub = edition.subtitle?.takeIf { it.isNotBlank() } ?: edition.cleanArtistSubtitle
+                        Text(
+                            text = sub,
+                            fontFamily = InterFontFamily,
+                            fontSize = 13.sp,
+                            color = TrebleWaveColors.Gray80,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

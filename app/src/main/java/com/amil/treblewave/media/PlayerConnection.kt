@@ -684,6 +684,12 @@ class PlayerConnection(
     }
 
     fun startRadio(seedTrack: Track, jumpToFirstNewRadioTrack: Boolean = false) {
+        if (seedTrack.isLocalFile) {
+            if (!jumpToFirstNewRadioTrack) {
+                playTrack(seedTrack, listOf(seedTrack))
+            }
+            return
+        }
         if (!jumpToFirstNewRadioTrack) {
             _uiState.update { it.copy(autoplayEnabled = true) }
             playTrack(seedTrack, listOf(seedTrack))
@@ -709,6 +715,7 @@ class PlayerConnection(
     }
 
     private fun triggerAutoplayRadioAppend(seedTrack: Track) {
+        if (seedTrack.isLocalFile) return
         val fetchRadio = onFetchRadioTracks ?: return
         if (radioAppendJob?.isActive == true) return
         radioAppendJob = scope.launch {
@@ -842,7 +849,7 @@ class PlayerConnection(
             val idxInQueue = activeQueue.indexOfFirst { it.videoId == resolvedTrack.videoId }
             if (idxInQueue >= 0 && idxInQueue != currentQueueIndex) {
                 currentQueueIndex = idxInQueue
-                if (onTrackPlayed != null) {
+                if (onTrackPlayed != null && !resolvedTrack.isLocalFile) {
                     scope.launch(Dispatchers.IO) {
                         runCatching { onTrackPlayed.invoke(resolvedTrack) }
                     }
@@ -859,13 +866,13 @@ class PlayerConnection(
             player.pause()
         }
 
-        // Trigger autoplay radio append when reaching the end of the queue
+        // Trigger autoplay radio append when reaching the end of the queue (YouTube tracks only)
         if (_uiState.value.autoplayEnabled &&
             activeQueue.isNotEmpty() &&
             currentQueueIndex >= activeQueue.lastIndex
         ) {
             val seed = resolvedTrack ?: activeQueue.lastOrNull()
-            if (seed != null) {
+            if (seed != null && !seed.isLocalFile) {
                 if (playbackState == Player.STATE_ENDED &&
                     player.repeatMode == Player.REPEAT_MODE_OFF &&
                     radioAppendJob?.isActive != true
@@ -902,7 +909,9 @@ class PlayerConnection(
         // Opportunistically pre-resolve the next track in queue when current track starts playing
         if (activelyPlaying) {
             activeQueue.getOrNull(currentQueueIndex + 1)?.let { nextTrack ->
-                streamResolver?.prefetchTrackAsync(nextTrack)
+                if (!nextTrack.isLocalFile) {
+                    streamResolver?.prefetchTrackAsync(nextTrack)
+                }
             }
         }
 

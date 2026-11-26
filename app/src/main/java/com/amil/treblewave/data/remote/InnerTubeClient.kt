@@ -396,17 +396,42 @@ class InnerTubeClient(
     }
 
     /**
+     * Submits authenticated InnerTube `/feedback` tokens (e.g., `addToLibraryFeedbackToken` /
+     * `removeFromLibraryFeedbackToken` for saving or removing albums in YouTube Music Library).
+     */
+    suspend fun sendFeedback(
+        feedbackTokens: List<String>
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanTokens = feedbackTokens.map { it.trim() }.filter { it.isNotEmpty() }
+        val payload = buildJsonObject {
+            put("context", buildWebRemixContext(includeAuth = true))
+            putJsonArray("feedbackTokens") {
+                cleanTokens.forEach { add(it) }
+            }
+        }
+        postJson(
+            url = "$YTM_BASE_URL/feedback?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "67",
+            clientVersion = WEB_REMIX_VERSION,
+            includeAuth = true
+        )
+    }
+
+    /**
      * Subscribes or unsubscribes to an artist channel (`UC...`) in the user's YouTube Music account.
      */
     suspend fun setArtistSubscriptionRemote(
         artistChannelId: String,
         subscribe: Boolean
     ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanChannelId = artistChannelId.removePrefix("MPLA").trim()
         val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
         val payload = buildJsonObject {
             put("context", buildWebRemixContext(includeAuth = true))
             putJsonArray("channelIds") {
-                add(artistChannelId)
+                add(cleanChannelId)
             }
         }
         postJson(

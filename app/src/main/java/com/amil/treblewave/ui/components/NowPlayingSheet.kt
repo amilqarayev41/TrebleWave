@@ -133,12 +133,16 @@ fun NowPlayingSheet(
     onPlayTrackFromRelated: (Track, List<Track>) -> Unit = { _, _ -> },
     onOpenArtistFromRelated: (ArtistItem) -> Unit = {},
     onOpenAlbumOrPlaylistFromRelated: (Playlist) -> Unit = {},
+    onGoToArtist: ((Track) -> Unit)? = null,
+    onGoToAlbum: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
     val track = playerState.currentTrack ?: return
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
+    val resolvedGoToArtist: ((Track) -> Unit)? = onGoToArtist ?: actionHandler?.let { it::onGoToArtist }
+    val resolvedGoToAlbum: ((Track) -> Unit)? = onGoToAlbum ?: actionHandler?.let { it::onGoToAlbum }
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
 
     var selectedTab by remember { mutableStateOf(NowPlayingTab.PLAYER) }
@@ -278,18 +282,18 @@ fun NowPlayingSheet(
                 showSleepTimerSheet = true
             },
             sleepTimerBadge = sleepTimerBadge,
-            onGoToArtist = actionHandler?.let { handler ->
+            onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
                 {
                     showTrackOptionsSheet = false
                     onDismiss()
-                    handler.onGoToArtist(track)
+                    goToArtist(track)
                 }
             },
-            onGoToAlbum = actionHandler?.let { handler ->
+            onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
                 {
                     showTrackOptionsSheet = false
                     onDismiss()
-                    handler.onGoToAlbum(track)
+                    goToAlbum(track)
                 }
             },
             onStartRadio = {
@@ -426,10 +430,10 @@ fun NowPlayingSheet(
                                 onToggleShuffle = onToggleShuffle,
                                 onCycleRepeatMode = onCycleRepeatMode,
                                 onToggleLike = { onToggleLike(track) },
-                                onGoToArtist = actionHandler?.let { handler ->
+                                onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
                                     {
                                         onDismiss()
-                                        handler.onGoToArtist(track)
+                                        goToArtist(track)
                                     }
                                 },
                                 onSheetDragDownDelta = ::onSheetVerticalDragDelta,

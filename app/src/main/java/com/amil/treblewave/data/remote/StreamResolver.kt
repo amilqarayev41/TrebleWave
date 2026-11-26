@@ -63,7 +63,7 @@ class StreamResolver(
     }
 
     fun registerTrack(track: Track) {
-        if (track.videoId.isBlank()) return
+        if (track.videoId.isBlank() || track.isLocalFile) return
         val existing = trackRegistry[track.videoId]
         val merged = if (existing != null) {
             track.copy(
@@ -100,13 +100,14 @@ class StreamResolver(
      * `SimpleCache` never serves stale cached OMV audio when a verified ATV stream exists.
      */
     fun getEffectiveCacheKey(videoId: String): String {
-        if (videoId.startsWith(RAW_VIDEO_CACHE_PREFIX)) {
+        if (videoId.startsWith(RAW_VIDEO_CACHE_PREFIX) || videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) {
             return videoId
         }
         return resolvedAtvIdCache[videoId]?.takeIf { it.isNotBlank() } ?: videoId
     }
 
     fun getCachedStream(videoId: String, allowAtvReplacement: Boolean = true): StreamInfo? {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return null
         val lookupKey = if (allowAtvReplacement) getEffectiveCacheKey(videoId) else videoId
         val cached = streamCache[lookupKey] ?: streamCache[videoId] ?: return null
         if (cached.isExpired()) {
@@ -118,6 +119,7 @@ class StreamResolver(
     }
 
     fun invalidate(videoId: String) {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
         val effectiveId = getEffectiveCacheKey(videoId)
         streamCache.remove(videoId)
         streamCache.remove(effectiveId)
@@ -126,11 +128,13 @@ class StreamResolver(
     /**
      * Determines whether [track] is eligible for `OMV -> ATV` counterpart replacement.
      * Never runs when:
+     * - [track.isLocalFile] is `true`, OR
      * - [track.preserveOriginalVideo] is `true` (user explicitly tapped from the `Videos` tab), OR
      * - [track.musicVideoType] is already `MUSIC_VIDEO_TYPE_ATV`, OR
      * - [track.musicVideoType] is `null` on an official album track (no `OMV` flag).
      */
     fun shouldAttemptAtvReplacement(track: Track): Boolean {
+        if (track.isLocalFile) return false
         if (track.preserveOriginalVideo) return false
         if (track.isOfficialAudio) return false
         if (track.musicVideoType == Track.MUSIC_VIDEO_TYPE_OMV) return true
@@ -147,6 +151,7 @@ class StreamResolver(
      * 3. Always falls back to [track.videoId] if no strictly verified `ATV` match exists.
      */
     suspend fun resolveOfficialAudioVideoId(track: Track): String {
+        if (track.isLocalFile) return track.videoId
         registerTrack(track)
         if (!shouldAttemptAtvReplacement(track)) {
             return track.videoId
@@ -368,8 +373,8 @@ class StreamResolver(
      * in the background so playback starts immediately when ExoPlayer opens the data source.
      */
     fun prefetchTrackAsync(track: Track) {
+        if (track.isLocalFile || track.videoId.isBlank()) return
         registerTrack(track)
-        if (track.videoId.isBlank()) return
         scope.launch {
             if (track.preserveOriginalVideo) {
                 resolveAudioStream(track.videoId, allowAtvReplacement = false)
@@ -381,7 +386,7 @@ class StreamResolver(
     }
 
     fun prefetchAsync(videoId: String) {
-        if (videoId.isBlank() || getCachedStream(videoId) != null) return
+        if (videoId.isBlank() || videoId.startsWith(Track.LOCAL_TRACK_PREFIX) || getCachedStream(videoId) != null) return
         if (inFlightResolutions.containsKey(videoId)) return
         scope.launch {
             resolveAudioStream(videoId, allowAtvReplacement = true)
@@ -397,6 +402,9 @@ class StreamResolver(
         videoId: String,
         allowAtvReplacement: Boolean = true
     ): Result<StreamInfo> {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) {
+            return Result.failure(IOException("Local audio track $videoId does not use YouTube stream resolution"))
+        }
         val registeredTrack = trackRegistry[videoId]
         val effectiveVideoId = when {
             !allowAtvReplacement || registeredTrack?.preserveOriginalVideo == true -> videoId

@@ -174,6 +174,7 @@ class HomeViewModel(
                     }
                 },
                 onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -217,7 +218,15 @@ class HomeViewModel(
             errorMessage = null
         )
         _uiState.update { state ->
-            state.copy(detailStack = state.detailStack + destination)
+            val currentTop = state.detailStack.lastOrNull()
+            val nextStack = if (currentTop is SearchDetailDestination.Artist &&
+                currentTop.artistItem.artistId == artist.artistId
+            ) {
+                state.detailStack.dropLast(1) + destination
+            } else {
+                state.detailStack + destination
+            }
+            state.copy(detailStack = nextStack)
         }
         loadArtistDestination(artist)
     }
@@ -248,6 +257,7 @@ class HomeViewModel(
                     }
                 },
                 onFailure = { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     updateTopDetail { current ->
                         if (current is SearchDetailDestination.Artist &&
                             current.artistItem.artistId == artist.artistId
@@ -291,7 +301,15 @@ class HomeViewModel(
             errorMessage = null
         )
         _uiState.update { state ->
-            state.copy(detailStack = state.detailStack + destination)
+            val currentTop = state.detailStack.lastOrNull()
+            val nextStack = if (currentTop is SearchDetailDestination.Album &&
+                currentTop.albumItem.playlistId == playlist.playlistId
+            ) {
+                state.detailStack.dropLast(1) + destination
+            } else {
+                state.detailStack + destination
+            }
+            state.copy(detailStack = nextStack)
         }
         loadAlbumOrPlaylistDestination(playlist)
     }
@@ -322,6 +340,7 @@ class HomeViewModel(
                     }
                 },
                 onFailure = { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     updateTopDetail { current ->
                         if (current is SearchDetailDestination.Album &&
                             current.albumItem.playlistId == playlist.playlistId
@@ -404,9 +423,9 @@ class HomeViewModel(
         }
     }
 
-    fun toggleSaveAlbum(album: Playlist) {
+    fun toggleSaveAlbum(album: Playlist, albumPage: AlbumPage? = null) {
         viewModelScope.launch {
-            musicRepository.toggleSaveAlbum(album)
+            musicRepository.toggleSaveAlbum(album, albumPage)
         }
     }
 

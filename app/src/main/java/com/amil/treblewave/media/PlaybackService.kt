@@ -132,6 +132,37 @@ class PlaybackService : MediaSessionService() {
         artworkLoader: ArtworkLoader
     ): MediaItem {
         val videoId = item.mediaId
+        val existingUri = item.localConfiguration?.uri
+        val existingScheme = existingUri?.scheme?.lowercase()
+        val isLocalMedia = existingScheme == "content" ||
+            existingScheme == "file" ||
+            videoId.startsWith(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX)
+
+        if (isLocalMedia) {
+            val resolvedLocalUri = when {
+                existingUri != null && (existingScheme == "content" || existingScheme == "file") -> existingUri
+                videoId.startsWith(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX) -> {
+                    val mediaStoreId = videoId
+                        .removePrefix(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX)
+                        .toLongOrNull()
+                    if (mediaStoreId != null) {
+                        android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            mediaStoreId
+                        )
+                    } else {
+                        existingUri
+                    }
+                }
+                else -> existingUri
+            }
+            val builder = item.buildUpon()
+            if (resolvedLocalUri != null) {
+                builder.setUri(resolvedLocalUri)
+            }
+            return builder.build()
+        }
+
         val remoteThumb = item.mediaMetadata.artworkUri?.toString()
         val effectiveArtworkUri = artworkLoader.getEffectiveArtworkUri(videoId, remoteThumb)
 
@@ -139,9 +170,18 @@ class PlaybackService : MediaSessionService() {
             .setArtworkUri(effectiveArtworkUri)
             .build()
 
+        val effectiveUri = if (existingScheme == DownloadUtil.YTM_URI_SCHEME && existingUri != null) {
+            existingUri
+        } else {
+            DownloadUtil.buildTrackUri(videoId)
+        }
+        val effectiveCacheKey = item.localConfiguration?.customCacheKey
+            ?.takeIf { it.isNotBlank() }
+            ?: videoId
+
         return item.buildUpon()
-            .setUri(DownloadUtil.buildTrackUri(videoId))
-            .setCustomCacheKey(videoId)
+            .setUri(effectiveUri)
+            .setCustomCacheKey(effectiveCacheKey)
             .setMediaMetadata(updatedMetadata)
             .build()
     }

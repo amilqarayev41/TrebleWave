@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,12 +35,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.repository.MusicRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -79,6 +83,7 @@ fun AuthScreen(
                         "${summary.playlistsCount} playlists, ${summary.albumsCount} albums."
                 },
                 onFailure = { err ->
+                    if (err is CancellationException) throw err
                     "Signed in as $accountName (library sync error: ${err.localizedMessage})"
                 }
             )
@@ -140,6 +145,7 @@ fun AuthScreen(
                                             "${summary.playlistsCount} playlists, ${summary.albumsCount} albums."
                                     },
                                     onFailure = { err ->
+                                        if (err is CancellationException) throw err
                                         "Sync failed: ${err.localizedMessage}"
                                     }
                                 )
@@ -255,16 +261,26 @@ private fun WebViewLoginView(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Cancel")
+            OutlinedButton(
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Cancel",
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
             Text(
                 text = "Sign in to YouTube Music",
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
             )
 
             Button(
@@ -274,9 +290,14 @@ private fun WebViewLoginView(
                         .orEmpty()
                     CookieManager.getInstance().flush()
                     onCookieCaptured(cookie)
-                }
+                },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
-                Text("Done")
+                Text(
+                    text = "Done",
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
