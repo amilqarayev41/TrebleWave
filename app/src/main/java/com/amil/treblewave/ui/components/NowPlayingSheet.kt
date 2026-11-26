@@ -141,8 +141,8 @@ fun NowPlayingSheet(
     val track = playerState.currentTrack ?: return
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
-    val resolvedGoToArtist: ((Track) -> Unit)? = onGoToArtist ?: actionHandler?.let { it::onGoToArtist }
-    val resolvedGoToAlbum: ((Track) -> Unit)? = onGoToAlbum ?: actionHandler?.let { it::onGoToAlbum }
+    val resolvedGoToArtist: ((Track) -> Unit)? = onGoToArtist ?: actionHandler?.onGoToArtist
+    val resolvedGoToAlbum: ((Track) -> Unit)? = onGoToAlbum ?: actionHandler?.onGoToAlbum
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
 
     var selectedTab by remember { mutableStateOf(NowPlayingTab.PLAYER) }
