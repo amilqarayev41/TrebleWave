@@ -3,8 +3,10 @@ package com.amil.treblewave.media
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -15,20 +17,33 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.amil.treblewave.MainActivity
 import com.amil.treblewave.R
 import com.amil.treblewave.YtmApplication
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private lateinit var playerConnection: PlayerConnection
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -38,15 +53,9 @@ class PlaybackService : MediaSessionService() {
         val downloadUtil = appContainer.downloadUtil
         val streamResolver = appContainer.streamResolver
         val artworkLoader = appContainer.artworkLoader
+        playerConnection = appContainer.playerConnection
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId(PLAYBACK_CHANNEL_ID)
-            .setChannelName(R.string.playback_channel_name)
-            .build()
-            .apply {
-                setSmallIcon(R.drawable.ic_music_note)
-            }
-        setMediaNotificationProvider(notificationProvider)
+        setMediaNotificationProvider(TrebleWaveMediaNotificationProvider(this))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -81,6 +90,10 @@ class PlaybackService : MediaSessionService() {
                     streamResolver.invalidate(videoId)
                 }
             }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                updateNotificationCustomButtons()
+            }
         })
 
         val sessionActivityPendingIntent = PendingIntent.getActivity(
@@ -90,10 +103,57 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val initialButtons = buildNotificationCustomButtons(
+            shuffleEnabled = playerConnection.uiState.value.shuffleEnabled,
+            repeatMode = player.repeatMode
+        )
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
             .setBitmapLoader(artworkLoader)
+            .setMediaButtonPreferences(initialButtons)
             .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(COMMAND_TOGGLE_SHUFFLE)
+                        .add(COMMAND_CYCLE_REPEAT)
+                        .build()
+                    val currentButtons = buildNotificationCustomButtons(
+                        shuffleEnabled = playerConnection.uiState.value.shuffleEnabled,
+                        repeatMode = player.repeatMode
+                    )
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .setMediaButtonPreferences(currentButtons)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    when (customCommand.customAction) {
+                        ACTION_TOGGLE_SHUFFLE -> {
+                            playerConnection.toggleShuffle()
+                            updateNotificationCustomButtons()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_CYCLE_REPEAT -> {
+                            playerConnection.cycleRepeatMode()
+                            updateNotificationCustomButtons()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
+                }
+
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -125,6 +185,99 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+
+        // Keep notification Shuffle & Repeat icons synced when toggled in-app or from notification
+        serviceScope.launch {
+            playerConnection.uiState
+                .map { it.shuffleEnabled to it.repeatMode }
+                .distinctUntilChanged()
+                .collect { (shuffleEnabled, repeatMode) ->
+                    mediaSession?.setMediaButtonPreferences(
+                        buildNotificationCustomButtons(
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode
+                        )
+                    )
+                }
+        }
+    }
+
+    private fun updateNotificationCustomButtons() {
+        val state = playerConnection.uiState.value
+        val effectiveRepeatMode = if (::player.isInitialized) player.repeatMode else state.repeatMode
+        mediaSession?.setMediaButtonPreferences(
+            buildNotificationCustomButtons(
+                shuffleEnabled = state.shuffleEnabled,
+                repeatMode = effectiveRepeatMode
+            )
+        )
+    }
+
+    private fun buildNotificationCustomButtons(
+        shuffleEnabled: Boolean,
+        repeatMode: Int
+    ): List<CommandButton> {
+        val shuffleButton = CommandButton.Builder(
+            if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
+        )
+            .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
+            .setDisplayName(if (shuffleEnabled) "Shuffle on" else "Shuffle off")
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        val (repeatIcon, repeatLabel) = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE to "Repeat one"
+            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL to "Repeat all"
+            else -> CommandButton.ICON_REPEAT_OFF to "Repeat off"
+        }
+        val repeatButton = CommandButton.Builder(repeatIcon)
+            .setSessionCommand(COMMAND_CYCLE_REPEAT)
+            .setDisplayName(repeatLabel)
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        // Custom action order: [0] Shuffle (left of Previous), [1] Repeat (right of Next)
+        return listOf(shuffleButton, repeatButton)
+    }
+
+    private class TrebleWaveMediaNotificationProvider(
+        context: Context
+    ) : DefaultMediaNotificationProvider(
+        context,
+        NotificationIdProvider { DEFAULT_NOTIFICATION_ID },
+        PLAYBACK_CHANNEL_ID,
+        R.string.playback_channel_name
+    ) {
+        init {
+            setSmallIcon(R.drawable.ic_music_note)
+        }
+
+        override fun getMediaButtons(
+            session: MediaSession,
+            playerCommands: Player.Commands,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
+            showPauseButton: Boolean
+        ): ImmutableList<CommandButton> {
+            val shuffleButton = mediaButtonPreferences.firstOrNull {
+                it.sessionCommand?.customAction == ACTION_TOGGLE_SHUFFLE
+            }
+            val repeatButton = mediaButtonPreferences.firstOrNull {
+                it.sessionCommand?.customAction == ACTION_CYCLE_REPEAT
+            }
+            val transportButtons = super.getMediaButtons(
+                session,
+                playerCommands,
+                ImmutableList.of(),
+                showPauseButton
+            )
+            // Exact 5-button notification order:
+            // Shuffle | Skip to Previous | Play/Pause | Skip to Next | Repeat
+            return ImmutableList.builder<CommandButton>().apply {
+                if (shuffleButton != null) add(shuffleButton)
+                addAll(transportButtons)
+                if (repeatButton != null) add(repeatButton)
+            }.build()
+        }
     }
 
     private fun resolveMediaItemWithArtwork(
@@ -202,6 +355,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         mediaSession?.run {
             player.release()
             release()
@@ -226,5 +380,11 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val PLAYBACK_CHANNEL_ID = "ytm_playback_channel"
+        const val ACTION_TOGGLE_SHUFFLE = "com.amil.treblewave.action.TOGGLE_SHUFFLE"
+        const val ACTION_CYCLE_REPEAT = "com.amil.treblewave.action.CYCLE_REPEAT"
+
+        private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+        private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
     }
 }
+

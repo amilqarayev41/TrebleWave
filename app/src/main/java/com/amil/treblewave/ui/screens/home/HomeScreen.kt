@@ -57,6 +57,7 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
@@ -209,7 +210,7 @@ fun HomeScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 112.dp)
+                    contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
                 ) {
                     item(key = "home_brand_header") {
                         TrebleWaveBrandHeader()
@@ -577,7 +578,7 @@ private fun HomeLoadingSkeletonFeed(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 112.dp),
+        contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp),
         userScrollEnabled = false
     ) {
         item(key = "skel_header") {

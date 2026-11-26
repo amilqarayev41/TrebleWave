@@ -368,7 +368,7 @@ fun SearchScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
                 ) {
                     // Section 0: Top Result (musicCardShelfRenderer) in All tab
                     val topResult = results.topResult
@@ -676,7 +676,7 @@ private fun RecentSearchesList(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
         item(key = "recent_searches_header") {
             Row(

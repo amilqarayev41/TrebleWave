@@ -43,7 +43,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,7 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +92,13 @@ import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.launch
 
+/**
+ * Total height occupied by the floating bottom navigation pill (and mini-player pill when active),
+ * including system navigation bar insets, so scrollable screens can glide behind the floating pills
+ * while still allowing their bottom-most items to scroll cleanly above them.
+ */
+val LocalFloatingBottomInset = compositionLocalOf { 0.dp }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YtmNavHost(
@@ -95,6 +106,7 @@ fun YtmNavHost(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val navController = rememberNavController()
@@ -103,6 +115,8 @@ fun YtmNavHost(
 
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
     val downloadProgressMap by appContainer.downloadRepository.downloadProgress.collectAsStateWithLifecycle()
+    var floatingBottomInsetPx by remember { mutableIntStateOf(0) }
+    val floatingBottomInsetDp = with(density) { floatingBottomInsetPx.toDp() }
     val scope = rememberCoroutineScope()
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
@@ -290,7 +304,8 @@ fun YtmNavHost(
 
     CompositionLocalProvider(
         LocalArtworkLoader provides appContainer.artworkLoader,
-        LocalTrackActionHandler provides trackActionHandler
+        LocalTrackActionHandler provides trackActionHandler,
+        LocalFloatingBottomInset provides floatingBottomInsetDp
     ) {
         val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
         if (pendingTrackForCreatePlaylist != null) {
@@ -368,48 +383,14 @@ fun YtmNavHost(
         Box(modifier = modifier.fillMaxSize()) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
-                containerColor = TrebleWaveColors.Black,
-                bottomBar = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(TrebleWaveColors.Black)
-                            .navigationBarsPadding()
-                            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (playerState.currentTrack != null || playerState.errorMessage != null) {
-                            MiniPlayerBar(
-                                playerState = playerState,
-                                onOpenNowPlaying = {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    showNowPlayingSheet = true
-                                },
-                                onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-                                onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-                                onSkipNext = appContainer.playerConnection::skipToNext,
-                                onStopAndDismiss = {
-                                    showNowPlayingSheet = false
-                                    appContainer.playerConnection.stopAndClear()
-                                },
-                                onDismissError = appContainer.playerConnection::clearError
-                            )
-                        }
-
-                        FloatingPillNavigationBar(
-                            currentRoute = currentRoute,
-                            onNavigateToTab = ::navigateToTab
-                        )
-                    }
-                }
+                containerColor = TrebleWaveColors.Black
             ) { innerPadding ->
                 NavHost(
                     navController = navController,
                     startDestination = Screen.HOME.route,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
+                        .padding(top = innerPadding.calculateTopPadding())
                 ) {
                     composable(Screen.HOME.route) {
                         HomeScreen(viewModel = homeViewModel)
@@ -430,6 +411,41 @@ fun YtmNavHost(
                         )
                     }
                 }
+            }
+
+            // Floating Mini-Player + Floating Bottom Navigation Pill overlay (no black background slab)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size -> floatingBottomInsetPx = size.height }
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (playerState.currentTrack != null || playerState.errorMessage != null) {
+                    MiniPlayerBar(
+                        playerState = playerState,
+                        onOpenNowPlaying = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            showNowPlayingSheet = true
+                        },
+                        onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
+                        onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+                        onSkipNext = appContainer.playerConnection::skipToNext,
+                        onStopAndDismiss = {
+                            showNowPlayingSheet = false
+                            appContainer.playerConnection.stopAndClear()
+                        },
+                        onDismissError = appContainer.playerConnection::clearError
+                    )
+                }
+
+                FloatingPillNavigationBar(
+                    currentRoute = currentRoute,
+                    onNavigateToTab = ::navigateToTab
+                )
             }
 
             AnimatedVisibility(

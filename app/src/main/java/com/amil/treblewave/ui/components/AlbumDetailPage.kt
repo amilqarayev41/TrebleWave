@@ -333,9 +333,10 @@ fun AlbumDetailPage(
                     }
                 }
 
+                val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 28.dp)
+                    contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     item(key = "album_header") {
                         Column(

@@ -171,7 +171,11 @@ fun ArtistDetailPage(
                     InnerTubeParser.formatSubscriberCount(artistPage.subscriberCountText)
                 }
 
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
+                ) {
                     item(key = "artist_banner_header") {
                         Column(
                             modifier = Modifier
