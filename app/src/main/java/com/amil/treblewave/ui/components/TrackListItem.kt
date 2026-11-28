@@ -194,13 +194,8 @@ fun TrackListItem(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrentTrack) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.GraphicEq,
-                            contentDescription = "Currently playing",
-                            tint = TrebleWaveColors.White,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .padding(end = 4.dp)
+                        com.amil.treblewave.ui.motion.AnimatedEqualizerBars(
+                            modifier = Modifier.padding(end = 6.dp)
                         )
                     }
                     Text(

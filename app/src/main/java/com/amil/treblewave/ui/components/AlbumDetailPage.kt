@@ -1,12 +1,22 @@
 package com.amil.treblewave.ui.components
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.sharedArtworkElement
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,19 +110,31 @@ fun AlbumDetailPage(
     onRenamePlaylist: ((String) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
     onRemoveTrackFromPlaylist: ((Track) -> Unit)? = null,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     fun dismissSearchKeyboardAndFocus() {
         focusManager.clearFocus()
         keyboardController?.hide()
     }
 
-    BackHandler {
-        dismissSearchKeyboardAndFocus()
-        onBack()
+    PredictiveBackHandler { backEvents ->
+        try {
+            backEvents.collect { event ->
+                predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
+            }
+            predictiveBackProgress = 0f
+            dismissSearchKeyboardAndFocus()
+            onBack()
+        } catch (e: CancellationException) {
+            predictiveBackProgress = 0f
+        }
     }
 
     val albumIdRaw = albumPage?.albumId.orEmpty()
@@ -191,7 +213,16 @@ fun AlbumDetailPage(
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    val backScale = 1f - (predictiveBackProgress * 0.05f)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = backScale
+                scaleY = backScale
+                translationX = predictiveBackProgress * 36f
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,7 +387,12 @@ fun AlbumDetailPage(
                                 } else {
                                     MaterialSymbolsRounded.Album
                                 },
-                                modifier = Modifier.size(204.dp)
+                                modifier = Modifier
+                                    .size(204.dp)
+                                    .sharedArtworkElement(
+                                        key = sharedArtworkKey,
+                                        animatedVisibilityScope = animatedVisibilityScope
+                                    )
                             )
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -442,14 +478,17 @@ fun AlbumDetailPage(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (tracks.isNotEmpty()) {
+                                        val playInteraction = remember { MutableInteractionSource() }
                                         Button(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onPlayAll(activeQueue)
                                             },
+                                            interactionSource = playInteraction,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(42.dp),
+                                                .height(42.dp)
+                                                .pressScale(playInteraction),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
@@ -466,6 +505,7 @@ fun AlbumDetailPage(
                                             )
                                         }
 
+                                        val shuffleInteraction = remember { MutableInteractionSource() }
                                         OutlinedButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
@@ -475,9 +515,11 @@ fun AlbumDetailPage(
                                                     onPlayAll(activeQueue.shuffled())
                                                 }
                                             },
+                                            interactionSource = shuffleInteraction,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(42.dp),
+                                                .height(42.dp)
+                                                .pressScale(shuffleInteraction),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
@@ -497,18 +539,22 @@ fun AlbumDetailPage(
 
                                     // Compact circular Save-to-Library icon button on Album pages so Play & Shuffle never truncate
                                     if (!isPlaylist && onToggleSaveAlbum != null) {
+                                        val saveInteraction = remember { MutableInteractionSource() }
                                         OutlinedIconButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onToggleSaveAlbum()
                                             },
+                                            interactionSource = saveInteraction,
                                             shape = CircleShape,
                                             border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
                                             colors = IconButtonDefaults.outlinedIconButtonColors(
                                                 containerColor = if (isSaved) TrebleWaveColors.Gray20 else Color.Transparent,
                                                 contentColor = TrebleWaveColors.White
                                             ),
-                                            modifier = Modifier.size(42.dp)
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .pressScale(saveInteraction, pressedScale = 0.92f)
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
@@ -526,12 +572,14 @@ fun AlbumDetailPage(
                                     // - On Album pages (with Save icon): compact circular icon button (with partial/full progress ring)
                                     // - On Playlist pages: labeled 'Download' / 'X/Y offline' / 'Offline'
                                     if (tracks.isNotEmpty()) {
+                                        val downloadInteraction = remember { MutableInteractionSource() }
                                         if (!isPlaylist && onToggleSaveAlbum != null) {
                                             OutlinedIconButton(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
                                                     onDownloadAll(tracks)
                                                 },
+                                                interactionSource = downloadInteraction,
                                                 shape = CircleShape,
                                                 border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
                                                 colors = IconButtonDefaults.outlinedIconButtonColors(
@@ -542,7 +590,9 @@ fun AlbumDetailPage(
                                                     },
                                                     contentColor = TrebleWaveColors.White
                                                 ),
-                                                modifier = Modifier.size(42.dp)
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .pressScale(downloadInteraction, pressedScale = 0.92f)
                                             ) {
                                                 when {
                                                     isBatchDownloading -> {
@@ -595,6 +645,7 @@ fun AlbumDetailPage(
                                                     dismissSearchKeyboardAndFocus()
                                                     onDownloadAll(tracks)
                                                 },
+                                                interactionSource = downloadInteraction,
                                                 colors = if (isAllDownloaded || isPartiallyDownloaded) {
                                                     ButtonDefaults.outlinedButtonColors(
                                                         containerColor = TrebleWaveColors.Gray20,
@@ -605,7 +656,9 @@ fun AlbumDetailPage(
                                                         contentColor = TrebleWaveColors.White
                                                     )
                                                 },
-                                                modifier = Modifier.height(42.dp),
+                                                modifier = Modifier
+                                                    .height(42.dp)
+                                                    .pressScale(downloadInteraction),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                                             ) {
                                                 when {
@@ -828,10 +881,19 @@ fun AlbumDetailPage(
                             }
                         }
                     } else {
+                        val keyedTracks = run {
+                            val counts = mutableMapOf<String, Int>()
+                            displayedTracks.map { track ->
+                                val occ = (counts[track.videoId] ?: 0) + 1
+                                counts[track.videoId] = occ
+                                "album_track_${track.videoId}_$occ" to track
+                            }
+                        }
                         itemsIndexed(
-                            items = displayedTracks,
-                            key = { index, track -> "album_track_${track.videoId}_$index" }
-                        ) { index, track ->
+                            items = keyedTracks,
+                            key = { _, entry -> entry.first }
+                        ) { index, entry ->
+                            val track = entry.second
                             TrackListItem(
                                 track = track,
                                 trackNumber = if (isPlaylist) null else index + 1,
@@ -843,7 +905,12 @@ fun AlbumDetailPage(
                                 onToggleLike = onToggleLike,
                                 onToggleDownload = onToggleDownload,
                                 onRemoveFromPlaylist = if (isPlaylist) onRemoveTrackFromPlaylist else null,
-                                downloadProgress = downloadProgressMap[track.videoId]
+                                downloadProgress = downloadProgressMap[track.videoId],
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                                )
                             )
                         }
                     }

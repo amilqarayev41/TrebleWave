@@ -1,10 +1,17 @@
 package com.amil.treblewave.ui.components
 
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,15 +46,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.motion.sharedContainerBounds
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlin.math.abs
-
-private enum class MiniPlayerDragAxis {
-    NONE,
-    HORIZONTAL,
-    VERTICAL
-}
 
 @Composable
 fun MiniPlayerBar(
@@ -59,31 +64,19 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     onDismissError: () -> Unit,
     onStopAndDismiss: () -> Unit = {},
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
     val currentTrack = playerState.currentTrack
     if (currentTrack == null && playerState.errorMessage == null) return
 
-    var dragAxis by remember(currentTrack?.videoId) { mutableStateOf(MiniPlayerDragAxis.NONE) }
+    val reducedMotion = LocalReducedMotion.current
     var rawTextDragX by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
-    var rawVerticalDragY by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
 
     val animatedTextOffsetX by animateFloatAsState(
         targetValue = (rawTextDragX * 0.45f).coerceIn(-160f, 160f),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = TrebleMotion.spatialFast(reducedMotion),
         label = "mini_player_text_swipe_x"
-    )
-
-    val animatedSwipeUpLiftY by animateFloatAsState(
-        targetValue = (rawVerticalDragY * 0.25f).coerceIn(-28f, 0f),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "mini_player_swipe_up_y"
     )
 
     Column(
@@ -128,73 +121,49 @@ fun MiniPlayerBar(
         }
 
         if (currentTrack != null) {
+            val pillInteractionSource = remember { MutableInteractionSource() }
+            val playInteractionSource = remember { MutableInteractionSource() }
+            val pillShape = RoundedCornerShape(50)
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .graphicsLayer {
-                        translationY = animatedSwipeUpLiftY
-                    }
-                    .clip(RoundedCornerShape(50))
+                    .sharedContainerBounds(
+                        key = "now_playing_container",
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        clipShape = pillShape
+                    )
+                    .pressScale(
+                        interactionSource = pillInteractionSource,
+                        pressedScale = 0.98f
+                    )
+                    .clip(pillShape)
+                    // Horizontal-only swipe moves song title & artist to skip Previous/Next;
+                    // tapping opens Now Playing (no vertical drag gestures on mini-player).
                     .pointerInput(currentTrack.videoId) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragAxis = MiniPlayerDragAxis.NONE
-                                rawTextDragX = 0f
-                                rawVerticalDragY = 0f
-                            },
-                            onDragCancel = {
-                                dragAxis = MiniPlayerDragAxis.NONE
-                                rawTextDragX = 0f
-                                rawVerticalDragY = 0f
-                            },
+                        detectHorizontalDragGestures(
+                            onDragStart = { rawTextDragX = 0f },
+                            onDragCancel = { rawTextDragX = 0f },
                             onDragEnd = {
-                                when (dragAxis) {
-                                    MiniPlayerDragAxis.HORIZONTAL -> {
-                                        when {
-                                            rawTextDragX < -85f -> onSkipNext()
-                                            rawTextDragX > 85f -> onSkipPrevious()
-                                        }
-                                    }
-                                    MiniPlayerDragAxis.VERTICAL -> {
-                                        if (rawVerticalDragY < -55f) {
-                                            onOpenNowPlaying()
-                                        }
-                                    }
-                                    MiniPlayerDragAxis.NONE -> Unit
+                                when {
+                                    rawTextDragX < -85f -> onSkipNext()
+                                    rawTextDragX > 85f -> onSkipPrevious()
                                 }
-                                dragAxis = MiniPlayerDragAxis.NONE
                                 rawTextDragX = 0f
-                                rawVerticalDragY = 0f
                             },
-                            onDrag = { change, dragAmount ->
-                                if (dragAxis == MiniPlayerDragAxis.NONE) {
-                                    if (abs(dragAmount.x) > 4f || abs(dragAmount.y) > 4f) {
-                                        dragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                                            MiniPlayerDragAxis.HORIZONTAL
-                                        } else {
-                                            MiniPlayerDragAxis.VERTICAL
-                                        }
-                                    }
-                                }
-                                when (dragAxis) {
-                                    MiniPlayerDragAxis.HORIZONTAL -> {
-                                        change.consume()
-                                        rawTextDragX += dragAmount.x
-                                    }
-                                    MiniPlayerDragAxis.VERTICAL -> {
-                                        if (dragAmount.y < 0f || rawVerticalDragY < 0f) {
-                                            change.consume()
-                                            rawVerticalDragY = (rawVerticalDragY + dragAmount.y).coerceAtMost(0f)
-                                        }
-                                    }
-                                    MiniPlayerDragAxis.NONE -> Unit
-                                }
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                rawTextDragX += dragAmount
                             }
                         )
                     }
-                    .clickable { onOpenNowPlaying() },
-                shape = RoundedCornerShape(50),
+                    .clickable(
+                        interactionSource = pillInteractionSource,
+                        indication = null,
+                        onClick = onOpenNowPlaying
+                    ),
+                shape = pillShape,
                 color = TrebleWaveColors.Gray20
             ) {
                 Row(
@@ -203,14 +172,19 @@ fun MiniPlayerBar(
                         .padding(start = 14.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Album artwork stays completely stationary during horizontal text swipes
+                    // Album artwork stays stationary on horizontal swipes and morphs into Now Playing cover
                     ArtworkImage(
                         videoId = currentTrack.videoId,
                         thumbnailUrl = currentTrack.thumbnailUrl,
                         contentDescription = currentTrack.title,
                         cornerRadius = 9.dp,
                         targetSizePx = 512,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier
+                            .size(38.dp)
+                            .sharedArtworkElement(
+                                key = "now_playing_artwork_${currentTrack.videoId}",
+                                animatedVisibilityScope = animatedVisibilityScope
+                            )
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -257,10 +231,16 @@ fun MiniPlayerBar(
                         }
                     }
 
-                    // Single Play/Pause button (horizontal swipe skips Previous/Next)
+                    // Single Play/Pause button with tactile pressScale and smooth icon crossfade
                     IconButton(
                         onClick = onTogglePlayPause,
-                        modifier = Modifier.size(44.dp)
+                        interactionSource = playInteractionSource,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .pressScale(
+                                interactionSource = playInteractionSource,
+                                pressedScale = 0.90f
+                            )
                     ) {
                         if (playerState.isBuffering) {
                             CircularProgressIndicator(
@@ -269,16 +249,28 @@ fun MiniPlayerBar(
                                 color = TrebleWaveColors.White
                             )
                         } else {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) {
-                                    MaterialSymbolsRounded.Pause
-                                } else {
-                                    MaterialSymbolsRounded.PlayArrow
+                            AnimatedContent(
+                                targetState = playerState.isPlaying,
+                                transitionSpec = {
+                                    val dur = if (reducedMotion) 0 else 140
+                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
+                                        .togetherWith(
+                                            fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+                                        )
                                 },
-                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                tint = TrebleWaveColors.White,
-                                modifier = Modifier.size(26.dp)
-                            )
+                                label = "mini_play_pause_morph"
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) {
+                                        MaterialSymbolsRounded.Pause
+                                    } else {
+                                        MaterialSymbolsRounded.PlayArrow
+                                    },
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = TrebleWaveColors.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -286,4 +278,5 @@ fun MiniPlayerBar(
         }
     }
 }
+
 

@@ -8,7 +8,10 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,6 +19,20 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.motion.sharedContainerBounds
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -161,10 +178,12 @@ fun NowPlayingSheet(
     onGoToArtist: ((Track) -> Unit)? = null,
     onGoToAlbum: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
-    onToggleDownload: (Track) -> Unit
+    onToggleDownload: (Track) -> Unit,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
+    val reducedMotion = LocalReducedMotion.current
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
     val resolvedGoToArtist: ((Track) -> Unit)? = onGoToArtist ?: actionHandler?.onGoToArtist
@@ -201,7 +220,7 @@ fun NowPlayingSheet(
     }
     val animatedAmbientColor by animateColorAsState(
         targetValue = rawAmbientColor,
-        animationSpec = tween(durationMillis = 550),
+        animationSpec = TrebleMotion.effectDefault(reducedMotion),
         label = "AmbientCoverColor"
     )
 
@@ -373,12 +392,25 @@ fun NowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val sheetDragOffsetY = remember { Animatable(0f) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
-    BackHandler {
-        if (selectedTab != NowPlayingTab.PLAYER) {
-            selectedTab = NowPlayingTab.PLAYER
-        } else {
-            onDismiss()
+    PredictiveBackHandler { backEvents ->
+        try {
+            backEvents.collect { event ->
+                predictiveBackProgress = if (selectedTab == NowPlayingTab.PLAYER && !reducedMotion) {
+                    event.progress.coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            }
+            predictiveBackProgress = 0f
+            if (selectedTab != NowPlayingTab.PLAYER) {
+                selectedTab = NowPlayingTab.PLAYER
+            } else {
+                onDismiss()
+            }
+        } catch (e: CancellationException) {
+            predictiveBackProgress = 0f
         }
     }
 
@@ -403,7 +435,8 @@ fun NowPlayingSheet(
         val maxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val dismissThresholdPx = with(density) { 120.dp.toPx() }
         val dragFraction = (sheetDragOffsetY.value / maxHeightPx).coerceIn(0f, 1f)
-        val cornerRadiusDp = (dragFraction * 28f).dp
+        val combinedDismissProgress = max(dragFraction, predictiveBackProgress * 0.65f)
+        val cornerRadiusDp = (combinedDismissProgress * 28f).dp
 
         fun onSheetVerticalDragDelta(deltaY: Float) {
             sheetScope.launch {
@@ -417,28 +450,35 @@ fun NowPlayingSheet(
                 if (sheetDragOffsetY.value >= dismissThresholdPx) {
                     sheetDragOffsetY.animateTo(
                         targetValue = maxHeightPx,
-                        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210, easing = FastOutSlowInEasing)
                     )
                     onDismiss()
                 } else {
                     sheetDragOffsetY.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
+                        animationSpec = TrebleMotion.spatialDefault(reducedMotion)
                     )
                 }
             }
         }
 
+        val sheetShape = RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp)
+        val predictiveScale = 1f - (predictiveBackProgress * 0.08f)
+
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .sharedContainerBounds(
+                    key = "now_playing_container",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    clipShape = sheetShape
+                )
                 .graphicsLayer {
-                    translationY = sheetDragOffsetY.value
+                    translationY = sheetDragOffsetY.value + (predictiveBackProgress * maxHeightPx * 0.14f)
+                    scaleX = predictiveScale
+                    scaleY = predictiveScale
                 }
-                .clip(RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp)),
+                .clip(sheetShape),
             color = TrebleWaveColors.Black
         ) {
             Column(
@@ -468,100 +508,122 @@ fun NowPlayingSheet(
                     }
                 }
 
-                // Main Body Area (Player / Up Next / Lyrics / Related)
+                // Main Body Area (Player / Up Next / Lyrics / Related) with smooth no-flash AnimatedContent
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    when (selectedTab) {
-                        NowPlayingTab.PLAYER -> {
-                            FullPlayerMainContent(
-                                track = track,
-                                playerState = playerState,
-                                displayPositionMs = displayPositionMs,
-                                durationMs = durationMs,
-                                lyricsPreviewText = lyricsPreviewText,
-                                onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
-                                onOpenTrackMenu = { showTrackOptionsSheet = true },
-                                onSliderDragChange = { newVal ->
-                                    isDraggingSlider = true
-                                    sliderPositionMs = newVal
-                                },
-                                onSliderDragFinished = {
-                                    val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
-                                    pendingSeekTargetMs = targetMs
-                                    isDraggingSlider = false
-                                    onSeekTo(targetMs)
-                                },
-                                onSeekDirect = { targetMs ->
-                                    val clamped = targetMs.coerceIn(0L, durationMs)
-                                    pendingSeekTargetMs = clamped
-                                    isDraggingSlider = false
-                                    onSeekTo(clamped)
-                                },
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipPrevious = onSkipPrevious,
-                                onSkipNext = onSkipNext,
-                                onToggleLike = { onToggleLike(track) },
-                                onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
-                                    {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                            } else {
+                                val slideDir = if (targetState == NowPlayingTab.PLAYER) -1 else 1
+                                (fadeIn(tween(180)) + slideInVertically(
+                                    initialOffsetY = { slideDir * (it / 18) },
+                                    animationSpec = TrebleMotion.spatialFast(false)
+                                )).togetherWith(
+                                    fadeOut(tween(140)) + slideOutVertically(
+                                        targetOffsetY = { -slideDir * (it / 24) },
+                                        animationSpec = TrebleMotion.spatialFast(false)
+                                    )
+                                )
+                            }
+                        },
+                        label = "now_playing_tab_switch"
+                    ) { activeTab ->
+                        when (activeTab) {
+                            NowPlayingTab.PLAYER -> {
+                                FullPlayerMainContent(
+                                    track = track,
+                                    playerState = playerState,
+                                    displayPositionMs = displayPositionMs,
+                                    durationMs = durationMs,
+                                    lyricsPreviewText = lyricsPreviewText,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
+                                    onOpenTrackMenu = { showTrackOptionsSheet = true },
+                                    onSliderDragChange = { newVal ->
+                                        isDraggingSlider = true
+                                        sliderPositionMs = newVal
+                                    },
+                                    onSliderDragFinished = {
+                                        val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
+                                        pendingSeekTargetMs = targetMs
+                                        isDraggingSlider = false
+                                        onSeekTo(targetMs)
+                                    },
+                                    onSeekDirect = { targetMs ->
+                                        val clamped = targetMs.coerceIn(0L, durationMs)
+                                        pendingSeekTargetMs = clamped
+                                        isDraggingSlider = false
+                                        onSeekTo(clamped)
+                                    },
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onSkipPrevious = onSkipPrevious,
+                                    onSkipNext = onSkipNext,
+                                    onToggleLike = { onToggleLike(track) },
+                                    onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
+                                        {
+                                            onDismiss()
+                                            goToArtist(track)
+                                        }
+                                    },
+                                    onSheetDragDownDelta = ::onSheetVerticalDragDelta,
+                                    onSheetDragDownRelease = ::onSheetVerticalDragRelease
+                                )
+                            }
+
+                            NowPlayingTab.UP_NEXT -> {
+                                UpNextQueuePanel(
+                                    queue = playerState.queue,
+                                    currentQueueIndex = playerState.currentQueueIndex,
+                                    shuffleEnabled = playerState.shuffleEnabled,
+                                    repeatMode = playerState.repeatMode,
+                                    autoplayEnabled = playerState.autoplayEnabled,
+                                    isFetchingRadio = playerState.isFetchingRadio,
+                                    onToggleShuffle = onToggleShuffle,
+                                    onCycleRepeatMode = onCycleRepeatMode,
+                                    onToggleAutoplay = onToggleAutoplay,
+                                    onClearQueue = onClearQueue,
+                                    onSelectQueueIndex = onSelectQueueIndex,
+                                    onMoveQueueItem = onMoveQueueItem,
+                                    onRemoveQueueItem = onRemoveQueueItem
+                                )
+                            }
+
+                            NowPlayingTab.LYRICS -> {
+                                LyricsPanel(
+                                    lyrics = trackLyrics,
+                                    isLoading = isLoadingLyrics,
+                                    currentPositionMs = displayPositionMs,
+                                    onSeekTo = onSeekTo
+                                )
+                            }
+
+                            NowPlayingTab.RELATED -> {
+                                RelatedPanel(
+                                    relatedContent = relatedContent,
+                                    isLoading = isLoadingRelated,
+                                    currentPlayingVideoId = track.videoId,
+                                    downloadProgressMap = downloadProgressMap,
+                                    onTrackClick = { clicked, queue ->
+                                        onPlayTrackFromRelated(clicked, queue)
+                                    },
+                                    onAlbumOrPlaylistClick = { item ->
                                         onDismiss()
-                                        goToArtist(track)
-                                    }
-                                },
-                                onSheetDragDownDelta = ::onSheetVerticalDragDelta,
-                                onSheetDragDownRelease = ::onSheetVerticalDragRelease
-                            )
-                        }
-
-                        NowPlayingTab.UP_NEXT -> {
-                            UpNextQueuePanel(
-                                queue = playerState.queue,
-                                currentQueueIndex = playerState.currentQueueIndex,
-                                shuffleEnabled = playerState.shuffleEnabled,
-                                repeatMode = playerState.repeatMode,
-                                autoplayEnabled = playerState.autoplayEnabled,
-                                isFetchingRadio = playerState.isFetchingRadio,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeatMode = onCycleRepeatMode,
-                                onToggleAutoplay = onToggleAutoplay,
-                                onClearQueue = onClearQueue,
-                                onSelectQueueIndex = onSelectQueueIndex,
-                                onMoveQueueItem = onMoveQueueItem,
-                                onRemoveQueueItem = onRemoveQueueItem
-                            )
-                        }
-
-                        NowPlayingTab.LYRICS -> {
-                            LyricsPanel(
-                                lyrics = trackLyrics,
-                                isLoading = isLoadingLyrics,
-                                currentPositionMs = displayPositionMs,
-                                onSeekTo = onSeekTo
-                            )
-                        }
-
-                        NowPlayingTab.RELATED -> {
-                            RelatedPanel(
-                                relatedContent = relatedContent,
-                                isLoading = isLoadingRelated,
-                                currentPlayingVideoId = track.videoId,
-                                downloadProgressMap = downloadProgressMap,
-                                onTrackClick = { clicked, queue ->
-                                    onPlayTrackFromRelated(clicked, queue)
-                                },
-                                onAlbumOrPlaylistClick = { item ->
-                                    onDismiss()
-                                    onOpenAlbumOrPlaylistFromRelated(item)
-                                },
-                                onArtistClick = { artist ->
-                                    onDismiss()
-                                    onOpenArtistFromRelated(artist)
-                                },
-                                onToggleLike = onToggleLike,
-                                onToggleDownload = onToggleDownload
-                            )
+                                        onOpenAlbumOrPlaylistFromRelated(item)
+                                    },
+                                    onArtistClick = { artist ->
+                                        onDismiss()
+                                        onOpenArtistFromRelated(artist)
+                                    },
+                                    onToggleLike = onToggleLike,
+                                    onToggleDownload = onToggleDownload
+                                )
+                            }
                         }
                     }
                 }
@@ -731,6 +793,7 @@ private fun FullPlayerMainContent(
     displayPositionMs: Long,
     durationMs: Long,
     lyricsPreviewText: String,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
     onOpenLyrics: () -> Unit,
     onOpenTrackMenu: () -> Unit,
     onSliderDragChange: (Float) -> Unit,
@@ -744,8 +807,27 @@ private fun FullPlayerMainContent(
     onSheetDragDownDelta: (Float) -> Unit,
     onSheetDragDownRelease: () -> Unit
 ) {
+    val reducedMotion = LocalReducedMotion.current
     var artworkSwipeOffsetPx by remember(track.videoId) { mutableFloatStateOf(0f) }
     var artworkDragAxis by remember(track.videoId) { mutableStateOf(ArtworkDragAxis.NONE) }
+
+    // Crisp spring pop when toggling the Heart (Like) button
+    val likeScale = remember { Animatable(1f) }
+    var previousLikedState by remember(track.videoId) { mutableStateOf(track.isLiked) }
+    LaunchedEffect(track.isLiked) {
+        if (track.isLiked != previousLikedState) {
+            previousLikedState = track.isLiked
+            if (!reducedMotion) {
+                likeScale.snapTo(if (track.isLiked) 0.72f else 0.88f)
+                likeScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = TrebleMotion.spatialExpressive(false)
+                )
+            } else {
+                likeScale.snapTo(1f)
+            }
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -775,7 +857,7 @@ private fun FullPlayerMainContent(
         ) {
             Spacer(modifier = Modifier.height(18.dp))
 
-            // 1. Large Rounded Square Album Art (Unified Horizontal Skip + Vertical Minimize Gestures)
+            // 1. Large Rounded Square Album Art (Shared Element + Horizontal Skip + Vertical Minimize)
             Box(
                 modifier = Modifier
                     .size(artworkSize)
@@ -839,7 +921,12 @@ private fun FullPlayerMainContent(
                     contentDescription = track.title,
                     cornerRadius = 20.dp,
                     targetSizePx = 1080,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .sharedArtworkElement(
+                            key = "now_playing_artwork_${track.videoId}",
+                            animatedVisibilityScope = animatedVisibilityScope
+                        )
                 )
             }
 
@@ -891,25 +978,51 @@ private fun FullPlayerMainContent(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
+                val likeInteractionSource = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onToggleLike,
-                    modifier = Modifier.size(40.dp)
+                    interactionSource = likeInteractionSource,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .pressScale(
+                            interactionSource = likeInteractionSource,
+                            pressedScale = 0.88f
+                        )
                 ) {
-                    Icon(
-                        imageVector = if (track.isLiked) {
-                            MaterialSymbolsRounded.FavoriteFilled
-                        } else {
-                            MaterialSymbolsRounded.Favorite
-                        },
-                        contentDescription = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
-                        tint = TrebleWaveColors.White,
-                        modifier = Modifier.size(26.dp)
-                    )
+                    Crossfade(
+                        targetState = track.isLiked,
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                        label = "now_playing_heart_crossfade"
+                    ) { liked ->
+                        Icon(
+                            imageVector = if (liked) {
+                                MaterialSymbolsRounded.FavoriteFilled
+                            } else {
+                                MaterialSymbolsRounded.Favorite
+                            },
+                            contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+                            tint = TrebleWaveColors.White,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .graphicsLayer {
+                                    val s = likeScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                        )
+                    }
                 }
 
+                val menuInteractionSource = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onOpenTrackMenu,
-                    modifier = Modifier.size(34.dp)
+                    interactionSource = menuInteractionSource,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale(
+                            interactionSource = menuInteractionSource,
+                            pressedScale = 0.90f
+                        )
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
@@ -983,15 +1096,22 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.weight(0.9f))
 
-            // 5. Three Large Minimalist Borderless White Transport Controls
+            // 5. Three Large Minimalist Borderless White Transport Controls with tactile pressScale
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val prevInteractionSource = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onSkipPrevious,
-                    modifier = Modifier.size(64.dp)
+                    interactionSource = prevInteractionSource,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .pressScale(
+                            interactionSource = prevInteractionSource,
+                            pressedScale = 0.90f
+                        )
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.FastRewind,
@@ -1001,9 +1121,16 @@ private fun FullPlayerMainContent(
                     )
                 }
 
+                val playInteractionSource = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(72.dp)
+                    interactionSource = playInteractionSource,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .pressScale(
+                            interactionSource = playInteractionSource,
+                            pressedScale = 0.90f
+                        )
                 ) {
                     if (playerState.isBuffering) {
                         CircularProgressIndicator(
@@ -1013,23 +1140,43 @@ private fun FullPlayerMainContent(
                             strokeWidth = 3.dp
                         )
                     } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) {
-                                MaterialSymbolsRounded.Pause
-                            } else {
-                                MaterialSymbolsRounded.PlayArrow
+                        AnimatedContent(
+                            targetState = playerState.isPlaying,
+                            transitionSpec = {
+                                val dur = if (reducedMotion) 0 else 150
+                                (fadeIn(tween(dur)) + scaleIn(initialScale = 0.80f, animationSpec = tween(dur)))
+                                    .togetherWith(
+                                        fadeOut(tween(dur)) + scaleOut(targetScale = 0.80f, animationSpec = tween(dur))
+                                    )
                             },
-                            contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                            tint = TrebleWaveColors.White,
-                            modifier = Modifier.size(58.dp)
-                        )
+                            label = "now_playing_play_pause_morph"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) {
+                                    MaterialSymbolsRounded.Pause
+                                } else {
+                                    MaterialSymbolsRounded.PlayArrow
+                                },
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = TrebleWaveColors.White,
+                                modifier = Modifier.size(58.dp)
+                            )
+                        }
                     }
                 }
 
+                val nextInteractionSource = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onSkipNext,
                     enabled = playerState.hasNext,
-                    modifier = Modifier.size(64.dp)
+                    interactionSource = nextInteractionSource,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .pressScale(
+                            interactionSource = nextInteractionSource,
+                            pressedScale = 0.90f,
+                            enabled = playerState.hasNext
+                        )
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.FastForward,
@@ -1732,9 +1879,15 @@ private fun UpNextQueuePanel(
                     val latestQueueLastIndex by rememberUpdatedState(queueEntries.lastIndex)
                     var swipeX by remember(entry.stableKey) { mutableFloatStateOf(0f) }
 
+                    val reducedMotion = LocalReducedMotion.current
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(if (reducedMotion) 0 else 160),
+                                placementSpec = if (isBeingDragged) null else TrebleMotion.spatialFast(reducedMotion),
+                                fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                            )
                             .zIndex(if (isBeingDragged) 4f else 0f)
                             .graphicsLayer {
                                 translationX = swipeX
@@ -1835,13 +1988,8 @@ private fun UpNextQueuePanel(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (isCurrent) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.GraphicEq,
-                                        contentDescription = "Now playing",
-                                        tint = TrebleWaveColors.White,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .padding(end = 4.dp)
+                                    AnimatedEqualizerBars(
+                                        modifier = Modifier.padding(end = 6.dp)
                                     )
                                 }
                                 Text(

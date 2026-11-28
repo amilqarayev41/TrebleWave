@@ -1,0 +1,373 @@
+package com.amil.treblewave.ui.motion
+
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.amil.treblewave.ui.theme.TrebleWaveColors
+
+/**
+ * Reflects the system animator duration scale (true when animations are turned off in
+ * Android Developer Options or Accessibility > Remove animations).
+ */
+val LocalReducedMotion = compositionLocalOf { false }
+
+/**
+ * Live playback active state so row-level micro-indicators (such as [AnimatedEqualizerBars])
+ * automatically animate while audio is playing and settle calmly when paused.
+ */
+val LocalIsPlaying = compositionLocalOf { false }
+
+/**
+ * Root [SharedTransitionScope] provided by `YtmNavHost` so Mini-Player <-> Now Playing and
+ * card <-> detail header transitions share artwork/container bounds without prop drilling.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+val LocalSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
+
+/**
+ * Reads Android's global animator duration scale to detect system reduced-motion preference.
+ */
+fun isSystemReducedMotionEnabled(context: Context): Boolean {
+    return runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
+}
+
+/**
+ * Centralized physics-based motion tokens for TrebleWave.
+ *
+ * - Spatial springs drive movement, resizing, pill sliding, and shared-element bounds.
+ * - Effect springs drive color/alpha fades with [Spring.DampingRatioNoBouncy] (zero overshoot).
+ */
+object TrebleMotion {
+
+    const val TAB_FADE_MS = 190
+    const val DETAIL_FADE_MS = 210
+    const val IMAGE_CROSSFADE_MS = 200
+
+    fun <T> spatialFast(reducedMotion: Boolean = false) =
+        if (reducedMotion) snap<T>() else spring<T>(
+            dampingRatio = 0.88f,
+            stiffness = 780f
+        )
+
+    fun <T> spatialDefault(reducedMotion: Boolean = false) =
+        if (reducedMotion) snap<T>() else spring<T>(
+            dampingRatio = 0.84f,
+            stiffness = 460f
+        )
+
+    fun <T> spatialExpressive(reducedMotion: Boolean = false) =
+        if (reducedMotion) snap<T>() else spring<T>(
+            dampingRatio = 0.58f,
+            stiffness = 620f
+        )
+
+    fun <T> effectFast(reducedMotion: Boolean = false) =
+        if (reducedMotion) snap<T>() else spring<T>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 950f
+        )
+
+    fun <T> effectDefault(reducedMotion: Boolean = false) =
+        if (reducedMotion) snap<T>() else spring<T>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 420f
+        )
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    fun sharedBoundsTransform(reducedMotion: Boolean = false): BoundsTransform =
+        BoundsTransform { _, _ -> spatialDefault(reducedMotion) }
+}
+
+/**
+ * GPU-only spring press feedback scaling a component smoothly to [pressedScale] on touch down
+ * without triggering relayout passes. Respects [LocalReducedMotion].
+ */
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.96f,
+    enabled: Boolean = true
+): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && isPressed && !reducedMotion) pressedScale else 1f,
+        animationSpec = TrebleMotion.spatialFast(reducedMotion),
+        label = "treble_press_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Convenience modifier combining [pressScale] and [clickable] using a shared [MutableInteractionSource].
+ */
+fun Modifier.pressableClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.96f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    this
+        .pressScale(
+            interactionSource = interactionSource,
+            pressedScale = pressedScale,
+            enabled = enabled
+        )
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
+
+/**
+ * Safely attaches a Compose [SharedTransitionScope.sharedElement] modifier for artwork morphing
+ * when both [LocalSharedTransitionScope] and [animatedVisibilityScope] are available.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+fun Modifier.sharedArtworkElement(
+    key: String?,
+    animatedVisibilityScope: AnimatedVisibilityScope?
+): Modifier = composed {
+    val sharedScope = LocalSharedTransitionScope.current
+    val reducedMotion = LocalReducedMotion.current
+    if (sharedScope == null || animatedVisibilityScope == null || key.isNullOrBlank() || reducedMotion) {
+        this
+    } else {
+        with(sharedScope) {
+            this@composed.sharedElement(
+                state = rememberSharedContentState(key = key),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = TrebleMotion.sharedBoundsTransform(reducedMotion)
+            )
+        }
+    }
+}
+
+/**
+ * Safely attaches a Compose [SharedTransitionScope.sharedBounds] modifier for container morphing
+ * (such as Mini-Player <-> Now Playing surface expansion).
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+fun Modifier.sharedContainerBounds(
+    key: String?,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
+    clipShape: Shape? = null
+): Modifier = composed {
+    val sharedScope = LocalSharedTransitionScope.current
+    val reducedMotion = LocalReducedMotion.current
+    if (sharedScope == null || animatedVisibilityScope == null || key.isNullOrBlank() || reducedMotion) {
+        this
+    } else {
+        with(sharedScope) {
+            val base = this@composed.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = key),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = TrebleMotion.sharedBoundsTransform(reducedMotion),
+                clipInOverlayDuringTransition = if (clipShape != null) {
+                    OverlayClip(clipShape)
+                } else {
+                    OverlayClip(RoundedCornerShape(0.dp))
+                }
+            )
+            base
+        }
+    }
+}
+
+/**
+ * Lightweight GPU-friendly shimmer surface used for loading artwork & skeleton cards
+ * on TrebleWave's pure-black OLED canvas. Falls back to a steady subtle tone under reduced motion.
+ */
+@Composable
+fun ShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(8.dp),
+    baseColor: Color = Color(0xFF1C1C1C),
+    highlightColor: Color = Color(0xFF2D2D2D)
+) {
+    val reducedMotion = LocalReducedMotion.current
+    if (reducedMotion) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(baseColor)
+        )
+        return
+    }
+
+    val transition = rememberInfiniteTransition(label = "treble_shimmer")
+    val progress by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "treble_shimmer_offset"
+    )
+
+    val brush = Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(progress * 320f, 0f),
+        end = Offset(progress * 320f + 220f, 180f)
+    )
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(brush)
+    )
+}
+
+/**
+ * Animated 3-bar active-track equalizer indicator driven purely via GPU [graphicsLayer] scaleY.
+ * Animates smoothly while [isPlaying] is true and rests cleanly at low bars when paused.
+ */
+@Composable
+fun AnimatedEqualizerBars(
+    modifier: Modifier = Modifier,
+    isPlaying: Boolean = LocalIsPlaying.current,
+    color: Color = TrebleWaveColors.White,
+    barWidth: Dp = 2.5.dp,
+    maxHeight: Dp = 13.dp
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val active = isPlaying && !reducedMotion
+
+    val bar1Scale: Float
+    val bar2Scale: Float
+    val bar3Scale: Float
+
+    if (active) {
+        val transition = rememberInfiniteTransition(label = "treble_eq_bars")
+        val anim1 by transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq_bar_1"
+        )
+        val anim2 by transition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 540, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq_bar_2"
+        )
+        val anim3 by transition.animateFloat(
+            initialValue = 0.42f,
+            targetValue = 0.96f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 360, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq_bar_3"
+        )
+        bar1Scale = anim1
+        bar2Scale = anim2
+        bar3Scale = anim3
+    } else {
+        val calm1 by animateFloatAsState(
+            targetValue = if (isPlaying) 0.55f else 0.32f,
+            animationSpec = TrebleMotion.effectFast(reducedMotion),
+            label = "eq_rest_1"
+        )
+        val calm2 by animateFloatAsState(
+            targetValue = if (isPlaying) 0.90f else 0.55f,
+            animationSpec = TrebleMotion.effectFast(reducedMotion),
+            label = "eq_rest_2"
+        )
+        val calm3 by animateFloatAsState(
+            targetValue = if (isPlaying) 0.45f else 0.36f,
+            animationSpec = TrebleMotion.effectFast(reducedMotion),
+            label = "eq_rest_3"
+        )
+        bar1Scale = calm1
+        bar2Scale = calm2
+        bar3Scale = calm3
+    }
+
+    Row(
+        modifier = modifier.height(maxHeight),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        EqualizerBar(scaleY = bar1Scale, width = barWidth, color = color)
+        EqualizerBar(scaleY = bar2Scale, width = barWidth, color = color)
+        EqualizerBar(scaleY = bar3Scale, width = barWidth, color = color)
+    }
+}
+
+@Composable
+private fun EqualizerBar(
+    scaleY: Float,
+    width: Dp,
+    color: Color
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .fillMaxHeight()
+            .graphicsLayer {
+                this.scaleY = scaleY.coerceIn(0.18f, 1f)
+                transformOrigin = TransformOrigin(0.5f, 1f)
+            }
+            .clip(RoundedCornerShape(50))
+            .background(color)
+    )
+}

@@ -1,13 +1,14 @@
 package com.amil.treblewave.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
@@ -27,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import com.amil.treblewave.domain.util.ThumbnailUtils
 import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.ShimmerBox
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
 
@@ -41,6 +47,7 @@ fun ArtworkImage(
     placeholderIcon: ImageVector = MaterialSymbolsRounded.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
+    val reducedMotion = LocalReducedMotion.current
     val identityKey = ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
         ?: thumbnailUrl?.takeIf { it.isNotBlank() }
         ?: videoId
@@ -54,8 +61,11 @@ fun ArtworkImage(
     var asyncBitmap by remember(identityKey) {
         mutableStateOf<Bitmap?>(memCached)
     }
+    val startedFromCache = remember(identityKey) { memCached != null }
 
     val effectiveBitmap = asyncBitmap ?: memCached
+    val isLoadingRemote = effectiveBitmap == null &&
+        (!thumbnailUrl.isNullOrBlank() || !videoId.isNullOrBlank())
 
     LaunchedEffect(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
         if (artworkLoader == null) return@LaunchedEffect
@@ -82,33 +92,55 @@ fun ArtworkImage(
         }
     }
 
+    // 200ms GPU crossfade only for freshly loaded async images; instant 1f for cached bitmaps
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (effectiveBitmap != null) 1f else 0f,
+        animationSpec = if (startedFromCache || reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            tween(durationMillis = TrebleMotion.IMAGE_CROSSFADE_MS)
+        },
+        label = "artwork_crossfade_alpha"
+    )
+
     val shape = RoundedCornerShape(cornerRadius)
 
     Surface(
         modifier = modifier.clip(shape),
         shape = shape,
-        color = com.amil.treblewave.ui.theme.TrebleWaveColors.Gray20
+        color = TrebleWaveColors.Gray20
     ) {
-        if (effectiveBitmap != null) {
-            Image(
-                bitmap = effectiveBitmap.asImageBitmap(),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (effectiveBitmap == null || imageAlpha < 0.99f) {
+                if (isLoadingRemote) {
+                    ShimmerBox(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = shape
+                    )
+                }
                 Icon(
                     imageVector = placeholderIcon,
                     contentDescription = contentDescription,
-                    tint = com.amil.treblewave.ui.theme.TrebleWaveColors.Gray80,
+                    tint = TrebleWaveColors.Gray80.copy(alpha = 0.72f),
                     modifier = Modifier.size(24.dp)
+                )
+            }
+
+            if (effectiveBitmap != null) {
+                Image(
+                    bitmap = effectiveBitmap.asImageBitmap(),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = imageAlpha }
                 )
             }
         }
     }
 }
+

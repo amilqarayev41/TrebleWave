@@ -1,5 +1,13 @@
 package com.amil.treblewave.ui.screens.search
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -56,6 +64,10 @@ import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressableClickable
+import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
@@ -74,85 +86,124 @@ fun SearchScreen(
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val reducedMotion = LocalReducedMotion.current
 
-    when (val activeDetail = uiState.activeDetail) {
-        is SearchDetailDestination.Artist -> {
-            val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
-            val currentArtistItem = activeDetail.page?.let { page ->
-                activeDetail.artistItem.copy(
-                    name = page.name,
-                    subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
-                    thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
-                )
-            } ?: activeDetail.artistItem
-            ArtistDetailPage(
-                artistPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveArtist,
-                onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
-                onPlayTopSongs = viewModel::playAllTracks,
-                onShuffleTopSongs = viewModel::shuffleAllTracks,
-                onStartArtistRadio = viewModel::startRadio,
-                isSubscribed = isSubscribed,
-                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
-                onAlbumClick = viewModel::openAlbum,
-                onToggleLike = viewModel::onToggleLike,
-                onToggleDownload = viewModel::onToggleDownload,
-                modifier = modifier
-            )
-            return
-        }
-
-        is SearchDetailDestination.Album -> {
-            val albumId = activeDetail.albumItem.playlistId
-            val isSaved = savedPlaylists.any {
-                it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
+    AnimatedContent(
+        targetState = uiState.activeDetail,
+        contentKey = { detail ->
+            when (detail) {
+                is SearchDetailDestination.Artist -> "search_artist_${detail.artistItem.artistId}"
+                is SearchDetailDestination.Album -> "search_album_${detail.albumItem.playlistId}"
+                null -> "search_main"
             }
-            val currentAlbumItem = activeDetail.page?.let { page ->
-                activeDetail.albumItem.copy(
-                    title = page.title,
-                    subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
-                    thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
-                    trackCount = page.tracks.size.takeIf { it > 0 } ?: activeDetail.albumItem.trackCount,
-                    isAlbum = !page.isPlaylist,
-                    isExplicit = page.isExplicit
+        },
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+            } else if (targetState != null) {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40)) + scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = TrebleMotion.spatialFast(false)
+                    )
                 )
-            } ?: activeDetail.albumItem
-            AlbumDetailPage(
-                albumPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveAlbum,
-                onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
-                onPlayAll = viewModel::playAllTracks,
-                onShuffleAll = viewModel::shuffleAllTracks,
-                onDownloadAll = viewModel::onDownloadAll,
-                onToggleLike = viewModel::onToggleLike,
-                onToggleDownload = viewModel::onToggleDownload,
-                onArtistClick = viewModel::openArtist,
-                onAlbumClick = viewModel::openAlbum,
-                isSaved = isSaved,
-                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
-                modifier = modifier
-            )
-            return
-        }
+            } else {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.98f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = TrebleMotion.spatialFast(false)
+                    )
+                )
+            }
+        },
+        modifier = modifier.fillMaxSize(),
+        label = "search_detail_transition"
+    ) { activeDetail ->
+        val animatedVisibilityScope = this
+        when (activeDetail) {
+            is SearchDetailDestination.Artist -> {
+                val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
+                val currentArtistItem = activeDetail.page?.let { page ->
+                    activeDetail.artistItem.copy(
+                        name = page.name,
+                        subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
+                        thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
+                    )
+                } ?: activeDetail.artistItem
+                ArtistDetailPage(
+                    artistPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveArtist,
+                    onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
+                    onPlayTopSongs = viewModel::playAllTracks,
+                    onShuffleTopSongs = viewModel::shuffleAllTracks,
+                    onStartArtistRadio = viewModel::startRadio,
+                    isSubscribed = isSubscribed,
+                    onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
+                    onAlbumClick = viewModel::openAlbum,
+                    onToggleLike = viewModel::onToggleLike,
+                    onToggleDownload = viewModel::onToggleDownload,
+                    sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
-        null -> Unit
-    }
+            is SearchDetailDestination.Album -> {
+                val albumId = activeDetail.albumItem.playlistId
+                val isSaved = savedPlaylists.any {
+                    it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
+                }
+                val currentAlbumItem = activeDetail.page?.let { page ->
+                    activeDetail.albumItem.copy(
+                        title = page.title,
+                        subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
+                        thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
+                        trackCount = page.tracks.size.takeIf { it > 0 } ?: activeDetail.albumItem.trackCount,
+                        isAlbum = !page.isPlaylist,
+                        isExplicit = page.isExplicit
+                    )
+                } ?: activeDetail.albumItem
+                AlbumDetailPage(
+                    albumPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveAlbum,
+                    onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
+                    onPlayAll = viewModel::playAllTracks,
+                    onShuffleAll = viewModel::shuffleAllTracks,
+                    onDownloadAll = viewModel::onDownloadAll,
+                    onToggleLike = viewModel::onToggleLike,
+                    onToggleDownload = viewModel::onToggleDownload,
+                    onArtistClick = viewModel::openArtist,
+                    onAlbumClick = viewModel::openAlbum,
+                    isSaved = isSaved,
+                    onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
+                    sharedArtworkKey = "artwork_$albumId",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(TrebleWaveColors.Black)
-    ) {
+            null -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(TrebleWaveColors.Black)
+                ) {
         // 1. Top Pill Search Bar (#202020 surface, #808080 search icon, #FFFFFF input text at 32px/16sp)
         Box(
             modifier = Modifier
@@ -372,6 +423,11 @@ fun SearchScreen(
                 ) {
                     // Section 0: Top Result (musicCardShelfRenderer) in All tab
                     val topResult = results.topResult
+                    val topArtistId = (topResult as? SearchTopResult.ArtistResult)?.artist?.artistId
+                    val topAlbumId = (topResult as? SearchTopResult.AlbumResult)?.album?.playlistId
+                    val topPlaylistId = (topResult as? SearchTopResult.PlaylistResult)?.playlist?.playlistId
+                    val albumIdsShown = results.albums.map { it.playlistId }.toSet()
+
                     if (isAllMode && topResult != null) {
                         item(key = "section_header_top_result") {
                             SearchSectionHeader(title = "Top result")
@@ -395,6 +451,8 @@ fun SearchScreen(
                                 is SearchTopResult.ArtistResult -> {
                                     ArtistSearchResultRow(
                                         artist = topResult.artist,
+                                        sharedArtworkKey = "artwork_${topResult.artist.artistId}",
+                                        animatedVisibilityScope = animatedVisibilityScope,
                                         onClick = {
                                             keyboardController?.hide()
                                             viewModel.openArtist(topResult.artist)
@@ -404,6 +462,8 @@ fun SearchScreen(
                                 is SearchTopResult.AlbumResult -> {
                                     AlbumSearchResultRow(
                                         album = topResult.album,
+                                        sharedArtworkKey = "artwork_${topResult.album.playlistId}",
+                                        animatedVisibilityScope = animatedVisibilityScope,
                                         onClick = {
                                             keyboardController?.hide()
                                             viewModel.openAlbum(topResult.album)
@@ -413,6 +473,8 @@ fun SearchScreen(
                                 is SearchTopResult.PlaylistResult -> {
                                     PlaylistSearchResultRow(
                                         playlist = topResult.playlist,
+                                        sharedArtworkKey = "artwork_${topResult.playlist.playlistId}",
+                                        animatedVisibilityScope = animatedVisibilityScope,
                                         onClick = {
                                             keyboardController?.hide()
                                             viewModel.openAlbum(topResult.playlist)
@@ -479,6 +541,10 @@ fun SearchScreen(
                         ) { artist ->
                             ArtistSearchResultRow(
                                 artist = artist,
+                                sharedArtworkKey = if (!isAllMode || artist.artistId != topArtistId) {
+                                    "artwork_${artist.artistId}"
+                                } else null,
+                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openArtist(artist)
@@ -513,6 +579,10 @@ fun SearchScreen(
                         ) { album ->
                             AlbumSearchResultRow(
                                 album = album,
+                                sharedArtworkKey = if (!isAllMode || (album.playlistId != topAlbumId && album.playlistId != topPlaylistId)) {
+                                    "artwork_${album.playlistId}"
+                                } else null,
+                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openAlbum(album)
@@ -547,6 +617,10 @@ fun SearchScreen(
                         ) { playlist ->
                             PlaylistSearchResultRow(
                                 playlist = playlist,
+                                sharedArtworkKey = if (!isAllMode || (playlist.playlistId != topPlaylistId && playlist.playlistId != topAlbumId && playlist.playlistId !in albumIdsShown)) {
+                                    "artwork_${playlist.playlistId}"
+                                } else null,
+                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openAlbum(playlist)
@@ -601,6 +675,9 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
+        }
+    }
             }
         }
     }
@@ -813,12 +890,14 @@ private fun SectionMoreButton(
 @Composable
 private fun ArtistSearchResultRow(
     artist: ArtistItem,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -829,7 +908,12 @@ private fun ArtistSearchResultRow(
             cornerRadius = 24.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.Person,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier
+                .size(48.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
 
         Spacer(modifier = Modifier.width(14.dp))
@@ -860,12 +944,14 @@ private fun ArtistSearchResultRow(
 @Composable
 private fun AlbumSearchResultRow(
     album: Playlist,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -876,7 +962,12 @@ private fun AlbumSearchResultRow(
             cornerRadius = 10.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.Album,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier
+                .size(48.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
 
         Spacer(modifier = Modifier.width(14.dp))
@@ -914,12 +1005,14 @@ private fun AlbumSearchResultRow(
 @Composable
 private fun PlaylistSearchResultRow(
     playlist: Playlist,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -930,7 +1023,12 @@ private fun PlaylistSearchResultRow(
             cornerRadius = 10.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier
+                .size(48.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
 
         Spacer(modifier = Modifier.width(14.dp))

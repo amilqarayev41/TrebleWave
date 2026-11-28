@@ -1,7 +1,9 @@
 package com.amil.treblewave.ui.components
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +32,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,8 +49,12 @@ import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun ArtistDetailPage(
@@ -66,16 +74,40 @@ fun ArtistDetailPage(
     onToggleSubscribe: (() -> Unit)? = null,
     onShuffleTopSongs: ((List<Track>) -> Unit)? = null,
     onStartArtistRadio: ((Track) -> Unit)? = null,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val reducedMotion = LocalReducedMotion.current
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+
+    PredictiveBackHandler { backEvents ->
+        try {
+            backEvents.collect { event ->
+                predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
+            }
+            predictiveBackProgress = 0f
+            onBack()
+        } catch (e: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
 
     var isBioExpanded by remember(artistPage?.artistId) { mutableStateOf(false) }
     var isBioTruncated by remember(artistPage?.artistId, artistPage?.description) {
         mutableStateOf(false)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    val backScale = 1f - (predictiveBackProgress * 0.05f)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = backScale
+                scaleY = backScale
+                translationX = predictiveBackProgress * 36f
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -192,6 +224,10 @@ fun ArtistDetailPage(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(210.dp)
+                                    .sharedArtworkElement(
+                                        key = sharedArtworkKey,
+                                        animatedVisibilityScope = animatedVisibilityScope
+                                    )
                             )
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -217,16 +253,20 @@ fun ArtistDetailPage(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Artist Action Row: Play | Shuffle | Radio | Subscribe (if not in top bar or quick access)
+                            // Artist Action Row: Play | Shuffle | Radio
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (topSongs.isNotEmpty()) {
+                                    val playInteraction = remember { MutableInteractionSource() }
                                     Button(
                                         onClick = { onPlayTopSongs(topSongs) },
-                                        modifier = Modifier.weight(1f),
+                                        interactionSource = playInteraction,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .pressScale(playInteraction),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(
@@ -242,6 +282,7 @@ fun ArtistDetailPage(
                                         )
                                     }
 
+                                    val shuffleInteraction = remember { MutableInteractionSource() }
                                     OutlinedButton(
                                         onClick = {
                                             if (onShuffleTopSongs != null) {
@@ -250,7 +291,10 @@ fun ArtistDetailPage(
                                                 onPlayTopSongs(topSongs.shuffled())
                                             }
                                         },
-                                        modifier = Modifier.weight(1f),
+                                        interactionSource = shuffleInteraction,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .pressScale(shuffleInteraction),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(
@@ -266,6 +310,7 @@ fun ArtistDetailPage(
                                         )
                                     }
 
+                                    val radioInteraction = remember { MutableInteractionSource() }
                                     OutlinedButton(
                                         onClick = {
                                             val seed = topSongs.firstOrNull() ?: return@OutlinedButton
@@ -275,7 +320,10 @@ fun ArtistDetailPage(
                                                 onPlayTopSongs(topSongs)
                                             }
                                         },
-                                        modifier = Modifier.weight(1f),
+                                        interactionSource = radioInteraction,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .pressScale(radioInteraction),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                     ) {
                                         Icon(

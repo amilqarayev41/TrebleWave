@@ -1,12 +1,23 @@
 package com.amil.treblewave.ui.screens.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressableClickable
+import com.amil.treblewave.ui.motion.sharedArtworkElement
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,428 +85,511 @@ fun HomeScreen(
     val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
 
-    when (val activeDetail = uiState.activeDetail) {
-        is SearchDetailDestination.Artist -> {
-            val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
-            val currentArtistItem = activeDetail.page?.let { page ->
-                activeDetail.artistItem.copy(
-                    name = page.name,
-                    subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
-                    thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
-                )
-            } ?: activeDetail.artistItem
-            ArtistDetailPage(
-                artistPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveArtist,
-                onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
-                onPlayTopSongs = viewModel::playAllTracks,
-                onShuffleTopSongs = viewModel::shuffleAllTracks,
-                onStartArtistRadio = viewModel::startRadio,
-                isSubscribed = isSubscribed,
-                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
-                onAlbumClick = viewModel::openAlbumOrPlaylist,
-                onToggleLike = viewModel::onToggleLike,
-                onToggleDownload = viewModel::onToggleDownload,
-                modifier = modifier
-            )
-            return
-        }
+    val reducedMotion = LocalReducedMotion.current
 
-        is SearchDetailDestination.Album -> {
-            val albumId = activeDetail.albumItem.playlistId
-            val isSaved = savedPlaylists.any {
-                it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
+    AnimatedContent(
+        targetState = uiState.activeDetail,
+        contentKey = { detail ->
+            when (detail) {
+                is SearchDetailDestination.Artist -> "artist_${detail.artistItem.artistId}"
+                is SearchDetailDestination.Album -> "album_${detail.albumItem.playlistId}"
+                null -> "home_feed"
             }
-            val currentAlbumItem = activeDetail.page?.let { page ->
-                activeDetail.albumItem.copy(
-                    title = page.title,
-                    subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
-                    thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
-                    trackCount = page.tracks.size.takeIf { it > 0 } ?: activeDetail.albumItem.trackCount,
-                    isAlbum = !page.isPlaylist,
-                    isExplicit = page.isExplicit
-                )
-            } ?: activeDetail.albumItem
-            AlbumDetailPage(
-                albumPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveAlbum,
-                onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
-                onPlayAll = viewModel::playAllTracks,
-                onShuffleAll = viewModel::shuffleAllTracks,
-                onDownloadAll = viewModel::onDownloadAll,
-                onToggleLike = viewModel::onToggleLike,
-                onToggleDownload = viewModel::onToggleDownload,
-                onArtistClick = viewModel::openArtist,
-                onAlbumClick = viewModel::openAlbumOrPlaylist,
-                isSaved = isSaved,
-                onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
-                modifier = modifier
-            )
-            return
-        }
-
-        null -> Unit
-    }
-
-    when {
-        uiState.isLoading && uiState.feed.isEmpty -> {
-            HomeLoadingSkeletonFeed(
-                moodChips = uiState.feed.moodChips,
-                selectedMood = uiState.selectedMood,
-                onMoodSelected = viewModel::onMoodSelected,
-                modifier = modifier
-            )
-        }
-
-        uiState.errorMessage != null && uiState.feed.isEmpty -> {
-            Column(modifier = modifier.fillMaxSize()) {
-                TrebleWaveBrandHeader()
-                HomeMoodChipsRow(
-                    moodChips = uiState.feed.moodChips,
-                    selectedMood = uiState.selectedMood,
-                    onMoodSelected = viewModel::onMoodSelected
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = uiState.errorMessage ?: "Unable to load Home feed",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
+        },
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+            } else if (targetState != null) {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40)) + scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = TrebleMotion.spatialFast(false)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = { viewModel.loadHomeFeed() }) {
-                        Text("Retry")
-                    }
+                )
+            } else {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.98f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = TrebleMotion.spatialFast(false)
+                    )
+                )
+            }
+        },
+        modifier = modifier.fillMaxSize(),
+        label = "home_detail_transition"
+    ) { activeDetail ->
+        val animatedVisibilityScope = this
+        when (activeDetail) {
+            is SearchDetailDestination.Artist -> {
+                val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
+                val currentArtistItem = activeDetail.page?.let { page ->
+                    activeDetail.artistItem.copy(
+                        name = page.name,
+                        subtitle = page.subscriberCountText ?: activeDetail.artistItem.subtitle,
+                        thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
+                    )
+                } ?: activeDetail.artistItem
+                ArtistDetailPage(
+                    artistPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveArtist,
+                    onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
+                    onPlayTopSongs = viewModel::playAllTracks,
+                    onShuffleTopSongs = viewModel::shuffleAllTracks,
+                    onStartArtistRadio = viewModel::startRadio,
+                    isSubscribed = isSubscribed,
+                    onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
+                    onAlbumClick = viewModel::openAlbumOrPlaylist,
+                    onToggleLike = viewModel::onToggleLike,
+                    onToggleDownload = viewModel::onToggleDownload,
+                    sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            is SearchDetailDestination.Album -> {
+                val albumId = activeDetail.albumItem.playlistId
+                val isSaved = savedPlaylists.any {
+                    it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
                 }
-            }
-        }
-
-        else -> {
-            val feed = uiState.feed
-            val recentColumns = remember(feed.recents) {
-                feed.recents.chunked(4)
-            }
-            val pullRefreshState = rememberPullToRefreshState()
-
-            PullToRefreshBox(
-                isRefreshing = uiState.isRefreshing,
-                onRefresh = viewModel::refreshHomeFeed,
-                state = pullRefreshState,
-                indicator = {
-                    PullToRefreshDefaults.Indicator(
-                        state = pullRefreshState,
-                        isRefreshing = uiState.isRefreshing,
-                        containerColor = TrebleWaveColors.Gray20,
-                        color = TrebleWaveColors.White,
-                        modifier = Modifier.align(Alignment.TopCenter)
+                val currentAlbumItem = activeDetail.page?.let { page ->
+                    activeDetail.albumItem.copy(
+                        title = page.title,
+                        subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
+                        thumbnailUrl = page.thumbnailUrl ?: activeDetail.albumItem.thumbnailUrl,
+                        trackCount = page.tracks.size.takeIf { it > 0 } ?: activeDetail.albumItem.trackCount,
+                        isAlbum = !page.isPlaylist,
+                        isExplicit = page.isExplicit
                     )
-                },
-                modifier = modifier.fillMaxSize()
-            ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
-                ) {
-                    item(key = "home_brand_header") {
-                        TrebleWaveBrandHeader()
+                } ?: activeDetail.albumItem
+                AlbumDetailPage(
+                    albumPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveAlbum,
+                    onTrackClick = { track, queue -> viewModel.onTrackSelected(track, queue) },
+                    onPlayAll = viewModel::playAllTracks,
+                    onShuffleAll = viewModel::shuffleAllTracks,
+                    onDownloadAll = viewModel::onDownloadAll,
+                    onToggleLike = viewModel::onToggleLike,
+                    onToggleDownload = viewModel::onToggleDownload,
+                    onArtistClick = viewModel::openArtist,
+                    onAlbumClick = viewModel::openAlbumOrPlaylist,
+                    isSaved = isSaved,
+                    onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
+                    sharedArtworkKey = "artwork_$albumId",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            null -> {
+                when {
+                    uiState.isLoading && uiState.feed.isEmpty -> {
+                        HomeLoadingSkeletonFeed(
+                            moodChips = uiState.feed.moodChips,
+                            selectedMood = uiState.selectedMood,
+                            onMoodSelected = viewModel::onMoodSelected,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
-                    item(key = "home_mood_chips") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                    uiState.errorMessage != null && uiState.feed.isEmpty -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            TrebleWaveBrandHeader()
                             HomeMoodChipsRow(
-                                moodChips = feed.moodChips,
+                                moodChips = uiState.feed.moodChips,
                                 selectedMood = uiState.selectedMood,
                                 onMoodSelected = viewModel::onMoodSelected
                             )
-                            if (uiState.isMoodLoading) {
-                                LinearProgressIndicator(
-                                    color = TrebleWaveColors.White,
-                                    trackColor = TrebleWaveColors.Gray20,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                                        .height(2.dp)
-                                        .clip(RoundedCornerShape(1.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = uiState.errorMessage ?: "Unable to load Home feed",
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedButton(onClick = { viewModel.loadHomeFeed() }) {
+                                    Text("Retry")
+                                }
                             }
                         }
                     }
 
-                    // 1. Recents
-                    if (recentColumns.isNotEmpty()) {
-                        item(key = "section_recents") {
-                            HomeSectionTitle(title = "Recents")
-                            LazyRow(
-                                contentPadding = PaddingValues(end = 24.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    else -> {
+                        val feed = uiState.feed
+                        val recentColumns = remember(feed.recents) {
+                            feed.recents.chunked(4)
+                        }
+                        // Ensure every playlist/album ID gets a shared element key on its first shelf only
+                        val sharedOwnerByPlaylistId = remember(feed) {
+                            val map = mutableMapOf<String, String>()
+                            feed.newReleases.forEach { map.putIfAbsent(it.playlistId, "new_rel") }
+                            feed.recommendedAlbums.forEach { map.putIfAbsent(it.playlistId, "rec_album") }
+                            feed.fromYourLibrary.forEach { map.putIfAbsent(it.playlistId, "from_lib") }
+                            feed.fromTheCommunity.forEach { map.putIfAbsent(it.playlistId, "community") }
+                            feed.featuredPlaylists.forEach { map.putIfAbsent(it.playlistId, "feat") }
+                            feed.mixesForYou.forEach { map.putIfAbsent(it.playlistId, "mix") }
+                            map
+                        }
+                        val pullRefreshState = rememberPullToRefreshState()
+
+                        PullToRefreshBox(
+                            isRefreshing = uiState.isRefreshing,
+                            onRefresh = viewModel::refreshHomeFeed,
+                            state = pullRefreshState,
+                            indicator = {
+                                PullToRefreshDefaults.Indicator(
+                                    state = pullRefreshState,
+                                    isRefreshing = uiState.isRefreshing,
+                                    containerColor = TrebleWaveColors.Gray20,
+                                    color = TrebleWaveColors.White,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
                             ) {
-                                items(
-                                    items = recentColumns,
-                                    key = { col -> "recent_col_${col.firstOrNull()?.videoId}" }
-                                ) { columnTracks ->
-                                    Column(
-                                        modifier = Modifier.width(324.dp)
-                                    ) {
-                                        columnTracks.forEach { track ->
-                                            TrackListItem(
-                                                track = track,
-                                                isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
-                                                onTrackClick = { clicked ->
-                                                    viewModel.onTrackSelected(clicked, feed.recents)
-                                                },
-                                                onToggleLike = viewModel::onToggleLike,
-                                                onToggleDownload = viewModel::onToggleDownload,
-                                                downloadProgress = downloadProgressMap[track.videoId]
+                                item(key = "home_brand_header") {
+                                    TrebleWaveBrandHeader()
+                                }
+
+                                item(key = "home_mood_chips") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        HomeMoodChipsRow(
+                                            moodChips = feed.moodChips,
+                                            selectedMood = uiState.selectedMood,
+                                            onMoodSelected = viewModel::onMoodSelected
+                                        )
+                                        if (uiState.isMoodLoading) {
+                                            LinearProgressIndicator(
+                                                color = TrebleWaveColors.White,
+                                                trackColor = TrebleWaveColors.Gray20,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                                                    .height(2.dp)
+                                                    .clip(RoundedCornerShape(1.dp))
                                             )
+                                        } else {
+                                            Spacer(modifier = Modifier.height(6.dp))
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
 
-                    // 2. New releases
-                    if (feed.newReleases.isNotEmpty()) {
-                        item(key = "section_new_releases") {
-                            HomeSectionTitle(title = "New releases")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.newReleases,
-                                    key = { "new_rel_${it.playlistId}" }
-                                ) { release ->
-                                    HomeAlbumCard(
-                                        album = release,
-                                        onClick = { viewModel.openAlbumOrPlaylist(release) }
-                                    )
+                                // 1. Recents
+                                if (recentColumns.isNotEmpty()) {
+                                    item(key = "section_recents") {
+                                        HomeSectionTitle(title = "Recents")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(end = 24.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            items(
+                                                items = recentColumns,
+                                                key = { col -> "recent_col_${col.firstOrNull()?.videoId}" }
+                                            ) { columnTracks ->
+                                                Column(
+                                                    modifier = Modifier.width(324.dp)
+                                                ) {
+                                                    columnTracks.forEach { track ->
+                                                        TrackListItem(
+                                                            track = track,
+                                                            isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                                                            onTrackClick = { clicked ->
+                                                                viewModel.onTrackSelected(clicked, feed.recents)
+                                                            },
+                                                            onToggleLike = viewModel::onToggleLike,
+                                                            onToggleDownload = viewModel::onToggleDownload,
+                                                            downloadProgress = downloadProgressMap[track.videoId]
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    // 3. Top picks for you
-                    if (feed.topPicks.isNotEmpty()) {
-                        item(key = "section_top_picks") {
-                            val title = uiState.activeFeedMood?.let { "${it.title} picks for you" }
-                                ?: "Top picks for you"
-                            HomeSectionTitle(title = title)
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.topPicks,
-                                    key = { "top_pick_${it.videoId}" }
-                                ) { track ->
-                                    TopPickSongCard(
-                                        track = track,
-                                        onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
-                                    )
+                                // 2. New releases
+                                if (feed.newReleases.isNotEmpty()) {
+                                    item(key = "section_new_releases") {
+                                        HomeSectionTitle(title = "New releases")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.newReleases,
+                                                key = { "new_rel_${it.playlistId}" }
+                                            ) { release ->
+                                                HomeAlbumCard(
+                                                    album = release,
+                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[release.playlistId] == "new_rel") {
+                                                        "artwork_${release.playlistId}"
+                                                    } else null,
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(release) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    // 4. Your favourite artists
-                    if (feed.favouriteArtists.isNotEmpty()) {
-                        item(key = "section_favourite_artists") {
-                            HomeSectionTitle(title = "Your favourite artists")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                items(
-                                    items = feed.favouriteArtists,
-                                    key = { "fav_artist_${it.artistId}" }
-                                ) { artist ->
-                                    FavouriteArtistCircleItem(
-                                        artist = artist,
-                                        onClick = { viewModel.openArtist(artist) }
-                                    )
+                                // 3. Top picks for you
+                                if (feed.topPicks.isNotEmpty()) {
+                                    item(key = "section_top_picks") {
+                                        val title = uiState.activeFeedMood?.let { "${it.title} picks for you" }
+                                            ?: "Top picks for you"
+                                        HomeSectionTitle(title = title)
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.topPicks,
+                                                key = { "top_pick_${it.videoId}" }
+                                            ) { track ->
+                                                TopPickSongCard(
+                                                    track = track,
+                                                    onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    // 5. Albums you might like
-                    if (feed.recommendedAlbums.isNotEmpty()) {
-                        item(key = "section_recommended_albums") {
-                            HomeSectionTitle(title = "Albums you might like")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.recommendedAlbums,
-                                    key = { "rec_album_${it.playlistId}" }
-                                ) { album ->
-                                    HomeAlbumCard(
-                                        album = album,
-                                        onClick = { viewModel.openAlbumOrPlaylist(album) }
-                                    )
+                                // 4. Your favourite artists
+                                if (feed.favouriteArtists.isNotEmpty()) {
+                                    item(key = "section_favourite_artists") {
+                                        HomeSectionTitle(title = "Your favourite artists")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        ) {
+                                            items(
+                                                items = feed.favouriteArtists,
+                                                key = { "fav_artist_${it.artistId}" }
+                                            ) { artist ->
+                                                FavouriteArtistCircleItem(
+                                                    artist = artist,
+                                                    sharedArtworkKey = "artwork_${artist.artistId}",
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openArtist(artist) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    // 6. Trendings for you
-                    if (feed.trendingsForYou.isNotEmpty()) {
-                        item(key = "section_trendings_for_you") {
-                            HomeSectionTitle(title = "Trendings for you")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.trendingsForYou,
-                                    key = { "trending_${it.videoId}" }
-                                ) { track ->
-                                    TopPickSongCard(
-                                        track = track,
-                                        onClick = { viewModel.onTrackSelected(track, feed.trendingsForYou) }
-                                    )
+                                // 5. Albums you might like
+                                if (feed.recommendedAlbums.isNotEmpty()) {
+                                    item(key = "section_recommended_albums") {
+                                        HomeSectionTitle(title = "Albums you might like")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.recommendedAlbums,
+                                                key = { "rec_album_${it.playlistId}" }
+                                            ) { album ->
+                                                HomeAlbumCard(
+                                                    album = album,
+                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[album.playlistId] == "rec_album") {
+                                                        "artwork_${album.playlistId}"
+                                                    } else null,
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(album) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    // 7. From your library
-                    if (feed.fromYourLibrary.isNotEmpty()) {
-                        item(key = "section_from_your_library") {
-                            HomeSectionTitle(title = "From your library")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.fromYourLibrary,
-                                    key = { "from_lib_${it.playlistId}" }
-                                ) { item ->
-                                    if (item.isAlbum) {
-                                        HomeAlbumCard(
-                                            album = item,
-                                            onClick = { viewModel.openAlbumOrPlaylist(item) }
-                                        )
-                                    } else {
-                                        HomePlaylistCard(
-                                            playlist = item,
-                                            onClick = { viewModel.openAlbumOrPlaylist(item) }
-                                        )
+                                // 6. Trendings for you
+                                if (feed.trendingsForYou.isNotEmpty()) {
+                                    item(key = "section_trendings_for_you") {
+                                        HomeSectionTitle(title = "Trendings for you")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.trendingsForYou,
+                                                key = { "trending_${it.videoId}" }
+                                            ) { track ->
+                                                TopPickSongCard(
+                                                    track = track,
+                                                    onClick = { viewModel.onTrackSelected(track, feed.trendingsForYou) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 7. From your library
+                                if (feed.fromYourLibrary.isNotEmpty()) {
+                                    item(key = "section_from_your_library") {
+                                        HomeSectionTitle(title = "From your library")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.fromYourLibrary,
+                                                key = { "from_lib_${it.playlistId}" }
+                                            ) { item ->
+                                                val key = if (sharedOwnerByPlaylistId[item.playlistId] == "from_lib") {
+                                                    "artwork_${item.playlistId}"
+                                                } else null
+                                                if (item.isAlbum) {
+                                                    HomeAlbumCard(
+                                                        album = item,
+                                                        sharedArtworkKey = key,
+                                                        animatedVisibilityScope = animatedVisibilityScope,
+                                                        onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                                    )
+                                                } else {
+                                                    HomePlaylistCard(
+                                                        playlist = item,
+                                                        sharedArtworkKey = key,
+                                                        animatedVisibilityScope = animatedVisibilityScope,
+                                                        onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 8. From the community
+                                if (feed.fromTheCommunity.isNotEmpty()) {
+                                    item(key = "section_from_the_community") {
+                                        HomeSectionTitle(title = "From the community")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.fromTheCommunity,
+                                                key = { "community_${it.playlistId}" }
+                                            ) { playlist ->
+                                                HomePlaylistCard(
+                                                    playlist = playlist,
+                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[playlist.playlistId] == "community") {
+                                                        "artwork_${playlist.playlistId}"
+                                                    } else null,
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 9. Forgotten favorites
+                                if (feed.forgottenFavorites.isNotEmpty()) {
+                                    item(key = "section_forgotten_favorites") {
+                                        HomeSectionTitle(title = "Forgotten favorites")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.forgottenFavorites,
+                                                key = { "forgotten_${it.videoId}" }
+                                            ) { track ->
+                                                TopPickSongCard(
+                                                    track = track,
+                                                    onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 10. Featured playlists
+                                if (feed.featuredPlaylists.isNotEmpty()) {
+                                    item(key = "section_featured_playlists") {
+                                        HomeSectionTitle(title = "Featured playlists")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.featuredPlaylists,
+                                                key = { "feat_playlist_${it.playlistId}" }
+                                            ) { playlist ->
+                                                HomePlaylistCard(
+                                                    playlist = playlist,
+                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[playlist.playlistId] == "feat") {
+                                                        "artwork_${playlist.playlistId}"
+                                                    } else null,
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 11. Mixes for you
+                                if (feed.mixesForYou.isNotEmpty()) {
+                                    item(key = "section_mixes_for_you") {
+                                        HomeSectionTitle(title = "Mixes for you")
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.mixesForYou,
+                                                key = { "mix_${it.playlistId}" }
+                                            ) { mix ->
+                                                HomePlaylistCard(
+                                                    playlist = mix,
+                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[mix.playlistId] == "mix") {
+                                                        "artwork_${mix.playlistId}"
+                                                    } else null,
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(mix) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Show pulsing gray loading placeholders for remote sections while
+                                // initial YouTube Music feed is still loading (e.g. when local Recents loaded first)
+                                if (uiState.isLoading && !uiState.hasLoadedRemoteFeed) {
+                                    item(key = "remote_sections_loading_skeleton") {
+                                        HomeRemoteSectionsSkeletonBlock()
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // 8. From the community
-                    if (feed.fromTheCommunity.isNotEmpty()) {
-                        item(key = "section_from_the_community") {
-                            HomeSectionTitle(title = "From the community")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.fromTheCommunity,
-                                    key = { "community_${it.playlistId}" }
-                                ) { playlist ->
-                                    HomePlaylistCard(
-                                        playlist = playlist,
-                                        onClick = { viewModel.openAlbumOrPlaylist(playlist) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 9. Forgotten favorites
-                    if (feed.forgottenFavorites.isNotEmpty()) {
-                        item(key = "section_forgotten_favorites") {
-                            HomeSectionTitle(title = "Forgotten favorites")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.forgottenFavorites,
-                                    key = { "forgotten_${it.videoId}" }
-                                ) { track ->
-                                    TopPickSongCard(
-                                        track = track,
-                                        onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 10. Featured playlists
-                    if (feed.featuredPlaylists.isNotEmpty()) {
-                        item(key = "section_featured_playlists") {
-                            HomeSectionTitle(title = "Featured playlists")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.featuredPlaylists,
-                                    key = { "feat_playlist_${it.playlistId}" }
-                                ) { playlist ->
-                                    HomePlaylistCard(
-                                        playlist = playlist,
-                                        onClick = { viewModel.openAlbumOrPlaylist(playlist) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 11. Mixes for you
-                    if (feed.mixesForYou.isNotEmpty()) {
-                        item(key = "section_mixes_for_you") {
-                            HomeSectionTitle(title = "Mixes for you")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(
-                                    items = feed.mixesForYou,
-                                    key = { "mix_${it.playlistId}" }
-                                ) { mix ->
-                                    HomePlaylistCard(
-                                        playlist = mix,
-                                        onClick = { viewModel.openAlbumOrPlaylist(mix) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Show pulsing gray loading placeholders for remote sections while
-                    // initial YouTube Music feed is still loading (e.g. when local Recents loaded first)
-                    if (uiState.isLoading && !uiState.hasLoadedRemoteFeed) {
-                        item(key = "remote_sections_loading_skeleton") {
-                            HomeRemoteSectionsSkeletonBlock()
                         }
                     }
                 }
@@ -748,11 +842,11 @@ private fun HomeMoodChipsRow(
             Box(
                 modifier = Modifier
                     .height(34.dp)
+                    .pressableClickable(pressedScale = 0.95f) { onMoodSelected(null) }
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (isAllSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
                     )
-                    .clickable { onMoodSelected(null) }
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -774,11 +868,11 @@ private fun HomeMoodChipsRow(
             Box(
                 modifier = Modifier
                     .height(34.dp)
+                    .pressableClickable(pressedScale = 0.95f) { onMoodSelected(chip) }
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (isSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
                     )
-                    .clickable { onMoodSelected(chip) }
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -841,7 +935,7 @@ private fun TopPickSongCard(
     Column(
         modifier = Modifier
             .width(108.dp)
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
         ArtworkImage(
             videoId = track.videoId,
@@ -883,12 +977,14 @@ private fun TopPickSongCard(
 @Composable
 private fun FavouriteArtistCircleItem(
     artist: ArtistItem,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .width(100.dp)
-            .clickable(onClick = onClick),
+            .pressableClickable(pressedScale = 0.96f, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         ArtworkImage(
@@ -898,7 +994,12 @@ private fun FavouriteArtistCircleItem(
             cornerRadius = 50.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.Person,
-            modifier = Modifier.size(100.dp)
+            modifier = Modifier
+                .size(100.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -917,12 +1018,14 @@ private fun FavouriteArtistCircleItem(
 @Composable
 private fun HomeAlbumCard(
     album: Playlist,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .width(108.dp)
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
         ArtworkImage(
             videoId = null,
@@ -931,7 +1034,12 @@ private fun HomeAlbumCard(
             cornerRadius = 16.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.Album,
-            modifier = Modifier.size(108.dp)
+            modifier = Modifier
+                .size(108.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -965,12 +1073,14 @@ private fun HomeAlbumCard(
 @Composable
 private fun HomePlaylistCard(
     playlist: Playlist,
+    sharedArtworkKey: String? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .width(108.dp)
-            .clickable(onClick = onClick)
+            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
         ArtworkImage(
             videoId = null,
@@ -979,7 +1089,12 @@ private fun HomePlaylistCard(
             cornerRadius = 16.dp,
             targetSizePx = 512,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-            modifier = Modifier.size(108.dp)
+            modifier = Modifier
+                .size(108.dp)
+                .sharedArtworkElement(
+                    key = sharedArtworkKey,
+                    animatedVisibilityScope = animatedVisibilityScope
+                )
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(

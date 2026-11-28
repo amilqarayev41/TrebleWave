@@ -5,12 +5,26 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.pressableClickable
+import com.amil.treblewave.ui.motion.sharedArtworkElement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -134,117 +148,160 @@ fun LibraryScreen(
         )
     }
 
-    when (val activeDetail = uiState.activeDetail) {
-        is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Album -> {
-            val selectedPlaylist = activeDetail.albumItem
-            val isPlaylist = activeDetail.page?.isPlaylist ?: (
-                !selectedPlaylist.isAlbum ||
-                    selectedPlaylist.playlistId.startsWith("VL") ||
-                    selectedPlaylist.playlistId.startsWith("PL") ||
-                    selectedPlaylist.playlistId.startsWith("RDCLAK5uy_") ||
-                    selectedPlaylist.playlistId.startsWith("LOCAL_PL_")
-                )
+    val reducedMotion = LocalReducedMotion.current
 
-            val isSavedAlbum = allPlaylists.any {
-                it.playlistId == selectedPlaylist.playlistId ||
-                    it.playlistId == "VL${selectedPlaylist.playlistId}" ||
-                    "VL${it.playlistId}" == selectedPlaylist.playlistId
+    AnimatedContent(
+        targetState = uiState.activeDetail,
+        contentKey = { detail ->
+            when (detail) {
+                is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Album ->
+                    "lib_album_${detail.albumItem.playlistId}"
+                is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Artist ->
+                    "lib_artist_${detail.artistItem.artistId}"
+                null -> "lib_main"
+            }
+        },
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+            } else if (targetState != null) {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40)) + scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = TrebleMotion.spatialFast(false)
+                    )
+                )
+            } else {
+                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                    initialScale = 0.98f,
+                    animationSpec = TrebleMotion.spatialDefault(false)
+                )).togetherWith(
+                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = TrebleMotion.spatialFast(false)
+                    )
+                )
+            }
+        },
+        modifier = modifier.fillMaxSize(),
+        label = "library_detail_transition"
+    ) { activeDetail ->
+        val animatedVisibilityScope = this
+        when (activeDetail) {
+            is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Album -> {
+                val selectedPlaylist = activeDetail.albumItem
+                val isPlaylist = activeDetail.page?.isPlaylist ?: (
+                    !selectedPlaylist.isAlbum ||
+                        selectedPlaylist.playlistId.startsWith("VL") ||
+                        selectedPlaylist.playlistId.startsWith("PL") ||
+                        selectedPlaylist.playlistId.startsWith("RDCLAK5uy_") ||
+                        selectedPlaylist.playlistId.startsWith("LOCAL_PL_")
+                    )
+
+                val isSavedAlbum = allPlaylists.any {
+                    it.playlistId == selectedPlaylist.playlistId ||
+                        it.playlistId == "VL${selectedPlaylist.playlistId}" ||
+                        "VL${it.playlistId}" == selectedPlaylist.playlistId
+                }
+
+                val currentAlbumItem = activeDetail.page?.let { page ->
+                    selectedPlaylist.copy(
+                        title = page.title,
+                        subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
+                        thumbnailUrl = page.thumbnailUrl ?: selectedPlaylist.thumbnailUrl,
+                        trackCount = page.tracks.size.takeIf { it > 0 } ?: selectedPlaylist.trackCount,
+                        isAlbum = !page.isPlaylist,
+                        isExplicit = page.isExplicit
+                    )
+                } ?: selectedPlaylist
+
+                AlbumDetailPage(
+                    albumPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveAlbum,
+                    onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                    onPlayAll = { tracks ->
+                        tracks.firstOrNull()?.let { first ->
+                            viewModel.playTrack(first, tracks)
+                        }
+                    },
+                    onShuffleAll = viewModel::shuffleTracks,
+                    onDownloadAll = viewModel::downloadAll,
+                    onToggleLike = viewModel::toggleLike,
+                    onToggleDownload = viewModel::toggleDownload,
+                    onArtistClick = viewModel::openArtist,
+                    onAlbumClick = viewModel::openPlaylist,
+                    isSaved = isSavedAlbum,
+                    onToggleSaveAlbum = if (!isPlaylist) {
+                        { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) }
+                    } else {
+                        null
+                    },
+                    onRenamePlaylist = if (isPlaylist) {
+                        { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
+                    } else {
+                        null
+                    },
+                    onDeletePlaylist = if (isPlaylist) {
+                        { viewModel.deletePlaylist(selectedPlaylist) }
+                    } else {
+                        null
+                    },
+                    onRemoveTrackFromPlaylist = if (isPlaylist) {
+                        { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
+                    } else {
+                        null
+                    },
+                    sharedArtworkKey = "artwork_${selectedPlaylist.playlistId}",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
-            val currentAlbumItem = activeDetail.page?.let { page ->
-                selectedPlaylist.copy(
-                    title = page.title,
-                    subtitle = page.yearOrSubtitle?.takeIf { it.isNotBlank() } ?: page.artistName,
-                    thumbnailUrl = page.thumbnailUrl ?: selectedPlaylist.thumbnailUrl,
-                    trackCount = page.tracks.size.takeIf { it > 0 } ?: selectedPlaylist.trackCount,
-                    isAlbum = !page.isPlaylist,
-                    isExplicit = page.isExplicit
+            is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Artist -> {
+                val selectedArtist = activeDetail.artistItem
+                val isSubscribed = subscribedArtists.any { it.artistId == selectedArtist.artistId }
+                val currentArtistItem = activeDetail.page?.let { page ->
+                    selectedArtist.copy(
+                        name = page.name,
+                        subtitle = page.subscriberCountText ?: selectedArtist.subtitle,
+                        thumbnailUrl = page.bannerUrl ?: selectedArtist.thumbnailUrl
+                    )
+                } ?: selectedArtist
+
+                ArtistDetailPage(
+                    artistPage = activeDetail.page,
+                    isLoading = activeDetail.isLoading,
+                    errorMessage = activeDetail.errorMessage,
+                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    downloadProgressMap = downloadProgressMap,
+                    onBack = viewModel::navigateBackFromDetail,
+                    onRetry = viewModel::retryActiveArtist,
+                    onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                    onPlayTopSongs = { tracks ->
+                        tracks.firstOrNull()?.let { first -> viewModel.playTrack(first, tracks) }
+                    },
+                    onShuffleTopSongs = viewModel::shuffleTracks,
+                    onStartArtistRadio = viewModel::startRadio,
+                    isSubscribed = isSubscribed,
+                    onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
+                    onAlbumClick = viewModel::openPlaylist,
+                    onToggleLike = viewModel::toggleLike,
+                    onToggleDownload = viewModel::toggleDownload,
+                    sharedArtworkKey = "artwork_${selectedArtist.artistId}",
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } ?: selectedPlaylist
+            }
 
-            AlbumDetailPage(
-                albumPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveAlbum,
-                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-                onPlayAll = { tracks ->
-                    tracks.firstOrNull()?.let { first ->
-                        viewModel.playTrack(first, tracks)
-                    }
-                },
-                onShuffleAll = viewModel::shuffleTracks,
-                onDownloadAll = viewModel::downloadAll,
-                onToggleLike = viewModel::toggleLike,
-                onToggleDownload = viewModel::toggleDownload,
-                onArtistClick = viewModel::openArtist,
-                onAlbumClick = viewModel::openPlaylist,
-                isSaved = isSavedAlbum,
-                onToggleSaveAlbum = if (!isPlaylist) {
-                    { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) }
-                } else {
-                    null
-                },
-                onRenamePlaylist = if (isPlaylist) {
-                    { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
-                } else {
-                    null
-                },
-                onDeletePlaylist = if (isPlaylist) {
-                    { viewModel.deletePlaylist(selectedPlaylist) }
-                } else {
-                    null
-                },
-                onRemoveTrackFromPlaylist = if (isPlaylist) {
-                    { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
-                } else {
-                    null
-                },
-                modifier = modifier
-            )
-            return
-        }
-
-        is com.amil.treblewave.ui.screens.search.SearchDetailDestination.Artist -> {
-            val selectedArtist = activeDetail.artistItem
-            val isSubscribed = subscribedArtists.any { it.artistId == selectedArtist.artistId }
-            val currentArtistItem = activeDetail.page?.let { page ->
-                selectedArtist.copy(
-                    name = page.name,
-                    subtitle = page.subscriberCountText ?: selectedArtist.subtitle,
-                    thumbnailUrl = page.bannerUrl ?: selectedArtist.thumbnailUrl
-                )
-            } ?: selectedArtist
-
-            ArtistDetailPage(
-                artistPage = activeDetail.page,
-                isLoading = activeDetail.isLoading,
-                errorMessage = activeDetail.errorMessage,
-                currentPlayingVideoId = playerState.currentTrack?.videoId,
-                downloadProgressMap = downloadProgressMap,
-                onBack = viewModel::navigateBackFromDetail,
-                onRetry = viewModel::retryActiveArtist,
-                onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-                onPlayTopSongs = { tracks ->
-                    tracks.firstOrNull()?.let { first -> viewModel.playTrack(first, tracks) }
-                },
-                onShuffleTopSongs = viewModel::shuffleTracks,
-                onStartArtistRadio = viewModel::startRadio,
-                isSubscribed = isSubscribed,
-                onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
-                onAlbumClick = viewModel::openPlaylist,
-                onToggleLike = viewModel::toggleLike,
-                onToggleDownload = viewModel::toggleDownload,
-                modifier = modifier
-            )
-            return
-        }
-
-        null -> Unit
-    }
+            null -> {
 
     val rawPlaylists = allPlaylists.filter {
         !it.isAlbum &&
@@ -636,7 +693,8 @@ fun LibraryScreen(
                         onCreatePlaylistClick = { showCreatePlaylistDialog = true },
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = { playlistToRename = it },
-                        onDeletePlaylistClick = { playlistToDelete = it }
+                        onDeletePlaylistClick = { playlistToDelete = it },
+                        animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
 
@@ -668,7 +726,8 @@ fun LibraryScreen(
                         onCreatePlaylistClick = null,
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = null,
-                        onDeletePlaylistClick = { viewModel.toggleSaveAlbum(it) }
+                        onDeletePlaylistClick = { viewModel.toggleSaveAlbum(it) },
+                        animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
 
@@ -681,7 +740,8 @@ fun LibraryScreen(
                             "Tap 'Subscribe' on any artist page to save them to your library."
                         },
                         onArtistClick = viewModel::openArtist,
-                        onUnsubscribeClick = viewModel::toggleSubscribeArtist
+                        onUnsubscribeClick = viewModel::toggleSubscribeArtist,
+                        animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
 
@@ -695,6 +755,9 @@ fun LibraryScreen(
                         onShuffleAll = { viewModel.shuffleTracks(sortedLocalFiles) }
                     )
                 }
+            }
+        }
+    }
             }
         }
     }
@@ -798,13 +861,19 @@ private fun LikedSongsList(
             items = tracks,
             key = { "liked_${it.videoId}" }
         ) { track ->
+            val reducedMotion = LocalReducedMotion.current
             TrackListItem(
                 track = track,
                 isCurrentTrack = currentPlayingVideoId == track.videoId,
                 onTrackClick = onTrackClick,
                 onToggleLike = onToggleLike,
                 onToggleDownload = onToggleDownload,
-                downloadProgress = downloadProgressMap[track.videoId]
+                downloadProgress = downloadProgressMap[track.videoId],
+                modifier = Modifier.animateItem(
+                    fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                )
             )
         }
     }
@@ -1203,6 +1272,7 @@ private fun DownloadedSongsList(
             items = tracks,
             key = { "download_${if (isCachedSection) "cache" else "dl"}_${it.videoId}" }
         ) { track ->
+            val reducedMotion = LocalReducedMotion.current
             TrackListItem(
                 track = track,
                 isCurrentTrack = currentPlayingVideoId == track.videoId,
@@ -1210,7 +1280,12 @@ private fun DownloadedSongsList(
                 onToggleLike = onToggleLike,
                 onToggleDownload = onToggleDownload,
                 downloadProgress = downloadProgressMap[track.videoId],
-                isCachedOffline = isCachedSection
+                isCachedOffline = isCachedSection,
+                modifier = Modifier.animateItem(
+                    fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                )
             )
         }
     }
@@ -1227,8 +1302,10 @@ private fun PlaylistsList(
     onCreatePlaylistClick: (() -> Unit)?,
     onPlaylistClick: (Playlist) -> Unit,
     onRenamePlaylistClick: ((Playlist) -> Unit)?,
-    onDeletePlaylistClick: ((Playlist) -> Unit)?
+    onDeletePlaylistClick: ((Playlist) -> Unit)?,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val downloadedById = remember(downloadedTracks) {
         downloadedTracks.associateBy { it.videoId }
     }
@@ -1326,7 +1403,12 @@ private fun PlaylistsList(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPlaylistClick(playlist) }
+                        .animateItem(
+                            fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                            placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                            fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                        )
+                        .pressableClickable(pressedScale = 0.98f) { onPlaylistClick(playlist) }
                 ) {
                     Row(
                         modifier = Modifier
@@ -1345,7 +1427,12 @@ private fun PlaylistsList(
                             } else {
                                 MaterialSymbolsRounded.QueueMusic
                             },
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier
+                                .size(52.dp)
+                                .sharedArtworkElement(
+                                    key = "artwork_${playlist.playlistId}",
+                                    animatedVisibilityScope = animatedVisibilityScope
+                                )
                         )
 
                         Spacer(modifier = Modifier.width(14.dp))
@@ -1489,8 +1576,10 @@ private fun SavedArtistsList(
     artists: List<ArtistItem>,
     emptyMessage: String,
     onArtistClick: (ArtistItem) -> Unit,
-    onUnsubscribeClick: (ArtistItem) -> Unit
+    onUnsubscribeClick: (ArtistItem) -> Unit,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val reducedMotion = LocalReducedMotion.current
     if (artists.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1541,7 +1630,12 @@ private fun SavedArtistsList(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onArtistClick(artist) }
+                    .animateItem(
+                        fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                        placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                        fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                    )
+                    .pressableClickable(pressedScale = 0.98f) { onArtistClick(artist) }
             ) {
                 Row(
                     modifier = Modifier
@@ -1556,7 +1650,12 @@ private fun SavedArtistsList(
                         cornerRadius = 26.dp,
                         targetSizePx = 512,
                         placeholderIcon = MaterialSymbolsRounded.Person,
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier
+                            .size(52.dp)
+                            .sharedArtworkElement(
+                                key = "artwork_${artist.artistId}",
+                                animatedVisibilityScope = animatedVisibilityScope
+                            )
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1954,10 +2053,16 @@ private fun LocalFilesSection(
             items = tracks,
             key = { "local_${it.videoId}" }
         ) { track ->
+            val reducedMotion = LocalReducedMotion.current
             TrackListItem(
                 track = track,
                 isCurrentTrack = currentPlayingVideoId == track.videoId,
-                onTrackClick = onTrackClick
+                onTrackClick = onTrackClick,
+                modifier = Modifier.animateItem(
+                    fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
+                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                )
             )
         }
     }

@@ -3,17 +3,23 @@ package com.amil.treblewave.ui.navigation
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -54,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -80,6 +88,12 @@ import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import com.amil.treblewave.ui.components.MiniPlayerBar
 import com.amil.treblewave.ui.components.NowPlayingSheet
 import com.amil.treblewave.ui.components.TrackActionHandler
+import com.amil.treblewave.ui.motion.LocalIsPlaying
+import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.LocalSharedTransitionScope
+import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.isSystemReducedMotionEnabled
+import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.screens.auth.AuthScreen
 import com.amil.treblewave.ui.screens.home.HomeScreen
 import com.amil.treblewave.ui.screens.home.HomeViewModel
@@ -91,6 +105,7 @@ import com.amil.treblewave.ui.screens.search.SearchViewModel
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Total height occupied by the floating bottom navigation pill (and mini-player pill when active),
@@ -99,7 +114,7 @@ import kotlinx.coroutines.launch
  */
 val LocalFloatingBottomInset = compositionLocalOf { 0.dp }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun YtmNavHost(
     appContainer: AppContainer,
@@ -107,6 +122,7 @@ fun YtmNavHost(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val reducedMotion = remember(context) { isSystemReducedMotionEnabled(context) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val navController = rememberNavController()
@@ -302,211 +318,276 @@ fun YtmNavHost(
         )
     }
 
-    CompositionLocalProvider(
-        LocalArtworkLoader provides appContainer.artworkLoader,
-        LocalTrackActionHandler provides trackActionHandler,
-        LocalFloatingBottomInset provides floatingBottomInsetDp
-    ) {
-        val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
-        if (pendingTrackForCreatePlaylist != null) {
-            CreatePlaylistDialog(
-                onDismiss = { showCreatePlaylistForTrack = null },
-                onCreate = { title, description ->
-                    showCreatePlaylistForTrack = null
-                    scope.launch {
-                        val createResult = appContainer.musicRepository.createPlaylist(title, description)
-                        createResult.fold(
-                            onSuccess = { createdPlaylist ->
-                                appContainer.musicRepository.addTrackToLocalPlaylist(
-                                    playlist = createdPlaylist,
-                                    track = pendingTrackForCreatePlaylist
-                                )
-                                Toast.makeText(
-                                    context,
-                                    "Created \"${createdPlaylist.title}\" and added \"${pendingTrackForCreatePlaylist.title}\"",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            onFailure = { err ->
-                                Toast.makeText(
-                                    context,
-                                    err.localizedMessage ?: "Failed to create playlist",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        )
-                    }
-                }
-            )
-        }
+    val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
 
-        val pendingTrackForPlaylist = trackForPlaylistPicker
-        if (pendingTrackForPlaylist != null) {
-            AddToPlaylistBottomSheet(
-                track = pendingTrackForPlaylist,
-                playlists = savedPlaylists,
-                onDismiss = { trackForPlaylistPicker = null },
-                onCreateNewPlaylist = {
-                    trackForPlaylistPicker = null
-                    showCreatePlaylistForTrack = pendingTrackForPlaylist
-                },
-                onSelectPlaylist = { playlist ->
-                    trackForPlaylistPicker = null
-                    scope.launch {
-                        val result = runCatching {
-                            appContainer.musicRepository.addTrackToLocalPlaylist(
-                                playlist = playlist,
-                                track = pendingTrackForPlaylist
+    SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalArtworkLoader provides appContainer.artworkLoader,
+            LocalTrackActionHandler provides trackActionHandler,
+            LocalFloatingBottomInset provides floatingBottomInsetDp,
+            LocalReducedMotion provides reducedMotion,
+            LocalIsPlaying provides playerState.isPlaying,
+            LocalSharedTransitionScope provides this
+        ) {
+            val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
+            if (pendingTrackForCreatePlaylist != null) {
+                CreatePlaylistDialog(
+                    onDismiss = { showCreatePlaylistForTrack = null },
+                    onCreate = { title, description ->
+                        showCreatePlaylistForTrack = null
+                        scope.launch {
+                            val createResult = appContainer.musicRepository.createPlaylist(title, description)
+                            createResult.fold(
+                                onSuccess = { createdPlaylist ->
+                                    appContainer.musicRepository.addTrackToLocalPlaylist(
+                                        playlist = createdPlaylist,
+                                        track = pendingTrackForCreatePlaylist
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "Created \"${createdPlaylist.title}\" and added \"${pendingTrackForCreatePlaylist.title}\"",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.localizedMessage ?: "Failed to create playlist",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             )
                         }
-                        result.fold(
-                            onSuccess = {
-                                Toast.makeText(
-                                    context,
-                                    "Added \"${pendingTrackForPlaylist.title}\" to ${playlist.title}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            onFailure = { err: Throwable ->
-                                Toast.makeText(
-                                    context,
-                                    err.localizedMessage ?: "Failed to add song to playlist",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        )
                     }
-                }
-            )
-        }
-
-        Box(modifier = modifier.fillMaxSize()) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = TrebleWaveColors.Black
-            ) { innerPadding ->
-                NavHost(
-                    navController = navController,
-                    startDestination = Screen.HOME.route,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding())
-                ) {
-                    composable(Screen.HOME.route) {
-                        HomeScreen(viewModel = homeViewModel)
-                    }
-                    composable(Screen.SEARCH.route) {
-                        SearchScreen(viewModel = searchViewModel)
-                    }
-                    composable(Screen.LIBRARY.route) {
-                        LibraryScreen(
-                            viewModel = libraryViewModel,
-                            onNavigateToAccount = { navigateToTab(Screen.PROFILE) }
-                        )
-                    }
-                    composable(Screen.PROFILE.route) {
-                        AuthScreen(
-                            authManager = appContainer.authManager,
-                            musicRepository = appContainer.musicRepository
-                        )
-                    }
-                }
+                )
             }
 
-            // Floating Mini-Player + Floating Bottom Navigation Pill overlay (no black background slab)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onSizeChanged { size -> floatingBottomInsetPx = size.height }
-                    .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (playerState.currentTrack != null || playerState.errorMessage != null) {
-                    MiniPlayerBar(
-                        playerState = playerState,
-                        onOpenNowPlaying = {
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            showNowPlayingSheet = true
+            val pendingTrackForPlaylist = trackForPlaylistPicker
+            if (pendingTrackForPlaylist != null) {
+                AddToPlaylistBottomSheet(
+                    track = pendingTrackForPlaylist,
+                    playlists = savedPlaylists,
+                    onDismiss = { trackForPlaylistPicker = null },
+                    onCreateNewPlaylist = {
+                        trackForPlaylistPicker = null
+                        showCreatePlaylistForTrack = pendingTrackForPlaylist
+                    },
+                    onSelectPlaylist = { playlist ->
+                        trackForPlaylistPicker = null
+                        scope.launch {
+                            val result = runCatching {
+                                appContainer.musicRepository.addTrackToLocalPlaylist(
+                                    playlist = playlist,
+                                    track = pendingTrackForPlaylist
+                                )
+                            }
+                            result.fold(
+                                onSuccess = {
+                                    Toast.makeText(
+                                        context,
+                                        "Added \"${pendingTrackForPlaylist.title}\" to ${playlist.title}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onFailure = { err: Throwable ->
+                                    Toast.makeText(
+                                        context,
+                                        err.localizedMessage ?: "Failed to add song to playlist",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = TrebleWaveColors.Black
+                ) { innerPadding ->
+                    NavHost(
+                        navController = navController,
+                        startDestination = Screen.HOME.route,
+                        enterTransition = {
+                            if (reducedMotion) {
+                                fadeIn(animationSpec = tween(durationMillis = 0))
+                            } else {
+                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                val dir = if (toIdx >= fromIdx) 1 else -1
+                                slideInHorizontally(
+                                    initialOffsetX = { dir * tabSlideOffsetPx },
+                                    animationSpec = TrebleMotion.spatialFast(false)
+                                ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                            }
                         },
-                        onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-                        onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-                        onSkipNext = appContainer.playerConnection::skipToNext,
-                        onStopAndDismiss = {
-                            showNowPlayingSheet = false
-                            appContainer.playerConnection.stopAndClear()
+                        exitTransition = {
+                            if (reducedMotion) {
+                                fadeOut(animationSpec = tween(durationMillis = 0))
+                            } else {
+                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                val dir = if (toIdx >= fromIdx) 1 else -1
+                                slideOutHorizontally(
+                                    targetOffsetX = { -dir * tabSlideOffsetPx },
+                                    animationSpec = TrebleMotion.spatialFast(false)
+                                ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                            }
                         },
-                        onDismissError = appContainer.playerConnection::clearError
+                        popEnterTransition = {
+                            if (reducedMotion) {
+                                fadeIn(animationSpec = tween(durationMillis = 0))
+                            } else {
+                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                val dir = if (toIdx >= fromIdx) 1 else -1
+                                slideInHorizontally(
+                                    initialOffsetX = { dir * tabSlideOffsetPx },
+                                    animationSpec = TrebleMotion.spatialFast(false)
+                                ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                            }
+                        },
+                        popExitTransition = {
+                            if (reducedMotion) {
+                                fadeOut(animationSpec = tween(durationMillis = 0))
+                            } else {
+                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                val dir = if (toIdx >= fromIdx) 1 else -1
+                                slideOutHorizontally(
+                                    targetOffsetX = { -dir * tabSlideOffsetPx },
+                                    animationSpec = TrebleMotion.spatialFast(false)
+                                ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding())
+                    ) {
+                        composable(Screen.HOME.route) {
+                            HomeScreen(viewModel = homeViewModel)
+                        }
+                        composable(Screen.SEARCH.route) {
+                            SearchScreen(viewModel = searchViewModel)
+                        }
+                        composable(Screen.LIBRARY.route) {
+                            LibraryScreen(
+                                viewModel = libraryViewModel,
+                                onNavigateToAccount = { navigateToTab(Screen.PROFILE) }
+                            )
+                        }
+                        composable(Screen.PROFILE.route) {
+                            AuthScreen(
+                                authManager = appContainer.authManager,
+                                musicRepository = appContainer.musicRepository
+                            )
+                        }
+                    }
+                }
+
+                // Floating Mini-Player + Floating Bottom Navigation Pill overlay (no black background slab)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (!showNowPlayingSheet) {
+                                floatingBottomInsetPx = size.height
+                            }
+                        }
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedVisibility(
+                        visible = !showNowPlayingSheet &&
+                            (playerState.currentTrack != null || playerState.errorMessage != null),
+                        enter = fadeIn(animationSpec = tween(if (reducedMotion) 0 else 190)),
+                        exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 140))
+                    ) {
+                        MiniPlayerBar(
+                            playerState = playerState,
+                            onOpenNowPlaying = {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                showNowPlayingSheet = true
+                            },
+                            onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
+                            onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+                            onSkipNext = appContainer.playerConnection::skipToNext,
+                            onStopAndDismiss = {
+                                showNowPlayingSheet = false
+                                appContainer.playerConnection.stopAndClear()
+                            },
+                            onDismissError = appContainer.playerConnection::clearError,
+                            animatedVisibilityScope = this
+                        )
+                    }
+
+                    FloatingPillNavigationBar(
+                        currentRoute = currentRoute,
+                        onNavigateToTab = ::navigateToTab
                     )
                 }
 
-                FloatingPillNavigationBar(
-                    currentRoute = currentRoute,
-                    onNavigateToTab = ::navigateToTab
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showNowPlayingSheet && playerState.currentTrack != null,
-                enter = slideInVertically(
-                    initialOffsetY = { fullHeight -> fullHeight },
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                exit = slideOutVertically(
-                    targetOffsetY = { fullHeight -> fullHeight },
-                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-                ) + fadeOut(animationSpec = tween(durationMillis = 180))
-            ) {
-                val activeVideoId = playerState.currentTrack?.videoId
-                NowPlayingSheet(
-                    playerState = playerState,
-                    downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
-                    downloadProgressMap = downloadProgressMap,
-                    onDismiss = { showNowPlayingSheet = false },
-                    onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-                    onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-                    onSkipNext = appContainer.playerConnection::skipToNext,
-                    onSeekTo = appContainer.playerConnection::seekTo,
-                    onToggleShuffle = appContainer.playerConnection::toggleShuffle,
-                    onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
-                    onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
-                    onSelectQueueIndex = appContainer.playerConnection::skipToQueueIndex,
-                    onMoveQueueItem = appContainer.playerConnection::moveQueueItem,
-                    onRemoveQueueItem = appContainer.playerConnection::removeQueueItem,
-                    onClearQueue = appContainer.playerConnection::clearQueue,
-                    onStartRadio = { track ->
-                        appContainer.playerConnection.startRadio(track)
-                        Toast.makeText(
-                            context,
-                            "Starting radio for ${track.title}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
-                    onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
-                    onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
-                    onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
-                    onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
-                    onPlayTrackFromRelated = { track, queue ->
-                        appContainer.playerConnection.playTrack(track, queue)
-                    },
-                    onOpenArtistFromRelated = { artist ->
-                        openArtistDestination(artist)
-                    },
-                    onOpenAlbumOrPlaylistFromRelated = { playlist ->
-                        openAlbumOrPlaylistDestination(playlist)
-                    },
-                    onGoToArtist = ::navigateToArtistForTrack,
-                    onGoToAlbum = ::navigateToAlbumForTrack,
-                    onToggleLike = { track ->
-                        scope.launch { appContainer.musicRepository.toggleLike(track) }
-                    },
-                    onToggleDownload = { track ->
-                        appContainer.downloadRepository.toggleDownload(track)
-                    }
-                )
+                AnimatedVisibility(
+                    visible = showNowPlayingSheet && playerState.currentTrack != null,
+                    enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210)),
+                    exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
+                    modifier = Modifier.zIndex(50f)
+                ) {
+                    val activeVideoId = playerState.currentTrack?.videoId
+                    NowPlayingSheet(
+                        playerState = playerState,
+                        downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
+                        downloadProgressMap = downloadProgressMap,
+                        onDismiss = { showNowPlayingSheet = false },
+                        onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
+                        onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+                        onSkipNext = appContainer.playerConnection::skipToNext,
+                        onSeekTo = appContainer.playerConnection::seekTo,
+                        onToggleShuffle = appContainer.playerConnection::toggleShuffle,
+                        onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
+                        onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
+                        onSelectQueueIndex = appContainer.playerConnection::skipToQueueIndex,
+                        onMoveQueueItem = appContainer.playerConnection::moveQueueItem,
+                        onRemoveQueueItem = appContainer.playerConnection::removeQueueItem,
+                        onClearQueue = appContainer.playerConnection::clearQueue,
+                        onStartRadio = { track ->
+                            appContainer.playerConnection.startRadio(track)
+                            Toast.makeText(
+                                context,
+                                "Starting radio for ${track.title}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
+                        onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
+                        onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
+                        onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
+                        onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
+                        onPlayTrackFromRelated = { track, queue ->
+                            appContainer.playerConnection.playTrack(track, queue)
+                        },
+                        onOpenArtistFromRelated = { artist ->
+                            openArtistDestination(artist)
+                        },
+                        onOpenAlbumOrPlaylistFromRelated = { playlist ->
+                            openAlbumOrPlaylistDestination(playlist)
+                        },
+                        onGoToArtist = ::navigateToArtistForTrack,
+                        onGoToAlbum = ::navigateToAlbumForTrack,
+                        onToggleLike = { track ->
+                            scope.launch { appContainer.musicRepository.toggleLike(track) }
+                        },
+                        onToggleDownload = { track ->
+                            appContainer.downloadRepository.toggleDownload(track)
+                        },
+                        animatedVisibilityScope = this
+                    )
+                }
             }
         }
     }
@@ -517,6 +598,10 @@ private fun FloatingPillNavigationBar(
     currentRoute: String,
     onNavigateToTab: (Screen) -> Unit
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -524,59 +609,111 @@ private fun FloatingPillNavigationBar(
         shape = RoundedCornerShape(50),
         color = TrebleWaveColors.Gray20
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(4.dp)
         ) {
-            Screen.entries.forEach { screen ->
-                val isSelected = currentRoute == screen.route
-                val indicatorColor by animateColorAsState(
-                    targetValue = if (isSelected) TrebleWaveColors.Gray80 else Color.Transparent,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "nav_pill_indicator_${screen.route}"
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "nav_pill_content_${screen.route}"
-                )
+            val tabCount = Screen.entries.size.coerceAtLeast(1)
+            val tabWidthDp = maxWidth / tabCount
+            val tabWidthPx = with(density) { tabWidthDp.toPx() }
+            val indicatorTranslationX by animateFloatAsState(
+                targetValue = selectedIndex * tabWidthPx,
+                animationSpec = TrebleMotion.spatialDefault(reducedMotion),
+                label = "nav_pill_glide_x"
+            )
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
-                        .background(indicatorColor)
-                        .clickable { onNavigateToTab(screen) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+            // Smooth GPU-gliding active pill indicator
+            Box(
+                modifier = Modifier
+                    .width(tabWidthDp)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = indicatorTranslationX
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .background(TrebleWaveColors.Gray80)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Screen.entries.forEach { screen ->
+                    val isSelected = currentRoute == screen.route
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                        animationSpec = TrebleMotion.effectFast(reducedMotion),
+                        label = "nav_pill_content_${screen.route}"
+                    )
+
+                    // Gentle spring scale pulse when a tab becomes selected
+                    val selectionPulse = remember { Animatable(1f) }
+                    LaunchedEffect(isSelected) {
+                        if (isSelected && !reducedMotion) {
+                            selectionPulse.snapTo(0.92f)
+                            selectionPulse.animateTo(
+                                targetValue = 1f,
+                                animationSpec = TrebleMotion.spatialExpressive(false)
+                            )
+                        } else {
+                            selectionPulse.snapTo(1f)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressScale(
+                                interactionSource = interactionSource,
+                                pressedScale = 0.94f
+                            )
+                            .clip(RoundedCornerShape(50))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) { onNavigateToTab(screen) },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) {
-                                screen.selectedIcon
-                            } else {
-                                screen.unselectedIcon
+                        Column(
+                            modifier = Modifier.graphicsLayer {
+                                val s = selectionPulse.value
+                                scaleX = s
+                                scaleY = s
                             },
-                            contentDescription = screen.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(23.dp)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = screen.label,
-                            fontFamily = InterFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                            color = contentColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Crossfade(
+                                targetState = isSelected,
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                                label = "nav_icon_crossfade_${screen.route}"
+                            ) { active ->
+                                Icon(
+                                    imageVector = if (active) {
+                                        screen.selectedIcon
+                                    } else {
+                                        screen.unselectedIcon
+                                    },
+                                    contentDescription = screen.label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = screen.label,
+                                fontFamily = InterFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
