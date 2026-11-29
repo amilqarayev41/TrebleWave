@@ -8,12 +8,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -22,6 +24,48 @@ import kotlinx.serialization.json.putJsonObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+enum class AppLanguage(
+    val code: String,
+    val nativeName: String,
+    val englishName: String
+) {
+    SYSTEM("system", "System Default", "Auto-detect device language"),
+    ENGLISH("en", "English", "English"),
+    TURKISH("tr", "Türkçe", "Turkish"),
+    AZERBAIJANI("az", "Azərbaycan dili", "Azerbaijani"),
+    GERMAN("de", "Deutsch", "German"),
+    SPANISH("es", "Español", "Spanish"),
+    FRENCH("fr", "Français", "French"),
+    JAPANESE("ja", "日本語", "Japanese"),
+    CHINESE("zh", "中文", "Chinese"),
+    HINDI("hi", "हिन्दी", "Indian (Hindi)");
+
+    companion object {
+        fun fromCodeOrDefault(raw: String?): AppLanguage {
+            if (raw.isNullOrBlank()) return SYSTEM
+            return entries.firstOrNull {
+                it.code.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true)
+            } ?: SYSTEM
+        }
+
+        fun resolveEffective(selected: AppLanguage): AppLanguage {
+            if (selected != SYSTEM) return selected
+            val sysLang = Locale.getDefault().language.lowercase(Locale.ROOT)
+            return when (sysLang) {
+                "tr" -> TURKISH
+                "az" -> AZERBAIJANI
+                "de" -> GERMAN
+                "es" -> SPANISH
+                "fr" -> FRENCH
+                "ja" -> JAPANESE
+                "zh" -> CHINESE
+                "hi", "mr", "ta", "te", "bn", "gu", "kn", "ml", "pa", "ur", "in" -> HINDI
+                else -> ENGLISH
+            }
+        }
+    }
+}
 
 enum class AudioQuality(
     val label: String,
@@ -53,20 +97,31 @@ enum class ThemeMode(
     }
 }
 
-enum class EqPreset(
-    val label: String,
-    val subtitle: String,
-    val bandOffsetsMb: List<Short>
+/**
+ * Built-in 10-band equalizer presets matching ISO octave bands:
+ * 31 Hz, 62 Hz, 125 Hz, 250 Hz, 500 Hz, 1 kHz, 2 kHz, 4 kHz, 8 kHz, 16 kHz.
+ */
+enum class TenBandEqPreset(
+    val presetName: String,
+    val gainsDb: List<Float>
 ) {
-    OFF("Flat / Off", "Unprocessed studio response", listOf(0, 0, 0, 0, 0)),
-    BASS_BOOST("Bass Boost", "Deep punchy low-end", listOf(450, 280, 0, 60, 120)),
-    VOCAL("Vocal Clarity", "Forward mids & crisp lyrics", listOf(-120, 60, 320, 240, 80)),
-    TREBLE_BOOST("Treble Sparkle", "Bright highs & detail", listOf(0, 40, 120, 280, 420)),
-    DYNAMIC("Dynamic", "V-shaped lively presence", listOf(350, 150, -80, 180, 320));
+    FLAT("Flat", listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
+    BASS_BOOST("Bass Boost", listOf(6.0f, 5.0f, 4.0f, 2.0f, 0.5f, 0f, 0f, 0.5f, 1.0f, 1.5f)),
+    ROCK("Rock", listOf(4.5f, 3.5f, 2.0f, 0.5f, -1.0f, -0.5f, 1.5f, 3.0f, 4.0f, 4.5f)),
+    POP("Pop", listOf(-1.0f, 1.5f, 3.0f, 3.5f, 2.0f, 0f, -1.0f, -0.5f, 1.5f, 2.5f)),
+    HIP_HOP("Hip-Hop", listOf(5.5f, 4.5f, 2.5f, 1.5f, -1.0f, -1.0f, 1.0f, 0.5f, 2.0f, 3.0f)),
+    ELECTRONIC("Electronic", listOf(5.0f, 4.0f, 1.5f, 0f, -1.5f, 1.5f, 1.0f, 2.0f, 4.0f, 4.5f)),
+    JAZZ("Jazz", listOf(3.0f, 2.0f, 1.0f, 2.0f, -1.5f, -1.5f, 0f, 1.5f, 2.5f, 3.5f)),
+    CLASSICAL("Classical", listOf(4.0f, 3.0f, 2.0f, 1.5f, -1.0f, -1.0f, 0f, 2.0f, 3.0f, 3.5f)),
+    VOCAL("Vocal", listOf(-2.0f, -1.5f, -0.5f, 1.5f, 3.5f, 4.0f, 3.0f, 1.5f, 0f, -1.0f)),
+    ACOUSTIC("Acoustic", listOf(2.5f, 2.0f, 1.5f, 0.5f, 1.5f, 1.5f, 2.5f, 3.0f, 2.5f, 1.5f));
 
     companion object {
-        fun fromIndex(index: Int): EqPreset {
-            return entries.getOrElse(index) { OFF }
+        const val CUSTOM_PRESET_NAME = "Custom"
+
+        fun findByName(name: String?): TenBandEqPreset? {
+            if (name.isNullOrBlank()) return null
+            return entries.firstOrNull { it.presetName.equals(name, ignoreCase = true) }
         }
     }
 }
@@ -84,7 +139,11 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     val dynamicNowPlayingColors: Boolean = true,
     val highResArtwork: Boolean = true,
-    val eqPresetIndex: Int = 0
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val eqEnabled: Boolean = false,
+    val eqPresetName: String = TenBandEqPreset.FLAT.presetName,
+    val eqBandGainsDb: List<Float> = TenBandEqPreset.FLAT.gainsDb,
+    val eqPreampDb: Float = 0f
 ) {
     val audioCacheLimitBytes: Long
         get() = if (audioCacheLimitMb <= 0) Long.MAX_VALUE else audioCacheLimitMb.toLong() * 1024L * 1024L
@@ -138,6 +197,18 @@ class AppPreferences(context: Context) {
     private val _syncLogs = MutableStateFlow(loadSyncLogs())
     val syncLogs: StateFlow<List<String>> = _syncLogs.asStateFlow()
 
+    private fun parseEqBands(raw: String?): List<Float> {
+        if (raw.isNullOrBlank()) return TenBandEqPreset.FLAT.gainsDb
+        val parsed = raw.split(",").mapNotNull { it.trim().toFloatOrNull()?.coerceIn(-12f, 12f) }
+        return if (parsed.size == 10) parsed else TenBandEqPreset.FLAT.gainsDb
+    }
+
+    private fun serializeEqBands(bands: List<Float>): String {
+        return List(10) { idx ->
+            String.format(Locale.US, "%.1f", (bands.getOrNull(idx) ?: 0f).coerceIn(-12f, 12f))
+        }.joinToString(",")
+    }
+
     private fun loadSettings(): UserSettings {
         return UserSettings(
             wifiQuality = AudioQuality.fromNameOrDefault(
@@ -164,7 +235,12 @@ class AppPreferences(context: Context) {
             ),
             dynamicNowPlayingColors = prefs.getBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true),
             highResArtwork = prefs.getBoolean(KEY_HIGH_RES_ARTWORK, true),
-            eqPresetIndex = prefs.getInt(KEY_EQ_PRESET_INDEX, 0).coerceIn(0, EqPreset.entries.lastIndex)
+            appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
+            eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
+            eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
+                ?: TenBandEqPreset.FLAT.presetName,
+            eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
+            eqPreampDb = prefs.getFloat(KEY_EQ_PREAMP_DB, 0f).coerceIn(-6f, 6f)
         )
     }
 
@@ -182,7 +258,11 @@ class AppPreferences(context: Context) {
             .putString(KEY_THEME_MODE, updated.themeMode.name)
             .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, updated.dynamicNowPlayingColors)
             .putBoolean(KEY_HIGH_RES_ARTWORK, updated.highResArtwork)
-            .putInt(KEY_EQ_PRESET_INDEX, updated.eqPresetIndex)
+            .putString(KEY_APP_LANGUAGE, updated.appLanguage.code)
+            .putBoolean(KEY_EQ_ENABLED, updated.eqEnabled)
+            .putString(KEY_EQ_PRESET_NAME, updated.eqPresetName)
+            .putString(KEY_EQ_BANDS_DB, serializeEqBands(updated.eqBandGainsDb))
+            .putFloat(KEY_EQ_PREAMP_DB, updated.eqPreampDb.coerceIn(-6f, 6f))
             .apply()
         _settings.value = updated
     }
@@ -203,8 +283,40 @@ class AppPreferences(context: Context) {
     fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
     fun setDynamicNowPlayingColors(enabled: Boolean) = updateSettings { it.copy(dynamicNowPlayingColors = enabled) }
     fun setHighResArtwork(enabled: Boolean) = updateSettings { it.copy(highResArtwork = enabled) }
-    fun setEqPresetIndex(index: Int) = updateSettings {
-        it.copy(eqPresetIndex = index.coerceIn(0, EqPreset.entries.lastIndex))
+    fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
+
+    fun setEqEnabled(enabled: Boolean) = updateSettings { it.copy(eqEnabled = enabled) }
+
+    fun applyEqPreset(preset: TenBandEqPreset) = updateSettings {
+        it.copy(
+            eqEnabled = true,
+            eqPresetName = preset.presetName,
+            eqBandGainsDb = preset.gainsDb.toList()
+        )
+    }
+
+    fun setEqBandGain(bandIndex: Int, gainDb: Float) = updateSettings { current ->
+        if (bandIndex !in 0 until 10) return@updateSettings current
+        val mutable = current.eqBandGainsDb.toMutableList()
+        while (mutable.size < 10) mutable.add(0f)
+        mutable[bandIndex] = gainDb.coerceIn(-12f, 12f)
+        current.copy(
+            eqEnabled = true,
+            eqPresetName = TenBandEqPreset.CUSTOM_PRESET_NAME,
+            eqBandGainsDb = mutable
+        )
+    }
+
+    fun setEqPreampDb(preampDb: Float) = updateSettings {
+        it.copy(eqPreampDb = preampDb.coerceIn(-6f, 6f))
+    }
+
+    fun resetEqualizerToFlat() = updateSettings {
+        it.copy(
+            eqPresetName = TenBandEqPreset.FLAT.presetName,
+            eqBandGainsDb = TenBandEqPreset.FLAT.gainsDb,
+            eqPreampDb = 0f
+        )
     }
 
     private fun loadSyncLogs(): List<String> {
@@ -232,7 +344,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -247,7 +359,13 @@ class AppPreferences(context: Context) {
                 put("themeMode", s.themeMode.name)
                 put("dynamicNowPlayingColors", s.dynamicNowPlayingColors)
                 put("highResArtwork", s.highResArtwork)
-                put("eqPresetIndex", s.eqPresetIndex)
+                put("appLanguage", s.appLanguage.code)
+                put("eqEnabled", s.eqEnabled)
+                put("eqPresetName", s.eqPresetName)
+                put("eqPreampDb", s.eqPreampDb.toDouble())
+                putJsonArray("eqBandGainsDb") {
+                    s.eqBandGainsDb.forEach { add(JsonPrimitive(it.toDouble())) }
+                }
             }
             putJsonArray("localPlaylists") {
                 for (playlist in localPlaylists) {
@@ -256,7 +374,7 @@ class AppPreferences(context: Context) {
                         put("title", playlist.title)
                         putJsonArray("trackVideoIds") {
                             for (vid in playlist.trackVideoIds) {
-                                add(kotlinx.serialization.json.JsonPrimitive(vid))
+                                add(JsonPrimitive(vid))
                             }
                         }
                     }
@@ -272,6 +390,11 @@ class AppPreferences(context: Context) {
             ?: throw IllegalArgumentException("Invalid TrebleWave backup: missing 'settings' object")
 
         val current = _settings.value
+        val importedBands = (settingsObj["eqBandGainsDb"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.floatOrNull?.coerceIn(-12f, 12f) }
+            ?.takeIf { it.size == 10 }
+            ?: current.eqBandGainsDb
+
         val restored = UserSettings(
             wifiQuality = AudioQuality.fromNameOrDefault(
                 settingsObj["wifiQuality"]?.jsonPrimitive?.contentOrNull,
@@ -305,8 +428,16 @@ class AppPreferences(context: Context) {
                 ?: current.dynamicNowPlayingColors,
             highResArtwork = settingsObj["highResArtwork"]?.jsonPrimitive?.booleanOrNull
                 ?: current.highResArtwork,
-            eqPresetIndex = (settingsObj["eqPresetIndex"]?.jsonPrimitive?.intOrNull
-                ?: current.eqPresetIndex).coerceIn(0, EqPreset.entries.lastIndex)
+            appLanguage = AppLanguage.fromCodeOrDefault(
+                settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
+            ),
+            eqEnabled = settingsObj["eqEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.eqEnabled,
+            eqPresetName = settingsObj["eqPresetName"]?.jsonPrimitive?.contentOrNull
+                ?: current.eqPresetName,
+            eqBandGainsDb = importedBands,
+            eqPreampDb = (settingsObj["eqPreampDb"]?.jsonPrimitive?.doubleOrNull?.toFloat()
+                ?: current.eqPreampDb).coerceIn(-6f, 6f)
         )
 
         val playlists = mutableListOf<ExportedLocalPlaylist>()
@@ -342,7 +473,11 @@ class AppPreferences(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_NOW_PLAYING_COLORS = "dynamic_now_playing_colors"
         private const val KEY_HIGH_RES_ARTWORK = "high_res_artwork"
-        private const val KEY_EQ_PRESET_INDEX = "eq_preset_index"
+        private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_EQ_ENABLED = "eq_enabled"
+        private const val KEY_EQ_PRESET_NAME = "eq_preset_name"
+        private const val KEY_EQ_BANDS_DB = "eq_bands_db"
+        private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"
         private const val MAX_SYNC_LOGS = 25
     }

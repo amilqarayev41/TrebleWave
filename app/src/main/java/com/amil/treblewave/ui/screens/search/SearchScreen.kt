@@ -64,6 +64,7 @@ import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressableClickable
@@ -87,6 +88,7 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val reducedMotion = LocalReducedMotion.current
+    val strings = LocalAppStrings.current
 
     AnimatedContent(
         targetState = uiState.activeDetail,
@@ -231,7 +233,7 @@ fun SearchScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (uiState.query.isEmpty()) {
                         Text(
-                            text = "Search songs, artists, albums...",
+                            text = strings.searchPlaceholder,
                             fontFamily = InterFontFamily,
                             color = TrebleWaveColors.Gray80,
                             fontSize = 16.sp, // 32px design token
@@ -293,6 +295,14 @@ fun SearchScreen(
         ) {
             SearchFilter.entries.forEach { filter ->
                 val isSelected = uiState.selectedFilter == filter
+                val filterLabel = when (filter) {
+                    SearchFilter.ALL -> strings.filterAll
+                    SearchFilter.SONGS -> strings.filterSongs
+                    SearchFilter.ARTISTS -> strings.filterArtists
+                    SearchFilter.ALBUMS -> strings.filterAlbums
+                    SearchFilter.PLAYLISTS -> strings.filterPlaylists
+                    SearchFilter.VIDEOS -> strings.filterVideos
+                }
                 Box(
                     modifier = Modifier
                         .height(32.dp)
@@ -308,7 +318,7 @@ fun SearchScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = filter.label,
+                        text = filterLabel,
                         fontFamily = InterFontFamily,
                         color = TrebleWaveColors.White,
                         fontSize = 14.sp, // 28px design token
@@ -355,7 +365,7 @@ fun SearchScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Search for songs, artists, albums, playlists, or videos above.",
+                            text = strings.searchEmptyPrompt,
                             fontFamily = InterFontFamily,
                             fontSize = 14.sp,
                             color = TrebleWaveColors.Gray80
@@ -389,7 +399,7 @@ fun SearchScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(onClick = { viewModel.retrySearch() }) {
-                        Text("Retry")
+                        Text(strings.actionRetry)
                     }
                 }
             }
@@ -405,7 +415,7 @@ fun SearchScreen(
                         text = if (uiState.hasSearched) {
                             "No results found for \"${uiState.query}\"."
                         } else {
-                            "Search for songs, artists, albums, playlists, or videos above."
+                            strings.searchEmptyPrompt
                         },
                         fontFamily = InterFontFamily,
                         fontSize = 14.sp,
@@ -431,7 +441,7 @@ fun SearchScreen(
 
                     if (isAllMode && topResult != null) {
                         item(key = "section_header_top_result") {
-                            SearchSectionHeader(title = "Top result")
+                            SearchSectionHeader(title = strings.searchTopResult)
                         }
                         item(key = "top_result_card") {
                             when (topResult) {
@@ -491,7 +501,7 @@ fun SearchScreen(
                         (isAllMode || uiState.selectedFilter == SearchFilter.SONGS)
                     ) {
                         item(key = "section_header_songs") {
-                            SearchSectionHeader(title = "Songs")
+                            SearchSectionHeader(title = strings.filterSongs)
                         }
                         val displayedSongs = if (isAllMode && !uiState.expandedSongs) {
                             results.songs.take(INITIAL_SECTION_LIMIT)
@@ -529,7 +539,7 @@ fun SearchScreen(
                         (isAllMode || uiState.selectedFilter == SearchFilter.ARTISTS)
                     ) {
                         item(key = "section_header_artists") {
-                            SearchSectionHeader(title = "Artists")
+                            SearchSectionHeader(title = strings.filterArtists)
                         }
                         val displayedArtists = if (isAllMode && !uiState.expandedArtists) {
                             results.artists.take(INITIAL_SECTION_LIMIT)
@@ -567,7 +577,7 @@ fun SearchScreen(
                         (isAllMode || uiState.selectedFilter == SearchFilter.ALBUMS)
                     ) {
                         item(key = "section_header_albums") {
-                            SearchSectionHeader(title = "Albums")
+                            SearchSectionHeader(title = strings.filterAlbums)
                         }
                         val displayedAlbums = if (isAllMode && !uiState.expandedAlbums) {
                             results.albums.take(INITIAL_SECTION_LIMIT)
@@ -605,7 +615,7 @@ fun SearchScreen(
                         (isAllMode || uiState.selectedFilter == SearchFilter.PLAYLISTS)
                     ) {
                         item(key = "section_header_playlists") {
-                            SearchSectionHeader(title = "Playlists")
+                            SearchSectionHeader(title = strings.filterPlaylists)
                         }
                         val displayedPlaylists = if (isAllMode && !uiState.expandedPlaylists) {
                             results.playlists.take(INITIAL_SECTION_LIMIT)
@@ -643,7 +653,7 @@ fun SearchScreen(
                         (isAllMode || uiState.selectedFilter == SearchFilter.VIDEOS)
                     ) {
                         item(key = "section_header_videos") {
-                            SearchSectionHeader(title = "Videos")
+                            SearchSectionHeader(title = strings.filterVideos)
                         }
                         val displayedVideos = if (isAllMode && !uiState.expandedVideos) {
                             results.videos.take(INITIAL_SECTION_LIMIT)
@@ -752,6 +762,7 @@ private fun RecentSearchesList(
     onDeleteClick: (String) -> Unit,
     onClearAllClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
@@ -765,14 +776,14 @@ private fun RecentSearchesList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Recent searches",
+                    text = strings.searchRecentSearches,
                     fontFamily = InterFontFamily,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = TrebleWaveColors.White
                 )
                 Text(
-                    text = "Clear all",
+                    text = strings.searchClearAll,
                     fontFamily = InterFontFamily,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Normal,

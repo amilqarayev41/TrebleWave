@@ -68,6 +68,7 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.InterFontFamily
@@ -86,6 +87,7 @@ fun HomeScreen(
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
 
     val reducedMotion = LocalReducedMotion.current
+    val strings = LocalAppStrings.current
 
     AnimatedContent(
         targetState = uiState.activeDetail,
@@ -231,7 +233,7 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 OutlinedButton(onClick = { viewModel.loadHomeFeed() }) {
-                                    Text("Retry")
+                                    Text(strings.actionRetry)
                                 }
                             }
                         }
@@ -304,7 +306,7 @@ fun HomeScreen(
                                 // 1. Recents
                                 if (recentColumns.isNotEmpty()) {
                                     item(key = "section_recents") {
-                                        HomeSectionTitle(title = "Recents")
+                                        HomeSectionTitle(title = strings.sectionRecents)
                                         LazyRow(
                                             contentPadding = PaddingValues(end = 24.dp),
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -337,7 +339,7 @@ fun HomeScreen(
                                 // 2. New releases
                                 if (feed.newReleases.isNotEmpty()) {
                                     item(key = "section_new_releases") {
-                                        HomeSectionTitle(title = "New releases")
+                                        HomeSectionTitle(title = strings.sectionNewReleases)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -362,8 +364,8 @@ fun HomeScreen(
                                 // 3. Top picks for you
                                 if (feed.topPicks.isNotEmpty()) {
                                     item(key = "section_top_picks") {
-                                        val title = uiState.activeFeedMood?.let { "${it.title} picks for you" }
-                                            ?: "Top picks for you"
+                                        val title = uiState.activeFeedMood?.let { "${it.title} • ${strings.sectionTopPicks}" }
+                                            ?: strings.sectionTopPicks
                                         HomeSectionTitle(title = title)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -385,7 +387,7 @@ fun HomeScreen(
                                 // 4. Your favourite artists
                                 if (feed.favouriteArtists.isNotEmpty()) {
                                     item(key = "section_favourite_artists") {
-                                        HomeSectionTitle(title = "Your favourite artists")
+                                        HomeSectionTitle(title = strings.sectionFavouriteArtists)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -408,7 +410,7 @@ fun HomeScreen(
                                 // 5. Albums you might like
                                 if (feed.recommendedAlbums.isNotEmpty()) {
                                     item(key = "section_recommended_albums") {
-                                        HomeSectionTitle(title = "Albums you might like")
+                                        HomeSectionTitle(title = strings.sectionRecommendedAlbums)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -433,7 +435,7 @@ fun HomeScreen(
                                 // 6. Trendings for you
                                 if (feed.trendingsForYou.isNotEmpty()) {
                                     item(key = "section_trendings_for_you") {
-                                        HomeSectionTitle(title = "Trendings for you")
+                                        HomeSectionTitle(title = strings.sectionTrendingsForYou)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -454,7 +456,7 @@ fun HomeScreen(
                                 // 7. From your library
                                 if (feed.fromYourLibrary.isNotEmpty()) {
                                     item(key = "section_from_your_library") {
-                                        HomeSectionTitle(title = "From your library")
+                                        HomeSectionTitle(title = strings.sectionFromYourLibrary)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -489,7 +491,7 @@ fun HomeScreen(
                                 // 8. From the community
                                 if (feed.fromTheCommunity.isNotEmpty()) {
                                     item(key = "section_from_the_community") {
-                                        HomeSectionTitle(title = "From the community")
+                                        HomeSectionTitle(title = strings.sectionFromTheCommunity)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -514,7 +516,7 @@ fun HomeScreen(
                                 // 9. Forgotten favorites
                                 if (feed.forgottenFavorites.isNotEmpty()) {
                                     item(key = "section_forgotten_favorites") {
-                                        HomeSectionTitle(title = "Forgotten favorites")
+                                        HomeSectionTitle(title = strings.sectionForgottenFavorites)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -535,7 +537,7 @@ fun HomeScreen(
                                 // 10. Featured playlists
                                 if (feed.featuredPlaylists.isNotEmpty()) {
                                     item(key = "section_featured_playlists") {
-                                        HomeSectionTitle(title = "Featured playlists")
+                                        HomeSectionTitle(title = strings.sectionFeaturedPlaylists)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -560,7 +562,7 @@ fun HomeScreen(
                                 // 11. Mixes for you
                                 if (feed.mixesForYou.isNotEmpty()) {
                                     item(key = "section_mixes_for_you") {
-                                        HomeSectionTitle(title = "Mixes for you")
+                                        HomeSectionTitle(title = strings.sectionMixesForYou)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp)

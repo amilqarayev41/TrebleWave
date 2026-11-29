@@ -8,7 +8,6 @@ import android.content.Intent
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +19,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -32,7 +34,6 @@ import com.amil.treblewave.MainActivity
 import com.amil.treblewave.R
 import com.amil.treblewave.YtmApplication
 import com.amil.treblewave.data.preferences.AppPreferences
-import com.amil.treblewave.data.preferences.EqPreset
 import com.amil.treblewave.data.preferences.UserSettings
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -56,8 +57,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var appPreferences: AppPreferences
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val tenBandEqualizerProcessor = TenBandEqualizerAudioProcessor()
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var fallbackEqualizer: Equalizer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var gapPauseJob: Job? = null
     private var audioManager: AudioManager? = null
@@ -95,7 +96,19 @@ class PlaybackService : MediaSessionService() {
             downloadUtil.mediaDataSourceFactory
         )
 
-        player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(tenBandEqualizerProcessor))
+                    .build()
+            }
+        }
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -105,6 +118,11 @@ class PlaybackService : MediaSessionService() {
 
         // Apply initial audio preferences immediately
         val initialSettings = appPreferences.settings.value
+        tenBandEqualizerProcessor.updateSettings(
+            enabled = initialSettings.eqEnabled,
+            bandGainsDb = initialSettings.eqBandGainsDb,
+            preampDb = initialSettings.eqPreampDb
+        )
         player.skipSilenceEnabled = initialSettings.skipSilence
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             onAudioSessionReady(player.audioSessionId, initialSettings)
@@ -145,9 +163,14 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        // Observe live audio engine settings changes
+        // Observe live audio engine settings changes (including real-time 10-band EQ updates)
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
+                tenBandEqualizerProcessor.updateSettings(
+                    enabled = settings.eqEnabled,
+                    bandGainsDb = settings.eqBandGainsDb,
+                    preampDb = settings.eqPreampDb
+                )
                 if (::player.isInitialized) {
                     player.skipSilenceEnabled = settings.skipSilence
                     val sessionId = player.audioSessionId
@@ -438,33 +461,6 @@ class PlaybackService : MediaSessionService() {
         } else {
             runCatching { loudnessEnhancer?.enabled = false }
         }
-
-        // Fallback In-App Equalizer presets (only engaged when preset != Flat/Off)
-        val eqPreset = EqPreset.fromIndex(settings.eqPresetIndex)
-        if (eqPreset != EqPreset.OFF) {
-            runCatching {
-                val eq = fallbackEqualizer ?: Equalizer(0, sessionId).also {
-                    fallbackEqualizer = it
-                }
-                val numBands = eq.numberOfBands.toInt()
-                val levelRange = eq.bandLevelRange
-                val minLevel = levelRange.getOrNull(0) ?: (-1500).toShort()
-                val maxLevel = levelRange.getOrNull(1) ?: 1500.toShort()
-                for (band in 0 until numBands) {
-                    val presetIdx = if (numBands <= 1) 0 else {
-                        ((band.toFloat() / (numBands - 1)) * (eqPreset.bandOffsetsMb.size - 1))
-                            .toInt()
-                            .coerceIn(0, eqPreset.bandOffsetsMb.lastIndex)
-                    }
-                    val targetMb = eqPreset.bandOffsetsMb[presetIdx]
-                        .coerceIn(minLevel, maxLevel)
-                    eq.setBandLevel(band.toShort(), targetMb)
-                }
-                eq.enabled = true
-            }
-        } else {
-            runCatching { fallbackEqualizer?.enabled = false }
-        }
     }
 
     private fun releaseAudioEffects() {
@@ -473,11 +469,6 @@ class PlaybackService : MediaSessionService() {
             loudnessEnhancer?.release()
         }
         loudnessEnhancer = null
-        runCatching {
-            fallbackEqualizer?.enabled = false
-            fallbackEqualizer?.release()
-        }
-        fallbackEqualizer = null
         attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 

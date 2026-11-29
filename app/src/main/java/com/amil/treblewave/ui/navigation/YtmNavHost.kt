@@ -88,6 +88,8 @@ import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import com.amil.treblewave.ui.components.MiniPlayerBar
 import com.amil.treblewave.ui.components.NowPlayingSheet
 import com.amil.treblewave.ui.components.TrackActionHandler
+import com.amil.treblewave.ui.i18n.LocalAppStrings
+import com.amil.treblewave.ui.i18n.stringsForLanguage
 import com.amil.treblewave.ui.motion.LocalIsPlaying
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.LocalSharedTransitionScope
@@ -132,18 +134,19 @@ fun YtmNavHost(
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
     val downloadProgressMap by appContainer.downloadRepository.downloadProgress.collectAsStateWithLifecycle()
     val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
+    val appStrings = remember(userSettings.appLanguage) {
+        stringsForLanguage(userSettings.appLanguage)
+    }
     var floatingBottomInsetPx by remember { mutableIntStateOf(0) }
     val floatingBottomInsetDp = with(density) { floatingBottomInsetPx.toDp() }
     val scope = rememberCoroutineScope()
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
-    var dismissedNowPlayingByDrag by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(showNowPlayingSheet) {
         if (showNowPlayingSheet) {
-            dismissedNowPlayingByDrag = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -330,7 +333,8 @@ fun YtmNavHost(
             LocalFloatingBottomInset provides floatingBottomInsetDp,
             LocalReducedMotion provides reducedMotion,
             LocalIsPlaying provides playerState.isPlaying,
-            LocalSharedTransitionScope provides this
+            LocalSharedTransitionScope provides this,
+            LocalAppStrings provides appStrings
         ) {
             val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
             if (pendingTrackForCreatePlaylist != null) {
@@ -505,35 +509,25 @@ fun YtmNavHost(
                         (playerState.currentTrack != null || playerState.errorMessage != null)
                     AnimatedVisibility(
                         visible = showMiniPlayer,
-                        enter = fadeIn(
-                            animationSpec = tween(
-                                durationMillis = when {
-                                    reducedMotion -> 0
-                                    dismissedNowPlayingByDrag -> 110
-                                    else -> 190
-                                }
-                            )
-                        ),
-                        exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 140))
+                        enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
+                        exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140))
                     ) {
                         MiniPlayerBar(
                             playerState = playerState,
                             onOpenNowPlaying = {
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
-                                dismissedNowPlayingByDrag = false
                                 showNowPlayingSheet = true
                             },
                             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                             onSkipNext = appContainer.playerConnection::skipToNext,
                             onStopAndDismiss = {
-                                dismissedNowPlayingByDrag = false
                                 showNowPlayingSheet = false
                                 appContainer.playerConnection.stopAndClear()
                             },
                             onDismissError = appContainer.playerConnection::clearError,
-                            animatedVisibilityScope = if (dismissedNowPlayingByDrag) null else this
+                            animatedVisibilityScope = this
                         )
                     }
 
@@ -546,11 +540,7 @@ fun YtmNavHost(
                 AnimatedVisibility(
                     visible = showNowPlayingSheet && playerState.currentTrack != null,
                     enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210)),
-                    exit = fadeOut(
-                        animationSpec = tween(
-                            durationMillis = if (reducedMotion || dismissedNowPlayingByDrag) 0 else 190
-                        )
-                    ),
+                    exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
                     modifier = Modifier.zIndex(50f)
                 ) {
                     val activeVideoId = playerState.currentTrack?.videoId
@@ -558,14 +548,7 @@ fun YtmNavHost(
                         playerState = playerState,
                         downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
                         downloadProgressMap = downloadProgressMap,
-                        onDismiss = {
-                            dismissedNowPlayingByDrag = false
-                            showNowPlayingSheet = false
-                        },
-                        onDismissByDrag = {
-                            dismissedNowPlayingByDrag = true
-                            showNowPlayingSheet = false
-                        },
+                        onDismiss = { showNowPlayingSheet = false },
                         onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                         onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                         onSkipNext = appContainer.playerConnection::skipToNext,
@@ -623,7 +606,15 @@ private fun FloatingPillNavigationBar(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
+    val strings = LocalAppStrings.current
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
+    fun localizedTabLabel(screen: Screen): String = when (screen) {
+        Screen.HOME -> strings.navHome
+        Screen.SEARCH -> strings.navSearch
+        Screen.LIBRARY -> strings.navLibrary
+        Screen.PROFILE -> strings.navProfile
+    }
 
     Surface(
         modifier = Modifier
@@ -664,6 +655,7 @@ private fun FloatingPillNavigationBar(
             ) {
                 Screen.entries.forEach { screen ->
                     val isSelected = currentRoute == screen.route
+                    val tabLabel = localizedTabLabel(screen)
                     val interactionSource = remember { MutableInteractionSource() }
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
@@ -720,14 +712,14 @@ private fun FloatingPillNavigationBar(
                                     } else {
                                         screen.unselectedIcon
                                     },
-                                    contentDescription = screen.label,
+                                    contentDescription = tabLabel,
                                     tint = contentColor,
                                     modifier = Modifier.size(23.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = screen.label,
+                                text = tabLabel,
                                 fontFamily = InterFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,

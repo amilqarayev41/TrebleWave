@@ -112,6 +112,7 @@ import com.amil.treblewave.domain.model.RelatedContent
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
 import com.amil.treblewave.media.PlayerUiState
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
@@ -180,12 +181,12 @@ fun NowPlayingSheet(
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
     dynamicColorsEnabled: Boolean = true,
-    onDismissByDrag: (() -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
+    val strings = LocalAppStrings.current
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
     val resolvedGoToArtist: ((Track) -> Unit)? = onGoToArtist ?: actionHandler?.onGoToArtist
@@ -277,14 +278,14 @@ fun NowPlayingSheet(
         else -> playerState.positionMs
     }
 
-    val lyricsPreviewText = remember(trackLyrics, displayPositionMs) {
+    val lyricsPreviewText = remember(trackLyrics, displayPositionMs, strings.lyricsPreview) {
         val lyrics = trackLyrics
         if (lyrics != null && lyrics.hasSyncedLyrics) {
             val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
             val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
-            lineText.ifBlank { "Lyrics preview" }
+            lineText.ifBlank { strings.lyricsPreview }
         } else {
-            "Lyrics preview"
+            strings.lyricsPreview
         }
     }
 
@@ -402,7 +403,7 @@ fun NowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val sheetDragOffsetY = remember { Animatable(0f) }
-    var isDragDismissing by remember { mutableStateOf(false) }
+    var lastDragDeltaY by remember { mutableFloatStateOf(0f) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     PredictiveBackHandler { backEvents ->
@@ -454,17 +455,19 @@ fun NowPlayingSheet(
     ) {
         val density = LocalDensity.current
         val maxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val dismissThresholdPx = with(density) { 120.dp.toPx() }
-        val dragFraction = (sheetDragOffsetY.value / maxHeightPx).coerceIn(0f, 1f)
+        val dismissThresholdPx = with(density) { 92.dp.toPx() }
+        val quickFlickThresholdPx = with(density) { 40.dp.toPx() }
+        val dragFraction = (sheetDragOffsetY.value / (maxHeightPx * 0.45f)).coerceIn(0f, 1f)
         val combinedDismissProgress = max(dragFraction, predictiveBackProgress * 0.65f)
-        val cornerRadiusDp = (combinedDismissProgress * 28f).dp
-        val effectiveSharedScope = if (sheetDragOffsetY.value > 0.5f || isDragDismissing) {
-            null
-        } else {
-            animatedVisibilityScope
-        }
+        val cornerRadiusDp = (combinedDismissProgress * 30f).dp
+        val horizontalInsetDp = (combinedDismissProgress * 12f).dp
+        val dragOffsetYPx = (
+            sheetDragOffsetY.value * 0.48f +
+                predictiveBackProgress * maxHeightPx * 0.10f
+            ).roundToInt()
 
         fun onSheetVerticalDragDelta(deltaY: Float) {
+            lastDragDeltaY = deltaY
             sheetScope.launch {
                 val next = (sheetDragOffsetY.value + deltaY).coerceAtLeast(0f)
                 sheetDragOffsetY.snapTo(next)
@@ -473,16 +476,13 @@ fun NowPlayingSheet(
 
         fun onSheetVerticalDragRelease() {
             sheetScope.launch {
-                if (sheetDragOffsetY.value >= dismissThresholdPx) {
-                    isDragDismissing = true
-                    sheetDragOffsetY.animateTo(
-                        targetValue = maxHeightPx,
-                        animationSpec = tween(
-                            durationMillis = if (reducedMotion) 0 else 155,
-                            easing = FastOutSlowInEasing
-                        )
-                    )
-                    (onDismissByDrag ?: onDismiss).invoke()
+                val shouldMinimize = sheetDragOffsetY.value >= dismissThresholdPx ||
+                    (sheetDragOffsetY.value >= quickFlickThresholdPx && lastDragDeltaY > 14f)
+                lastDragDeltaY = 0f
+                if (shouldMinimize) {
+                    // Dismiss immediately from the dragged bounds so SharedTransitionLayout
+                    // smoothly shrinks & morphs the player + cover art right into MiniPlayerBar.
+                    onDismiss()
                 } else {
                     sheetDragOffsetY.animateTo(
                         targetValue = 0f,
@@ -492,22 +492,20 @@ fun NowPlayingSheet(
             }
         }
 
-        val sheetShape = RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp)
-        val predictiveScale = 1f - (predictiveBackProgress * 0.08f)
+        val sheetShape = RoundedCornerShape(cornerRadiusDp)
 
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                // Apply drag inset & offset BEFORE sharedContainerBounds so SharedTransitionLayout
+                // captures the exact dragged geometry and smoothly minimizes into MiniPlayerBar.
+                .padding(horizontal = horizontalInsetDp)
+                .offset { IntOffset(0, dragOffsetYPx) }
                 .sharedContainerBounds(
                     key = "now_playing_container",
-                    animatedVisibilityScope = effectiveSharedScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
                     clipShape = sheetShape
                 )
-                .graphicsLayer {
-                    translationY = sheetDragOffsetY.value + (predictiveBackProgress * maxHeightPx * 0.14f)
-                    scaleX = predictiveScale
-                    scaleY = predictiveScale
-                }
                 .clip(sheetShape),
             color = TrebleWaveColors.Black
         ) {
@@ -572,7 +570,7 @@ fun NowPlayingSheet(
                                     displayPositionMs = displayPositionMs,
                                     durationMs = durationMs,
                                     lyricsPreviewText = lyricsPreviewText,
-                                    animatedVisibilityScope = effectiveSharedScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
                                     onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
                                     onOpenTrackMenu = { showTrackOptionsSheet = true },
                                     onSliderDragChange = { newVal ->
@@ -777,6 +775,7 @@ private fun QueueRelatedTabSwitcher(
     selectedTab: NowPlayingTab,
     onSelectTab: (NowPlayingTab) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -788,8 +787,8 @@ private fun QueueRelatedTabSwitcher(
         verticalAlignment = Alignment.CenterVertically
     ) {
         val tabs = listOf(
-            NowPlayingTab.UP_NEXT to "Up Next",
-            NowPlayingTab.RELATED to "Related"
+            NowPlayingTab.UP_NEXT to strings.tabUpNext,
+            NowPlayingTab.RELATED to strings.tabRelated
         )
         tabs.forEach { (tab, label) ->
             val isSelected = selectedTab == tab

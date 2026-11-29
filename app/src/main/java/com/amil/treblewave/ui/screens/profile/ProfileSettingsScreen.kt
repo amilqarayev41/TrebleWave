@@ -1,7 +1,5 @@
 package com.amil.treblewave.ui.screens.profile
 
-import android.content.Intent
-import android.media.audiofx.AudioEffect
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,8 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
-import com.amil.treblewave.data.preferences.EqPreset
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
@@ -73,6 +72,7 @@ import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
@@ -93,7 +93,7 @@ private enum class SettingsPickerDialog {
     AUDIO_CACHE_LIMIT,
     IMAGE_CACHE_LIMIT,
     THEME_MODE,
-    EQUALIZER_FALLBACK
+    APP_LANGUAGE
 }
 
 private enum class ClearCacheConfirmTarget {
@@ -110,6 +110,7 @@ fun ProfileSettingsScreen(
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     val floatingBottomInset = LocalFloatingBottomInset.current
+    val strings = LocalAppStrings.current
 
     val authManager = appContainer.authManager
     val musicRepository = appContainer.musicRepository
@@ -125,6 +126,7 @@ fun ProfileSettingsScreen(
     val audioSessionId by playerConnection.audioSessionId.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
+    var showEqualizerScreen by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -249,23 +251,6 @@ fun ProfileSettingsScreen(
         }
     }
 
-    fun launchSystemOrFallbackEqualizer() {
-        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-            if (audioSessionId > 0) {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
-            }
-        }
-        val canResolve = intent.resolveActivity(context.packageManager) != null
-        if (canResolve) {
-            runCatching { context.startActivity(intent) }
-                .onFailure { activePickerDialog = SettingsPickerDialog.EQUALIZER_FALLBACK }
-        } else {
-            activePickerDialog = SettingsPickerDialog.EQUALIZER_FALLBACK
-        }
-    }
-
     if (showWebViewLogin) {
         WebViewLoginView(
             onCookieCaptured = ::onLoginCookieCaptured,
@@ -275,13 +260,39 @@ fun ProfileSettingsScreen(
         return
     }
 
+    if (showEqualizerScreen) {
+        EqualizerScreen(
+            appPreferences = appPreferences,
+            onBack = { showEqualizerScreen = false },
+            modifier = modifier
+        )
+        return
+    }
+
+    fun localizedQualityLabel(quality: AudioQuality): String = when (quality) {
+        AudioQuality.HIGH -> strings.qualityHigh
+        AudioQuality.MEDIUM -> strings.qualityMedium
+        AudioQuality.LOW -> strings.qualityLow
+    }
+
+    fun localizedThemeLabel(mode: ThemeMode): String = when (mode) {
+        ThemeMode.PURE_BLACK -> strings.themePureBlack
+        ThemeMode.DARK_GREY -> strings.themeDarkGrey
+    }
+
+    fun localizedThemeSubtitle(mode: ThemeMode): String = when (mode) {
+        ThemeMode.PURE_BLACK -> strings.themePureBlackSub
+        ThemeMode.DARK_GREY -> strings.themeDarkGreySub
+    }
+
     // --- Picker Dialogs ---
     when (activePickerDialog) {
         SettingsPickerDialog.WIFI_QUALITY -> {
             OptionPickerModal(
-                title = "Wi-Fi Audio Quality",
-                options = AudioQuality.entries.map { Triple(it, it.label, it.subtitle) },
+                title = strings.wifiQualityTitle,
+                options = AudioQuality.entries.map { Triple(it, localizedQualityLabel(it), it.subtitle) },
                 selected = settings.wifiQuality,
+                closeLabel = strings.actionClose,
                 onSelect = { quality ->
                     appPreferences.setWifiQuality(quality)
                     streamResolver.clearStreamUrlCache()
@@ -293,9 +304,10 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.MOBILE_QUALITY -> {
             OptionPickerModal(
-                title = "Mobile Data Quality",
-                options = AudioQuality.entries.map { Triple(it, it.label, it.subtitle) },
+                title = strings.mobileQualityTitle,
+                options = AudioQuality.entries.map { Triple(it, localizedQualityLabel(it), it.subtitle) },
                 selected = settings.mobileQuality,
+                closeLabel = strings.actionClose,
                 onSelect = { quality ->
                     appPreferences.setMobileQuality(quality)
                     streamResolver.clearStreamUrlCache()
@@ -307,9 +319,10 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.DOWNLOAD_QUALITY -> {
             OptionPickerModal(
-                title = "Download Audio Quality",
-                options = AudioQuality.entries.map { Triple(it, it.label, it.subtitle) },
+                title = strings.downloadQualityTitle,
+                options = AudioQuality.entries.map { Triple(it, localizedQualityLabel(it), it.subtitle) },
                 selected = settings.downloadQuality,
+                closeLabel = strings.actionClose,
                 onSelect = { quality ->
                     appPreferences.setDownloadQuality(quality)
                     streamResolver.clearStreamUrlCache()
@@ -321,13 +334,14 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.AUDIO_CACHE_LIMIT -> {
             OptionPickerModal(
-                title = "Audio Cache Size Limit",
+                title = strings.audioCacheLimitTitle,
                 options = UserSettings.AUDIO_CACHE_OPTIONS_MB.map { mb ->
                     val label = UserSettings.formatCacheLimitMb(mb)
                     val sub = if (mb <= 0) "Never auto-evict streamed tracks" else "Auto-evicts oldest streams above $label"
                     Triple(mb, label, sub)
                 },
                 selected = settings.audioCacheLimitMb,
+                closeLabel = strings.actionClose,
                 onSelect = { mb ->
                     appPreferences.setAudioCacheLimitMb(mb)
                     val newLimitBytes = if (mb <= 0) Long.MAX_VALUE else mb.toLong() * 1024L * 1024L
@@ -340,12 +354,13 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.IMAGE_CACHE_LIMIT -> {
             OptionPickerModal(
-                title = "Image Cache Size Limit",
+                title = strings.imageCacheLimitTitle,
                 options = UserSettings.IMAGE_CACHE_OPTIONS_MB.map { mb ->
                     val label = UserSettings.formatCacheLimitMb(mb)
-                    Triple(mb, label, "Persistent cover art cache limit")
+                    Triple(mb, label, strings.imageCacheLimitSubtitle)
                 },
                 selected = settings.imageCacheLimitMb,
+                closeLabel = strings.actionClose,
                 onSelect = { mb ->
                     appPreferences.setImageCacheLimitMb(mb)
                     downloadRepository.applyImageCacheLimit(mb.toLong() * 1024L * 1024L)
@@ -357,9 +372,12 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.THEME_MODE -> {
             OptionPickerModal(
-                title = "Theme Mode",
-                options = ThemeMode.entries.map { Triple(it, it.label, it.subtitle) },
+                title = strings.themeModeTitle,
+                options = ThemeMode.entries.map {
+                    Triple(it, localizedThemeLabel(it), localizedThemeSubtitle(it))
+                },
                 selected = settings.themeMode,
+                closeLabel = strings.actionClose,
                 onSelect = { mode ->
                     appPreferences.setThemeMode(mode)
                     activePickerDialog = null
@@ -368,21 +386,26 @@ fun ProfileSettingsScreen(
             )
         }
 
-        SettingsPickerDialog.EQUALIZER_FALLBACK -> {
+        SettingsPickerDialog.APP_LANGUAGE -> {
+            val detectedLang = AppLanguage.resolveEffective(AppLanguage.SYSTEM)
             OptionPickerModal(
-                title = "Equalizer Preset",
-                options = EqPreset.entries.mapIndexed { idx, preset ->
-                    Triple(idx, preset.label, preset.subtitle)
+                title = strings.appLanguageTitle,
+                options = AppLanguage.entries.map { lang ->
+                    if (lang == AppLanguage.SYSTEM) {
+                        Triple(
+                            lang,
+                            strings.systemDefaultLanguage,
+                            "Auto (${detectedLang.nativeName})"
+                        )
+                    } else {
+                        Triple(lang, lang.nativeName, lang.englishName)
+                    }
                 },
-                selected = settings.eqPresetIndex,
-                onSelect = { idx ->
-                    appPreferences.setEqPresetIndex(idx)
+                selected = settings.appLanguage,
+                closeLabel = strings.actionClose,
+                onSelect = { lang ->
+                    appPreferences.setAppLanguage(lang)
                     activePickerDialog = null
-                    Toast.makeText(
-                        context,
-                        "Equalizer set to ${EqPreset.fromIndex(idx).label}",
-                        Toast.LENGTH_SHORT
-                    ).show()
                 },
                 onDismiss = { activePickerDialog = null }
             )
@@ -395,7 +418,7 @@ fun ProfileSettingsScreen(
     clearCacheTarget?.let { target ->
         val isAudio = target == ClearCacheConfirmTarget.AUDIO_CACHE
         OpaqueModalDialog(
-            title = if (isAudio) "Clear Audio Cache?" else "Clear Image Cache?",
+            title = if (isAudio) strings.clearAudioDialogTitle else strings.clearImageDialogTitle,
             onDismissRequest = { clearCacheTarget = null },
             content = {
                 Text(
@@ -412,7 +435,7 @@ fun ProfileSettingsScreen(
             },
             actions = {
                 TextButton(onClick = { clearCacheTarget = null }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                    Text(strings.actionCancel, color = TrebleWaveColors.Gray80)
                 }
                 TextButton(
                     onClick = {
@@ -433,7 +456,7 @@ fun ProfileSettingsScreen(
                     }
                 ) {
                     Text(
-                        text = "Clear",
+                        text = strings.actionClear,
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold
                     )
@@ -457,7 +480,7 @@ fun ProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text(
-            text = "Profile & Settings",
+            text = strings.profileSettingsTitle,
             fontFamily = InterFontFamily,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
@@ -476,7 +499,7 @@ fun ProfileSettingsScreen(
             onSyncLibraryClick = {
                 if (isSyncing) return@AccountSummaryCard
                 isSyncing = true
-                statusFeedback = "Syncing account & library..."
+                statusFeedback = strings.actionSyncing
                 scope.launch {
                     runCatching { musicRepository.fetchAccountProfile() }
                     val res = musicRepository.syncLibrary()
@@ -501,91 +524,92 @@ fun ProfileSettingsScreen(
         )
 
         // 2. Audio & Playback Section
-        SettingsSectionCard(title = "Audio & Playback") {
+        SettingsSectionCard(title = strings.sectionAudioPlayback) {
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.GraphicEq,
-                title = "Wi-Fi Streaming Quality",
+                title = strings.wifiQualityTitle,
                 subtitle = settings.wifiQuality.subtitle,
-                valueLabel = settings.wifiQuality.label,
+                valueLabel = localizedQualityLabel(settings.wifiQuality),
                 onClick = { activePickerDialog = SettingsPickerDialog.WIFI_QUALITY }
             )
             SettingsRowDivider()
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Radio,
-                title = "Mobile Data Quality",
+                title = strings.mobileQualityTitle,
                 subtitle = settings.mobileQuality.subtitle,
-                valueLabel = settings.mobileQuality.label,
+                valueLabel = localizedQualityLabel(settings.mobileQuality),
                 onClick = { activePickerDialog = SettingsPickerDialog.MOBILE_QUALITY }
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.QueueMusic,
-                title = "Gapless Playback",
-                subtitle = "Seamless zero-gap transitions between tracks",
+                title = strings.gaplessTitle,
+                subtitle = strings.gaplessSubtitle,
                 checked = settings.gaplessPlayback,
                 onCheckedChange = appPreferences::setGaplessPlayback
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.Speaker,
-                title = "Volume Normalization",
-                subtitle = "Balance loudness across tracks (LoudnessEnhancer)",
+                title = strings.volumeNormTitle,
+                subtitle = strings.volumeNormSubtitle,
                 checked = settings.volumeNormalization,
                 onCheckedChange = appPreferences::setVolumeNormalization
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.FastForward,
-                title = "Skip Silence",
-                subtitle = "Trim extended quiet passages during playback",
+                title = strings.skipSilenceTitle,
+                subtitle = strings.skipSilenceSubtitle,
                 checked = settings.skipSilence,
                 onCheckedChange = appPreferences::setSkipSilence
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.Headphones,
-                title = "Auto-resume on Bluetooth",
-                subtitle = "Resume paused playback when headphones connect",
+                title = strings.autoResumeBtTitle,
+                subtitle = strings.autoResumeBtSubtitle,
                 checked = settings.autoResumeBluetooth,
                 onCheckedChange = appPreferences::setAutoResumeBluetooth
             )
             SettingsRowDivider()
-            val eqSubtitle = if (settings.eqPresetIndex > 0) {
-                "Preset: ${EqPreset.fromIndex(settings.eqPresetIndex).label}"
+            val eqSubtitle = if (settings.eqEnabled) {
+                val preampSign = if (settings.eqPreampDb >= 0f) "+" else ""
+                "${settings.eqPresetName} • ${strings.equalizerPreampLabel} $preampSign${String.format(Locale.US, "%.1f", settings.eqPreampDb)} dB"
             } else {
-                "Open system equalizer or audio presets"
+                strings.equalizerSubtitleOff
             }
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.GraphicEq,
-                title = "Equalizer",
+                title = strings.equalizerTitle,
                 subtitle = eqSubtitle,
-                valueLabel = null,
-                onClick = ::launchSystemOrFallbackEqualizer
+                valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
+                onClick = { showEqualizerScreen = true }
             )
         }
 
         // 3. Downloads & Storage Section
-        SettingsSectionCard(title = "Downloads & Storage") {
+        SettingsSectionCard(title = strings.sectionDownloadsStorage) {
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Download,
-                title = "Download Audio Quality",
+                title = strings.downloadQualityTitle,
                 subtitle = settings.downloadQuality.subtitle,
-                valueLabel = settings.downloadQuality.label,
+                valueLabel = localizedQualityLabel(settings.downloadQuality),
                 onClick = { activePickerDialog = SettingsPickerDialog.DOWNLOAD_QUALITY }
             )
             SettingsRowDivider()
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Storage,
-                title = "Audio Cache Size Limit",
-                subtitle = "Maximum disk space for streamed audio cache",
+                title = strings.audioCacheLimitTitle,
+                subtitle = strings.audioCacheLimitSubtitle,
                 valueLabel = settings.audioCacheLimitLabel,
                 onClick = { activePickerDialog = SettingsPickerDialog.AUDIO_CACHE_LIMIT }
             )
             SettingsRowDivider()
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Album,
-                title = "Image Cache Size Limit",
-                subtitle = "Maximum disk space for cached cover artwork",
+                title = strings.imageCacheLimitTitle,
+                subtitle = strings.imageCacheLimitSubtitle,
                 valueLabel = settings.imageCacheLimitLabel,
                 onClick = { activePickerDialog = SettingsPickerDialog.IMAGE_CACHE_LIMIT }
             )
@@ -606,31 +630,44 @@ fun ProfileSettingsScreen(
             )
         }
 
-        // 4. Appearance Section
-        SettingsSectionCard(title = "Appearance") {
+        // 4. Appearance & Language Section
+        SettingsSectionCard(title = strings.sectionAppearance) {
+            val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Language,
+                title = strings.appLanguageTitle,
+                subtitle = if (settings.appLanguage == AppLanguage.SYSTEM) {
+                    "${strings.systemDefaultLanguage} (${effectiveLanguage.nativeName})"
+                } else {
+                    settings.appLanguage.englishName
+                },
+                valueLabel = effectiveLanguage.nativeName,
+                onClick = { activePickerDialog = SettingsPickerDialog.APP_LANGUAGE }
+            )
+            SettingsRowDivider()
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Bedtime,
-                title = "Theme Mode",
-                subtitle = settings.themeMode.subtitle,
-                valueLabel = settings.themeMode.label,
+                title = strings.themeModeTitle,
+                subtitle = localizedThemeSubtitle(settings.themeMode),
+                valueLabel = localizedThemeLabel(settings.themeMode),
                 onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.Album,
-                title = "Dynamic Colors from Artwork",
-                subtitle = "Ambient gradient tinting on Now Playing screen",
+                title = strings.dynamicColorsTitle,
+                subtitle = strings.dynamicColorsSubtitle,
                 checked = settings.dynamicNowPlayingColors,
                 onCheckedChange = appPreferences::setDynamicNowPlayingColors
             )
             SettingsRowDivider()
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.OndemandVideo,
-                title = "High-Resolution Cover Art",
+                title = strings.highResArtworkTitle,
                 subtitle = if (settings.highResArtwork) {
-                    "Loads crisp 1080p artwork on headers & player"
+                    strings.highResArtworkOnSub
                 } else {
-                    "Standard 512p thumbnails (saves data & storage)"
+                    strings.highResArtworkOffSub
                 },
                 checked = settings.highResArtwork,
                 onCheckedChange = appPreferences::setHighResArtwork
@@ -653,14 +690,14 @@ fun ProfileSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Advanced / Developer",
+                            text = strings.sectionAdvancedDev,
                             fontFamily = InterFontFamily,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = TrebleWaveColors.White
                         )
                         Text(
-                            text = "Auth diagnostics, sync logs, manual cookie, JSON backup",
+                            text = strings.advancedDevSubtitle,
                             fontFamily = InterFontFamily,
                             fontSize = 12.sp,
                             color = TrebleWaveColors.Gray80
@@ -742,7 +779,7 @@ fun ProfileSettingsScreen(
 
                         // Backup / Export & Restore JSON
                         Text(
-                            text = "Backup & Restore",
+                            text = strings.backupRestoreTitle,
                             fontFamily = InterFontFamily,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -767,7 +804,7 @@ fun ProfileSettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Export JSON",
+                                    text = strings.exportJsonButton,
                                     fontSize = 13.sp,
                                     maxLines = 1,
                                     softWrap = false
@@ -788,7 +825,7 @@ fun ProfileSettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Restore JSON",
+                                    text = strings.restoreJsonButton,
                                     fontSize = 13.sp,
                                     maxLines = 1,
                                     softWrap = false
@@ -803,7 +840,7 @@ fun ProfileSettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Recent Sync Diagnostics",
+                                text = strings.recentSyncLogsTitle,
                                 fontFamily = InterFontFamily,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
@@ -811,7 +848,7 @@ fun ProfileSettingsScreen(
                             )
                             if (syncLogs.isNotEmpty()) {
                                 Text(
-                                    text = "Clear",
+                                    text = strings.actionClear,
                                     fontFamily = InterFontFamily,
                                     fontSize = 12.sp,
                                     color = TrebleWaveColors.Gray80,
@@ -833,7 +870,7 @@ fun ProfileSettingsScreen(
                         ) {
                             if (syncLogs.isEmpty()) {
                                 Text(
-                                    text = "No sync events recorded yet.",
+                                    text = strings.noSyncLogsYet,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
                                     color = TrebleWaveColors.Gray80
@@ -859,9 +896,9 @@ fun ProfileSettingsScreen(
                         ) {
                             Text(
                                 text = if (showManualCookieInput) {
-                                    "Hide Manual Cookie Paste"
+                                    strings.manualCookieHide
                                 } else {
-                                    "Manual Cookie Paste (Debug)"
+                                    strings.manualCookieShow
                                 },
                                 fontFamily = InterFontFamily,
                                 fontSize = 13.sp,
@@ -886,7 +923,7 @@ fun ProfileSettingsScreen(
                                 enabled = cookieInput.isNotBlank() && !isSyncing,
                                 border = BorderStroke(1.dp, TrebleWaveColors.Gray40)
                             ) {
-                                Text("Save Session Cookie")
+                                Text(strings.saveSessionCookie)
                             }
                         }
                     }
@@ -905,6 +942,7 @@ private fun AccountSummaryCard(
     onSyncLibraryClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -964,7 +1002,7 @@ private fun AccountSummaryCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val handleLine = authState.accountHandle?.takeIf { it.isNotBlank() }
-                                ?: "Connected to YouTube Music"
+                                ?: strings.connectedToYtm
                             Text(
                                 text = handleLine,
                                 fontFamily = InterFontFamily,
@@ -1003,7 +1041,7 @@ private fun AccountSummaryCard(
                                     color = TrebleWaveColors.PureBlack
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Syncing...", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                Text(strings.actionSyncing, fontSize = 14.sp, maxLines = 1, softWrap = false)
                             } else {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.Refresh,
@@ -1011,7 +1049,7 @@ private fun AccountSummaryCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sync Library", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                Text(strings.actionSyncLibrary, fontSize = 14.sp, maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -1027,7 +1065,7 @@ private fun AccountSummaryCard(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                         ) {
                             Text(
-                                text = "Sign Out",
+                                text = strings.actionSignOut,
                                 fontSize = 14.sp,
                                 color = TrebleWaveColors.White,
                                 maxLines = 1,
@@ -1051,7 +1089,7 @@ private fun AccountSummaryCard(
                         ) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.AccountCircle,
-                                contentDescription = "Guest account",
+                                contentDescription = strings.guestMode,
                                 tint = TrebleWaveColors.White,
                                 modifier = Modifier.size(30.dp)
                             )
@@ -1059,14 +1097,14 @@ private fun AccountSummaryCard(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Guest Mode",
+                                text = strings.guestMode,
                                 fontFamily = InterFontFamily,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TrebleWaveColors.White
                             )
                             Text(
-                                text = "Sign in to sync Liked Songs, Playlists, Albums & Artists",
+                                text = strings.guestModeSubtitle,
                                 fontFamily = InterFontFamily,
                                 fontSize = 12.sp,
                                 color = TrebleWaveColors.Gray80
@@ -1088,7 +1126,7 @@ private fun AccountSummaryCard(
                             .pressScale(signInInteraction)
                     ) {
                         Text(
-                            text = "Sign in with Google",
+                            text = strings.actionSignInWithGoogle,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1277,6 +1315,7 @@ private fun StorageBreakdownBlock(
     onClearAudioCacheClick: () -> Unit,
     onClearImageCacheClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1289,7 +1328,7 @@ private fun StorageBreakdownBlock(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Storage Usage Breakdown",
+                text = strings.storageBreakdownTitle,
                 fontFamily = InterFontFamily,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -1360,17 +1399,17 @@ private fun StorageBreakdownBlock(
 
         StorageStatRow(
             dotColor = TrebleWaveColors.White,
-            label = "Offline Downloads (Protected)",
+            label = strings.storageOfflineProtected,
             value = formatStorageBytes(breakdown.offlineDownloadsBytes)
         )
         StorageStatRow(
             dotColor = Color(0xFF9E9E9E),
-            label = "Audio Stream Cache",
+            label = strings.storageAudioCache,
             value = formatStorageBytes(breakdown.audioCacheBytes)
         )
         StorageStatRow(
             dotColor = TrebleWaveColors.Gray40,
-            label = "Image Cache",
+            label = strings.storageImageCache,
             value = formatStorageBytes(breakdown.imageCacheBytes)
         )
 
@@ -1399,7 +1438,7 @@ private fun StorageBreakdownBlock(
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = "Clear Audio",
+                    text = strings.clearAudioCacheButton,
                     fontSize = 13.sp,
                     color = TrebleWaveColors.White,
                     maxLines = 1,
@@ -1426,7 +1465,7 @@ private fun StorageBreakdownBlock(
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = "Clear Images",
+                    text = strings.clearImageCacheButton,
                     fontSize = 13.sp,
                     color = TrebleWaveColors.White,
                     maxLines = 1,
@@ -1476,6 +1515,7 @@ private fun <T> OptionPickerModal(
     title: String,
     options: List<Triple<T, String, String>>,
     selected: T,
+    closeLabel: String = "Close",
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1484,7 +1524,10 @@ private fun <T> OptionPickerModal(
         onDismissRequest = onDismiss,
         content = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 options.forEach { (value, label, subtitle) ->
@@ -1530,7 +1573,7 @@ private fun <T> OptionPickerModal(
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = TrebleWaveColors.Gray80)
+                Text(closeLabel, color = TrebleWaveColors.Gray80)
             }
         }
     )

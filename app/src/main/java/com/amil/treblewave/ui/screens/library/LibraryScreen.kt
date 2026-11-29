@@ -89,6 +89,7 @@ import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
@@ -99,6 +100,7 @@ fun LibraryScreen(
     onNavigateToAccount: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
@@ -428,7 +430,7 @@ fun LibraryScreen(
                             .trim()
                             .ifEmpty { state.accountName }
                     }
-                    AuthState.SignedOut -> "Library"
+                    AuthState.SignedOut -> strings.libraryTitle
                 }
                 Text(
                     text = headerTitle,
@@ -440,10 +442,10 @@ fun LibraryScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 val subtitleStatus = when {
-                    uiState.isSyncing -> "Syncing library..."
+                    uiState.isSyncing -> strings.actionSyncing
                     !uiState.syncMessage.isNullOrBlank() -> uiState.syncMessage!!
-                    authState is AuthState.SignedIn -> "Library"
-                    else -> "Sign in on Profile to sync your YouTube Music library"
+                    authState is AuthState.SignedIn -> strings.libraryTitle
+                    else -> strings.guestModeSubtitle
                 }
                 Text(
                     text = subtitleStatus,
@@ -472,13 +474,13 @@ fun LibraryScreen(
                     } else {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Refresh,
-                            contentDescription = "Sync Library",
+                            contentDescription = strings.actionSyncLibrary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                     Text(
-                        text = "Sync",
+                        text = strings.actionSyncLibrary,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -489,7 +491,7 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "Sign In",
+                        text = strings.actionSignInWithGoogle,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -518,8 +520,16 @@ fun LibraryScreen(
                     LibraryTab.ARTISTS -> subscribedArtists.size
                     LibraryTab.LOCAL_FILES -> uiState.localAudioTracks.size
                 }
+                val tabTitle = when (tab) {
+                    LibraryTab.DOWNLOADS -> strings.tabDownloads
+                    LibraryTab.PLAYLISTS -> strings.tabPlaylists
+                    LibraryTab.SONGS -> strings.tabSongs
+                    LibraryTab.ALBUMS -> strings.tabAlbums
+                    LibraryTab.ARTISTS -> strings.tabArtists
+                    LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
+                }
                 val isSelected = uiState.selectedTab == tab
-                val label = if (count > 0) "${tab.title} ($count)" else tab.title
+                val label = if (count > 0) "$tabTitle ($count)" else tabTitle
                 Box(
                     modifier = Modifier
                         .height(32.dp)
@@ -960,6 +970,7 @@ private fun OrganizedDownloadsSection(
         nonDownloaded.ifEmpty { cachedTracks }
     }
 
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-view Filter Chips: All Songs | Playlists | Albums | Cached Songs
         Row(
@@ -978,6 +989,12 @@ private fun OrganizedDownloadsSection(
                     DownloadsSubView.ALBUMS -> downloadedAlbumGroups.size
                     DownloadsSubView.CACHED_SONGS -> streamCachedOnly.size
                 }
+                val subLabel = when (subView) {
+                    DownloadsSubView.ALL_SONGS -> strings.subViewAllSongs
+                    DownloadsSubView.PLAYLISTS -> strings.tabPlaylists
+                    DownloadsSubView.ALBUMS -> strings.tabAlbums
+                    DownloadsSubView.CACHED_SONGS -> strings.subViewCachedSongs
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -987,7 +1004,7 @@ private fun OrganizedDownloadsSection(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${subView.label} ($countBadge)",
+                        text = "$subLabel ($countBadge)",
                         fontFamily = InterFontFamily,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
