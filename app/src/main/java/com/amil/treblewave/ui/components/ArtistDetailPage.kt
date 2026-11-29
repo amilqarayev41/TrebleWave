@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -102,6 +103,7 @@ fun ArtistDetailPage(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .graphicsLayer {
                 scaleX = backScale
                 scaleY = backScale
@@ -477,6 +479,7 @@ private fun DiscographyCarouselSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val itemMenuHandler = LocalItemContextMenuHandler.current
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -488,14 +491,17 @@ private fun DiscographyCarouselSection(
                 Column(
                     modifier = Modifier
                         .width(148.dp)
-                        .clickable { onAlbumClick(album) }
+                        .pressableLongClickable(
+                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                            onClick = { onAlbumClick(album) }
+                        )
                 ) {
                     ArtworkImage(
                         videoId = null,
                         thumbnailUrl = album.highResThumbnailUrl,
                         contentDescription = album.title,
                         cornerRadius = 12.dp,
-                        targetSizePx = 512,
+                        targetSizePx = 320,
                         placeholderIcon = MaterialSymbolsRounded.Album,
                         modifier = Modifier.size(148.dp)
                     )

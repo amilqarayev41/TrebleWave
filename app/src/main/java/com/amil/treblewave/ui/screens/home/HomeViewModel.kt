@@ -55,6 +55,7 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     val playerState = playerConnection.uiState
+    val currentPlayingVideoId: StateFlow<String?> = playerConnection.currentPlayingVideoId
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
 
@@ -367,6 +368,13 @@ class HomeViewModel(
         }
     }
 
+    fun clearDetailStack() {
+        detailJob?.cancel()
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) state else state.copy(detailStack = emptyList())
+        }
+    }
+
     private fun updateTopDetail(transform: (SearchDetailDestination) -> SearchDetailDestination) {
         _uiState.update { state ->
             if (state.detailStack.isEmpty()) state
@@ -379,24 +387,27 @@ class HomeViewModel(
 
     fun onToggleLike(track: Track) {
         viewModelScope.launch {
-            musicRepository.toggleLike(track)
+            val newLiked = musicRepository.toggleLike(track)
+            playerConnection.updateTrackLikedState(track.videoId, newLiked)
             _uiState.update { state ->
-                fun List<Track>.toggleId(): List<Track> = map {
-                    if (it.videoId == track.videoId) it.copy(isLiked = !it.isLiked) else it
+                fun List<Track>.applyLiked(): List<Track> = map {
+                    if (it.videoId == track.videoId) it.copy(isLiked = newLiked) else it
                 }
                 val updatedFeed = state.feed.copy(
-                    recents = state.feed.recents.toggleId(),
-                    topPicks = state.feed.topPicks.toggleId()
+                    recents = state.feed.recents.applyLiked(),
+                    topPicks = state.feed.topPicks.applyLiked(),
+                    trendingsForYou = state.feed.trendingsForYou.applyLiked(),
+                    forgottenFavorites = state.feed.forgottenFavorites.applyLiked()
                 )
                 val updatedStack = state.detailStack.map { dest ->
                     when (dest) {
                         is SearchDetailDestination.Artist -> {
                             val page = dest.page ?: return@map dest
-                            dest.copy(page = page.copy(topSongs = page.topSongs.toggleId()))
+                            dest.copy(page = page.copy(topSongs = page.topSongs.applyLiked()))
                         }
                         is SearchDetailDestination.Album -> {
                             val page = dest.page ?: return@map dest
-                            dest.copy(page = page.copy(tracks = page.tracks.toggleId()))
+                            dest.copy(page = page.copy(tracks = page.tracks.applyLiked()))
                         }
                     }
                 }
@@ -411,6 +422,10 @@ class HomeViewModel(
 
     fun onDownloadAll(tracks: List<Track>) {
         downloadRepository.downloadTracks(tracks)
+    }
+
+    fun onDeleteDownloadedCollection(tracks: List<Track>) {
+        downloadRepository.deleteDownloadsForTracks(tracks)
     }
 
     fun startRadio(track: Track) {

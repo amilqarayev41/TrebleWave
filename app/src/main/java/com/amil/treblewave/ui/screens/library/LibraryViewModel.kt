@@ -80,6 +80,7 @@ class LibraryViewModel(
 
     val authState: StateFlow<AuthState> = authManager.authState
     val playerState = playerConnection.uiState
+    val currentPlayingVideoId: StateFlow<String?> = playerConnection.currentPlayingVideoId
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
 
@@ -125,8 +126,8 @@ class LibraryViewModel(
             allPlaylists.collect { items ->
                 if (items.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = items.take(40).map { null to it.thumbnailUrl },
-                        size = 512,
+                        items = items.take(30).map { null to it.thumbnailUrl },
+                        size = 320,
                         fetchMissingFromNetwork = true
                     )
                 }
@@ -136,8 +137,8 @@ class LibraryViewModel(
             subscribedArtists.collect { artists ->
                 if (artists.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = artists.take(30).map { null to it.thumbnailUrl },
-                        size = 512,
+                        items = artists.take(24).map { null to it.thumbnailUrl },
+                        size = 320,
                         fetchMissingFromNetwork = true
                     )
                 }
@@ -547,7 +548,8 @@ class LibraryViewModel(
 
     fun toggleLike(track: Track) {
         viewModelScope.launch {
-            musicRepository.toggleLike(track)
+            val newLiked = musicRepository.toggleLike(track)
+            playerConnection.updateTrackLikedState(track.videoId, newLiked)
             _uiState.update { state ->
                 val updatedStack = state.detailStack.map { dest ->
                     when (dest) {
@@ -556,7 +558,7 @@ class LibraryViewModel(
                             dest.copy(
                                 page = page.copy(
                                     tracks = page.tracks.map { item ->
-                                        if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                                        if (item.videoId == track.videoId) item.copy(isLiked = newLiked) else item
                                     }
                                 )
                             )
@@ -566,7 +568,7 @@ class LibraryViewModel(
                             dest.copy(
                                 page = page.copy(
                                     topSongs = page.topSongs.map { item ->
-                                        if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                                        if (item.videoId == track.videoId) item.copy(isLiked = newLiked) else item
                                     }
                                 )
                             )
@@ -578,12 +580,23 @@ class LibraryViewModel(
         }
     }
 
+    fun clearDetailStack() {
+        detailJob?.cancel()
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) state else state.copy(detailStack = emptyList())
+        }
+    }
+
     fun toggleDownload(track: Track) {
         downloadRepository.toggleDownload(track)
     }
 
     fun downloadAll(tracks: List<Track>) {
         downloadRepository.downloadTracks(tracks)
+    }
+
+    fun deleteDownloadedCollection(tracks: List<Track>) {
+        downloadRepository.deleteDownloadsForTracks(tracks)
     }
 
     companion object {

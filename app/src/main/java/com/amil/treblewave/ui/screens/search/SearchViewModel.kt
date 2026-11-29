@@ -72,6 +72,7 @@ class SearchViewModel(
 
     val recentSearches: StateFlow<List<String>> = musicRepository.recentSearches
     val playerState = playerConnection.uiState
+    val currentPlayingVideoId: StateFlow<String?> = playerConnection.currentPlayingVideoId
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> =
         downloadRepository.downloadProgress
 
@@ -540,13 +541,14 @@ class SearchViewModel(
 
     fun onToggleLike(track: Track) {
         viewModelScope.launch {
-            musicRepository.toggleLike(track)
+            val newLiked = musicRepository.toggleLike(track)
+            playerConnection.updateTrackLikedState(track.videoId, newLiked)
             _uiState.update { state ->
                 val updatedSongs = state.searchResults.songs.map { item ->
-                    if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                    if (item.videoId == track.videoId) item.copy(isLiked = newLiked) else item
                 }
                 val updatedVideos = state.searchResults.videos.map { item ->
-                    if (item.videoId == track.videoId) item.copy(isLiked = !item.isLiked) else item
+                    if (item.videoId == track.videoId) item.copy(isLiked = newLiked) else item
                 }
                 val updatedStack = state.detailStack.map { dest ->
                     when (dest) {
@@ -556,7 +558,7 @@ class SearchViewModel(
                                 page = page.copy(
                                     topSongs = page.topSongs.map { item ->
                                         if (item.videoId == track.videoId) {
-                                            item.copy(isLiked = !item.isLiked)
+                                            item.copy(isLiked = newLiked)
                                         } else {
                                             item
                                         }
@@ -570,7 +572,7 @@ class SearchViewModel(
                                 page = page.copy(
                                     tracks = page.tracks.map { item ->
                                         if (item.videoId == track.videoId) {
-                                            item.copy(isLiked = !item.isLiked)
+                                            item.copy(isLiked = newLiked)
                                         } else {
                                             item
                                         }
@@ -583,7 +585,7 @@ class SearchViewModel(
                 val updatedTopResult = when (val top = state.searchResults.topResult) {
                     is SearchTopResult.TrackResult -> {
                         if (top.track.videoId == track.videoId) {
-                            top.copy(track = top.track.copy(isLiked = !top.track.isLiked))
+                            top.copy(track = top.track.copy(isLiked = newLiked))
                         } else {
                             top
                         }
@@ -602,12 +604,23 @@ class SearchViewModel(
         }
     }
 
+    fun clearDetailStack() {
+        detailJob?.cancel()
+        _uiState.update { state ->
+            if (state.detailStack.isEmpty()) state else state.copy(detailStack = emptyList())
+        }
+    }
+
     fun onToggleDownload(track: Track) {
         downloadRepository.toggleDownload(track)
     }
 
     fun onDownloadAll(tracks: List<Track>) {
         downloadRepository.downloadTracks(tracks)
+    }
+
+    fun onDeleteDownloadedCollection(tracks: List<Track>) {
+        downloadRepository.deleteDownloadsForTracks(tracks)
     }
 
     fun startRadio(track: Track) {

@@ -346,6 +346,40 @@ class DownloadRepository(
     }
 
     /**
+     * Deletes offline downloads for the given collection's [tracks] at once without deleting
+     * the playlist or album itself.
+     */
+    fun deleteDownloadsForTracks(tracks: List<Track>) {
+        val targetIds = tracks
+            .filter { !it.isLocalFile }
+            .map { it.videoId }
+            .distinct()
+        if (targetIds.isEmpty()) return
+
+        scope.launch {
+            _downloadProgress.update { current -> current - targetIds.toSet() }
+            targetIds.forEach { videoId ->
+                trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
+                artworkLoader.removeOfflineArtwork(videoId)
+                runCatching {
+                    DownloadService.sendRemoveDownload(
+                        appContext,
+                        OfflineDownloadService::class.java,
+                        videoId,
+                        /* foreground = */ false
+                    )
+                }.onFailure {
+                    downloadUtil.downloadManager.removeDownload(videoId)
+                }
+                runCatching {
+                    downloadUtil.downloadCache.removeResource(videoId)
+                }
+            }
+            refreshCacheSize()
+        }
+    }
+
+    /**
      * Removes all offline downloads and clears their cached audio bytes and cover images.
      */
     fun removeAllDownloads(tracks: List<Track>) {

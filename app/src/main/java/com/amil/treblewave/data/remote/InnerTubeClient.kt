@@ -332,27 +332,48 @@ class InnerTubeClient(
     }
 
     /**
-     * Likes or removes like on a track in the user's YouTube Music account.
+     * Likes or removes like on a track in the user's YouTube Music account, with automatic
+     * authenticated session config sync and retry on transient/session errors.
      */
     suspend fun setTrackLikeRemote(
         videoId: String,
         isLiked: Boolean
     ): JsonObject = withContext(Dispatchers.IO) {
+        val cleanId = videoId.trim()
         val endpoint = if (isLiked) "like/like" else "like/removelike"
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = true))
-            putJsonObject("target") {
-                put("videoId", videoId)
+        val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
+        try {
+            val payload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                putJsonObject("target") {
+                    put("videoId", cleanId)
+                }
             }
+            postJson(
+                url = url,
+                body = payload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
+        } catch (firstErr: IOException) {
+            syncAuthenticatedSessionConfig(forceRefresh = true)
+            val retryPayload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                putJsonObject("target") {
+                    put("videoId", cleanId)
+                }
+            }
+            postJson(
+                url = url,
+                body = retryPayload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
         }
-        postJson(
-            url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
-        )
     }
 
     /**

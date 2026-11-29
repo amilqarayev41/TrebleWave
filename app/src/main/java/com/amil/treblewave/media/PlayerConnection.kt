@@ -18,8 +18,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -86,8 +90,20 @@ class PlayerConnection(
     @Volatile
     private var lastSeekTargetMs: Long = 0L
 
+    @Volatile
+    private var knownLikedIds: Set<String> = emptySet()
+
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    /**
+     * Distinct active track videoId flow that ONLY emits when the playing track changes,
+     * avoiding 350ms position-tick recompositions on Home, Search, and Library screens.
+     */
+    val currentPlayingVideoId: StateFlow<String?> = _uiState
+        .map { it.currentTrack?.videoId }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
@@ -95,6 +111,75 @@ class PlayerConnection(
     fun updateAudioSessionId(sessionId: Int) {
         if (sessionId > 0) {
             _audioSessionId.value = sessionId
+        }
+    }
+
+    /**
+     * Immediately updates the liked state of [videoId] across lookup cache, queue, and active track
+     * so Now Playing's heart icon flips instantaneously without waiting for playback transitions.
+     */
+    fun updateTrackLikedState(videoId: String, isLiked: Boolean) {
+        knownLikedIds = if (isLiked) knownLikedIds + videoId else knownLikedIds - videoId
+        trackLookup[videoId]?.let { trackLookup[videoId] = it.copy(isLiked = isLiked) }
+        for (i in activeQueue.indices) {
+            if (activeQueue[i].videoId == videoId) {
+                activeQueue[i] = activeQueue[i].copy(isLiked = isLiked)
+            }
+        }
+        for (i in originalUnshuffledQueue.indices) {
+            if (originalUnshuffledQueue[i].videoId == videoId) {
+                originalUnshuffledQueue[i] = originalUnshuffledQueue[i].copy(isLiked = isLiked)
+            }
+        }
+        _uiState.update { prev ->
+            val updatedCurrent = prev.currentTrack?.let { cur ->
+                if (cur.videoId == videoId) cur.copy(isLiked = isLiked) else cur
+            }
+            val updatedQueue = prev.queue.map { t ->
+                if (t.videoId == videoId) t.copy(isLiked = isLiked) else t
+            }
+            prev.copy(currentTrack = updatedCurrent, queue = updatedQueue)
+        }
+    }
+
+    /**
+     * Reconciles all in-memory tracks in [PlayerConnection] with the authoritative Room liked set.
+     */
+    fun syncLikedTrackIds(likedIds: Set<String>) {
+        knownLikedIds = likedIds
+        trackLookup.keys.toList().forEach { key ->
+            trackLookup[key]?.let { t ->
+                val shouldBeLiked = t.videoId in likedIds
+                if (t.isLiked != shouldBeLiked) {
+                    trackLookup[key] = t.copy(isLiked = shouldBeLiked)
+                }
+            }
+        }
+        for (i in activeQueue.indices) {
+            val t = activeQueue[i]
+            val shouldBeLiked = t.videoId in likedIds
+            if (t.isLiked != shouldBeLiked) activeQueue[i] = t.copy(isLiked = shouldBeLiked)
+        }
+        for (i in originalUnshuffledQueue.indices) {
+            val t = originalUnshuffledQueue[i]
+            val shouldBeLiked = t.videoId in likedIds
+            if (t.isLiked != shouldBeLiked) originalUnshuffledQueue[i] = t.copy(isLiked = shouldBeLiked)
+        }
+        _uiState.update { prev ->
+            val cur = prev.currentTrack
+            val updatedCurrent = cur?.let {
+                val shouldBeLiked = it.videoId in likedIds
+                if (it.isLiked != shouldBeLiked) it.copy(isLiked = shouldBeLiked) else it
+            }
+            val queueChanged = prev.queue.any { it.isLiked != (it.videoId in likedIds) }
+            if (updatedCurrent === cur && !queueChanged) {
+                prev
+            } else {
+                prev.copy(
+                    currentTrack = updatedCurrent,
+                    queue = if (queueChanged) prev.queue.map { it.copy(isLiked = it.videoId in likedIds) } else prev.queue
+                )
+            }
         }
     }
 
@@ -206,6 +291,16 @@ class PlayerConnection(
         resetShuffleIfNotPreserved: Boolean = false
     ) {
         if (targetIndex !in activeQueue.indices) return
+        val likedSnapshot = knownLikedIds
+        if (likedSnapshot.isNotEmpty()) {
+            for (i in activeQueue.indices) {
+                val t = activeQueue[i]
+                val isLiked = t.videoId in likedSnapshot
+                if (t.isLiked != isLiked) {
+                    activeQueue[i] = t.copy(isLiked = isLiked)
+                }
+            }
+        }
         val targetTrack = activeQueue[targetIndex]
         currentQueueIndex = targetIndex
 

@@ -1,0 +1,326 @@
+package com.amil.treblewave.ui.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.Playlist
+import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.TrebleWaveColors
+
+/**
+ * Global handler for long-press / 3-dot context menus across Home, Search, Library, and Detail screens.
+ */
+data class ItemContextMenuHandler(
+    val onOpenTrackMenu: (Track) -> Unit,
+    val onOpenCollectionMenu: (Playlist, List<Track>?) -> Unit,
+    val onOpenArtistMenu: (ArtistItem) -> Unit
+)
+
+val LocalItemContextMenuHandler = staticCompositionLocalOf<ItemContextMenuHandler?> { null }
+
+/**
+ * Combines subtle tactile press-scale spring animation with tap + long-press haptic context menu.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.pressableLongClickable(
+    pressedScale: Float = 0.96f,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    this
+        .pressScale(
+            interactionSource = interactionSource,
+            pressedScale = pressedScale
+        )
+        .combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick?.let { handler ->
+                {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler()
+                }
+            }
+        )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CollectionOptionsBottomSheet(
+    collection: Playlist,
+    isSaved: Boolean,
+    hasDownloadedTracks: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onPlay: (() -> Unit)? = null,
+    onShuffle: (() -> Unit)? = null,
+    onDownloadAll: (() -> Unit)? = null,
+    onDeleteDownloadedCollection: (() -> Unit)? = null,
+    onToggleSave: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAlbum = collection.isAlbum &&
+        !collection.playlistId.startsWith("VL") &&
+        !collection.playlistId.startsWith("PL") &&
+        !collection.playlistId.startsWith("LOCAL_PL_")
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141414),
+        contentColor = TrebleWaveColors.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtworkImage(
+                    videoId = null,
+                    thumbnailUrl = collection.thumbnailUrl,
+                    contentDescription = collection.title,
+                    cornerRadius = 10.dp,
+                    targetSizePx = 256,
+                    placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
+                    modifier = Modifier.size(52.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = collection.title,
+                        fontFamily = InterFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrebleWaveColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = collection.cleanArtistSubtitle
+                            ?: if (isAlbum) "Album" else "Playlist",
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        color = TrebleWaveColors.Gray80,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = TrebleWaveColors.Gray40.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+
+            ContextMenuActionRow(
+                icon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
+                label = if (isAlbum) "Open album" else "Open playlist",
+                onClick = onOpen
+            )
+            if (onPlay != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.PlayArrow,
+                    label = "Play",
+                    onClick = onPlay
+                )
+            }
+            if (onShuffle != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Shuffle,
+                    label = "Shuffle",
+                    onClick = onShuffle
+                )
+            }
+            if (onDownloadAll != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Download,
+                    label = if (isAlbum) "Download album" else "Download playlist",
+                    onClick = onDownloadAll
+                )
+            }
+            if (hasDownloadedTracks && onDeleteDownloadedCollection != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Delete,
+                    label = if (isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onDeleteDownloadedCollection
+                )
+            }
+            if (onToggleSave != null) {
+                ContextMenuActionRow(
+                    icon = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
+                    label = if (isSaved) "Remove from library" else "Save to library",
+                    onClick = onToggleSave
+                )
+            }
+            if (onShare != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Share,
+                    label = "Share",
+                    onClick = onShare
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistOptionsBottomSheet(
+    artist: ArtistItem,
+    isSubscribed: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onToggleSubscribe: () -> Unit,
+    onShare: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141414),
+        contentColor = TrebleWaveColors.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtworkImage(
+                    videoId = null,
+                    thumbnailUrl = artist.thumbnailUrl,
+                    contentDescription = artist.name,
+                    cornerRadius = 26.dp,
+                    targetSizePx = 256,
+                    placeholderIcon = MaterialSymbolsRounded.Person,
+                    modifier = Modifier.size(52.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artist.name,
+                        fontFamily = InterFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrebleWaveColors.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = artist.subtitle?.takeIf { it.isNotBlank() } ?: "Artist",
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        color = TrebleWaveColors.Gray80,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = TrebleWaveColors.Gray40.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Person,
+                label = "Go to artist",
+                onClick = onOpen
+            )
+            ContextMenuActionRow(
+                icon = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
+                label = if (isSubscribed) "Unsubscribe" else "Subscribe",
+                onClick = onToggleSubscribe
+            )
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Share,
+                label = "Share",
+                onClick = onShare
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContextMenuActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = TrebleWaveColors.White,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            fontFamily = InterFontFamily,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint
+        )
+    }
+}

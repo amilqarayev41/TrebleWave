@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,10 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.media.PlayerUiState
@@ -53,12 +51,9 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.motion.sharedArtworkElement
-import com.amil.treblewave.ui.motion.sharedContainerBounds
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private enum class MiniPlayerDragAxis {
     NONE,
@@ -75,6 +70,8 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     onDismissError: () -> Unit,
     onStopAndDismiss: () -> Unit = {},
+    onVerticalDragDelta: (Float) -> Unit = {},
+    onVerticalDragEnd: (Float) -> Unit = {},
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
@@ -82,25 +79,13 @@ fun MiniPlayerBar(
     if (currentTrack == null && playerState.errorMessage == null) return
 
     val reducedMotion = LocalReducedMotion.current
-    val density = LocalDensity.current
-    val expandImmediatePx = with(density) { 48.dp.toPx() }
-    val expandReleasePx = with(density) { 24.dp.toPx() }
-
     var rawTextDragX by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
-    var rawDragUpY by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
-    var lastVerticalDeltaY by remember(currentTrack?.videoId) { mutableFloatStateOf(0f) }
     var dragAxis by remember(currentTrack?.videoId) { mutableStateOf(MiniPlayerDragAxis.NONE) }
-    var expandedDuringGesture by remember(currentTrack?.videoId) { mutableStateOf(false) }
 
     val animatedTextOffsetX by animateFloatAsState(
         targetValue = (rawTextDragX * 0.45f).coerceIn(-160f, 160f),
         animationSpec = TrebleMotion.spatialFast(reducedMotion),
         label = "mini_player_text_swipe_x"
-    )
-    val animatedLiftY by animateFloatAsState(
-        targetValue = (rawDragUpY * 0.45f).coerceIn(-48f, 6f),
-        animationSpec = TrebleMotion.spatialFast(reducedMotion),
-        label = "mini_player_lift_y"
     )
 
     Column(
@@ -153,36 +138,30 @@ fun MiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    // Offset BEFORE sharedContainerBounds so SharedTransitionLayout captures the lifted
-                    // pill bounds on swipe-up and smoothly expands directly into NowPlayingSheet.
-                    .offset { IntOffset(0, animatedLiftY.roundToInt()) }
-                    .sharedContainerBounds(
-                        key = "now_playing_container",
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        clipShape = pillShape
-                    )
                     .pressScale(
                         interactionSource = pillInteractionSource,
                         pressedScale = 0.98f
                     )
                     .clip(pillShape)
-                    // Axis-locked drag: horizontal swipe skips Previous/Next (sliding title & artist),
-                    // vertical swipe UP smoothly expands into Now Playing, and tap opens Now Playing.
+                    // Axis-locked drag:
+                    // - Horizontal swipe slides title & artist to skip Next / Previous
+                    // - Vertical swipe drives the Now Playing sheet 1:1 continuously under the finger
+                    // - Tap opens Now Playing smoothly
                     .pointerInput(currentTrack.videoId) {
+                        val velocityTracker = VelocityTracker()
                         detectDragGestures(
                             onDragStart = {
                                 dragAxis = MiniPlayerDragAxis.NONE
                                 rawTextDragX = 0f
-                                rawDragUpY = 0f
-                                lastVerticalDeltaY = 0f
-                                expandedDuringGesture = false
+                                velocityTracker.resetTracking()
                             },
                             onDragCancel = {
+                                if (dragAxis == MiniPlayerDragAxis.VERTICAL) {
+                                    onVerticalDragEnd(0f)
+                                }
                                 dragAxis = MiniPlayerDragAxis.NONE
                                 rawTextDragX = 0f
-                                rawDragUpY = 0f
-                                lastVerticalDeltaY = 0f
-                                expandedDuringGesture = false
+                                velocityTracker.resetTracking()
                             },
                             onDragEnd = {
                                 when (dragAxis) {
@@ -193,24 +172,19 @@ fun MiniPlayerBar(
                                         }
                                     }
                                     MiniPlayerDragAxis.VERTICAL -> {
-                                        if (!expandedDuringGesture &&
-                                            (rawDragUpY <= -expandReleasePx || (rawDragUpY <= -12f && lastVerticalDeltaY < -14f))
-                                        ) {
-                                            onOpenNowPlaying()
-                                        }
+                                        val velocityY = velocityTracker.calculateVelocity().y
+                                        onVerticalDragEnd(velocityY)
                                     }
                                     MiniPlayerDragAxis.NONE -> Unit
                                 }
                                 dragAxis = MiniPlayerDragAxis.NONE
                                 rawTextDragX = 0f
-                                rawDragUpY = 0f
-                                lastVerticalDeltaY = 0f
-                                expandedDuringGesture = false
+                                velocityTracker.resetTracking()
                             },
                             onDrag = { change, dragAmount ->
                                 if (dragAxis == MiniPlayerDragAxis.NONE) {
                                     if (abs(dragAmount.x) > 4f || abs(dragAmount.y) > 4f) {
-                                        dragAxis = if (abs(dragAmount.x) > abs(dragAmount.y) * 1.1f) {
+                                        dragAxis = if (abs(dragAmount.x) > abs(dragAmount.y) * 1.15f) {
                                             MiniPlayerDragAxis.HORIZONTAL
                                         } else {
                                             MiniPlayerDragAxis.VERTICAL
@@ -224,13 +198,8 @@ fun MiniPlayerBar(
                                     }
                                     MiniPlayerDragAxis.VERTICAL -> {
                                         change.consume()
-                                        lastVerticalDeltaY = dragAmount.y
-                                        rawDragUpY = (rawDragUpY + dragAmount.y).coerceIn(-160f, 12f)
-                                        if (!expandedDuringGesture && rawDragUpY <= -expandImmediatePx) {
-                                            expandedDuringGesture = true
-                                            rawDragUpY = 0f
-                                            onOpenNowPlaying()
-                                        }
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        onVerticalDragDelta(dragAmount.y)
                                     }
                                     MiniPlayerDragAxis.NONE -> Unit
                                 }
@@ -251,19 +220,13 @@ fun MiniPlayerBar(
                         .padding(start = 14.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Album artwork stays stationary on horizontal swipes and morphs into Now Playing cover
                     ArtworkImage(
                         videoId = currentTrack.videoId,
                         thumbnailUrl = currentTrack.thumbnailUrl,
                         contentDescription = currentTrack.title,
                         cornerRadius = 9.dp,
-                        targetSizePx = 512,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .sharedArtworkElement(
-                                key = "now_playing_artwork_${currentTrack.videoId}",
-                                animatedVisibilityScope = animatedVisibilityScope
-                            )
+                        targetSizePx = 256,
+                        modifier = Modifier.size(38.dp)
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))

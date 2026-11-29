@@ -33,6 +33,7 @@ import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.motion.sharedContainerBounds
 import kotlinx.coroutines.CancellationException
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -88,13 +89,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +110,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
+import com.amil.treblewave.data.preferences.LyricsProvider
+import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Playlist
@@ -180,10 +187,19 @@ fun NowPlayingSheet(
     onGoToAlbum: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    isCurrentTrackLiked: Boolean? = null,
+    backgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
+    lyricsProvider: LyricsProvider = LyricsProvider.LRCLIB,
     dynamicColorsEnabled: Boolean = true,
+    onVerticalDragDelta: ((Float) -> Unit)? = null,
+    onVerticalDragEnd: ((Float) -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    val track = playerState.currentTrack ?: return
+    val rawTrack = playerState.currentTrack ?: return
+    val effectiveIsLiked = isCurrentTrackLiked ?: rawTrack.isLiked
+    val track = remember(rawTrack, effectiveIsLiked) {
+        if (rawTrack.isLiked == effectiveIsLiked) rawTrack else rawTrack.copy(isLiked = effectiveIsLiked)
+    }
     val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
@@ -204,12 +220,30 @@ fun NowPlayingSheet(
 
     val audioOutputState = rememberAudioOutputState(context)
 
-    // Extract ambient gradient color from current track's album art (when dynamic colors enabled)
+    // Blurred full-screen artwork bitmap for Default background mode (low-RAM cached ~112x112)
+    var blurredBgBitmap by remember(track.videoId, backgroundStyle) {
+        mutableStateOf(
+            if (backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) {
+                artworkLoader?.getCachedBlurredBackground(track.videoId, track.thumbnailUrl)
+            } else {
+                null
+            }
+        )
+    }
+    LaunchedEffect(track.videoId, track.thumbnailUrl, artworkLoader, backgroundStyle) {
+        if (backgroundStyle == NowPlayingBackgroundStyle.DEFAULT && artworkLoader != null) {
+            blurredBgBitmap = artworkLoader.loadBlurredBackgroundBitmap(track.videoId, track.thumbnailUrl)
+        } else {
+            blurredBgBitmap = null
+        }
+    }
+
+    // Extract ambient gradient color for Simple mode (or while blurred bitmap loads)
     var rawAmbientColor by remember(track.videoId, dynamicColorsEnabled) {
         mutableStateOf(
             if (dynamicColorsEnabled) {
                 extractAmbientColor(
-                    artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 512)
+                    artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 256)
                 )
             } else {
                 TrebleWaveColors.Black
@@ -221,11 +255,11 @@ fun NowPlayingSheet(
             rawAmbientColor = TrebleWaveColors.Black
             return@LaunchedEffect
         }
-        val cached = artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 512)
+        val cached = artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 256)
         if (cached != null) {
             rawAmbientColor = extractAmbientColor(cached)
         } else if (artworkLoader != null) {
-            val loaded = artworkLoader.loadBitmapForTrack(track.videoId, track.thumbnailUrl, 512)
+            val loaded = artworkLoader.loadBitmapForTrack(track.videoId, track.thumbnailUrl, 256)
             rawAmbientColor = extractAmbientColor(loaded)
         }
     }
@@ -235,10 +269,10 @@ fun NowPlayingSheet(
         label = "AmbientCoverColor"
     )
 
-    // Preload lyrics for the current track so "Lyrics preview" can show live synced lines
-    var trackLyrics by remember(track.videoId) { mutableStateOf<TrackLyrics?>(null) }
-    var isLoadingLyrics by remember(track.videoId) { mutableStateOf(false) }
-    LaunchedEffect(track.videoId) {
+    // Preload lyrics for the current track & re-fetch immediately when LyricsProvider changes
+    var trackLyrics by remember(track.videoId, lyricsProvider) { mutableStateOf<TrackLyrics?>(null) }
+    var isLoadingLyrics by remember(track.videoId, lyricsProvider) { mutableStateOf(false) }
+    LaunchedEffect(track.videoId, lyricsProvider) {
         if (onFetchLyrics != null && trackLyrics == null) {
             isLoadingLyrics = true
             trackLyrics = onFetchLyrics(track).getOrNull()
@@ -403,7 +437,6 @@ fun NowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val sheetDragOffsetY = remember { Animatable(0f) }
-    var lastDragDeltaY by remember { mutableFloatStateOf(0f) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     PredictiveBackHandler { backEvents ->
@@ -426,8 +459,8 @@ fun NowPlayingSheet(
         }
     }
 
-    // Full-screen smooth ambient gradient tinted by album artwork, or clean neutral theme surface
-    val backgroundBrush = if (dynamicColorsEnabled) {
+    // Simple mode ambient gradient or neutral fallback
+    val simpleBackgroundBrush = if (dynamicColorsEnabled) {
         val ambientTop = animatedAmbientColor
         val ambientMid = lerp(animatedAmbientColor, Color(0xFF101010), 0.62f)
         val ambientDeep = lerp(animatedAmbientColor, Color(0xFF0E0E0E), 0.72f)
@@ -455,33 +488,36 @@ fun NowPlayingSheet(
     ) {
         val density = LocalDensity.current
         val maxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val dismissThresholdPx = with(density) { 92.dp.toPx() }
-        val quickFlickThresholdPx = with(density) { 40.dp.toPx() }
-        val dragFraction = (sheetDragOffsetY.value / (maxHeightPx * 0.45f)).coerceIn(0f, 1f)
-        val combinedDismissProgress = max(dragFraction, predictiveBackProgress * 0.65f)
-        val cornerRadiusDp = (combinedDismissProgress * 30f).dp
-        val horizontalInsetDp = (combinedDismissProgress * 12f).dp
-        val dragOffsetYPx = (
-            sheetDragOffsetY.value * 0.48f +
-                predictiveBackProgress * maxHeightPx * 0.10f
-            ).roundToInt()
+        val dismissThresholdPx = with(density) { 140.dp.toPx() }
+        val isExternallyDriven = onVerticalDragDelta != null && onVerticalDragEnd != null
+        val localDragFraction = if (isExternallyDriven) 0f else (sheetDragOffsetY.value / (maxHeightPx * 0.55f)).coerceIn(0f, 1f)
+        val combinedDismissProgress = max(localDragFraction, predictiveBackProgress * 0.65f)
+        val cornerRadiusDp = (combinedDismissProgress * 28f).dp
+        val dragOffsetYPx = if (isExternallyDriven) {
+            (predictiveBackProgress * maxHeightPx * 0.10f).roundToInt()
+        } else {
+            (sheetDragOffsetY.value + predictiveBackProgress * maxHeightPx * 0.10f).roundToInt()
+        }
 
         fun onSheetVerticalDragDelta(deltaY: Float) {
-            lastDragDeltaY = deltaY
+            if (onVerticalDragDelta != null) {
+                onVerticalDragDelta(deltaY)
+                return
+            }
             sheetScope.launch {
                 val next = (sheetDragOffsetY.value + deltaY).coerceAtLeast(0f)
                 sheetDragOffsetY.snapTo(next)
             }
         }
 
-        fun onSheetVerticalDragRelease() {
+        fun onSheetVerticalDragRelease(velocityY: Float) {
+            if (onVerticalDragEnd != null) {
+                onVerticalDragEnd(velocityY)
+                return
+            }
             sheetScope.launch {
-                val shouldMinimize = sheetDragOffsetY.value >= dismissThresholdPx ||
-                    (sheetDragOffsetY.value >= quickFlickThresholdPx && lastDragDeltaY > 14f)
-                lastDragDeltaY = 0f
+                val shouldMinimize = sheetDragOffsetY.value >= dismissThresholdPx || velocityY > 850f
                 if (shouldMinimize) {
-                    // Dismiss immediately from the dragged bounds so SharedTransitionLayout
-                    // smoothly shrinks & morphs the player + cover art right into MiniPlayerBar.
                     onDismiss()
                 } else {
                     sheetDragOffsetY.animateTo(
@@ -492,53 +528,95 @@ fun NowPlayingSheet(
             }
         }
 
-        val sheetShape = RoundedCornerShape(cornerRadiusDp)
+        val sheetShape = RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp)
 
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                // Apply drag inset & offset BEFORE sharedContainerBounds so SharedTransitionLayout
-                // captures the exact dragged geometry and smoothly minimizes into MiniPlayerBar.
-                .padding(horizontal = horizontalInsetDp)
                 .offset { IntOffset(0, dragOffsetYPx) }
-                .sharedContainerBounds(
-                    key = "now_playing_container",
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    clipShape = sheetShape
-                )
                 .clip(sheetShape),
             color = TrebleWaveColors.Black
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(backgroundBrush)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
-                if (selectedTab != NowPlayingTab.PLAYER) {
-                    CompactPlayingHeader(
-                        track = track,
-                        isPlaying = playerState.isPlaying,
-                        isBuffering = playerState.isBuffering,
-                        onClickHeader = { selectedTab = NowPlayingTab.PLAYER },
-                        onTogglePlayPause = onTogglePlayPause,
-                        onOpenTrackMenu = { showTrackOptionsSheet = true },
-                        onDragDownDelta = ::onSheetVerticalDragDelta,
-                        onDragDownRelease = ::onSheetVerticalDragRelease
-                    )
-                    if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
-                        QueueRelatedTabSwitcher(
-                            selectedTab = selectedTab,
-                            onSelectTab = { selectedTab = it }
-                        )
-                    }
-                }
-
-                // Main Body Area (Player / Up Next / Lyrics / Related) with smooth no-flash AnimatedContent
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Full-bleed edge-to-edge background layer (extends behind camera cutout & nav bar)
                 Box(
                     modifier = Modifier
+                        .fillMaxSize()
+                        .background(simpleBackgroundBrush)
+                )
+
+                if (backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) {
+                    Crossfade(
+                        targetState = blurredBgBitmap,
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 480),
+                        label = "now_playing_blurred_bg_crossfade",
+                        modifier = Modifier.fillMaxSize()
+                    ) { bmp ->
+                        val img = remember(bmp) { bmp?.asImageBitmap() }
+                        if (img != null) {
+                            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(20.dp)
+                            } else {
+                                Modifier
+                            }
+                            Image(
+                                bitmap = img,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = 1.18f
+                                        scaleY = 1.18f
+                                    }
+                                    .then(blurMod)
+                            )
+                        }
+                    }
+                    // Dark readability scrim so white typography & controls stay crisp on bright covers
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = 0.34f),
+                                    0.45f to Color.Black.copy(alpha = 0.48f),
+                                    0.80f to Color.Black.copy(alpha = 0.66f),
+                                    1.0f to Color.Black.copy(alpha = 0.80f)
+                                )
+                            )
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
+                    if (selectedTab != NowPlayingTab.PLAYER) {
+                        CompactPlayingHeader(
+                            track = track,
+                            isPlaying = playerState.isPlaying,
+                            isBuffering = playerState.isBuffering,
+                            onClickHeader = { selectedTab = NowPlayingTab.PLAYER },
+                            onTogglePlayPause = onTogglePlayPause,
+                            onOpenTrackMenu = { showTrackOptionsSheet = true },
+                            onDragDownDelta = ::onSheetVerticalDragDelta,
+                            onDragDownRelease = ::onSheetVerticalDragRelease
+                        )
+                        if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
+                            QueueRelatedTabSwitcher(
+                                selectedTab = selectedTab,
+                                onSelectTab = { selectedTab = it }
+                            )
+                        }
+                    }
+
+                    // Main Body Area (Player / Up Next / Lyrics / Related) with smooth no-flash AnimatedContent
+                    Box(
+                        modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
@@ -677,6 +755,7 @@ fun NowPlayingSheet(
                     }
                 )
             }
+            }
         }
     }
 }
@@ -690,18 +769,28 @@ private fun CompactPlayingHeader(
     onTogglePlayPause: () -> Unit,
     onOpenTrackMenu: () -> Unit,
     onDragDownDelta: (Float) -> Unit,
-    onDragDownRelease: () -> Unit
+    onDragDownRelease: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(track.videoId) {
+                    val velocityTracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragCancel = { onDragDownRelease() },
-                        onDragEnd = { onDragDownRelease() },
+                        onDragStart = { velocityTracker.resetTracking() },
+                        onDragCancel = {
+                            velocityTracker.resetTracking()
+                            onDragDownRelease(0f)
+                        },
+                        onDragEnd = {
+                            val vy = velocityTracker.calculateVelocity().y
+                            velocityTracker.resetTracking()
+                            onDragDownRelease(vy)
+                        },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             onDragDownDelta(dragAmount)
                         }
                     )
@@ -834,7 +923,7 @@ private fun FullPlayerMainContent(
     onToggleLike: () -> Unit,
     onGoToArtist: (() -> Unit)?,
     onSheetDragDownDelta: (Float) -> Unit,
-    onSheetDragDownRelease: () -> Unit
+    onSheetDragDownRelease: (Float) -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
     var artworkSwipeOffsetPx by remember(track.videoId) { mutableFloatStateOf(0f) }
@@ -862,11 +951,21 @@ private fun FullPlayerMainContent(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(track.videoId) {
+                val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
-                    onDragCancel = { onSheetDragDownRelease() },
-                    onDragEnd = { onSheetDragDownRelease() },
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onDragCancel = {
+                        velocityTracker.resetTracking()
+                        onSheetDragDownRelease(0f)
+                    },
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        velocityTracker.resetTracking()
+                        onSheetDragDownRelease(vy)
+                    },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         onSheetDragDownDelta(dragAmount)
                     }
                 )
@@ -886,24 +985,27 @@ private fun FullPlayerMainContent(
         ) {
             Spacer(modifier = Modifier.height(18.dp))
 
-            // 1. Large Rounded Square Album Art (Shared Element + Horizontal Skip + Vertical Minimize)
+            // 1. Large Rounded Square Album Art (Horizontal Skip + 1:1 Vertical Minimize)
             Box(
                 modifier = Modifier
                     .size(artworkSize)
                     .aspectRatio(1f)
                     .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
                     .pointerInput(track.videoId) {
+                        val velocityTracker = VelocityTracker()
                         detectDragGestures(
                             onDragStart = {
                                 artworkDragAxis = ArtworkDragAxis.NONE
                                 artworkSwipeOffsetPx = 0f
+                                velocityTracker.resetTracking()
                             },
                             onDragCancel = {
                                 if (artworkDragAxis == ArtworkDragAxis.VERTICAL) {
-                                    onSheetDragDownRelease()
+                                    onSheetDragDownRelease(0f)
                                 }
                                 artworkDragAxis = ArtworkDragAxis.NONE
                                 artworkSwipeOffsetPx = 0f
+                                velocityTracker.resetTracking()
                             },
                             onDragEnd = {
                                 when (artworkDragAxis) {
@@ -913,11 +1015,15 @@ private fun FullPlayerMainContent(
                                             artworkSwipeOffsetPx > 110f -> onSkipPrevious()
                                         }
                                     }
-                                    ArtworkDragAxis.VERTICAL -> onSheetDragDownRelease()
+                                    ArtworkDragAxis.VERTICAL -> {
+                                        val vy = velocityTracker.calculateVelocity().y
+                                        onSheetDragDownRelease(vy)
+                                    }
                                     ArtworkDragAxis.NONE -> Unit
                                 }
                                 artworkDragAxis = ArtworkDragAxis.NONE
                                 artworkSwipeOffsetPx = 0f
+                                velocityTracker.resetTracking()
                             },
                             onDrag = { change, dragAmount ->
                                 if (artworkDragAxis == ArtworkDragAxis.NONE) {
@@ -936,6 +1042,7 @@ private fun FullPlayerMainContent(
                                     }
                                     ArtworkDragAxis.VERTICAL -> {
                                         change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         onSheetDragDownDelta(dragAmount.y)
                                     }
                                     ArtworkDragAxis.NONE -> Unit
@@ -950,12 +1057,7 @@ private fun FullPlayerMainContent(
                     contentDescription = track.title,
                     cornerRadius = 20.dp,
                     targetSizePx = 1080,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .sharedArtworkElement(
-                            key = "now_playing_artwork_${track.videoId}",
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -998,7 +1100,7 @@ private fun FullPlayerMainContent(
                             fontFamily = InterFontFamily,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.56f),
+                            color = Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1064,7 +1166,7 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 3. Interactive "Lyrics preview >" Row
+            // 3. Interactive "Lyrics preview >" Row with soft fade in-out transition
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1073,21 +1175,34 @@ private fun FullPlayerMainContent(
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = lyricsPreviewText,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color.White.copy(alpha = 0.86f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AnimatedContent(
+                    targetState = lyricsPreviewText,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                        } else {
+                            fadeIn(animationSpec = tween(durationMillis = 320))
+                                .togetherWith(fadeOut(animationSpec = tween(durationMillis = 240)))
+                        }
+                    },
+                    label = "lyrics_preview_soft_fade",
                     modifier = Modifier.weight(1f, fill = false)
-                )
+                ) { line ->
+                    Text(
+                        text = line,
+                        fontFamily = InterFontFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                     contentDescription = "Open lyrics",
-                    tint = Color.White.copy(alpha = 0.52f),
+                    tint = Color.White.copy(alpha = 0.56f),
                     modifier = Modifier.size(18.dp)
                 )
             }

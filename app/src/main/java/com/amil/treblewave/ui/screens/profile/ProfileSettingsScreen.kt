@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +66,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
+import com.amil.treblewave.data.preferences.LyricsProvider
+import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
@@ -93,6 +96,8 @@ private enum class SettingsPickerDialog {
     AUDIO_CACHE_LIMIT,
     IMAGE_CACHE_LIMIT,
     THEME_MODE,
+    NOW_PLAYING_BG_STYLE,
+    LYRICS_PROVIDER,
     APP_LANGUAGE
 }
 
@@ -104,6 +109,7 @@ private enum class ClearCacheConfirmTarget {
 @Composable
 fun ProfileSettingsScreen(
     appContainer: AppContainer,
+    retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -111,6 +117,7 @@ fun ProfileSettingsScreen(
     val reducedMotion = LocalReducedMotion.current
     val floatingBottomInset = LocalFloatingBottomInset.current
     val strings = LocalAppStrings.current
+    val scrollState = rememberScrollState()
 
     val authManager = appContainer.authManager
     val musicRepository = appContainer.musicRepository
@@ -135,6 +142,14 @@ fun ProfileSettingsScreen(
     var showAdvancedSection by remember { mutableStateOf(false) }
     var showManualCookieInput by remember { mutableStateOf(false) }
     var cookieInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(retapTrigger) {
+        if (retapTrigger > 0) {
+            showEqualizerScreen = false
+            showWebViewLogin = false
+            scrollState.animateScrollTo(0)
+        }
+    }
 
     // Refresh real storage usage & account avatar/handle whenever Profile tab opens
     LaunchedEffect(Unit) {
@@ -285,6 +300,16 @@ fun ProfileSettingsScreen(
         ThemeMode.DARK_GREY -> strings.themeDarkGreySub
     }
 
+    fun localizedBgStyleLabel(style: NowPlayingBackgroundStyle): String = when (style) {
+        NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefault
+        NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimple
+    }
+
+    fun localizedBgStyleSubtitle(style: NowPlayingBackgroundStyle): String = when (style) {
+        NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefaultSub
+        NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimpleSub
+    }
+
     // --- Picker Dialogs ---
     when (activePickerDialog) {
         SettingsPickerDialog.WIFI_QUALITY -> {
@@ -386,6 +411,38 @@ fun ProfileSettingsScreen(
             )
         }
 
+        SettingsPickerDialog.NOW_PLAYING_BG_STYLE -> {
+            OptionPickerModal(
+                title = strings.nowPlayingBgTitle,
+                options = NowPlayingBackgroundStyle.entries.map {
+                    Triple(it, localizedBgStyleLabel(it), localizedBgStyleSubtitle(it))
+                },
+                selected = settings.nowPlayingBackgroundStyle,
+                closeLabel = strings.actionClose,
+                onSelect = { style ->
+                    appPreferences.setNowPlayingBackgroundStyle(style)
+                    activePickerDialog = null
+                },
+                onDismiss = { activePickerDialog = null }
+            )
+        }
+
+        SettingsPickerDialog.LYRICS_PROVIDER -> {
+            OptionPickerModal(
+                title = strings.lyricsProviderTitle,
+                options = LyricsProvider.entries.map {
+                    Triple(it, it.label, it.subtitle)
+                },
+                selected = settings.lyricsProvider,
+                closeLabel = strings.actionClose,
+                onSelect = { provider ->
+                    appPreferences.setLyricsProvider(provider)
+                    activePickerDialog = null
+                },
+                onDismiss = { activePickerDialog = null }
+            )
+        }
+
         SettingsPickerDialog.APP_LANGUAGE -> {
             val detectedLang = AppLanguage.resolveEffective(AppLanguage.SYSTEM)
             OptionPickerModal(
@@ -470,11 +527,12 @@ fun ProfileSettingsScreen(
         modifier = modifier
             .fillMaxWidth()
             .background(TrebleWaveColors.Black)
-            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .verticalScroll(scrollState)
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = 16.dp,
+                top = 12.dp,
                 bottom = floatingBottomInset + 28.dp
             ),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -586,6 +644,14 @@ fun ProfileSettingsScreen(
                 valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
                 onClick = { showEqualizerScreen = true }
             )
+            SettingsRowDivider()
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Lyrics,
+                title = strings.lyricsProviderTitle,
+                subtitle = settings.lyricsProvider.subtitle,
+                valueLabel = settings.lyricsProvider.label,
+                onClick = { activePickerDialog = SettingsPickerDialog.LYRICS_PROVIDER }
+            )
         }
 
         // 3. Downloads & Storage Section
@@ -651,6 +717,14 @@ fun ProfileSettingsScreen(
                 subtitle = localizedThemeSubtitle(settings.themeMode),
                 valueLabel = localizedThemeLabel(settings.themeMode),
                 onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
+            )
+            SettingsRowDivider()
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Album,
+                title = strings.nowPlayingBgTitle,
+                subtitle = localizedBgStyleSubtitle(settings.nowPlayingBackgroundStyle),
+                valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
+                onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
             )
             SettingsRowDivider()
             SettingsToggleRow(

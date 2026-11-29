@@ -33,10 +33,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
@@ -86,9 +90,11 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
+import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
+import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
@@ -98,12 +104,13 @@ import com.amil.treblewave.ui.theme.TrebleWaveColors
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onNavigateToAccount: () -> Unit,
+    retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val currentPlayingVideoId by viewModel.currentPlayingVideoId.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val likedTracks by viewModel.likedTracks.collectAsStateWithLifecycle()
     val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
@@ -117,6 +124,32 @@ fun LibraryScreen(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
+
+    val songsListState = rememberLazyListState()
+    val downloadsListState = rememberLazyListState()
+    val downloadedCollectionsListState = rememberLazyListState()
+    val playlistsListState = rememberLazyListState()
+    val albumsListState = rememberLazyListState()
+    val artistsListState = rememberLazyListState()
+    val localFilesListState = rememberLazyListState()
+
+    LaunchedEffect(retapTrigger) {
+        if (retapTrigger > 0) {
+            when (uiState.selectedTab) {
+                LibraryTab.DOWNLOADS -> when (uiState.selectedDownloadsSubView) {
+                    DownloadsSubView.ALL_SONGS,
+                    DownloadsSubView.CACHED_SONGS -> downloadsListState.animateScrollToItem(0)
+                    DownloadsSubView.PLAYLISTS,
+                    DownloadsSubView.ALBUMS -> downloadedCollectionsListState.animateScrollToItem(0)
+                }
+                LibraryTab.PLAYLISTS -> playlistsListState.animateScrollToItem(0)
+                LibraryTab.SONGS -> songsListState.animateScrollToItem(0)
+                LibraryTab.ALBUMS -> albumsListState.animateScrollToItem(0)
+                LibraryTab.ARTISTS -> artistsListState.animateScrollToItem(0)
+                LibraryTab.LOCAL_FILES -> localFilesListState.animateScrollToItem(0)
+            }
+        }
+    }
 
     if (showCreatePlaylistDialog) {
         CreatePlaylistDialog(
@@ -224,7 +257,7 @@ fun LibraryScreen(
                     albumPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveAlbum,
@@ -236,6 +269,7 @@ fun LibraryScreen(
                     },
                     onShuffleAll = viewModel::shuffleTracks,
                     onDownloadAll = viewModel::downloadAll,
+                    onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
                     onToggleLike = viewModel::toggleLike,
                     onToggleDownload = viewModel::toggleDownload,
                     onArtistClick = viewModel::openArtist,
@@ -282,7 +316,7 @@ fun LibraryScreen(
                     artistPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveArtist,
@@ -410,164 +444,48 @@ fun LibraryScreen(
         LibraryTab.LOCAL_FILES -> sortedLocalFiles.size
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        // Compact single-row Library header (username + inline sort & compact sync button)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 10.dp)
-            ) {
-                val headerTitle = when (val state = authState) {
-                    is AuthState.SignedIn -> {
-                        state.accountName
-                            .substringBefore(" (")
-                            .trim()
-                            .ifEmpty { state.accountName }
-                    }
-                    AuthState.SignedOut -> strings.libraryTitle
+            val headerTitle = when (val state = authState) {
+                is AuthState.SignedIn -> {
+                    state.accountName
+                        .substringBefore(" (")
+                        .trim()
+                        .ifEmpty { state.accountName }
                 }
-                Text(
-                    text = headerTitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitleStatus = when {
-                    uiState.isSyncing -> strings.actionSyncing
-                    !uiState.syncMessage.isNullOrBlank() -> uiState.syncMessage!!
-                    authState is AuthState.SignedIn -> strings.libraryTitle
-                    else -> strings.guestModeSubtitle
-                }
-                Text(
-                    text = subtitleStatus,
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = TrebleWaveColors.Gray80,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AuthState.SignedOut -> strings.libraryTitle
             }
+            Text(
+                text = headerTitle,
+                fontFamily = InterFontFamily,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = TrebleWaveColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
-            if (authState is AuthState.SignedIn) {
-                OutlinedButton(
-                    onClick = viewModel::syncLibrary,
-                    enabled = !uiState.isSyncing,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    if (uiState.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = TrebleWaveColors.White
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    } else {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Refresh,
-                            contentDescription = strings.actionSyncLibrary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = strings.actionSyncLibrary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onNavigateToAccount,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = strings.actionSignInWithGoogle,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-                .height(40.dp)
-                .clip(RoundedCornerShape(50))
-                .background(TrebleWaveColors.Gray20)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            LibraryTab.entries.forEach { tab ->
-                val count = when (tab) {
-                    LibraryTab.DOWNLOADS -> downloadedTracks.size
-                    LibraryTab.PLAYLISTS -> playlists.size
-                    LibraryTab.SONGS -> likedTracks.size
-                    LibraryTab.ALBUMS -> albums.size
-                    LibraryTab.ARTISTS -> subscribedArtists.size
-                    LibraryTab.LOCAL_FILES -> uiState.localAudioTracks.size
-                }
-                val tabTitle = when (tab) {
-                    LibraryTab.DOWNLOADS -> strings.tabDownloads
-                    LibraryTab.PLAYLISTS -> strings.tabPlaylists
-                    LibraryTab.SONGS -> strings.tabSongs
-                    LibraryTab.ALBUMS -> strings.tabAlbums
-                    LibraryTab.ARTISTS -> strings.tabArtists
-                    LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
-                }
-                val isSelected = uiState.selectedTab == tab
-                val label = if (count > 0) "$tabTitle ($count)" else tabTitle
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isSelected) TrebleWaveColors.White else Color.Transparent)
-                        .clickable { viewModel.selectTab(tab) }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) TrebleWaveColors.Black else TrebleWaveColors.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
-        // Library Sort Bar (hidden when active Library tab has 0 items to avoid clutter)
-        if (activeTabItemCount > 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            if (activeTabItemCount > 0) {
                 Box {
                     Row(
                         modifier = Modifier
+                            .height(34.dp)
                             .clip(RoundedCornerShape(50))
                             .background(TrebleWaveColors.Gray20)
                             .clickable { showSortMenu = true }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -576,22 +494,21 @@ fun LibraryScreen(
                             tint = TrebleWaveColors.White,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = sortOptionLabel(sortOrder),
                             fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = TrebleWaveColors.White,
                             maxLines = 1,
                             softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(2.dp))
                         Icon(
                             imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = TrebleWaveColors.Gray80,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
 
@@ -632,9 +549,103 @@ fun LibraryScreen(
                     }
                 }
             }
+
+            if (authState is AuthState.SignedIn) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(TrebleWaveColors.Gray20)
+                        .clickable(enabled = !uiState.isSyncing) { viewModel.syncLibrary() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (uiState.isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = TrebleWaveColors.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Refresh,
+                            contentDescription = strings.actionSyncLibrary,
+                            tint = TrebleWaveColors.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onNavigateToAccount,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        text = strings.actionSignInWithGoogle,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        // Compact primary Library tabs pill strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .height(36.dp)
+                .clip(RoundedCornerShape(50))
+                .background(TrebleWaveColors.Gray20)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            LibraryTab.entries.forEach { tab ->
+                val count = when (tab) {
+                    LibraryTab.DOWNLOADS -> downloadedTracks.size
+                    LibraryTab.PLAYLISTS -> playlists.size
+                    LibraryTab.SONGS -> likedTracks.size
+                    LibraryTab.ALBUMS -> albums.size
+                    LibraryTab.ARTISTS -> subscribedArtists.size
+                    LibraryTab.LOCAL_FILES -> uiState.localAudioTracks.size
+                }
+                val tabTitle = when (tab) {
+                    LibraryTab.DOWNLOADS -> strings.tabDownloads
+                    LibraryTab.PLAYLISTS -> strings.tabPlaylists
+                    LibraryTab.SONGS -> strings.tabSongs
+                    LibraryTab.ALBUMS -> strings.tabAlbums
+                    LibraryTab.ARTISTS -> strings.tabArtists
+                    LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
+                }
+                val isSelected = uiState.selectedTab == tab
+                val label = if (count > 0) "$tabTitle ($count)" else tabTitle
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) TrebleWaveColors.White else Color.Transparent)
+                        .clickable { viewModel.selectTab(tab) }
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = InterFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) TrebleWaveColors.Black else TrebleWaveColors.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        HorizontalDivider(color = TrebleWaveColors.Gray20, thickness = 0.5.dp)
 
         val pullRefreshState = rememberPullToRefreshState()
 
@@ -676,13 +687,16 @@ fun LibraryScreen(
                         playlists = playlists,
                         albums = albums,
                         crossRefs = playlistTrackCrossRefs,
-                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        currentPlayingVideoId = currentPlayingVideoId,
                         downloadProgressMap = downloadProgressMap,
+                        songsListState = downloadsListState,
+                        collectionsListState = downloadedCollectionsListState,
                         onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                         onShuffleAll = viewModel::shuffleTracks,
                         onOpenDownloadedCollection = { collection, tracks ->
                             viewModel.openVirtualDownloadPlaylist(collection, tracks)
                         },
+                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
                         onToggleLike = viewModel::toggleLike,
                         onToggleDownload = viewModel::toggleDownload
                     )
@@ -695,6 +709,7 @@ fun LibraryScreen(
                         downloadedTracks = downloadedTracks,
                         crossRefs = playlistTrackCrossRefs,
                         downloadProgressMap = downloadProgressMap,
+                        listState = playlistsListState,
                         emptyMessage = if (authState is AuthState.SignedIn) {
                             "No saved playlists found. Tap '+ New Playlist' above or pull down to sync from YouTube Music."
                         } else {
@@ -704,6 +719,7 @@ fun LibraryScreen(
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = { playlistToRename = it },
                         onDeletePlaylistClick = { playlistToDelete = it },
+                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
                         animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
@@ -711,8 +727,9 @@ fun LibraryScreen(
                 LibraryTab.SONGS -> {
                     LikedSongsList(
                         tracks = sortedLikedTracks,
-                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        currentPlayingVideoId = currentPlayingVideoId,
                         downloadProgressMap = downloadProgressMap,
+                        listState = songsListState,
                         onTrackClick = { track -> viewModel.playTrack(track, sortedLikedTracks) },
                         onShuffleAll = { viewModel.shuffleTracks(sortedLikedTracks) },
                         onDownloadAll = { viewModel.downloadAll(sortedLikedTracks) },
@@ -728,6 +745,7 @@ fun LibraryScreen(
                         downloadedTracks = downloadedTracks,
                         crossRefs = playlistTrackCrossRefs,
                         downloadProgressMap = downloadProgressMap,
+                        listState = albumsListState,
                         emptyMessage = if (authState is AuthState.SignedIn) {
                             "No saved albums found. Tap 'Save' on any album page or pull down to sync from YouTube Music."
                         } else {
@@ -737,6 +755,7 @@ fun LibraryScreen(
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = null,
                         onDeletePlaylistClick = { viewModel.toggleSaveAlbum(it) },
+                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
                         animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
@@ -744,6 +763,7 @@ fun LibraryScreen(
                 LibraryTab.ARTISTS -> {
                     SavedArtistsList(
                         artists = sortedArtists,
+                        listState = artistsListState,
                         emptyMessage = if (authState is AuthState.SignedIn) {
                             "No subscribed artists yet. Tap 'Subscribe' on any artist page or pull down to sync."
                         } else {
@@ -759,7 +779,8 @@ fun LibraryScreen(
                     LocalFilesSection(
                         tracks = sortedLocalFiles,
                         isScanning = uiState.isScanningLocalFiles,
-                        currentPlayingVideoId = playerState.currentTrack?.videoId,
+                        currentPlayingVideoId = currentPlayingVideoId,
+                        listState = localFilesListState,
                         onScanLocalFiles = { viewModel.scanLocalAudioFiles(context) },
                         onTrackClick = { track -> viewModel.playTrack(track, sortedLocalFiles) },
                         onShuffleAll = { viewModel.shuffleTracks(sortedLocalFiles) }
@@ -778,6 +799,7 @@ private fun LikedSongsList(
     tracks: List<Track>,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
+    listState: LazyListState,
     onTrackClick: (Track) -> Unit,
     onShuffleAll: () -> Unit,
     onDownloadAll: () -> Unit,
@@ -802,6 +824,7 @@ private fun LikedSongsList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
@@ -900,9 +923,12 @@ private fun OrganizedDownloadsSection(
     crossRefs: List<PlaylistTrackCrossRef>,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
+    songsListState: LazyListState,
+    collectionsListState: LazyListState,
     onTrackClick: (Track, List<Track>) -> Unit,
     onShuffleAll: (List<Track>) -> Unit,
     onOpenDownloadedCollection: (Playlist, List<Track>) -> Unit,
+    onDeleteDownloadedCollection: (List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
@@ -964,21 +990,19 @@ private fun OrganizedDownloadsSection(
     }
 
     // Filter cachedTracks to show stream-cached songs that aren't already explicitly downloaded
-    // (plus fallback to all stream-cached songs so the user always sees their cached streams)
     val streamCachedOnly = remember(cachedTracks, downloadedById) {
-        val nonDownloaded = cachedTracks.filter { it.videoId !in downloadedById }
-        nonDownloaded.ifEmpty { cachedTracks }
+        cachedTracks.filter { it.videoId !in downloadedById }
     }
 
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        // Sub-view Filter Chips: All Songs | Playlists | Albums | Cached Songs
+        // Compact Sub-view Filter Chips: All Songs | Playlists | Albums | Cached Songs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DownloadsSubView.entries.forEach { subView ->
@@ -1000,13 +1024,13 @@ private fun OrganizedDownloadsSection(
                         .clip(RoundedCornerShape(50))
                         .background(if (selected) TrebleWaveColors.White else TrebleWaveColors.Gray20)
                         .clickable { onSelectSubView(subView) }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "$subLabel ($countBadge)",
                         fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         color = if (selected) TrebleWaveColors.Black else TrebleWaveColors.White,
                         maxLines = 1,
@@ -1016,7 +1040,7 @@ private fun OrganizedDownloadsSection(
             }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        HorizontalDivider(color = TrebleWaveColors.Gray20, thickness = 0.5.dp)
 
         when (selectedSubView) {
             DownloadsSubView.ALL_SONGS -> {
@@ -1025,6 +1049,7 @@ private fun OrganizedDownloadsSection(
                     isCachedSection = false,
                     currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
+                    listState = songsListState,
                     onTrackClick = { track -> onTrackClick(track, downloadedTracks) },
                     onShuffleAll = { onShuffleAll(downloadedTracks) },
                     onToggleLike = onToggleLike,
@@ -1035,18 +1060,22 @@ private fun OrganizedDownloadsSection(
             DownloadsSubView.PLAYLISTS -> {
                 DownloadedCollectionsList(
                     groups = downloadedPlaylistGroups,
+                    listState = collectionsListState,
                     emptyTitle = "No downloaded playlists yet",
                     emptySubtitle = "Open any playlist and tap the download button to save its songs for offline listening.",
-                    onGroupClick = onOpenDownloadedCollection
+                    onGroupClick = onOpenDownloadedCollection,
+                    onDeleteDownloadedCollection = onDeleteDownloadedCollection
                 )
             }
 
             DownloadsSubView.ALBUMS -> {
                 DownloadedCollectionsList(
                     groups = downloadedAlbumGroups,
+                    listState = collectionsListState,
                     emptyTitle = "No downloaded albums yet",
                     emptySubtitle = "Download songs from an album or tap the download button on an album header to see it organized here.",
-                    onGroupClick = onOpenDownloadedCollection
+                    onGroupClick = onOpenDownloadedCollection,
+                    onDeleteDownloadedCollection = onDeleteDownloadedCollection
                 )
             }
 
@@ -1056,6 +1085,7 @@ private fun OrganizedDownloadsSection(
                     isCachedSection = true,
                     currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
+                    listState = songsListState,
                     onTrackClick = { track -> onTrackClick(track, streamCachedOnly) },
                     onShuffleAll = { onShuffleAll(streamCachedOnly) },
                     onToggleLike = onToggleLike,
@@ -1069,10 +1099,51 @@ private fun OrganizedDownloadsSection(
 @Composable
 private fun DownloadedCollectionsList(
     groups: List<Pair<Playlist, List<Track>>>,
+    listState: LazyListState,
     emptyTitle: String,
     emptySubtitle: String,
-    onGroupClick: (Playlist, List<Track>) -> Unit
+    onGroupClick: (Playlist, List<Track>) -> Unit,
+    onDeleteDownloadedCollection: (List<Track>) -> Unit
 ) {
+    val contextMenu = LocalItemContextMenuHandler.current
+    var pendingDeleteGroup by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
+
+    pendingDeleteGroup?.let { (collection, offlineTracks) ->
+        val isAlbum = collection.isAlbum &&
+            !collection.playlistId.startsWith("VL") &&
+            !collection.playlistId.startsWith("PL") &&
+            !collection.playlistId.startsWith("LOCAL_PL_")
+        OpaqueModalDialog(
+            title = if (isAlbum) "Delete downloaded album?" else "Delete downloaded playlist?",
+            onDismissRequest = { pendingDeleteGroup = null },
+            content = {
+                Text(
+                    text = "Remove ${offlineTracks.size} downloaded ${if (offlineTracks.size == 1) "song" else "songs"} from \"${collection.title}\"? The ${if (isAlbum) "album" else "playlist"} itself will NOT be deleted.",
+                    fontFamily = InterFontFamily,
+                    color = TrebleWaveColors.Gray80,
+                    fontSize = 14.sp
+                )
+            },
+            actions = {
+                TextButton(onClick = { pendingDeleteGroup = null }) {
+                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                }
+                TextButton(
+                    onClick = {
+                        pendingDeleteGroup = null
+                        onDeleteDownloadedCollection(offlineTracks)
+                    }
+                ) {
+                    Text(
+                        text = "Delete downloads",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        )
+    }
+
     if (groups.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1109,6 +1180,7 @@ private fun DownloadedCollectionsList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
@@ -1119,7 +1191,11 @@ private fun DownloadedCollectionsList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onGroupClick(collection, offlineTracks) }
+                    .pressableLongClickable(
+                        pressedScale = 0.98f,
+                        onLongClick = { contextMenu?.onOpenCollectionMenu?.invoke(collection, offlineTracks) },
+                        onClick = { onGroupClick(collection, offlineTracks) }
+                    )
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1128,7 +1204,7 @@ private fun DownloadedCollectionsList(
                     thumbnailUrl = collection.thumbnailUrl ?: offlineTracks.firstOrNull()?.thumbnailUrl,
                     contentDescription = collection.title,
                     cornerRadius = 10.dp,
-                    targetSizePx = 512,
+                    targetSizePx = 256,
                     placeholderIcon = if (collection.isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                     modifier = Modifier.size(52.dp)
                 )
@@ -1152,19 +1228,28 @@ private fun DownloadedCollectionsList(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    imageVector = MaterialSymbolsRounded.DownloadDone,
-                    contentDescription = "Offline",
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .size(18.dp)
-                )
-                Icon(
-                    imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
-                    contentDescription = "Open",
-                    tint = TrebleWaveColors.Gray80
-                )
+                IconButton(
+                    onClick = { pendingDeleteGroup = collection to offlineTracks },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.Delete,
+                        contentDescription = if (collection.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                        tint = TrebleWaveColors.Gray80,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { contextMenu?.onOpenCollectionMenu?.invoke(collection, offlineTracks) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.MoreVert,
+                        contentDescription = "Options",
+                        tint = TrebleWaveColors.Gray80,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             HorizontalDivider(color = TrebleWaveColors.Gray20)
         }
@@ -1177,6 +1262,7 @@ private fun DownloadedSongsList(
     isCachedSection: Boolean,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
+    listState: LazyListState,
     onTrackClick: (Track) -> Unit,
     onShuffleAll: () -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -1222,6 +1308,7 @@ private fun DownloadedSongsList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
@@ -1315,14 +1402,17 @@ private fun PlaylistsList(
     downloadedTracks: List<Track>,
     crossRefs: List<PlaylistTrackCrossRef>,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
+    listState: LazyListState,
     emptyMessage: String,
     onCreatePlaylistClick: (() -> Unit)?,
     onPlaylistClick: (Playlist) -> Unit,
     onRenamePlaylistClick: ((Playlist) -> Unit)?,
     onDeletePlaylistClick: ((Playlist) -> Unit)?,
+    onDeleteDownloadedCollection: ((List<Track>) -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val contextMenu = LocalItemContextMenuHandler.current
     val downloadedById = remember(downloadedTracks) {
         downloadedTracks.associateBy { it.videoId }
     }
@@ -1382,6 +1472,7 @@ private fun PlaylistsList(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
         ) {
@@ -1395,6 +1486,10 @@ private fun PlaylistsList(
                     ?: refsByPlaylist["VL${playlist.playlistId}"]
                     ?: refsByPlaylist[playlist.playlistId.removePrefix("VL")]
                     ?: emptyList()
+
+                val downloadedInCollection = remember(refs, downloadedById) {
+                    refs.mapNotNull { downloadedById[it.videoId] }.distinctBy { it.videoId }
+                }
 
                 var dlCount = 0
                 var activeDownloadingCount = 0
@@ -1425,7 +1520,16 @@ private fun PlaylistsList(
                             placementSpec = TrebleMotion.spatialDefault(reducedMotion),
                             fadeOutSpec = tween(if (reducedMotion) 0 else 140)
                         )
-                        .pressableClickable(pressedScale = 0.98f) { onPlaylistClick(playlist) }
+                        .pressableLongClickable(
+                            pressedScale = 0.98f,
+                            onLongClick = {
+                                contextMenu?.onOpenCollectionMenu?.invoke(
+                                    playlist,
+                                    downloadedInCollection.takeIf { it.isNotEmpty() }
+                                )
+                            },
+                            onClick = { onPlaylistClick(playlist) }
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -1438,7 +1542,7 @@ private fun PlaylistsList(
                             thumbnailUrl = playlist.thumbnailUrl,
                             contentDescription = playlist.title,
                             cornerRadius = 10.dp,
-                            targetSizePx = 512,
+                            targetSizePx = 256,
                             placeholderIcon = if (playlist.isAlbum) {
                                 MaterialSymbolsRounded.Album
                             } else {
@@ -1509,7 +1613,7 @@ private fun PlaylistsList(
                             )
                         }
 
-                        if (onRenamePlaylistClick != null || onDeletePlaylistClick != null) {
+                        if (onRenamePlaylistClick != null || onDeletePlaylistClick != null || (downloadedInCollection.isNotEmpty() && onDeleteDownloadedCollection != null)) {
                             Box {
                                 IconButton(
                                     onClick = { showRowMenu = true },
@@ -1527,6 +1631,28 @@ private fun PlaylistsList(
                                     onDismissRequest = { showRowMenu = false },
                                     modifier = Modifier.background(TrebleWaveColors.Gray20)
                                 ) {
+                                    if (downloadedInCollection.isNotEmpty() && onDeleteDownloadedCollection != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (playlist.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    fontFamily = InterFontFamily
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = MaterialSymbolsRounded.Delete,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            },
+                                            onClick = {
+                                                showRowMenu = false
+                                                onDeleteDownloadedCollection(downloadedInCollection)
+                                            }
+                                        )
+                                    }
                                     if (onRenamePlaylistClick != null) {
                                         DropdownMenuItem(
                                             text = {
@@ -1591,12 +1717,14 @@ private fun PlaylistsList(
 @Composable
 private fun SavedArtistsList(
     artists: List<ArtistItem>,
+    listState: LazyListState,
     emptyMessage: String,
     onArtistClick: (ArtistItem) -> Unit,
     onUnsubscribeClick: (ArtistItem) -> Unit,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val contextMenu = LocalItemContextMenuHandler.current
     if (artists.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1632,6 +1760,7 @@ private fun SavedArtistsList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
@@ -1652,7 +1781,11 @@ private fun SavedArtistsList(
                         placementSpec = TrebleMotion.spatialDefault(reducedMotion),
                         fadeOutSpec = tween(if (reducedMotion) 0 else 140)
                     )
-                    .pressableClickable(pressedScale = 0.98f) { onArtistClick(artist) }
+                    .pressableLongClickable(
+                        pressedScale = 0.98f,
+                        onLongClick = { contextMenu?.onOpenArtistMenu?.invoke(artist) },
+                        onClick = { onArtistClick(artist) }
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -1665,7 +1798,7 @@ private fun SavedArtistsList(
                         thumbnailUrl = artist.highResThumbnailUrl,
                         contentDescription = artist.name,
                         cornerRadius = 26.dp,
-                        targetSizePx = 512,
+                        targetSizePx = 256,
                         placeholderIcon = MaterialSymbolsRounded.Person,
                         modifier = Modifier
                             .size(52.dp)
@@ -1853,6 +1986,7 @@ private fun LocalFilesSection(
     tracks: List<Track>,
     isScanning: Boolean,
     currentPlayingVideoId: String?,
+    listState: LazyListState,
     onScanLocalFiles: () -> Unit,
     onTrackClick: (Track) -> Unit,
     onShuffleAll: () -> Unit
@@ -2000,6 +2134,7 @@ private fun LocalFilesSection(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {

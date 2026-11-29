@@ -5,6 +5,7 @@ import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.YtmDatabase
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.InnerTubeClient
+import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
@@ -54,6 +55,13 @@ class AppContainer(context: Context) {
         )
     }
 
+    val lyricsFetcher: LyricsFetcher by lazy {
+        LyricsFetcher(
+            okHttpClient = okHttpClient,
+            innerTubeClient = innerTubeClient
+        )
+    }
+
     val artworkLoader: ArtworkLoader by lazy {
         ArtworkLoader(
             context = appContext,
@@ -70,7 +78,9 @@ class AppContainer(context: Context) {
             trackDao = database.trackDao(),
             playlistDao = database.playlistDao(),
             artistDao = database.artistDao(),
-            appPreferences = appPreferences
+            appPreferences = appPreferences,
+            lyricsFetcher = lyricsFetcher,
+            streamResolver = streamResolver
         )
     }
 

@@ -126,6 +126,37 @@ enum class TenBandEqPreset(
     }
 }
 
+enum class NowPlayingBackgroundStyle(
+    val label: String,
+    val subtitle: String
+) {
+    DEFAULT("Default", "Full-screen blurred album artwork"),
+    SIMPLE("Simple", "Ambient color gradient or solid background");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?, fallback: NowPlayingBackgroundStyle): NowPlayingBackgroundStyle {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
+        }
+    }
+}
+
+enum class LyricsProvider(
+    val label: String,
+    val subtitle: String
+) {
+    LRCLIB("LRCLIB", "Open synced LRC & plain lyrics"),
+    LYRICFIND("LyricFind", "Licensed lyrics catalog"),
+    GENIUS("Genius", "Community lyrics database"),
+    MUSIXMATCH("Musixmatch", "Synced & plain lyrics catalog"),
+    YOUTUBE_MUSIC("YouTube Music", "Official YouTube Music lyrics");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?, fallback: LyricsProvider): LyricsProvider {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
+        }
+    }
+}
+
 data class UserSettings(
     val wifiQuality: AudioQuality = AudioQuality.HIGH,
     val mobileQuality: AudioQuality = AudioQuality.MEDIUM,
@@ -137,6 +168,8 @@ data class UserSettings(
     val audioCacheLimitMb: Int = 512, // 256, 512, 1024, 2048, -1 (Unlimited)
     val imageCacheLimitMb: Int = 250, // 100, 250, 500
     val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
+    val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
+    val lyricsProvider: LyricsProvider = LyricsProvider.LRCLIB,
     val dynamicNowPlayingColors: Boolean = true,
     val highResArtwork: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -233,6 +266,14 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_THEME_MODE, null),
                 ThemeMode.PURE_BLACK
             ),
+            nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
+                prefs.getString(KEY_NOW_PLAYING_BG_STYLE, null),
+                NowPlayingBackgroundStyle.DEFAULT
+            ),
+            lyricsProvider = LyricsProvider.fromNameOrDefault(
+                prefs.getString(KEY_LYRICS_PROVIDER, null),
+                LyricsProvider.LRCLIB
+            ),
             dynamicNowPlayingColors = prefs.getBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true),
             highResArtwork = prefs.getBoolean(KEY_HIGH_RES_ARTWORK, true),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
@@ -256,6 +297,8 @@ class AppPreferences(context: Context) {
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, updated.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, updated.imageCacheLimitMb)
             .putString(KEY_THEME_MODE, updated.themeMode.name)
+            .putString(KEY_NOW_PLAYING_BG_STYLE, updated.nowPlayingBackgroundStyle.name)
+            .putString(KEY_LYRICS_PROVIDER, updated.lyricsProvider.name)
             .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, updated.dynamicNowPlayingColors)
             .putBoolean(KEY_HIGH_RES_ARTWORK, updated.highResArtwork)
             .putString(KEY_APP_LANGUAGE, updated.appLanguage.code)
@@ -281,6 +324,10 @@ class AppPreferences(context: Context) {
     fun setAudioCacheLimitMb(limitMb: Int) = updateSettings { it.copy(audioCacheLimitMb = limitMb) }
     fun setImageCacheLimitMb(limitMb: Int) = updateSettings { it.copy(imageCacheLimitMb = limitMb) }
     fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
+    fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
+        updateSettings { it.copy(nowPlayingBackgroundStyle = style) }
+    fun setLyricsProvider(provider: LyricsProvider) =
+        updateSettings { it.copy(lyricsProvider = provider) }
     fun setDynamicNowPlayingColors(enabled: Boolean) = updateSettings { it.copy(dynamicNowPlayingColors = enabled) }
     fun setHighResArtwork(enabled: Boolean) = updateSettings { it.copy(highResArtwork = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
@@ -344,7 +391,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -357,6 +404,8 @@ class AppPreferences(context: Context) {
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
                 put("themeMode", s.themeMode.name)
+                put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
+                put("lyricsProvider", s.lyricsProvider.name)
                 put("dynamicNowPlayingColors", s.dynamicNowPlayingColors)
                 put("highResArtwork", s.highResArtwork)
                 put("appLanguage", s.appLanguage.code)
@@ -424,6 +473,14 @@ class AppPreferences(context: Context) {
                 settingsObj["themeMode"]?.jsonPrimitive?.contentOrNull,
                 current.themeMode
             ),
+            nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
+                settingsObj["nowPlayingBackgroundStyle"]?.jsonPrimitive?.contentOrNull,
+                current.nowPlayingBackgroundStyle
+            ),
+            lyricsProvider = LyricsProvider.fromNameOrDefault(
+                settingsObj["lyricsProvider"]?.jsonPrimitive?.contentOrNull,
+                current.lyricsProvider
+            ),
             dynamicNowPlayingColors = settingsObj["dynamicNowPlayingColors"]?.jsonPrimitive?.booleanOrNull
                 ?: current.dynamicNowPlayingColors,
             highResArtwork = settingsObj["highResArtwork"]?.jsonPrimitive?.booleanOrNull
@@ -471,6 +528,8 @@ class AppPreferences(context: Context) {
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_NOW_PLAYING_BG_STYLE = "now_playing_bg_style"
+        private const val KEY_LYRICS_PROVIDER = "lyrics_provider"
         private const val KEY_DYNAMIC_NOW_PLAYING_COLORS = "dynamic_now_playing_colors"
         private const val KEY_HIGH_RES_ARTWORK = "high_res_artwork"
         private const val KEY_APP_LANGUAGE = "app_language"

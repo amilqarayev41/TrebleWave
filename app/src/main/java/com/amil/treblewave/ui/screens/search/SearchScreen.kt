@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,10 +40,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -63,7 +68,9 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
+import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
@@ -77,18 +84,29 @@ private const val INITIAL_SECTION_LIMIT = 5
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
+    retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val currentPlayingVideoId by viewModel.currentPlayingVideoId.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
+
+    // Double-tapping the Search bottom nav button automatically focuses the search bar & shows keyboard
+    LaunchedEffect(retapTrigger) {
+        if (retapTrigger > 0) {
+            kotlinx.coroutines.delay(60L)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     AnimatedContent(
         targetState = uiState.activeDetail,
@@ -142,7 +160,7 @@ fun SearchScreen(
                     artistPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveArtist,
@@ -180,7 +198,7 @@ fun SearchScreen(
                     albumPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveAlbum,
@@ -188,6 +206,7 @@ fun SearchScreen(
                     onPlayAll = viewModel::playAllTracks,
                     onShuffleAll = viewModel::shuffleAllTracks,
                     onDownloadAll = viewModel::onDownloadAll,
+                    onDeleteDownloadedCollection = viewModel::onDeleteDownloadedCollection,
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
                     onArtistClick = viewModel::openArtist,
@@ -205,6 +224,7 @@ fun SearchScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(TrebleWaveColors.Black)
+                        .statusBarsPadding()
                 ) {
         // 1. Top Pill Search Bar (#202020 surface, #808080 search icon, #FFFFFF input text at 32px/16sp)
         Box(
@@ -260,7 +280,9 @@ fun SearchScreen(
                                 viewModel.performSearch(recordInHistory = true, hideSuggestions = true)
                             }
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
                     )
                 }
 
@@ -448,7 +470,7 @@ fun SearchScreen(
                                 is SearchTopResult.TrackResult -> {
                                     TrackListItem(
                                         track = topResult.track,
-                                        isCurrentTrack = playerState.currentTrack?.videoId == topResult.track.videoId,
+                                        isCurrentTrack = currentPlayingVideoId == topResult.track.videoId,
                                         onTrackClick = { clicked ->
                                             keyboardController?.hide()
                                             val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
@@ -514,7 +536,7 @@ fun SearchScreen(
                         ) { track ->
                             TrackListItem(
                                 track = track,
-                                isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                                isCurrentTrack = currentPlayingVideoId == track.videoId,
                                 onTrackClick = { clicked ->
                                     keyboardController?.hide()
                                     viewModel.onTrackSelected(clicked, results.songs)
@@ -666,7 +688,7 @@ fun SearchScreen(
                         ) { video ->
                             VideoSearchResultRow(
                                 track = video,
-                                isCurrentTrack = playerState.currentTrack?.videoId == video.videoId,
+                                isCurrentTrack = currentPlayingVideoId == video.videoId,
                                 onClick = {
                                     focusManager.clearFocus()
                                     keyboardController?.hide()
@@ -906,10 +928,15 @@ private fun ArtistSearchResultRow(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.98f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -918,7 +945,7 @@ private fun ArtistSearchResultRow(
             thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 24.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Person,
             modifier = Modifier
                 .size(48.dp)
@@ -960,10 +987,15 @@ private fun AlbumSearchResultRow(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.98f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -972,7 +1004,7 @@ private fun AlbumSearchResultRow(
             thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 10.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Album,
             modifier = Modifier
                 .size(48.dp)
@@ -1021,10 +1053,15 @@ private fun PlaylistSearchResultRow(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressableClickable(pressedScale = 0.98f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.98f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1033,7 +1070,7 @@ private fun PlaylistSearchResultRow(
             thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
             cornerRadius = 10.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
             modifier = Modifier
                 .size(48.dp)
@@ -1074,10 +1111,15 @@ private fun VideoSearchResultRow(
     isCurrentTrack: Boolean,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.98f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1092,7 +1134,7 @@ private fun VideoSearchResultRow(
                 thumbnailUrl = track.thumbnailUrl,
                 contentDescription = track.title,
                 cornerRadius = 8.dp,
-                targetSizePx = 512,
+                targetSizePx = 256,
                 placeholderIcon = MaterialSymbolsRounded.OndemandVideo,
                 modifier = Modifier.fillMaxSize()
             )

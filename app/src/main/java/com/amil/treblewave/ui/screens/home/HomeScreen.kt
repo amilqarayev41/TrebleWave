@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
@@ -46,6 +48,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,7 +70,9 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.TrackListItem
+import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
@@ -78,16 +83,24 @@ import com.amil.treblewave.ui.theme.TrebleWaveColors
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val currentPlayingVideoId by viewModel.currentPlayingVideoId.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
 
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
+    val homeListState = rememberLazyListState()
+
+    LaunchedEffect(retapTrigger) {
+        if (retapTrigger > 0) {
+            homeListState.animateScrollToItem(0)
+        }
+    }
 
     AnimatedContent(
         targetState = uiState.activeDetail,
@@ -141,7 +154,7 @@ fun HomeScreen(
                     artistPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveArtist,
@@ -179,7 +192,7 @@ fun HomeScreen(
                     albumPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
                     errorMessage = activeDetail.errorMessage,
-                    currentPlayingVideoId = playerState.currentTrack?.videoId,
+                    currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onBack = viewModel::navigateBackFromDetail,
                     onRetry = viewModel::retryActiveAlbum,
@@ -187,6 +200,7 @@ fun HomeScreen(
                     onPlayAll = viewModel::playAllTracks,
                     onShuffleAll = viewModel::shuffleAllTracks,
                     onDownloadAll = viewModel::onDownloadAll,
+                    onDeleteDownloadedCollection = viewModel::onDeleteDownloadedCollection,
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
                     onArtistClick = viewModel::openArtist,
@@ -206,12 +220,18 @@ fun HomeScreen(
                             moodChips = uiState.feed.moodChips,
                             selectedMood = uiState.selectedMood,
                             onMoodSelected = viewModel::onMoodSelected,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
                         )
                     }
 
                     uiState.errorMessage != null && uiState.feed.isEmpty -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                        ) {
                             TrebleWaveBrandHeader()
                             HomeMoodChipsRow(
                                 moodChips = uiState.feed.moodChips,
@@ -267,12 +287,17 @@ fun HomeScreen(
                                     isRefreshing = uiState.isRefreshing,
                                     containerColor = TrebleWaveColors.Gray20,
                                     color = TrebleWaveColors.White,
-                                    modifier = Modifier.align(Alignment.TopCenter)
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
                                 )
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
                         ) {
                             LazyColumn(
+                                state = homeListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
                             ) {
@@ -321,7 +346,7 @@ fun HomeScreen(
                                                     columnTracks.forEach { track ->
                                                         TrackListItem(
                                                             track = track,
-                                                            isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                                                            isCurrentTrack = currentPlayingVideoId == track.videoId,
                                                             onTrackClick = { clicked ->
                                                                 viewModel.onTrackSelected(clicked, feed.recents)
                                                             },
@@ -934,17 +959,22 @@ private fun TopPickSongCard(
     track: Track,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Column(
         modifier = Modifier
             .width(108.dp)
-            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.96f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
+                onClick = onClick
+            )
     ) {
         ArtworkImage(
             videoId = track.videoId,
             thumbnailUrl = track.thumbnailUrl,
             contentDescription = track.title,
             cornerRadius = 16.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             modifier = Modifier.size(108.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -983,10 +1013,15 @@ private fun FavouriteArtistCircleItem(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Column(
         modifier = Modifier
             .width(100.dp)
-            .pressableClickable(pressedScale = 0.96f, onClick = onClick),
+            .pressableLongClickable(
+                pressedScale = 0.96f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
+                onClick = onClick
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         ArtworkImage(
@@ -994,7 +1029,7 @@ private fun FavouriteArtistCircleItem(
             thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
             cornerRadius = 50.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Person,
             modifier = Modifier
                 .size(100.dp)
@@ -1024,17 +1059,22 @@ private fun HomeAlbumCard(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Column(
         modifier = Modifier
             .width(108.dp)
-            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.96f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                onClick = onClick
+            )
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
             cornerRadius = 16.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Album,
             modifier = Modifier
                 .size(108.dp)
@@ -1079,17 +1119,22 @@ private fun HomePlaylistCard(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     Column(
         modifier = Modifier
             .width(108.dp)
-            .pressableClickable(pressedScale = 0.96f, onClick = onClick)
+            .pressableLongClickable(
+                pressedScale = 0.96f,
+                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
+                onClick = onClick
+            )
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
             cornerRadius = 16.dp,
-            targetSizePx = 512,
+            targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
             modifier = Modifier
                 .size(108.dp)

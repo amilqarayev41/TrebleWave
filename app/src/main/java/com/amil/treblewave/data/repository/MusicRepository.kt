@@ -15,6 +15,8 @@ import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.ExportedLocalPlaylist
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.InnerTubeParser
+import com.amil.treblewave.data.remote.LyricsFetcher
+import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
@@ -55,7 +57,9 @@ class MusicRepository(
     private val trackDao: TrackDao,
     private val playlistDao: PlaylistDao,
     private val artistDao: ArtistDao,
-    private val appPreferences: AppPreferences
+    private val appPreferences: AppPreferences,
+    private val lyricsFetcher: LyricsFetcher,
+    private val streamResolver: StreamResolver? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -1662,7 +1666,7 @@ class MusicRepository(
         trackDao.upsertTracks(entities)
     }
 
-    suspend fun toggleLike(track: Track) {
+    suspend fun toggleLike(track: Track): Boolean {
         val existing = trackDao.getTrackById(track.videoId)
         val newLiked = !(existing?.isLiked ?: track.isLiked)
         if (existing == null) {
@@ -1671,11 +1675,33 @@ class MusicRepository(
             trackDao.updateLikedState(track.videoId, newLiked)
         }
 
-        if (authManager.isSignedIn) {
-            runCatching {
-                innerTubeClient.setTrackLikeRemote(track.videoId, newLiked)
+        if (authManager.isSignedIn && !track.isLocalFile) {
+            val remoteIds = buildSet {
+                add(track.videoId)
+                if (!newLiked) {
+                    streamResolver?.getEffectiveCacheKey(track.videoId)
+                        ?.takeIf { it.isNotBlank() && !it.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) }
+                        ?.let { add(it) }
+                }
             }
+            val remoteResult = runCatchingCancellable {
+                innerTubeClient.syncAuthenticatedSessionConfig()
+                for (vid in remoteIds) {
+                    innerTubeClient.setTrackLikeRemote(vid, newLiked)
+                }
+            }
+            remoteResult.fold(
+                onSuccess = {
+                    val action = if (newLiked) "Liked" else "Removed like on"
+                    appPreferences.addSyncLog("$action ${track.title} (${remoteIds.joinToString()})")
+                },
+                onFailure = { err ->
+                    val action = if (newLiked) "Like" else "Unlike"
+                    appPreferences.addSyncLog("$action failed for ${track.title}: ${err.localizedMessage}")
+                }
+            )
         }
+        return newLiked
     }
 
     suspend fun updateDownloadState(videoId: String, state: DownloadState) {
@@ -2010,63 +2036,20 @@ class MusicRepository(
     private val relatedCache = ConcurrentHashMap<String, RelatedContent>()
 
     /**
-     * Fetches time-synced LRC lyrics (with auto-scroll support) and YouTube Music official lyrics
-     * (`MPLYt_...` via `/next` -> `/browse`) in parallel, falling back cleanly when one source is unavailable.
+     * Fetches lyrics using the user's selected [LyricsProvider] (`LRCLIB`, `LyricFind`, `Genius`,
+     * `Musixmatch`, or `YouTube Music`), with clean fallback when the primary provider has no match.
      */
     suspend fun fetchTrackLyrics(track: Track): Result<TrackLyrics> = runCatchingCancellable {
-        lyricsCache[track.videoId]?.let { return@runCatchingCancellable it }
+        val provider = appPreferences.settings.value.lyricsProvider
+        val cacheKey = "${provider.name}:${track.videoId}"
+        lyricsCache[cacheKey]?.let { return@runCatchingCancellable it }
 
-        coroutineScope {
-            val lrcDeferred = async {
-                innerTubeClient.fetchLrcLibLyrics(
-                    trackTitle = track.title,
-                    artistName = track.artist,
-                    durationSeconds = track.durationSeconds
-                )
-            }
-            val ytmLyricsDeferred = async {
-                runCatchingCancellable {
-                    val nextRoot = innerTubeClient.next(
-                        videoId = track.videoId,
-                        playlistId = "RDAMVM${track.videoId}",
-                        includeAuth = false
-                    )
-                    val nextData = InnerTubeParser.parseNextResponse(
-                        root = nextRoot,
-                        excludeVideoId = track.videoId
-                    )
-                    val lyricsBrowseId = nextData.lyricsBrowseId ?: return@runCatchingCancellable null
-                    val browseRoot = innerTubeClient.browse(
-                        browseId = lyricsBrowseId,
-                        includeAuth = false
-                    )
-                    InnerTubeParser.parseLyricsBrowse(browseRoot)
-                }.getOrNull()
-            }
-
-            val lrcPair = lrcDeferred.await()
-            val ytmPair = ytmLyricsDeferred.await()
-
-            val syncedLines = InnerTubeParser.parseLrcSyncedLyrics(lrcPair?.first)
-            val plainLyrics = ytmPair?.first
-                ?: lrcPair?.second
-                ?: syncedLines.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
-            val source = when {
-                syncedLines.isNotEmpty() -> ytmPair?.second ?: "Source: Synced LRC"
-                ytmPair?.second != null -> ytmPair.second
-                !lrcPair?.second.isNullOrBlank() -> "Source: LRCLIB"
-                else -> null
-            }
-
-            TrackLyrics(
-                videoId = track.videoId,
-                syncedLines = syncedLines,
-                plainLyrics = plainLyrics,
-                source = source
-            ).also { resolved ->
-                if (!resolved.isEmpty) {
-                    lyricsCache[track.videoId] = resolved
-                }
+        lyricsFetcher.fetchLyrics(
+            track = track,
+            preferredProvider = provider
+        ).also { resolved ->
+            if (!resolved.isEmpty) {
+                lyricsCache[cacheKey] = resolved
             }
         }
     }

@@ -129,9 +129,10 @@ fun ArtworkImage(
                 )
             }
 
-            if (effectiveBitmap != null) {
+            val imageBitmap = remember(effectiveBitmap) { effectiveBitmap?.asImageBitmap() }
+            if (imageBitmap != null) {
                 Image(
-                    bitmap = effectiveBitmap.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.Center,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,14 +81,20 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.components.ArtistOptionsBottomSheet
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
+import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalArtworkLoader
+import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import com.amil.treblewave.ui.components.MiniPlayerBar
 import com.amil.treblewave.ui.components.NowPlayingSheet
 import com.amil.treblewave.ui.components.TrackActionHandler
+import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.i18n.stringsForLanguage
 import com.amil.treblewave.ui.motion.LocalIsPlaying
@@ -134,6 +141,14 @@ fun YtmNavHost(
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
     val downloadProgressMap by appContainer.downloadRepository.downloadProgress.collectAsStateWithLifecycle()
     val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
+    val likedTracks by appContainer.musicRepository.observeLikedTracks()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val likedTrackIds = remember(likedTracks) {
+        likedTracks.mapTo(HashSet()) { it.videoId }
+    }
+    val subscribedArtists by appContainer.musicRepository.observeSubscribedArtists()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
     val appStrings = remember(userSettings.appLanguage) {
         stringsForLanguage(userSettings.appLanguage)
     }
@@ -141,14 +156,53 @@ fun YtmNavHost(
     val floatingBottomInsetDp = with(density) { floatingBottomInsetPx.toDp() }
     val scope = rememberCoroutineScope()
 
-    var showNowPlayingSheet by remember { mutableStateOf(false) }
+    // Continuous 1:1 expand progress (0f = collapsed mini-player, 1f = full-screen Now Playing)
+    val playerExpandProgress = remember { Animatable(0f) }
+    var wasExpandedBeforeDrag by remember { mutableStateOf(false) }
+    var isDraggingPlayer by remember { mutableStateOf(false) }
+
+    // Monotonic re-tap triggers for double-tapping bottom navigation tabs
+    var homeRetapTrigger by remember { mutableIntStateOf(0) }
+    var searchRetapTrigger by remember { mutableIntStateOf(0) }
+    var libraryRetapTrigger by remember { mutableIntStateOf(0) }
+    var profileRetapTrigger by remember { mutableIntStateOf(0) }
+
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
 
-    LaunchedEffect(showNowPlayingSheet) {
-        if (showNowPlayingSheet) {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
+    // Global long-press context menu targets
+    var contextMenuTrack by remember { mutableStateOf<Track?>(null) }
+    var contextMenuCollection by remember { mutableStateOf<Pair<Playlist, List<Track>?>?>(null) }
+    var contextMenuArtist by remember { mutableStateOf<ArtistItem?>(null) }
+
+    // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
+    LaunchedEffect(likedTrackIds) {
+        appContainer.playerConnection.syncLikedTrackIds(likedTrackIds)
+    }
+
+    LaunchedEffect(playerState.currentTrack == null) {
+        if (playerState.currentTrack == null && playerExpandProgress.value > 0f) {
+            playerExpandProgress.snapTo(0f)
+        }
+    }
+
+    fun expandNowPlaying() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        scope.launch {
+            playerExpandProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = TrebleMotion.spatialDefault(reducedMotion)
+            )
+        }
+    }
+
+    fun collapseNowPlaying() {
+        scope.launch {
+            playerExpandProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = TrebleMotion.spatialDefault(reducedMotion)
+            )
         }
     }
 
@@ -188,21 +242,40 @@ fun YtmNavHost(
     val latestRoute by androidx.compose.runtime.rememberUpdatedState(currentRoute)
 
     fun navigateToTab(screen: Screen) {
+        if (latestRoute == screen.route) {
+            // Re-tapping active tab: Home/Library/Profile scroll to top; Search opens keyboard
+            when (screen) {
+                Screen.HOME -> {
+                    homeViewModel.clearDetailStack()
+                    homeRetapTrigger++
+                }
+                Screen.SEARCH -> {
+                    searchViewModel.clearDetailStack()
+                    searchRetapTrigger++
+                }
+                Screen.LIBRARY -> {
+                    libraryViewModel.clearDetailStack()
+                    libraryRetapTrigger++
+                }
+                Screen.PROFILE -> {
+                    profileRetapTrigger++
+                }
+            }
+            return
+        }
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (latestRoute != screen.route) {
-            navController.navigate(screen.route) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
-                }
-                launchSingleTop = true
-                restoreState = true
+        navController.navigate(screen.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
             }
+            launchSingleTop = true
+            restoreState = true
         }
     }
 
     fun openArtistDestination(artist: ArtistItem) {
-        showNowPlayingSheet = false
+        collapseNowPlaying()
         when (latestRoute) {
             Screen.HOME.route -> homeViewModel.openArtist(artist)
             Screen.LIBRARY.route -> libraryViewModel.openArtist(artist)
@@ -215,7 +288,7 @@ fun YtmNavHost(
     }
 
     fun openAlbumOrPlaylistDestination(playlist: Playlist) {
-        showNowPlayingSheet = false
+        collapseNowPlaying()
         when (latestRoute) {
             Screen.HOME.route -> homeViewModel.openAlbumOrPlaylist(playlist)
             Screen.LIBRARY.route -> libraryViewModel.openPlaylist(playlist)
@@ -228,7 +301,7 @@ fun YtmNavHost(
     }
 
     fun navigateToArtistForTrack(track: Track) {
-        showNowPlayingSheet = false
+        collapseNowPlaying()
         scope.launch {
             val result = appContainer.musicRepository.resolveArtistForTrack(track)
             result.fold(
@@ -248,7 +321,7 @@ fun YtmNavHost(
     }
 
     fun navigateToAlbumForTrack(track: Track) {
-        showNowPlayingSheet = false
+        collapseNowPlaying()
         val directAlbumId = track.albumId?.takeIf { it.startsWith("MPREb_") }
         if (directAlbumId != null) {
             openAlbumOrPlaylistDestination(
@@ -324,18 +397,205 @@ fun YtmNavHost(
         )
     }
 
+    val itemContextMenuHandler = remember {
+        ItemContextMenuHandler(
+            onOpenTrackMenu = { track -> contextMenuTrack = track },
+            onOpenCollectionMenu = { collection, knownTracks ->
+                contextMenuCollection = collection to knownTracks
+            },
+            onOpenArtistMenu = { artist -> contextMenuArtist = artist }
+        )
+    }
+
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalArtworkLoader provides appContainer.artworkLoader,
             LocalTrackActionHandler provides trackActionHandler,
+            LocalItemContextMenuHandler provides itemContextMenuHandler,
             LocalFloatingBottomInset provides floatingBottomInsetDp,
             LocalReducedMotion provides reducedMotion,
             LocalIsPlaying provides playerState.isPlaying,
             LocalSharedTransitionScope provides this,
             LocalAppStrings provides appStrings
         ) {
+            // Global long-press context menu for Track cards / videos
+            contextMenuTrack?.let { rawTrack ->
+                val liveTrack = rawTrack.copy(isLiked = rawTrack.videoId in likedTrackIds)
+                val progress = downloadProgressMap[liveTrack.videoId]
+                val effectiveState = progress?.state ?: liveTrack.downloadState
+                TrackOptionsBottomSheet(
+                    track = liveTrack,
+                    effectiveDownloadState = effectiveState,
+                    downloadProgress = progress,
+                    onDismiss = { contextMenuTrack = null },
+                    onPlayClick = {
+                        contextMenuTrack = null
+                        appContainer.playerConnection.playTrack(liveTrack, listOf(liveTrack))
+                    },
+                    onPlayNext = {
+                        contextMenuTrack = null
+                        trackActionHandler.onPlayNext(liveTrack)
+                    },
+                    onAddToQueue = {
+                        contextMenuTrack = null
+                        trackActionHandler.onAddToQueue(liveTrack)
+                    },
+                    onAddToPlaylist = {
+                        contextMenuTrack = null
+                        trackActionHandler.onAddToPlaylist(liveTrack)
+                    },
+                    onToggleLike = {
+                        contextMenuTrack = null
+                        scope.launch {
+                            val newLiked = appContainer.musicRepository.toggleLike(liveTrack)
+                            appContainer.playerConnection.updateTrackLikedState(liveTrack.videoId, newLiked)
+                        }
+                    },
+                    onToggleDownload = {
+                        contextMenuTrack = null
+                        appContainer.downloadRepository.toggleDownload(liveTrack)
+                    },
+                    onGoToArtist = {
+                        contextMenuTrack = null
+                        trackActionHandler.onGoToArtist(liveTrack)
+                    },
+                    onGoToAlbum = {
+                        contextMenuTrack = null
+                        trackActionHandler.onGoToAlbum(liveTrack)
+                    },
+                    onStartRadio = {
+                        contextMenuTrack = null
+                        trackActionHandler.onStartRadio(liveTrack)
+                    },
+                    onShareTrack = {
+                        contextMenuTrack = null
+                        trackActionHandler.onShareTrack(liveTrack)
+                    }
+                )
+            }
+
+            // Global long-press context menu for Albums & Playlists
+            contextMenuCollection?.let { (collection, knownTracks) ->
+                val isSaved = allPlaylists.any {
+                    it.playlistId == collection.playlistId ||
+                        it.playlistId == "VL${collection.playlistId}" ||
+                        "VL${it.playlistId}" == collection.playlistId
+                }
+                val hasDownloaded = knownTracks?.any { t ->
+                    val s = downloadProgressMap[t.videoId]?.state ?: t.downloadState
+                    s == DownloadState.DOWNLOADED || s == DownloadState.DOWNLOADING
+                } == true
+                CollectionOptionsBottomSheet(
+                    collection = collection,
+                    isSaved = isSaved,
+                    hasDownloadedTracks = hasDownloaded,
+                    onDismiss = { contextMenuCollection = null },
+                    onOpen = {
+                        contextMenuCollection = null
+                        openAlbumOrPlaylistDestination(collection)
+                    },
+                    onPlay = {
+                        contextMenuCollection = null
+                        scope.launch {
+                            val tracks = knownTracks?.takeIf { it.isNotEmpty() }
+                                ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
+                                    .getOrNull()?.tracks.orEmpty()
+                            tracks.firstOrNull()?.let { first ->
+                                appContainer.playerConnection.playTrack(first, tracks)
+                            }
+                        }
+                    },
+                    onShuffle = {
+                        contextMenuCollection = null
+                        scope.launch {
+                            val tracks = knownTracks?.takeIf { it.isNotEmpty() }
+                                ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
+                                    .getOrNull()?.tracks.orEmpty()
+                            if (tracks.isNotEmpty()) {
+                                appContainer.playerConnection.playShuffled(tracks)
+                            }
+                        }
+                    },
+                    onDownloadAll = {
+                        contextMenuCollection = null
+                        scope.launch {
+                            val tracks = knownTracks?.takeIf { it.isNotEmpty() }
+                                ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
+                                    .getOrNull()?.tracks.orEmpty()
+                            if (tracks.isNotEmpty()) {
+                                appContainer.downloadRepository.downloadTracks(tracks)
+                                Toast.makeText(context, "Downloading ${collection.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onDeleteDownloadedCollection = if (hasDownloaded && !knownTracks.isNullOrEmpty()) {
+                        {
+                            contextMenuCollection = null
+                            appContainer.downloadRepository.deleteDownloadsForTracks(knownTracks)
+                            Toast.makeText(context, "Deleted downloaded songs", Toast.LENGTH_SHORT).show()
+                        }
+                    } else null,
+                    onToggleSave = if (collection.isAlbum) {
+                        {
+                            contextMenuCollection = null
+                            scope.launch {
+                                appContainer.musicRepository.toggleSaveAlbum(collection)
+                            }
+                        }
+                    } else null,
+                    onShare = {
+                        contextMenuCollection = null
+                        val cleanId = collection.playlistId.removePrefix("VL")
+                        val shareUrl = if (collection.isAlbum && cleanId.startsWith("MPREb_")) {
+                            "https://music.youtube.com/browse/$cleanId"
+                        } else {
+                            "https://music.youtube.com/playlist?list=$cleanId"
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, collection.title)
+                            putExtra(Intent.EXTRA_TEXT, "${collection.title}\n$shareUrl")
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share"))
+                    }
+                )
+            }
+
+            // Global long-press context menu for Artists
+            contextMenuArtist?.let { artist ->
+                val isSubscribed = subscribedArtists.any {
+                    it.artistId.removePrefix("MPLA") == artist.artistId.removePrefix("MPLA")
+                }
+                ArtistOptionsBottomSheet(
+                    artist = artist,
+                    isSubscribed = isSubscribed,
+                    onDismiss = { contextMenuArtist = null },
+                    onOpen = {
+                        contextMenuArtist = null
+                        openArtistDestination(artist)
+                    },
+                    onToggleSubscribe = {
+                        contextMenuArtist = null
+                        scope.launch {
+                            appContainer.musicRepository.toggleArtistSubscription(artist)
+                        }
+                    },
+                    onShare = {
+                        contextMenuArtist = null
+                        val cleanId = artist.artistId.removePrefix("MPLA")
+                        val shareUrl = "https://music.youtube.com/channel/$cleanId"
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, artist.name)
+                            putExtra(Intent.EXTRA_TEXT, "${artist.name}\n$shareUrl")
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share artist"))
+                    }
+                )
+            }
+
             val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
             if (pendingTrackForCreatePlaylist != null) {
                 CreatePlaylistDialog(
@@ -409,11 +669,51 @@ fun YtmNavHost(
                 )
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                val travelPx = (screenHeightPx - floatingBottomInsetPx.coerceAtLeast(120)).coerceAtLeast(320f)
+                val bottomNavSlidePx = with(density) { 120.dp.toPx() }
+                val expandProgress = playerExpandProgress.value.coerceIn(0f, 1f)
+
+                fun onPlayerVerticalDragDelta(deltaY: Float) {
+                    if (!isDraggingPlayer) {
+                        isDraggingPlayer = true
+                        wasExpandedBeforeDrag = playerExpandProgress.value > 0.5f
+                    }
+                    scope.launch {
+                        val next = (playerExpandProgress.value - (deltaY / travelPx)).coerceIn(0f, 1f)
+                        if (next > 0.06f && !wasExpandedBeforeDrag) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        }
+                        playerExpandProgress.snapTo(next)
+                    }
+                }
+
+                fun onPlayerVerticalDragEnd(velocityY: Float) {
+                    val startedExpanded = wasExpandedBeforeDrag
+                    isDraggingPlayer = false
+                    scope.launch {
+                        val current = playerExpandProgress.value
+                        val shouldExpand = if (startedExpanded) {
+                            // Dragging down from expanded: stay expanded unless pulled past 35% or flung down
+                            !(velocityY > 850f && current < 0.96f) && current > 0.65f
+                        } else {
+                            // Dragging up from mini-player: expand only if pulled past 36% or flung up cleanly
+                            (velocityY < -850f && current > 0.04f) || current >= 0.36f
+                        }
+                        playerExpandProgress.animateTo(
+                            targetValue = if (shouldExpand) 1f else 0f,
+                            animationSpec = TrebleMotion.spatialDefault(reducedMotion)
+                        )
+                    }
+                }
+
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = TrebleWaveColors.Black
-                ) { innerPadding ->
+                    containerColor = TrebleWaveColors.Black,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                ) { _ ->
                     NavHost(
                         navController = navController,
                         startDestination = Screen.HOME.route,
@@ -469,35 +769,44 @@ fun YtmNavHost(
                                 ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = innerPadding.calculateTopPadding())
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         composable(Screen.HOME.route) {
-                            HomeScreen(viewModel = homeViewModel)
+                            HomeScreen(
+                                viewModel = homeViewModel,
+                                retapTrigger = homeRetapTrigger
+                            )
                         }
                         composable(Screen.SEARCH.route) {
-                            SearchScreen(viewModel = searchViewModel)
+                            SearchScreen(
+                                viewModel = searchViewModel,
+                                retapTrigger = searchRetapTrigger
+                            )
                         }
                         composable(Screen.LIBRARY.route) {
                             LibraryScreen(
                                 viewModel = libraryViewModel,
-                                onNavigateToAccount = { navigateToTab(Screen.PROFILE) }
+                                onNavigateToAccount = { navigateToTab(Screen.PROFILE) },
+                                retapTrigger = libraryRetapTrigger
                             )
                         }
                         composable(Screen.PROFILE.route) {
-                            ProfileSettingsScreen(appContainer = appContainer)
+                            ProfileSettingsScreen(
+                                appContainer = appContainer,
+                                retapTrigger = profileRetapTrigger
+                            )
                         }
                     }
                 }
 
-                // Floating Mini-Player + Floating Bottom Navigation Pill overlay (no black background slab)
+                // Floating Mini-Player + Floating Bottom Navigation Pill overlay
+                val hasActiveMiniPlayer = playerState.currentTrack != null || playerState.errorMessage != null
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .onSizeChanged { size ->
-                            if (!showNowPlayingSheet) {
+                            if (expandProgress < 0.05f) {
                                 floatingBottomInsetPx = size.height
                             }
                         }
@@ -505,94 +814,124 @@ fun YtmNavHost(
                         .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val showMiniPlayer = !showNowPlayingSheet &&
-                        (playerState.currentTrack != null || playerState.errorMessage != null)
-                    AnimatedVisibility(
-                        visible = showMiniPlayer,
-                        enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
-                        exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140))
+                    if (hasActiveMiniPlayer) {
+                        val miniAlpha = (1f - expandProgress / 0.24f).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = miniAlpha
+                                    translationY = -expandProgress * travelPx * 0.14f
+                                }
+                        ) {
+                            MiniPlayerBar(
+                                playerState = playerState,
+                                onOpenNowPlaying = ::expandNowPlaying,
+                                onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
+                                onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+                                onSkipNext = appContainer.playerConnection::skipToNext,
+                                onStopAndDismiss = {
+                                    collapseNowPlaying()
+                                    appContainer.playerConnection.stopAndClear()
+                                },
+                                onDismissError = appContainer.playerConnection::clearError,
+                                onVerticalDragDelta = ::onPlayerVerticalDragDelta,
+                                onVerticalDragEnd = ::onPlayerVerticalDragEnd
+                            )
+                        }
+                    }
+
+                    val navSlideFraction = (expandProgress / 0.36f).coerceIn(0f, 1f)
+                    val navAlpha = (1f - expandProgress / 0.28f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationY = navSlideFraction * bottomNavSlidePx
+                                alpha = navAlpha
+                            }
                     ) {
-                        MiniPlayerBar(
+                        FloatingPillNavigationBar(
+                            currentRoute = currentRoute,
+                            onNavigateToTab = ::navigateToTab
+                        )
+                    }
+                }
+
+                // Full-Screen Now Playing Sheet driven 1:1 continuously by playerExpandProgress (0f..1f)
+                if (playerState.currentTrack != null && expandProgress > 0.002f) {
+                    val activeVideoId = playerState.currentTrack?.videoId
+                    val isCurrentTrackLiked = activeVideoId != null && activeVideoId in likedTrackIds
+                    val sheetCornerDp = ((1f - expandProgress) * 28f).dp
+                    val sheetAlpha = (expandProgress / 0.12f).coerceIn(0f, 1f)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(50f)
+                            .graphicsLayer {
+                                translationY = (1f - expandProgress) * travelPx
+                                alpha = sheetAlpha
+                            }
+                            .clip(RoundedCornerShape(topStart = sheetCornerDp, topEnd = sheetCornerDp))
+                    ) {
+                        NowPlayingSheet(
                             playerState = playerState,
-                            onOpenNowPlaying = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                showNowPlayingSheet = true
-                            },
+                            downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
+                            downloadProgressMap = downloadProgressMap,
+                            onDismiss = ::collapseNowPlaying,
                             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                             onSkipNext = appContainer.playerConnection::skipToNext,
-                            onStopAndDismiss = {
-                                showNowPlayingSheet = false
-                                appContainer.playerConnection.stopAndClear()
+                            onSeekTo = appContainer.playerConnection::seekTo,
+                            onToggleShuffle = appContainer.playerConnection::toggleShuffle,
+                            onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
+                            onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
+                            onSelectQueueIndex = appContainer.playerConnection::skipToQueueIndex,
+                            onMoveQueueItem = appContainer.playerConnection::moveQueueItem,
+                            onRemoveQueueItem = appContainer.playerConnection::removeQueueItem,
+                            onClearQueue = appContainer.playerConnection::clearQueue,
+                            onStartRadio = { track ->
+                                appContainer.playerConnection.startRadio(track)
+                                Toast.makeText(
+                                    context,
+                                    "Starting radio for ${track.title}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
-                            onDismissError = appContainer.playerConnection::clearError,
-                            animatedVisibilityScope = this
+                            onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
+                            onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
+                            onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
+                            onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
+                            onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
+                            onPlayTrackFromRelated = { track, queue ->
+                                appContainer.playerConnection.playTrack(track, queue)
+                            },
+                            onOpenArtistFromRelated = { artist ->
+                                openArtistDestination(artist)
+                            },
+                            onOpenAlbumOrPlaylistFromRelated = { playlist ->
+                                openAlbumOrPlaylistDestination(playlist)
+                            },
+                            onGoToArtist = ::navigateToArtistForTrack,
+                            onGoToAlbum = ::navigateToAlbumForTrack,
+                            onToggleLike = { track ->
+                                scope.launch {
+                                    val newLiked = appContainer.musicRepository.toggleLike(track)
+                                    appContainer.playerConnection.updateTrackLikedState(track.videoId, newLiked)
+                                }
+                            },
+                            onToggleDownload = { track ->
+                                appContainer.downloadRepository.toggleDownload(track)
+                            },
+                            isCurrentTrackLiked = isCurrentTrackLiked,
+                            backgroundStyle = userSettings.nowPlayingBackgroundStyle,
+                            lyricsProvider = userSettings.lyricsProvider,
+                            dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
+                            onVerticalDragDelta = ::onPlayerVerticalDragDelta,
+                            onVerticalDragEnd = ::onPlayerVerticalDragEnd
                         )
                     }
-
-                    FloatingPillNavigationBar(
-                        currentRoute = currentRoute,
-                        onNavigateToTab = ::navigateToTab
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = showNowPlayingSheet && playerState.currentTrack != null,
-                    enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210)),
-                    exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
-                    modifier = Modifier.zIndex(50f)
-                ) {
-                    val activeVideoId = playerState.currentTrack?.videoId
-                    NowPlayingSheet(
-                        playerState = playerState,
-                        downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
-                        downloadProgressMap = downloadProgressMap,
-                        onDismiss = { showNowPlayingSheet = false },
-                        onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-                        onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-                        onSkipNext = appContainer.playerConnection::skipToNext,
-                        onSeekTo = appContainer.playerConnection::seekTo,
-                        onToggleShuffle = appContainer.playerConnection::toggleShuffle,
-                        onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
-                        onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
-                        onSelectQueueIndex = appContainer.playerConnection::skipToQueueIndex,
-                        onMoveQueueItem = appContainer.playerConnection::moveQueueItem,
-                        onRemoveQueueItem = appContainer.playerConnection::removeQueueItem,
-                        onClearQueue = appContainer.playerConnection::clearQueue,
-                        onStartRadio = { track ->
-                            appContainer.playerConnection.startRadio(track)
-                            Toast.makeText(
-                                context,
-                                "Starting radio for ${track.title}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
-                        onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
-                        onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
-                        onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
-                        onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
-                        onPlayTrackFromRelated = { track, queue ->
-                            appContainer.playerConnection.playTrack(track, queue)
-                        },
-                        onOpenArtistFromRelated = { artist ->
-                            openArtistDestination(artist)
-                        },
-                        onOpenAlbumOrPlaylistFromRelated = { playlist ->
-                            openAlbumOrPlaylistDestination(playlist)
-                        },
-                        onGoToArtist = ::navigateToArtistForTrack,
-                        onGoToAlbum = ::navigateToAlbumForTrack,
-                        onToggleLike = { track ->
-                            scope.launch { appContainer.musicRepository.toggleLike(track) }
-                        },
-                        onToggleDownload = { track ->
-                            appContainer.downloadRepository.toggleDownload(track)
-                        },
-                        dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
-                        animatedVisibilityScope = this
-                    )
                 }
             }
         }

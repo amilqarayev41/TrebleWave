@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -102,6 +103,7 @@ fun AlbumDetailPage(
     onDownloadAll: (List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    onDeleteDownloadedCollection: ((List<Track>) -> Unit)? = null,
     onShuffleAll: ((List<Track>) -> Unit)? = null,
     onArtistClick: ((ArtistItem) -> Unit)? = null,
     onAlbumClick: ((Playlist) -> Unit)? = null,
@@ -149,6 +151,7 @@ fun AlbumDetailPage(
     var sortOrder by remember(albumPage?.albumId) { mutableStateOf(PlaylistTrackSortOrder.DEFAULT) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showDeleteDownloadsConfirmDialog by remember { mutableStateOf(false) }
     var renameText by remember(albumPage?.title) { mutableStateOf(albumPage?.title.orEmpty()) }
 
     if (showRenameDialog && onRenamePlaylist != null) {
@@ -213,10 +216,44 @@ fun AlbumDetailPage(
         )
     }
 
+    if (showDeleteDownloadsConfirmDialog && onDeleteDownloadedCollection != null) {
+        val collectionTracks = albumPage?.tracks.orEmpty()
+        OpaqueModalDialog(
+            title = if (isPlaylist) "Delete downloaded playlist?" else "Delete downloaded album?",
+            onDismissRequest = { showDeleteDownloadsConfirmDialog = false },
+            content = {
+                Text(
+                    text = if (isPlaylist) {
+                        "This removes all downloaded songs in \"${albumPage?.title.orEmpty()}\" from device storage. The playlist itself will NOT be deleted."
+                    } else {
+                        "This removes all downloaded songs in \"${albumPage?.title.orEmpty()}\" from device storage. The album itself will remain in your library."
+                    },
+                    fontFamily = InterFontFamily,
+                    color = TrebleWaveColors.Gray80,
+                    fontSize = 14.sp
+                )
+            },
+            actions = {
+                TextButton(onClick = { showDeleteDownloadsConfirmDialog = false }) {
+                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                }
+                TextButton(
+                    onClick = {
+                        showDeleteDownloadsConfirmDialog = false
+                        onDeleteDownloadedCollection(collectionTracks)
+                    }
+                ) {
+                    Text("Delete downloads", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
     val backScale = 1f - (predictiveBackProgress * 0.05f)
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .graphicsLayer {
                 scaleX = backScale
                 scaleY = backScale
@@ -587,7 +624,11 @@ fun AlbumDetailPage(
                                             OutlinedIconButton(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
-                                                    onDownloadAll(tracks)
+                                                    if (isAllDownloaded && onDeleteDownloadedCollection != null) {
+                                                        showDeleteDownloadsConfirmDialog = true
+                                                    } else {
+                                                        onDownloadAll(tracks)
+                                                    }
                                                 },
                                                 interactionSource = downloadInteraction,
                                                 shape = CircleShape,
@@ -653,7 +694,11 @@ fun AlbumDetailPage(
                                             OutlinedButton(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
-                                                    onDownloadAll(tracks)
+                                                    if (isAllDownloaded && onDeleteDownloadedCollection != null) {
+                                                        showDeleteDownloadsConfirmDialog = true
+                                                    } else {
+                                                        onDownloadAll(tracks)
+                                                    }
                                                 },
                                                 interactionSource = downloadInteraction,
                                                 colors = if (isAllDownloaded || isPartiallyDownloaded) {
@@ -736,6 +781,42 @@ fun AlbumDetailPage(
                                                 }
                                             }
                                         }
+                                    }
+                                }
+
+                                if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            dismissSearchKeyboardAndFocus()
+                                            showDeleteDownloadsConfirmDialog = true
+                                        },
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(38.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isPlaylist) {
+                                                "Delete downloaded playlist"
+                                            } else {
+                                                "Delete downloaded album"
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }

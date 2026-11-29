@@ -1,6 +1,8 @@
 package com.amil.treblewave.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +58,7 @@ data class TrackActionHandler(
 
 val LocalTrackActionHandler = staticCompositionLocalOf<TrackActionHandler?> { null }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrackListItem(
     track: Track,
@@ -72,6 +76,7 @@ fun TrackListItem(
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
     val actionHandler = LocalTrackActionHandler.current
+    val haptic = LocalHapticFeedback.current
     var showMenuSheet by remember { mutableStateOf(false) }
 
     if (showMenuSheet) {
@@ -150,7 +155,13 @@ fun TrackListItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onTrackClick(track) }
+            .combinedClickable(
+                onClick = { onTrackClick(track) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showMenuSheet = true
+                }
+            )
     ) {
         Row(
             modifier = Modifier
@@ -180,7 +191,7 @@ fun TrackListItem(
                     thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
                     cornerRadius = 10.dp,
-                    targetSizePx = 512,
+                    targetSizePx = 256,
                     modifier = Modifier.size(48.dp)
                 )
 

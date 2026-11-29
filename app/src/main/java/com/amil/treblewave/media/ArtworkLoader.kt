@@ -70,7 +70,7 @@ class ArtworkLoader(
 
     private val memoryCacheBytes: Int = run {
         val maxHeap = Runtime.getRuntime().maxMemory().takeIf { it > 0L } ?: (256L * 1024L * 1024L)
-        maxOf(64 * 1024 * 1024, (maxHeap / 5L).toInt())
+        minOf(48 * 1024 * 1024, maxOf(28 * 1024 * 1024, (maxHeap / 6L).toInt()))
     }
 
     // In-memory LRU cache for decoded Bitmaps
@@ -79,6 +79,9 @@ class ArtworkLoader(
             return value.allocationByteCount
         }
     }
+
+    // Small dedicated cache for blurred full-screen Now Playing background bitmaps (~60 KB each)
+    private val blurredBgCache = object : LruCache<String, Bitmap>(12) {}
 
     // Deduplicates concurrent network fetches for the same image URL
     private val inFlightFetches = ConcurrentHashMap<String, Deferred<ByteArray?>>()
@@ -136,21 +139,18 @@ class ArtworkLoader(
 
     /**
      * Synchronously checks the in-memory [LruCache] for an already-decoded [Bitmap].
-     * Checks the requested [size], full `1080` size, and `512` list-thumbnail size so detail headers
-     * and players can render an already-loaded cover immediately on initial composition.
+     * Checks the requested [size], full `1080` size, `512`, `320`, and `256` list-thumbnail sizes so
+     * detail headers and players can render an already-loaded cover immediately on initial composition.
      */
     fun getMemoryCached(videoId: String?, remoteUrl: String?, size: Int = 1080): Bitmap? {
         buildCacheKey(videoId, remoteUrl, size)?.let { key ->
             memoryCache.get(key)?.let { return it }
         }
-        if (size != 1080) {
-            buildCacheKey(videoId, remoteUrl, 1080)?.let { fullKey ->
-                memoryCache.get(fullKey)?.let { return it }
-            }
-        }
-        if (size != 512) {
-            buildCacheKey(videoId, remoteUrl, 512)?.let { previewKey ->
-                memoryCache.get(previewKey)?.let { return it }
+        for (fallbackSize in intArrayOf(1080, 512, 320, 256)) {
+            if (fallbackSize != size) {
+                buildCacheKey(videoId, remoteUrl, fallbackSize)?.let { key ->
+                    memoryCache.get(key)?.let { return it }
+                }
             }
         }
         if (!videoId.isNullOrBlank()) {
@@ -160,13 +160,112 @@ class ArtworkLoader(
     }
 
     /**
+     * Synchronously returns a cached blurred background bitmap for Now Playing if already computed.
+     */
+    fun getCachedBlurredBackground(videoId: String?, remoteUrl: String?): Bitmap? {
+        val key = buildCacheKey(videoId, remoteUrl, 128) ?: return null
+        return blurredBgCache.get(key)
+    }
+
+    /**
+     * Loads or computes a fast, smooth, ultra-low-RAM blurred version of the album art (~128x128)
+     * that works consistently on ALL Android versions (API 26–35+) without GPU stalls.
+     */
+    suspend fun loadBlurredBackgroundBitmap(videoId: String?, remoteUrl: String?): Bitmap? {
+        val key = buildCacheKey(videoId, remoteUrl, 128) ?: return null
+        blurredBgCache.get(key)?.let { return it }
+        val source = getMemoryCached(videoId, remoteUrl, 256)
+            ?: loadBitmapForTrack(videoId, remoteUrl, 256)
+            ?: return null
+        val blurred = withContext(Dispatchers.Default) {
+            createFastBlurredBitmap(source, targetDim = 112, radius = 14)
+        }
+        blurredBgCache.put(key, blurred)
+        return blurred
+    }
+
+    private fun createFastBlurredBitmap(source: Bitmap, targetDim: Int, radius: Int): Bitmap {
+        val w = targetDim.coerceAtLeast(16)
+        val h = targetDim.coerceAtLeast(16)
+        val scaled = Bitmap.createScaledBitmap(source, w, h, true)
+        val argb = if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable) {
+            scaled
+        } else {
+            val copy = scaled.copy(Bitmap.Config.ARGB_8888, true)
+            if (scaled !== source) scaled.recycle()
+            copy
+        }
+        val pixels = IntArray(w * h)
+        argb.getPixels(pixels, 0, w, 0, 0, w, h)
+        val temp = IntArray(w * h)
+        // 2-pass separable box blur approximates a smooth Gaussian blur in ~2ms on 112x112
+        repeat(2) {
+            boxBlurHorizontal(pixels, temp, w, h, radius)
+            boxBlurVertical(temp, pixels, w, h, radius)
+        }
+        argb.setPixels(pixels, 0, w, 0, 0, w, h)
+        return argb
+    }
+
+    private fun boxBlurHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = r * 2 + 1
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (i in -r..r) {
+                val p = src[rowOffset + i.coerceIn(0, w - 1)]
+                rSum += (p shr 16) and 0xFF
+                gSum += (p shr 8) and 0xFF
+                bSum += p and 0xFF
+            }
+            for (x in 0 until w) {
+                dst[rowOffset + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val outIdx = (x - r).coerceIn(0, w - 1)
+                val inIdx = (x + r + 1).coerceIn(0, w - 1)
+                val pOut = src[rowOffset + outIdx]
+                val pIn = src[rowOffset + inIdx]
+                rSum += ((pIn shr 16) and 0xFF) - ((pOut shr 16) and 0xFF)
+                gSum += ((pIn shr 8) and 0xFF) - ((pOut shr 8) and 0xFF)
+                bSum += (pIn and 0xFF) - (pOut and 0xFF)
+            }
+        }
+    }
+
+    private fun boxBlurVertical(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = r * 2 + 1
+        for (x in 0 until w) {
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (i in -r..r) {
+                val p = src[i.coerceIn(0, h - 1) * w + x]
+                rSum += (p shr 16) and 0xFF
+                gSum += (p shr 8) and 0xFF
+                bSum += p and 0xFF
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val outY = (y - r).coerceIn(0, h - 1)
+                val inY = (y + r + 1).coerceIn(0, h - 1)
+                val pOut = src[outY * w + x]
+                val pIn = src[inY * w + x]
+                rSum += ((pIn shr 16) and 0xFF) - ((pOut shr 16) and 0xFF)
+                gSum += ((pIn shr 8) and 0xFF) - ((pOut shr 8) and 0xFF)
+                bSum += (pIn and 0xFF) - (pOut and 0xFF)
+            }
+        }
+    }
+
+    /**
      * Pre-warms in-memory bitmaps from the persistent disk cache (instantaneous, zero network)
      * and optionally prefetches uncached covers in the background so Home & Library covers appear
      * without waiting on subsequent launches.
      */
     fun warmFromDiskOrPrefetch(
         items: List<Pair<String?, String?>>,
-        size: Int = 512,
+        size: Int = 320,
         fetchMissingFromNetwork: Boolean = true
     ) {
         if (items.isEmpty()) return
@@ -184,9 +283,9 @@ class ArtworkLoader(
                     missing.add(vid to url)
                 }
             }
-            // Pass 2: Prefetch missing covers in background so next launch is 100% cached on disk
+            // Pass 2: Prefetch missing covers in background without spiking RAM/CPU
             if (fetchMissingFromNetwork && missing.isNotEmpty()) {
-                for ((vid, url) in missing.take(36)) {
+                for ((vid, url) in missing.take(18)) {
                     scope.launch {
                         runCatching { loadBitmapForTrack(vid, url, size) }
                     }
