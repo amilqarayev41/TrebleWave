@@ -8,6 +8,7 @@ import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.domain.util.ThumbnailUtils
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 class ArtworkLoader(
     context: Context,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val appPreferences: AppPreferences
 ) : BitmapLoader {
 
     private val appContext = context.applicationContext
@@ -230,21 +232,22 @@ class ArtworkLoader(
         remoteUrl: String?,
         size: Int = 1080
     ): Bitmap? = withContext(Dispatchers.IO) {
-        buildCacheKey(videoId, remoteUrl, size)?.let { key ->
+        val targetSize = effectiveRequestedSize(size)
+        buildCacheKey(videoId, remoteUrl, targetSize)?.let { key ->
             memoryCache.get(key)?.let { return@withContext it }
         }
-        if (size < 1080) {
+        if (targetSize < 1080) {
             buildCacheKey(videoId, remoteUrl, 1080)?.let { fullKey ->
                 memoryCache.get(fullKey)?.let { return@withContext it }
             }
         }
 
-        val cacheKey = buildCacheKey(videoId, remoteUrl, size) ?: return@withContext null
+        val cacheKey = buildCacheKey(videoId, remoteUrl, targetSize) ?: return@withContext null
 
         // 1. Check permanent offline file for downloaded tracks
         if (!videoId.isNullOrBlank() && hasLocalArtwork(videoId)) {
             val localFile = getLocalArtworkFile(videoId)
-            val localBitmap = decodeSampledFile(localFile, size)
+            val localBitmap = decodeSampledFile(localFile, targetSize)
             if (localBitmap != null) {
                 memoryCache.put(cacheKey, localBitmap)
                 memoryCache.put("local:$videoId", localBitmap)
@@ -258,7 +261,7 @@ class ArtworkLoader(
             val bytes = runCatching {
                 appContext.contentResolver.openInputStream(Uri.parse(normalizedRemote))?.use { it.readBytes() }
             }.getOrNull()
-            val decoded = bytes?.let { decodeSampledBytes(it, size) }
+            val decoded = bytes?.let { decodeSampledBytes(it, targetSize) }
             if (decoded != null) {
                 memoryCache.put(cacheKey, decoded)
             }
@@ -268,7 +271,7 @@ class ArtworkLoader(
         val candidateUrls = ThumbnailUtils.buildCandidateUrls(
             rawUrl = remoteUrl,
             videoId = videoId,
-            requestedSize = size
+            requestedSize = targetSize
         )
         if (candidateUrls.isEmpty()) return@withContext null
 
@@ -279,7 +282,7 @@ class ArtworkLoader(
 
         // 2. Check persistent disk cache (stable key first, then legacy cacheDir fallback)
         if (diskFilePrimary.exists() && diskFilePrimary.length() > 0L) {
-            val diskBitmap = decodeSampledFile(diskFilePrimary, size)
+            val diskBitmap = decodeSampledFile(diskFilePrimary, targetSize)
             if (diskBitmap != null) {
                 diskFilePrimary.setLastModified(System.currentTimeMillis())
                 memoryCache.put(cacheKey, diskBitmap)
@@ -297,7 +300,7 @@ class ArtworkLoader(
 
         if (legacyFile != null) {
             val legacyBytes = runCatching { legacyFile.readBytes() }.getOrNull()
-            val legacyBitmap = legacyBytes?.let { decodeSampledBytes(it, size) }
+            val legacyBitmap = legacyBytes?.let { decodeSampledBytes(it, targetSize) }
             if (legacyBytes != null && legacyBitmap != null) {
                 persistToDiskCache(diskFilePrimary, legacyBytes)
                 memoryCache.put(cacheKey, legacyBitmap)
@@ -308,7 +311,7 @@ class ArtworkLoader(
         // 3. Fetch from network across candidate fallback URLs, verifying each response decodes cleanly
         val (bytes, decoded) = fetchAndDecodeWithFallback(
             candidateUrls = candidateUrls,
-            targetSizePx = size
+            targetSizePx = targetSize
         ) ?: return@withContext null
 
         persistToDiskCache(diskFilePrimary, bytes)
@@ -506,6 +509,53 @@ class ArtworkLoader(
         }.getOrNull()
     }
 
+    fun effectiveRequestedSize(requestedSize: Int): Int {
+        return if (appPreferences.settings.value.highResArtwork) {
+            requestedSize
+        } else {
+            requestedSize.coerceAtMost(512)
+        }
+    }
+
+    fun getOfflineArtworkSizeBytes(): Long {
+        return runCatching {
+            offlineArtworkDir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                ?.sumOf { it.length() }
+                ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    fun getImageCacheSizeBytes(): Long {
+        return runCatching {
+            val primary = diskCacheDir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                ?.sumOf { it.length() }
+                ?: 0L
+            val legacy = legacyDiskCacheDir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                ?.sumOf { it.length() }
+                ?: 0L
+            primary + legacy
+        }.getOrDefault(0L)
+    }
+
+    /**
+     * Clears cached remote cover art from persistent disk cache, legacy cache, and in-memory LRU
+     * without touching permanent offline downloaded covers in [offlineArtworkDir].
+     */
+    fun clearImageCache() {
+        runCatching {
+            diskCacheDir.listFiles()?.forEach { it.delete() }
+            legacyDiskCacheDir.listFiles()?.forEach { it.delete() }
+            memoryCache.evictAll()
+        }
+    }
+
+    fun applyDiskCacheLimit(maxBytes: Long) {
+        pruneDiskCacheIfNeeded(maxBytesOverride = maxBytes)
+    }
+
     private fun persistToDiskCache(targetFile: File, bytes: ByteArray) {
         if (bytes.isEmpty()) return
         runCatching {
@@ -514,7 +564,7 @@ class ArtworkLoader(
                 tmp.writeBytes(bytes)
                 tmp.renameTo(targetFile)
                 writesSinceLastPrune++
-                if (writesSinceLastPrune >= 50) {
+                if (writesSinceLastPrune >= 30) {
                     writesSinceLastPrune = 0
                     scope.launch { pruneDiskCacheIfNeeded() }
                 }
@@ -522,12 +572,17 @@ class ArtworkLoader(
         }
     }
 
-    private fun pruneDiskCacheIfNeeded() {
+    private fun pruneDiskCacheIfNeeded(maxBytesOverride: Long? = null) {
         runCatching {
-            val files = diskCacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
+            val limitBytes = (maxBytesOverride ?: appPreferences.settings.value.imageCacheLimitBytes)
+                .coerceAtLeast(32L * 1024L * 1024L)
+            val files = (
+                diskCacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty() +
+                    legacyDiskCacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+                )
             var totalBytes = files.sumOf { it.length() }
-            if (totalBytes <= MAX_DISK_CACHE_BYTES) return
-            val targetBytes = (MAX_DISK_CACHE_BYTES * 8L) / 10L
+            if (totalBytes <= limitBytes) return
+            val targetBytes = (limitBytes * 8L) / 10L
             for (file in files.sortedBy { it.lastModified() }) {
                 if (totalBytes <= targetBytes) break
                 val len = file.length()

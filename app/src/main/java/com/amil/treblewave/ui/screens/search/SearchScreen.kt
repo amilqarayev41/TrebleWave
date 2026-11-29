@@ -384,10 +384,11 @@ fun SearchScreen(
                     Text(
                         text = uiState.errorMessage ?: "Error loading search results",
                         color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = { viewModel.performSearch() }) {
+                    OutlinedButton(onClick = { viewModel.retrySearch() }) {
                         Text("Retry")
                     }
                 }

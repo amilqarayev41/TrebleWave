@@ -89,6 +89,15 @@ class PlayerConnection(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    private val _audioSessionId = MutableStateFlow(0)
+    val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
+
+    fun updateAudioSessionId(sessionId: Int) {
+        if (sessionId > 0) {
+            _audioSessionId.value = sessionId
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncPlayerState(player)

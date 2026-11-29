@@ -38,13 +38,10 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 
-private val DialogContainerColor = Color(0xFF1A1A1A)
-private val DialogBorderColor = Color(0xFF3A3A3A)
-private val DialogInputBackgroundColor = Color(0xFF101010)
 private val DialogScrimColor = Color(0xE0000000)
 
 /**
- * High-contrast, 100% opaque dark modal dialog (`#1A1A1A`) over an edge-to-edge dark scrim
+ * High-contrast, 100% opaque dark modal dialog over an edge-to-edge dark scrim
  * so underlying screen text and buttons never bleed through.
  */
 @Composable
@@ -54,6 +51,9 @@ fun OpaqueModalDialog(
     content: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit
 ) {
+    val dialogContainerColor = TrebleWaveColors.Gray20
+    val dialogBorderColor = TrebleWaveColors.Gray40
+
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -95,16 +95,16 @@ fun OpaqueModalDialog(
                         onClick = {}
                     ),
                 shape = RoundedCornerShape(20.dp),
-                color = DialogContainerColor,
+                color = dialogContainerColor,
                 contentColor = TrebleWaveColors.White,
                 tonalElevation = 0.dp,
                 shadowElevation = 24.dp,
-                border = BorderStroke(1.dp, DialogBorderColor)
+                border = BorderStroke(1.dp, dialogBorderColor)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(DialogContainerColor)
+                        .background(dialogContainerColor)
                         .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 14.dp)
                 ) {
                     Text(
@@ -135,8 +135,8 @@ fun OpaqueModalDialog(
 
 @Composable
 fun opaqueDialogTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = DialogInputBackgroundColor,
-    unfocusedContainerColor = DialogInputBackgroundColor,
+    focusedContainerColor = TrebleWaveColors.Black,
+    unfocusedContainerColor = TrebleWaveColors.Black,
     focusedTextColor = TrebleWaveColors.White,
     unfocusedTextColor = TrebleWaveColors.White,
     focusedBorderColor = TrebleWaveColors.White,

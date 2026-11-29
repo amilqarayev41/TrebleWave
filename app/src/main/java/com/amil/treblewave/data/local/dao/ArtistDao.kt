@@ -16,7 +16,7 @@ interface ArtistDao {
     @Query("SELECT * FROM artists WHERE isSubscribed = 1 ORDER BY name COLLATE NOCASE ASC")
     suspend fun getSubscribedArtists(): List<ArtistEntity>
 
-    @Query("SELECT EXISTS(SELECT 1 FROM artists WHERE artistId = :artistId AND isSubscribed = 1)")
+    @Query("SELECT EXISTS(SELECT 1 FROM artists WHERE (artistId = :artistId OR artistId = REPLACE(:artistId, 'MPLA', '')) AND isSubscribed = 1)")
     fun observeIsArtistSubscribed(artistId: String): Flow<Boolean>
 
     @Query("SELECT * FROM artists WHERE artistId = :artistId LIMIT 1")
@@ -30,4 +30,7 @@ interface ArtistDao {
 
     @Query("DELETE FROM artists WHERE artistId = :artistId")
     suspend fun deleteArtistById(artistId: String)
+
+    @Query("DELETE FROM artists WHERE isSubscribed = 1")
+    suspend fun clearAllSubscribedArtists()
 }

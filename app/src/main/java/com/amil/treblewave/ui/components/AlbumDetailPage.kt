@@ -406,41 +406,51 @@ fun AlbumDetailPage(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            Spacer(modifier = Modifier.height(4.dp))
-
                             val artistId = albumPage.artistId
-                            Text(
-                                text = albumPage.artistName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                    TrebleWaveColors.White
-                                } else {
-                                    TrebleWaveColors.Gray80
-                                },
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                modifier = if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                    Modifier.clickable {
-                                        onArtistClick(
-                                            ArtistItem(
-                                                artistId = artistId,
-                                                name = albumPage.artistName
+                            val cleanArtistHeader = albumPage.artistName
+                                .trim()
+                                .takeIf { it.isNotEmpty() && !TRACK_OR_SONG_COUNT_REGEX.matches(it) }
+                            if (cleanArtistHeader != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = cleanArtistHeader,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (!artistId.isNullOrBlank() && onArtistClick != null) {
+                                        TrebleWaveColors.White
+                                    } else {
+                                        TrebleWaveColors.Gray80
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = if (!artistId.isNullOrBlank() && onArtistClick != null) {
+                                        Modifier.clickable {
+                                            onArtistClick(
+                                                ArtistItem(
+                                                    artistId = artistId,
+                                                    name = cleanArtistHeader
+                                                )
                                             )
-                                        )
+                                        }
+                                    } else {
+                                        Modifier
                                     }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                                )
+                            }
 
                             val primarySub = albumPage.yearOrSubtitle
-                                ?.takeIf { it.isNotBlank() && !it.equals(albumPage.artistName, ignoreCase = true) }
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() && !it.equals(cleanArtistHeader, ignoreCase = true) }
+                            val secondaryCandidate = albumPage.secondSubtitle
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() && !it.equals(primarySub, ignoreCase = true) }
                             val primaryHasCount = primarySub != null &&
                                 TRACK_OR_SONG_COUNT_REGEX.containsMatchIn(primarySub)
+                            val secondaryHasCount = secondaryCandidate != null &&
+                                TRACK_OR_SONG_COUNT_REGEX.containsMatchIn(secondaryCandidate)
                             val secondarySub = when {
-                                primaryHasCount -> null
-                                !albumPage.secondSubtitle.isNullOrBlank() -> albumPage.secondSubtitle
-                                tracks.isNotEmpty() -> "${tracks.size} songs"
+                                primaryHasCount && secondaryHasCount -> null
+                                secondaryCandidate != null -> secondaryCandidate
+                                !primaryHasCount && tracks.isNotEmpty() -> "${tracks.size} songs"
                                 else -> null
                             }
 

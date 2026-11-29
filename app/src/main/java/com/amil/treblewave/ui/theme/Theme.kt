@@ -4,6 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -11,17 +14,42 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.R
+import com.amil.treblewave.data.preferences.ThemeMode
 
 /**
- * Exact 5-color palette from the TrebleWave design system:
- * #000000, #202020, #404040, #808080, #FFFFFF
+ * Reactive 5-color palette supporting Pure Black OLED (#000000) and Dark Grey (#121212) modes.
+ * Backed by Compose snapshot state so toggling Theme Mode updates every screen, pill, dialog,
+ * and surface instantaneously.
  */
 object TrebleWaveColors {
-    val Black = Color(0xFF000000)
-    val Gray20 = Color(0xFF202020)
-    val Gray40 = Color(0xFF404040)
-    val Gray80 = Color(0xFF808080)
+    val PureBlack = Color(0xFF000000)
+
+    var Black by mutableStateOf(Color(0xFF000000))
+        private set
+    var Gray20 by mutableStateOf(Color(0xFF202020))
+        private set
+    var Gray40 by mutableStateOf(Color(0xFF404040))
+        private set
+    var Gray80 by mutableStateOf(Color(0xFF808080))
+        private set
     val White = Color(0xFFFFFFFF)
+
+    fun applyThemeMode(mode: ThemeMode) {
+        when (mode) {
+            ThemeMode.PURE_BLACK -> {
+                Black = Color(0xFF000000)
+                Gray20 = Color(0xFF202020)
+                Gray40 = Color(0xFF404040)
+                Gray80 = Color(0xFF808080)
+            }
+            ThemeMode.DARK_GREY -> {
+                Black = Color(0xFF121212)
+                Gray20 = Color(0xFF242424)
+                Gray40 = Color(0xFF3C3C3C)
+                Gray80 = Color(0xFF949494)
+            }
+        }
+    }
 }
 
 /**
@@ -117,29 +145,30 @@ val TrebleWaveTypography = Typography(
     )
 )
 
-private val TrebleWaveDarkColorScheme = darkColorScheme(
-    primary = TrebleWaveColors.White,
-    onPrimary = TrebleWaveColors.Black,
-    secondary = TrebleWaveColors.Gray80,
-    onSecondary = TrebleWaveColors.Black,
-    background = TrebleWaveColors.Black,
-    onBackground = TrebleWaveColors.White,
-    surface = TrebleWaveColors.Black,
-    onSurface = TrebleWaveColors.White,
-    surfaceVariant = TrebleWaveColors.Gray20,
-    onSurfaceVariant = TrebleWaveColors.Gray80,
-    surfaceContainer = TrebleWaveColors.Gray20,
-    surfaceContainerHigh = TrebleWaveColors.Gray40,
-    outline = TrebleWaveColors.Gray40
-)
-
 @Composable
 fun YtmClientTheme(
     @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = true,
+    themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     content: @Composable () -> Unit
 ) {
+    TrebleWaveColors.applyThemeMode(themeMode)
+    val colorScheme = darkColorScheme(
+        primary = TrebleWaveColors.White,
+        onPrimary = TrebleWaveColors.PureBlack,
+        secondary = TrebleWaveColors.Gray80,
+        onSecondary = TrebleWaveColors.PureBlack,
+        background = TrebleWaveColors.Black,
+        onBackground = TrebleWaveColors.White,
+        surface = TrebleWaveColors.Black,
+        onSurface = TrebleWaveColors.White,
+        surfaceVariant = TrebleWaveColors.Gray20,
+        onSurfaceVariant = TrebleWaveColors.Gray80,
+        surfaceContainer = TrebleWaveColors.Gray20,
+        surfaceContainerHigh = TrebleWaveColors.Gray40,
+        outline = TrebleWaveColors.Gray40
+    )
     MaterialTheme(
-        colorScheme = TrebleWaveDarkColorScheme,
+        colorScheme = colorScheme,
         typography = TrebleWaveTypography,
         content = content
     )

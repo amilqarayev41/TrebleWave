@@ -5,6 +5,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -26,13 +31,18 @@ import androidx.media3.session.SessionResult
 import com.amil.treblewave.MainActivity
 import com.amil.treblewave.R
 import com.amil.treblewave.YtmApplication
+import com.amil.treblewave.data.preferences.AppPreferences
+import com.amil.treblewave.data.preferences.EqPreset
+import com.amil.treblewave.data.preferences.UserSettings
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -43,7 +53,15 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
     private lateinit var playerConnection: PlayerConnection
+    private lateinit var appPreferences: AppPreferences
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var fallbackEqualizer: Equalizer? = null
+    private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var gapPauseJob: Job? = null
+    private var audioManager: AudioManager? = null
+    private var bluetoothDeviceCallback: AudioDeviceCallback? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +71,7 @@ class PlaybackService : MediaSessionService() {
         val downloadUtil = appContainer.downloadUtil
         val streamResolver = appContainer.streamResolver
         val artworkLoader = appContainer.artworkLoader
+        appPreferences = appContainer.appPreferences
         playerConnection = appContainer.playerConnection
 
         setMediaNotificationProvider(TrebleWaveMediaNotificationProvider(this))
@@ -84,6 +103,13 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(combinedDataSourceFactory))
             .build()
 
+        // Apply initial audio preferences immediately
+        val initialSettings = appPreferences.settings.value
+        player.skipSilenceEnabled = initialSettings.skipSilence
+        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
+            onAudioSessionReady(player.audioSessionId, initialSettings)
+        }
+
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 player.currentMediaItem?.mediaId?.let { videoId ->
@@ -91,10 +117,48 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
+                    onAudioSessionReady(audioSessionId, appPreferences.settings.value)
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    !appPreferences.settings.value.gaplessPlayback &&
+                    player.playWhenReady
+                ) {
+                    // Non-gapless mode: insert a clean 250ms silent breath between tracks
+                    gapPauseJob?.cancel()
+                    gapPauseJob = serviceScope.launch {
+                        player.pause()
+                        delay(250L)
+                        if (player.mediaItemCount > 0) {
+                            player.play()
+                        }
+                    }
+                }
+            }
+
             override fun onRepeatModeChanged(repeatMode: Int) {
                 updateNotificationCustomButtons()
             }
         })
+
+        // Observe live audio engine settings changes
+        serviceScope.launch {
+            appPreferences.settings.collect { settings ->
+                if (::player.isInitialized) {
+                    player.skipSilenceEnabled = settings.skipSilence
+                    val sessionId = player.audioSessionId
+                    if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {
+                        onAudioSessionReady(sessionId, settings)
+                    }
+                }
+            }
+        }
+
+        registerBluetoothAutoResumeCallback()
 
         val sessionActivityPendingIntent = PendingIntent.getActivity(
             this,
@@ -354,7 +418,115 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun onAudioSessionReady(sessionId: Int, settings: UserSettings) {
+        playerConnection.updateAudioSessionId(sessionId)
+
+        if (attachedAudioSessionId != sessionId) {
+            releaseAudioEffects()
+            attachedAudioSessionId = sessionId
+        }
+
+        // Volume Normalization via LoudnessEnhancer
+        if (settings.volumeNormalization) {
+            runCatching {
+                val enhancer = loudnessEnhancer ?: LoudnessEnhancer(sessionId).also {
+                    loudnessEnhancer = it
+                }
+                enhancer.setTargetGain(350) // +3.5 dB normalized loudness lift
+                enhancer.enabled = true
+            }
+        } else {
+            runCatching { loudnessEnhancer?.enabled = false }
+        }
+
+        // Fallback In-App Equalizer presets (only engaged when preset != Flat/Off)
+        val eqPreset = EqPreset.fromIndex(settings.eqPresetIndex)
+        if (eqPreset != EqPreset.OFF) {
+            runCatching {
+                val eq = fallbackEqualizer ?: Equalizer(0, sessionId).also {
+                    fallbackEqualizer = it
+                }
+                val numBands = eq.numberOfBands.toInt()
+                val levelRange = eq.bandLevelRange
+                val minLevel = levelRange.getOrNull(0) ?: (-1500).toShort()
+                val maxLevel = levelRange.getOrNull(1) ?: 1500.toShort()
+                for (band in 0 until numBands) {
+                    val presetIdx = if (numBands <= 1) 0 else {
+                        ((band.toFloat() / (numBands - 1)) * (eqPreset.bandOffsetsMb.size - 1))
+                            .toInt()
+                            .coerceIn(0, eqPreset.bandOffsetsMb.lastIndex)
+                    }
+                    val targetMb = eqPreset.bandOffsetsMb[presetIdx]
+                        .coerceIn(minLevel, maxLevel)
+                    eq.setBandLevel(band.toShort(), targetMb)
+                }
+                eq.enabled = true
+            }
+        } else {
+            runCatching { fallbackEqualizer?.enabled = false }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        runCatching {
+            fallbackEqualizer?.enabled = false
+            fallbackEqualizer?.release()
+        }
+        fallbackEqualizer = null
+        attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+    }
+
+    private fun registerBluetoothAutoResumeCallback() {
+        runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            audioManager = am
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    if (addedDevices.isNullOrEmpty()) return
+                    if (!appPreferences.settings.value.autoResumeBluetooth) return
+                    val hasBluetoothOutput = addedDevices.any { device ->
+                        device.isSink && (
+                            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                        device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                                    ))
+                            )
+                    }
+                    if (!hasBluetoothOutput) return
+                    serviceScope.launch {
+                        if (::player.isInitialized &&
+                            player.mediaItemCount > 0 &&
+                            !player.playWhenReady
+                        ) {
+                            if (player.playbackState == Player.STATE_IDLE ||
+                                player.playbackState == Player.STATE_ENDED
+                            ) {
+                                player.prepare()
+                            }
+                            player.play()
+                        }
+                    }
+                }
+            }
+            bluetoothDeviceCallback = callback
+            am.registerAudioDeviceCallback(callback, null)
+        }
+    }
+
     override fun onDestroy() {
+        gapPauseJob?.cancel()
+        bluetoothDeviceCallback?.let { cb ->
+            runCatching { audioManager?.unregisterAudioDeviceCallback(cb) }
+        }
+        bluetoothDeviceCallback = null
+        releaseAudioEffects()
         serviceScope.cancel()
         mediaSession?.run {
             player.release()

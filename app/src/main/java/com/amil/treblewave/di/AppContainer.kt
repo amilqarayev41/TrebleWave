@@ -3,6 +3,7 @@ package com.amil.treblewave.di
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.YtmDatabase
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.data.repository.DownloadRepository
@@ -16,6 +17,10 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext
+
+    val appPreferences: AppPreferences by lazy {
+        AppPreferences(appContext)
+    }
 
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -44,14 +49,16 @@ class AppContainer(context: Context) {
     val streamResolver: StreamResolver by lazy {
         StreamResolver(
             context = appContext,
-            innerTubeClient = innerTubeClient
+            innerTubeClient = innerTubeClient,
+            appPreferences = appPreferences
         )
     }
 
     val artworkLoader: ArtworkLoader by lazy {
         ArtworkLoader(
             context = appContext,
-            okHttpClient = okHttpClient
+            okHttpClient = okHttpClient,
+            appPreferences = appPreferences
         )
     }
 
@@ -62,7 +69,8 @@ class AppContainer(context: Context) {
             authManager = authManager,
             trackDao = database.trackDao(),
             playlistDao = database.playlistDao(),
-            artistDao = database.artistDao()
+            artistDao = database.artistDao(),
+            appPreferences = appPreferences
         )
     }
 
@@ -70,7 +78,8 @@ class AppContainer(context: Context) {
         DownloadUtil(
             context = appContext,
             okHttpClient = okHttpClient,
-            streamResolver = streamResolver
+            streamResolver = streamResolver,
+            appPreferences = appPreferences
         )
     }
 

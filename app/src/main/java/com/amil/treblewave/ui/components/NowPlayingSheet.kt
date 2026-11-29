@@ -179,6 +179,8 @@ fun NowPlayingSheet(
     onGoToAlbum: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    dynamicColorsEnabled: Boolean = true,
+    onDismissByDrag: (() -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val track = playerState.currentTrack ?: return
@@ -201,15 +203,23 @@ fun NowPlayingSheet(
 
     val audioOutputState = rememberAudioOutputState(context)
 
-    // Extract ambient gradient color from current track's album art
-    var rawAmbientColor by remember(track.videoId) {
+    // Extract ambient gradient color from current track's album art (when dynamic colors enabled)
+    var rawAmbientColor by remember(track.videoId, dynamicColorsEnabled) {
         mutableStateOf(
-            extractAmbientColor(
-                artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 512)
-            )
+            if (dynamicColorsEnabled) {
+                extractAmbientColor(
+                    artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 512)
+                )
+            } else {
+                TrebleWaveColors.Black
+            }
         )
     }
-    LaunchedEffect(track.videoId, track.thumbnailUrl, artworkLoader) {
+    LaunchedEffect(track.videoId, track.thumbnailUrl, artworkLoader, dynamicColorsEnabled) {
+        if (!dynamicColorsEnabled) {
+            rawAmbientColor = TrebleWaveColors.Black
+            return@LaunchedEffect
+        }
         val cached = artworkLoader?.getMemoryCached(track.videoId, track.thumbnailUrl, 512)
         if (cached != null) {
             rawAmbientColor = extractAmbientColor(cached)
@@ -219,7 +229,7 @@ fun NowPlayingSheet(
         }
     }
     val animatedAmbientColor by animateColorAsState(
-        targetValue = rawAmbientColor,
+        targetValue = if (dynamicColorsEnabled) rawAmbientColor else TrebleWaveColors.Black,
         animationSpec = TrebleMotion.effectDefault(reducedMotion),
         label = "AmbientCoverColor"
     )
@@ -392,6 +402,7 @@ fun NowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val sheetDragOffsetY = remember { Animatable(0f) }
+    var isDragDismissing by remember { mutableStateOf(false) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     PredictiveBackHandler { backEvents ->
@@ -414,17 +425,27 @@ fun NowPlayingSheet(
         }
     }
 
-    // Full-screen smooth ambient gradient tinted by the album artwork from top to bottom
-    val ambientTop = animatedAmbientColor
-    val ambientMid = lerp(animatedAmbientColor, Color(0xFF101010), 0.62f)
-    val ambientDeep = lerp(animatedAmbientColor, Color(0xFF0E0E0E), 0.72f)
-    val ambientBottom = lerp(animatedAmbientColor, Color(0xFF1C1C1C), 0.50f)
-    val backgroundBrush = Brush.verticalGradient(
-        0.0f to ambientTop,
-        0.42f to ambientMid,
-        0.78f to ambientDeep,
-        1.0f to ambientBottom
-    )
+    // Full-screen smooth ambient gradient tinted by album artwork, or clean neutral theme surface
+    val backgroundBrush = if (dynamicColorsEnabled) {
+        val ambientTop = animatedAmbientColor
+        val ambientMid = lerp(animatedAmbientColor, Color(0xFF101010), 0.62f)
+        val ambientDeep = lerp(animatedAmbientColor, Color(0xFF0E0E0E), 0.72f)
+        val ambientBottom = lerp(animatedAmbientColor, Color(0xFF1C1C1C), 0.50f)
+        Brush.verticalGradient(
+            0.0f to ambientTop,
+            0.42f to ambientMid,
+            0.78f to ambientDeep,
+            1.0f to ambientBottom
+        )
+    } else {
+        val base = TrebleWaveColors.Black
+        val bottomTint = lerp(base, TrebleWaveColors.Gray20, 0.35f)
+        Brush.verticalGradient(
+            0.0f to base,
+            0.65f to base,
+            1.0f to bottomTint
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -437,6 +458,11 @@ fun NowPlayingSheet(
         val dragFraction = (sheetDragOffsetY.value / maxHeightPx).coerceIn(0f, 1f)
         val combinedDismissProgress = max(dragFraction, predictiveBackProgress * 0.65f)
         val cornerRadiusDp = (combinedDismissProgress * 28f).dp
+        val effectiveSharedScope = if (sheetDragOffsetY.value > 0.5f || isDragDismissing) {
+            null
+        } else {
+            animatedVisibilityScope
+        }
 
         fun onSheetVerticalDragDelta(deltaY: Float) {
             sheetScope.launch {
@@ -448,11 +474,15 @@ fun NowPlayingSheet(
         fun onSheetVerticalDragRelease() {
             sheetScope.launch {
                 if (sheetDragOffsetY.value >= dismissThresholdPx) {
+                    isDragDismissing = true
                     sheetDragOffsetY.animateTo(
                         targetValue = maxHeightPx,
-                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210, easing = FastOutSlowInEasing)
+                        animationSpec = tween(
+                            durationMillis = if (reducedMotion) 0 else 155,
+                            easing = FastOutSlowInEasing
+                        )
                     )
-                    onDismiss()
+                    (onDismissByDrag ?: onDismiss).invoke()
                 } else {
                     sheetDragOffsetY.animateTo(
                         targetValue = 0f,
@@ -470,7 +500,7 @@ fun NowPlayingSheet(
                 .fillMaxSize()
                 .sharedContainerBounds(
                     key = "now_playing_container",
-                    animatedVisibilityScope = animatedVisibilityScope,
+                    animatedVisibilityScope = effectiveSharedScope,
                     clipShape = sheetShape
                 )
                 .graphicsLayer {
@@ -542,7 +572,7 @@ fun NowPlayingSheet(
                                     displayPositionMs = displayPositionMs,
                                     durationMs = durationMs,
                                     lyricsPreviewText = lyricsPreviewText,
-                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    animatedVisibilityScope = effectiveSharedScope,
                                     onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
                                     onOpenTrackMenu = { showTrackOptionsSheet = true },
                                     onSliderDragChange = { newVal ->

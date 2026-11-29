@@ -10,7 +10,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.ui.navigation.YtmNavHost
 import com.amil.treblewave.ui.theme.YtmClientTheme
 
@@ -33,7 +37,16 @@ class MainActivity : ComponentActivity() {
         appContainer.playerConnection.connect()
 
         setContent {
-            YtmClientTheme {
+            val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
+            LaunchedEffect(userSettings.themeMode) {
+                val bgColor = if (userSettings.themeMode == ThemeMode.DARK_GREY) {
+                    Color.rgb(18, 18, 18)
+                } else {
+                    Color.BLACK
+                }
+                window.decorView.setBackgroundColor(bgColor)
+            }
+            YtmClientTheme(themeMode = userSettings.themeMode) {
                 YtmNavHost(appContainer = appContainer)
             }
         }

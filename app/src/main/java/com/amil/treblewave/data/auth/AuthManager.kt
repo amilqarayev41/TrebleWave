@@ -33,6 +33,8 @@ class AuthManager(context: Context) {
         var cookie = prefs.getString(KEY_COOKIE, null)
         var sapisid = prefs.getString(KEY_SAPISID, null)
         val accountName = prefs.getString(KEY_ACCOUNT_NAME, null) ?: "YouTube Music Account"
+        val accountHandle = prefs.getString(KEY_ACCOUNT_HANDLE, null)?.takeIf { it.isNotBlank() }
+        val avatarUrl = prefs.getString(KEY_AVATAR_URL, null)?.takeIf { it.isNotBlank() }
         val visitorData = prefs.getString(KEY_VISITOR_DATA, null)?.let(::decodeVisitorData)
         val delegatedSessionId = prefs.getString(KEY_DELEGATED_SESSION_ID, null)?.takeIf { it.isNotBlank() }
         val sessionIndex = prefs.getString(KEY_SESSION_INDEX, "0") ?: "0"
@@ -62,7 +64,9 @@ class AuthManager(context: Context) {
                 sapisid = sapisid,
                 visitorData = visitorData,
                 delegatedSessionId = delegatedSessionId,
-                sessionIndex = sessionIndex
+                sessionIndex = sessionIndex,
+                accountHandle = accountHandle,
+                avatarUrl = avatarUrl
             )
         } else {
             AuthState.SignedOut
@@ -180,6 +184,29 @@ class AuthManager(context: Context) {
         }
     }
 
+    fun updateAccountProfile(
+        accountName: String,
+        accountHandle: String? = null,
+        avatarUrl: String? = null
+    ) {
+        val cleanName = accountName.trim().ifEmpty { "YouTube Music Account" }
+        val cleanHandle = accountHandle?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanAvatar = avatarUrl?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit().apply {
+            putString(KEY_ACCOUNT_NAME, cleanName)
+            if (cleanHandle != null) putString(KEY_ACCOUNT_HANDLE, cleanHandle) else remove(KEY_ACCOUNT_HANDLE)
+            if (cleanAvatar != null) putString(KEY_AVATAR_URL, cleanAvatar) else remove(KEY_AVATAR_URL)
+        }.apply()
+        val current = _authState.value
+        if (current is AuthState.SignedIn) {
+            _authState.value = current.copy(
+                accountName = cleanName,
+                accountHandle = cleanHandle ?: current.accountHandle,
+                avatarUrl = cleanAvatar ?: current.avatarUrl
+            )
+        }
+    }
+
     fun updateVisitorData(visitorData: String) {
         if (visitorData.isBlank()) return
         val decoded = decodeVisitorData(visitorData)
@@ -195,6 +222,8 @@ class AuthManager(context: Context) {
             .remove(KEY_COOKIE)
             .remove(KEY_SAPISID)
             .remove(KEY_ACCOUNT_NAME)
+            .remove(KEY_ACCOUNT_HANDLE)
+            .remove(KEY_AVATAR_URL)
             .remove(KEY_VISITOR_DATA)
             .remove(KEY_DELEGATED_SESSION_ID)
             .remove(KEY_SESSION_INDEX)
@@ -284,6 +313,8 @@ class AuthManager(context: Context) {
         private const val KEY_COOKIE = "cookie"
         private const val KEY_SAPISID = "sapisid"
         private const val KEY_ACCOUNT_NAME = "account_name"
+        private const val KEY_ACCOUNT_HANDLE = "account_handle"
+        private const val KEY_AVATAR_URL = "avatar_url"
         private const val KEY_VISITOR_DATA = "visitor_data"
         private const val KEY_DELEGATED_SESSION_ID = "delegated_session_id"
         private const val KEY_SESSION_INDEX = "session_index"

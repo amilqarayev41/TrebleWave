@@ -68,4 +68,13 @@ interface TrackDao {
         isLiked: Boolean,
         updatedAt: Long = System.currentTimeMillis()
     )
+
+    @Query("SELECT videoId FROM tracks WHERE isLiked = 1")
+    suspend fun getLikedTrackIds(): List<String>
+
+    @Query("UPDATE tracks SET isLiked = 0 WHERE videoId IN (:videoIds)")
+    suspend fun clearLikedForIds(videoIds: List<String>)
+
+    @Query("UPDATE tracks SET isLiked = 0 WHERE isLiked = 1")
+    suspend fun clearAllLikedStates()
 }

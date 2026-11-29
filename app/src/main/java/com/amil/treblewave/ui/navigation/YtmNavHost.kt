@@ -94,12 +94,12 @@ import com.amil.treblewave.ui.motion.LocalSharedTransitionScope
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.isSystemReducedMotionEnabled
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.screens.auth.AuthScreen
 import com.amil.treblewave.ui.screens.home.HomeScreen
 import com.amil.treblewave.ui.screens.home.HomeViewModel
 import com.amil.treblewave.ui.screens.library.CreatePlaylistDialog
 import com.amil.treblewave.ui.screens.library.LibraryScreen
 import com.amil.treblewave.ui.screens.library.LibraryViewModel
+import com.amil.treblewave.ui.screens.profile.ProfileSettingsScreen
 import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
 import com.amil.treblewave.ui.theme.InterFontFamily
@@ -131,16 +131,19 @@ fun YtmNavHost(
 
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
     val downloadProgressMap by appContainer.downloadRepository.downloadProgress.collectAsStateWithLifecycle()
+    val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
     var floatingBottomInsetPx by remember { mutableIntStateOf(0) }
     val floatingBottomInsetDp = with(density) { floatingBottomInsetPx.toDp() }
     val scope = rememberCoroutineScope()
 
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var dismissedNowPlayingByDrag by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(showNowPlayingSheet) {
         if (showNowPlayingSheet) {
+            dismissedNowPlayingByDrag = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -479,10 +482,7 @@ fun YtmNavHost(
                             )
                         }
                         composable(Screen.PROFILE.route) {
-                            AuthScreen(
-                                authManager = appContainer.authManager,
-                                musicRepository = appContainer.musicRepository
-                            )
+                            ProfileSettingsScreen(appContainer = appContainer)
                         }
                     }
                 }
@@ -501,10 +501,19 @@ fun YtmNavHost(
                         .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val showMiniPlayer = !showNowPlayingSheet &&
+                        (playerState.currentTrack != null || playerState.errorMessage != null)
                     AnimatedVisibility(
-                        visible = !showNowPlayingSheet &&
-                            (playerState.currentTrack != null || playerState.errorMessage != null),
-                        enter = fadeIn(animationSpec = tween(if (reducedMotion) 0 else 190)),
+                        visible = showMiniPlayer,
+                        enter = fadeIn(
+                            animationSpec = tween(
+                                durationMillis = when {
+                                    reducedMotion -> 0
+                                    dismissedNowPlayingByDrag -> 110
+                                    else -> 190
+                                }
+                            )
+                        ),
                         exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 140))
                     ) {
                         MiniPlayerBar(
@@ -512,17 +521,19 @@ fun YtmNavHost(
                             onOpenNowPlaying = {
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
+                                dismissedNowPlayingByDrag = false
                                 showNowPlayingSheet = true
                             },
                             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                             onSkipNext = appContainer.playerConnection::skipToNext,
                             onStopAndDismiss = {
+                                dismissedNowPlayingByDrag = false
                                 showNowPlayingSheet = false
                                 appContainer.playerConnection.stopAndClear()
                             },
                             onDismissError = appContainer.playerConnection::clearError,
-                            animatedVisibilityScope = this
+                            animatedVisibilityScope = if (dismissedNowPlayingByDrag) null else this
                         )
                     }
 
@@ -535,7 +546,11 @@ fun YtmNavHost(
                 AnimatedVisibility(
                     visible = showNowPlayingSheet && playerState.currentTrack != null,
                     enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 210)),
-                    exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 190)),
+                    exit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = if (reducedMotion || dismissedNowPlayingByDrag) 0 else 190
+                        )
+                    ),
                     modifier = Modifier.zIndex(50f)
                 ) {
                     val activeVideoId = playerState.currentTrack?.videoId
@@ -543,7 +558,14 @@ fun YtmNavHost(
                         playerState = playerState,
                         downloadProgress = activeVideoId?.let { downloadProgressMap[it] },
                         downloadProgressMap = downloadProgressMap,
-                        onDismiss = { showNowPlayingSheet = false },
+                        onDismiss = {
+                            dismissedNowPlayingByDrag = false
+                            showNowPlayingSheet = false
+                        },
+                        onDismissByDrag = {
+                            dismissedNowPlayingByDrag = true
+                            showNowPlayingSheet = false
+                        },
                         onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
                         onSkipPrevious = appContainer.playerConnection::skipToPrevious,
                         onSkipNext = appContainer.playerConnection::skipToNext,
@@ -585,6 +607,7 @@ fun YtmNavHost(
                         onToggleDownload = { track ->
                             appContainer.downloadRepository.toggleDownload(track)
                         },
+                        dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
                         animatedVisibilityScope = this
                     )
                 }

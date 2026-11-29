@@ -1,6 +1,10 @@
 package com.amil.treblewave.data.remote
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.amil.treblewave.data.preferences.AppPreferences
+import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.StreamInfo
 import com.amil.treblewave.domain.model.Track
@@ -17,7 +21,8 @@ import kotlin.math.abs
 
 class StreamResolver(
     context: Context,
-    private val innerTubeClient: InnerTubeClient
+    private val innerTubeClient: InnerTubeClient,
+    private val appPreferences: AppPreferences
 ) {
     private val appContext = context.applicationContext
     private val atvPrefs = appContext.getSharedPreferences(ATV_PREFS_NAME, Context.MODE_PRIVATE)
@@ -60,6 +65,32 @@ class StreamResolver(
         scope.launch {
             runCatching { innerTubeClient.ensureVisitorData() }
         }
+    }
+
+    fun isOnUnmeteredOrWifi(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return true
+            val caps = cm.getNetworkCapabilities(network) ?: return true
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(true)
+    }
+
+    fun resolvePreferredQuality(isDownload: Boolean): AudioQuality {
+        val settings = appPreferences.settings.value
+        return when {
+            isDownload -> settings.downloadQuality
+            isOnUnmeteredOrWifi() -> settings.wifiQuality
+            else -> settings.mobileQuality
+        }
+    }
+
+    private fun streamCacheKey(videoId: String, quality: AudioQuality): String = "$videoId:${quality.name}"
+
+    fun clearStreamUrlCache() {
+        streamCache.clear()
     }
 
     fun registerTrack(track: Track) {
@@ -106,13 +137,20 @@ class StreamResolver(
         return resolvedAtvIdCache[videoId]?.takeIf { it.isNotBlank() } ?: videoId
     }
 
-    fun getCachedStream(videoId: String, allowAtvReplacement: Boolean = true): StreamInfo? {
+    fun getCachedStream(
+        videoId: String,
+        allowAtvReplacement: Boolean = true,
+        isDownload: Boolean = false
+    ): StreamInfo? {
         if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return null
-        val lookupKey = if (allowAtvReplacement) getEffectiveCacheKey(videoId) else videoId
-        val cached = streamCache[lookupKey] ?: streamCache[videoId] ?: return null
+        val quality = resolvePreferredQuality(isDownload)
+        val lookupId = if (allowAtvReplacement) getEffectiveCacheKey(videoId) else videoId
+        val key1 = streamCacheKey(lookupId, quality)
+        val key2 = streamCacheKey(videoId, quality)
+        val cached = streamCache[key1] ?: streamCache[key2] ?: return null
         if (cached.isExpired()) {
-            streamCache.remove(lookupKey)
-            streamCache.remove(videoId)
+            streamCache.remove(key1)
+            streamCache.remove(key2)
             return null
         }
         return cached
@@ -121,8 +159,10 @@ class StreamResolver(
     fun invalidate(videoId: String) {
         if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
         val effectiveId = getEffectiveCacheKey(videoId)
-        streamCache.remove(videoId)
-        streamCache.remove(effectiveId)
+        for (q in AudioQuality.entries) {
+            streamCache.remove(streamCacheKey(videoId, q))
+            streamCache.remove(streamCacheKey(effectiveId, q))
+        }
     }
 
     /**
@@ -190,9 +230,10 @@ class StreamResolver(
         }.getOrNull()
 
         if (!counterpartAtvId.isNullOrBlank() && counterpartAtvId != track.videoId) {
-            val directAttempt = performDirectPlayerResolution(counterpartAtvId)
+            val streamQuality = resolvePreferredQuality(isDownload = false)
+            val directAttempt = performDirectPlayerResolution(counterpartAtvId, quality = streamQuality)
             if (directAttempt.isSuccess) {
-                streamCache[counterpartAtvId] = directAttempt.getOrThrow()
+                streamCache[streamCacheKey(counterpartAtvId, streamQuality)] = directAttempt.getOrThrow()
                 cacheAtvMapping(
                     originalVideoId = track.videoId,
                     resolvedAtvId = counterpartAtvId,
@@ -232,10 +273,11 @@ class StreamResolver(
                 }
                 .sortedByDescending { it.second }
 
+            val streamQuality = resolvePreferredQuality(isDownload = false)
             for ((candidate, _) in verifiedCandidates.take(2)) {
-                val directAttempt = performDirectPlayerResolution(candidate.videoId)
+                val directAttempt = performDirectPlayerResolution(candidate.videoId, quality = streamQuality)
                 if (directAttempt.isSuccess) {
-                    streamCache[candidate.videoId] = directAttempt.getOrThrow()
+                    streamCache[streamCacheKey(candidate.videoId, streamQuality)] = directAttempt.getOrThrow()
                     cacheAtvMapping(
                         originalVideoId = track.videoId,
                         resolvedAtvId = candidate.videoId,
@@ -397,14 +439,17 @@ class StreamResolver(
      * Resolves an ad-free audio-only stream for [videoId].
      * When [allowAtvReplacement] is `false` (e.g. `Videos` search tab), plays [videoId] directly without
      * any `OMV -> ATV` lookup or cache remapping.
+     * When [isDownload] is `true`, applies `downloadQuality` instead of active network streaming quality.
      */
     suspend fun resolveAudioStream(
         videoId: String,
-        allowAtvReplacement: Boolean = true
+        allowAtvReplacement: Boolean = true,
+        isDownload: Boolean = false
     ): Result<StreamInfo> {
         if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) {
             return Result.failure(IOException("Local audio track $videoId does not use YouTube stream resolution"))
         }
+        val quality = resolvePreferredQuality(isDownload)
         val registeredTrack = trackRegistry[videoId]
         val effectiveVideoId = when {
             !allowAtvReplacement || registeredTrack?.preserveOriginalVideo == true -> videoId
@@ -415,11 +460,12 @@ class StreamResolver(
             else -> videoId
         }
 
-        getCachedStream(effectiveVideoId, allowAtvReplacement = allowAtvReplacement)?.let {
+        getCachedStream(effectiveVideoId, allowAtvReplacement = allowAtvReplacement, isDownload = isDownload)?.let {
             return Result.success(it)
         }
 
-        inFlightResolutions[effectiveVideoId]?.let { existing ->
+        val flightKey = streamCacheKey(effectiveVideoId, quality)
+        inFlightResolutions[flightKey]?.let { existing ->
             return runCatching { existing.await() }.getOrElse { err ->
                 Result.failure(err)
             }
@@ -427,23 +473,24 @@ class StreamResolver(
 
         val deferred = scope.async {
             try {
-                val result = performResolution(effectiveVideoId, registeredTrack)
+                val result = performResolution(effectiveVideoId, registeredTrack, quality)
                 // If a remapped ATV ID failed for any reason, fall back cleanly to the original videoId
                 if (result.isFailure && effectiveVideoId != videoId) {
-                    performResolution(videoId, registeredTrack)
+                    performResolution(videoId, registeredTrack, quality)
                 } else {
                     result
                 }
             } finally {
-                inFlightResolutions.remove(effectiveVideoId)
+                inFlightResolutions.remove(flightKey)
             }
         }
-        inFlightResolutions[effectiveVideoId] = deferred
+        inFlightResolutions[flightKey] = deferred
         return deferred.await()
     }
 
     private suspend fun performDirectPlayerResolution(
         videoId: String,
+        quality: AudioQuality = AudioQuality.HIGH,
         capturedDetailsOut: MutableList<InnerTubeParser.PlayerVideoDetails>? = null,
         errorsOut: MutableList<String>? = null
     ): Result<StreamInfo> {
@@ -457,7 +504,8 @@ class StreamResolver(
                 InnerTubeParser.parsePlayerStreamInfo(
                     videoId = videoId,
                     root = response,
-                    userAgent = profile.userAgent
+                    userAgent = profile.userAgent,
+                    quality = quality
                 ).getOrThrow()
             }
 
@@ -478,7 +526,8 @@ class StreamResolver(
             InnerTubeParser.parsePlayerStreamInfo(
                 videoId = videoId,
                 root = response,
-                userAgent = profile.userAgent
+                userAgent = profile.userAgent,
+                quality = quality
             ).getOrThrow()
         }
         return retryAttempt
@@ -486,19 +535,21 @@ class StreamResolver(
 
     private suspend fun performResolution(
         videoId: String,
-        registeredTrack: Track?
+        registeredTrack: Track?,
+        quality: AudioQuality
     ): Result<StreamInfo> {
         val errors = mutableListOf<String>()
         val capturedDetails = mutableListOf<InnerTubeParser.PlayerVideoDetails>()
 
         val directResult = performDirectPlayerResolution(
             videoId = videoId,
+            quality = quality,
             capturedDetailsOut = capturedDetails,
             errorsOut = errors
         )
         if (directResult.isSuccess) {
             val info = directResult.getOrThrow()
-            streamCache[videoId] = info
+            streamCache[streamCacheKey(videoId, quality)] = info
             return Result.success(info)
         }
 
@@ -516,10 +567,11 @@ class StreamResolver(
             val rescued = resolveStrictPlayableStreamForPremiumRestrictedTrack(
                 originalVideoId = videoId,
                 registeredTrack = registeredTrack,
-                playerDetails = bestDetails
+                playerDetails = bestDetails,
+                quality = quality
             )
             if (rescued != null) {
-                streamCache[videoId] = rescued
+                streamCache[streamCacheKey(videoId, quality)] = rescued
                 return Result.success(rescued)
             }
         }
@@ -538,7 +590,8 @@ class StreamResolver(
     private suspend fun resolveStrictPlayableStreamForPremiumRestrictedTrack(
         originalVideoId: String,
         registeredTrack: Track?,
-        playerDetails: InnerTubeParser.PlayerVideoDetails?
+        playerDetails: InnerTubeParser.PlayerVideoDetails?,
+        quality: AudioQuality
     ): StreamInfo? {
         val rawTitle = registeredTrack?.title?.takeIf { it.isNotBlank() }
             ?: playerDetails?.title?.takeIf { it.isNotBlank() }
@@ -628,7 +681,7 @@ class StreamResolver(
             .sortedByDescending { it.second }
 
         for ((cand, _) in scored.take(3)) {
-            val attempt = performDirectPlayerResolution(cand.videoId)
+            val attempt = performDirectPlayerResolution(cand.videoId, quality = quality)
             if (attempt.isSuccess) {
                 val resolved = attempt.getOrThrow()
                 return resolved.copy(videoId = originalVideoId)

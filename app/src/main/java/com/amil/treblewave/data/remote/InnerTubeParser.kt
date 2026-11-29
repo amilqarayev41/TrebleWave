@@ -1,5 +1,6 @@
 package com.amil.treblewave.data.remote
 
+import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
@@ -198,10 +199,16 @@ object InnerTubeParser {
         return merged
     }
 
+    data class AccountProfile(
+        val displayName: String,
+        val handle: String? = null,
+        val avatarUrl: String? = null
+    )
+
     /**
-     * Parses the authenticated user's account display name/handle from `/account/account_menu`.
+     * Parses the authenticated user's display name, handle/email, and avatar URL from `/account/account_menu`.
      */
-    fun parseAccountName(root: JsonObject): String? {
+    fun parseAccountProfile(root: JsonObject): AccountProfile? {
         var foundHeader: JsonObject? = null
         fun findHeader(node: JsonElement?) {
             if (foundHeader != null) return
@@ -224,21 +231,43 @@ object InnerTubeParser {
             ?.get("runs")?.jsonArray
             ?.firstOrNull()?.jsonObject
             ?.get("text")?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         val handleOrEmail = header["channelHandle"]?.jsonObject
             ?.get("runs")?.jsonArray
             ?.firstOrNull()?.jsonObject
             ?.get("text")?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
             ?: header["email"]?.jsonObject
                 ?.get("runs")?.jsonArray
                 ?.firstOrNull()?.jsonObject
                 ?.get("text")?.jsonPrimitive?.contentOrNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
 
-        return when {
-            !name.isNullOrBlank() && !handleOrEmail.isNullOrBlank() -> "$name ($handleOrEmail)"
-            !name.isNullOrBlank() -> name
-            !handleOrEmail.isNullOrBlank() -> handleOrEmail
-            else -> null
+        val avatarUrl = header["accountPhoto"]?.jsonObject
+            ?.get("thumbnails")?.jsonArray
+            ?.let(::selectLargestThumbnailUrl)
+
+        val resolvedName = name ?: handleOrEmail ?: return null
+        return AccountProfile(
+            displayName = resolvedName,
+            handle = handleOrEmail?.takeIf { !it.equals(resolvedName, ignoreCase = true) },
+            avatarUrl = avatarUrl
+        )
+    }
+
+    /**
+     * Parses the authenticated user's account display name/handle from `/account/account_menu`.
+     */
+    fun parseAccountName(root: JsonObject): String? {
+        val profile = parseAccountProfile(root) ?: return null
+        return if (!profile.handle.isNullOrBlank()) {
+            "${profile.displayName} (${profile.handle})"
+        } else {
+            profile.displayName
         }
     }
 
@@ -816,6 +845,19 @@ object InnerTubeParser {
         return result
     }
 
+    /**
+     * Finds a matching official `MUSIC_VIDEO_TYPE_ATV` track from [officialSongs] corresponding
+     * to [candidate] (matched by normalized base title + primary artist), used to upgrade
+     * Search `All -> Top result` cards directly to their official album audio counterpart.
+     */
+    fun findMatchingOfficialAudioTrack(candidate: Track, officialSongs: List<Track>): Track? {
+        if (candidate.isOfficialAudio) return candidate
+        val targetKey = normalizeSongDedupeKey(candidate) ?: return null
+        return officialSongs.firstOrNull { song ->
+            song.isOfficialAudio && normalizeSongDedupeKey(song) == targetKey
+        }
+    }
+
     private fun parseCardShelfResult(
         card: JsonObject,
         filterHint: SearchFilter?,
@@ -855,7 +897,7 @@ object InnerTubeParser {
                 val rawSub = joinRunsText(subtitleRuns)
                 if (rawSub?.startsWith("Profile", ignoreCase = true) != true) {
                     val artistItem = ArtistItem(
-                        artistId = browseId,
+                        artistId = browseId.removePrefix("MPLA").trim(),
                         name = title,
                         subtitle = rawSub,
                         thumbnailUrl = thumbUrl
@@ -957,6 +999,14 @@ object InnerTubeParser {
                     val resolvedArtist = artist ?: fallbackTokens.firstOrNull() ?: "Unknown Artist"
                     cardFallbackArtist = resolvedArtist.takeIf { !it.equals("Unknown Artist", ignoreCase = true) }
                     val isVideoCard = isVideoSearchResultRenderer(card, shelfTitle = null, filterHint = filterHint)
+                    val detectedMvt = extractMusicVideoType(card)
+                    // Ensure Top Result song cards without an explicit ATV tag route through strict OMV -> ATV resolution
+                    val effectiveMvt = when {
+                        detectedMvt == Track.MUSIC_VIDEO_TYPE_ATV -> detectedMvt
+                        detectedMvt != null -> detectedMvt
+                        isVideoCard || albumId.isNullOrBlank() -> Track.MUSIC_VIDEO_TYPE_OMV
+                        else -> null
+                    }
                     val track = Track(
                         videoId = videoId,
                         title = title,
@@ -967,7 +1017,8 @@ object InnerTubeParser {
                         durationSeconds = durationSeconds,
                         thumbnailUrl = thumbUrl,
                         isExplicit = isExplicit,
-                        musicVideoType = extractMusicVideoType(card)
+                        musicVideoType = effectiveMvt,
+                        preserveOriginalVideo = false
                     )
                     onTopResult(
                         SearchTopResult.TrackResult(
@@ -976,7 +1027,7 @@ object InnerTubeParser {
                         )
                     )
                     if (isVideoCard) {
-                        onVideo(track)
+                        onVideo(track.copy(preserveOriginalVideo = true))
                         // When the Top Result card is an official artist track (e.g. Drake - Hotline Bling),
                         // also include it in Songs so it appears at the top of the Songs section.
                         if (!artistId.isNullOrBlank() || filterHint == SearchFilter.SONGS) {
@@ -1126,10 +1177,10 @@ object InnerTubeParser {
             ?: fallbackAlbum?.highResThumbnailUrl
 
         val resolvedArtist = artistName
-            ?.takeIf { it.isNotBlank() && !isIgnoredMetadataToken(it) }
+            ?.takeIf { it.isNotBlank() && !isIgnoredMetadataToken(it) && !COUNT_SUFFIX_REGEX.matches(it.trim()) }
             ?: fallbackAlbum?.cleanArtistSubtitle
-                ?.takeIf { it.isNotBlank() && !isIgnoredMetadataToken(it) }
-            ?: if (isPlaylist) "YouTube Music" else "Unknown Artist"
+                ?.takeIf { it.isNotBlank() && !isIgnoredMetadataToken(it) && !COUNT_SUFFIX_REGEX.matches(it.trim()) }
+            ?: if (isPlaylist) "" else "Unknown Artist"
 
         val orderedTracks = parseBrowseTracks(
             root = root,
@@ -2674,6 +2725,18 @@ object InnerTubeParser {
                 ?.jsonObject?.get("watchEndpoint")?.jsonObject
         )?.let { return it }
 
+        // 5. Card action buttons (musicCardShelfRenderer Play button)
+        val buttons = renderer["buttons"]?.jsonArray
+        if (buttons != null) {
+            for (btn in buttons) {
+                val btnRenderer = (btn as? JsonObject)?.get("buttonRenderer")?.jsonObject ?: continue
+                fromWatchEndpoint(
+                    btnRenderer["command"]?.jsonObject?.get("watchEndpoint")?.jsonObject
+                        ?: btnRenderer["navigationEndpoint"]?.jsonObject?.get("watchEndpoint")?.jsonObject
+                )?.let { return it }
+            }
+        }
+
         return null
     }
 
@@ -3219,12 +3282,15 @@ object InnerTubeParser {
     }
 
     /**
-     * Parses a `/youtubei/v1/player` JSON response and selects the best adaptive audio-only stream.
+     * Parses a `/youtubei/v1/player` JSON response and selects the adaptive audio-only stream
+     * matching [quality] (`HIGH` = Opus 251 / highest bitrate, `MEDIUM` = ~128 kbps balanced,
+     * `LOW` = ~48–64 kbps Data Saver).
      */
     fun parsePlayerStreamInfo(
         videoId: String,
         root: JsonObject,
-        userAgent: String
+        userAgent: String,
+        quality: AudioQuality = AudioQuality.HIGH
     ): Result<StreamInfo> {
         val playabilityObj = root["playabilityStatus"]?.jsonObject
         val status = playabilityObj?.get("status")?.jsonPrimitive?.contentOrNull
@@ -3246,27 +3312,60 @@ object InnerTubeParser {
             ?.jsonPrimitive?.contentOrNull
             ?.toIntOrNull()
 
-        val bestAudioFormat = adaptiveFormats
+        val audioFormats = adaptiveFormats
             .mapNotNull { it as? JsonObject }
             .filter { format ->
                 val mime = format["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val url = format["url"]?.jsonPrimitive?.contentOrNull
                 mime.startsWith("audio/") && !url.isNullOrBlank()
             }
-            .maxWithOrNull(
-                compareBy<JsonObject> { format ->
-                    val mime = format["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    when {
-                        mime.contains("opus", ignoreCase = true) -> 2
-                        mime.contains("mp4a", ignoreCase = true) -> 2
-                        else -> 1
-                    }
-                }.thenBy { format ->
-                    format["bitrate"]?.jsonPrimitive?.intOrNull
-                        ?: format["averageBitrate"]?.jsonPrimitive?.intOrNull
-                        ?: 0
-                }
-            )
+
+        fun formatBitrate(format: JsonObject): Int {
+            return format["averageBitrate"]?.jsonPrimitive?.intOrNull
+                ?: format["bitrate"]?.jsonPrimitive?.intOrNull
+                ?: 0
+        }
+
+        fun codecPriority(format: JsonObject): Int {
+            val mime = format["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val itag = format["itag"]?.jsonPrimitive?.intOrNull
+            return when {
+                itag == 251 && quality == AudioQuality.HIGH -> 3
+                mime.contains("opus", ignoreCase = true) -> 2
+                mime.contains("mp4a", ignoreCase = true) -> 2
+                else -> 1
+            }
+        }
+
+        val bestAudioFormat = when (quality) {
+            AudioQuality.HIGH -> {
+                audioFormats.maxWithOrNull(
+                    compareBy<JsonObject> { codecPriority(it) }
+                        .thenBy { formatBitrate(it) }
+                )
+            }
+
+            AudioQuality.MEDIUM -> {
+                val target = AudioQuality.MEDIUM.targetBitrateBps
+                audioFormats.minWithOrNull(
+                    compareBy<JsonObject> {
+                        val br = formatBitrate(it)
+                        val distance = kotlin.math.abs(br - target)
+                        // Slight penalty if bitrate is way above 160 kbps when a ~128k stream exists
+                        if (br > 175_000) distance + 40_000 else distance
+                    }.thenByDescending { codecPriority(it) }
+                )
+            }
+
+            AudioQuality.LOW -> {
+                audioFormats.minWithOrNull(
+                    compareBy<JsonObject> {
+                        val br = formatBitrate(it)
+                        if (br <= 0) Int.MAX_VALUE else br
+                    }.thenByDescending { codecPriority(it) }
+                )
+            }
+        }
             ?: formats
                 .mapNotNull { it as? JsonObject }
                 .firstOrNull { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }

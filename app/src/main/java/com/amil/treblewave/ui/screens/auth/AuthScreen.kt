@@ -249,7 +249,7 @@ fun AuthScreen(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebViewLoginView(
+internal fun WebViewLoginView(
     onCookieCaptured: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier

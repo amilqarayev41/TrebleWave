@@ -213,21 +213,18 @@ class InnerTubeClient(
         params: String? = null,
         includeAuth: Boolean = false
     ): JsonObject = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = includeAuth))
-            put("query", query)
-            if (!params.isNullOrBlank()) {
-                put("params", params)
+        executeWebRemixRequest(
+            url = "$YTM_BASE_URL/search?prettyPrint=false",
+            includeAuth = includeAuth
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("query", query)
+                if (!params.isNullOrBlank()) {
+                    put("params", params)
+                }
             }
         }
-        postJson(
-            url = "$YTM_BASE_URL/search?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
-            includeAuth = includeAuth
-        )
     }
 
     /**
@@ -237,18 +234,15 @@ class InnerTubeClient(
         input: String,
         includeAuth: Boolean = false
     ): JsonObject = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = includeAuth))
-            put("input", input)
-        }
-        postJson(
+        executeWebRemixRequest(
             url = "$YTM_BASE_URL/music/get_search_suggestions?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
             includeAuth = includeAuth
-        )
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("input", input)
+            }
+        }
     }
 
     /**
@@ -262,21 +256,18 @@ class InnerTubeClient(
         params: String? = null,
         includeAuth: Boolean = true
     ): JsonObject = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = includeAuth))
-            put("browseId", browseId)
-            if (!params.isNullOrBlank()) {
-                put("params", params)
+        executeWebRemixRequest(
+            url = "$YTM_BASE_URL/browse?prettyPrint=false",
+            includeAuth = includeAuth
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("browseId", browseId)
+                if (!params.isNullOrBlank()) {
+                    put("params", params)
+                }
             }
         }
-        postJson(
-            url = "$YTM_BASE_URL/browse?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
-            includeAuth = includeAuth
-        )
     }
 
     /**
@@ -288,23 +279,20 @@ class InnerTubeClient(
         playlistId: String? = null,
         includeAuth: Boolean = false
     ): JsonObject = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = includeAuth))
-            put("videoId", videoId)
-            if (!playlistId.isNullOrBlank()) {
-                put("playlistId", playlistId)
-            }
-            put("isAudioOnly", true)
-            put("enablePersistentPlaylistPanel", true)
-        }
-        postJson(
+        executeWebRemixRequest(
             url = "$YTM_BASE_URL/next?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
             includeAuth = includeAuth
-        )
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("videoId", videoId)
+                if (!playlistId.isNullOrBlank()) {
+                    put("playlistId", playlistId)
+                }
+                put("isAudioOnly", true)
+                put("enablePersistentPlaylistPanel", true)
+            }
+        }
     }
 
     /**
@@ -315,18 +303,15 @@ class InnerTubeClient(
         continuation: String,
         includeAuth: Boolean = true
     ): JsonObject = withContext(Dispatchers.IO) {
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = includeAuth))
-            put("continuation", continuation)
-        }
-        postJson(
+        executeWebRemixRequest(
             url = "$YTM_BASE_URL/browse?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
             includeAuth = includeAuth
-        )
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("continuation", continuation)
+            }
+        }
     }
 
     /**
@@ -428,20 +413,40 @@ class InnerTubeClient(
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanChannelId = artistChannelId.removePrefix("MPLA").trim()
         val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = true))
-            putJsonArray("channelIds") {
-                add(cleanChannelId)
+        val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
+        try {
+            val payload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                putJsonArray("channelIds") {
+                    add(cleanChannelId)
+                }
             }
+            postJson(
+                url = url,
+                body = payload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
+        } catch (firstErr: IOException) {
+            // Refresh authenticated session metadata (visitorData, delegatedSessionId, sessionIndex) and retry once
+            syncAuthenticatedSessionConfig(forceRefresh = true)
+            val retryPayload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                putJsonArray("channelIds") {
+                    add(cleanChannelId)
+                }
+            }
+            postJson(
+                url = url,
+                body = retryPayload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
         }
-        postJson(
-            url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
-        )
     }
 
     /**
@@ -715,8 +720,62 @@ class InnerTubeClient(
         }.getOrNull()
     }
 
-    private fun buildWebRemixContext(includeAuth: Boolean = true): JsonObject {
-        val visitorData = if (includeAuth) {
+    /**
+     * Executes a WEB_REMIX InnerTube POST with guaranteed matching `X-Goog-Visitor-Id` header
+     * and JSON `context.client.visitorData`. If YouTube returns HTTP 403/429 (e.g., anti-bot Sorry HTML),
+     * automatically rotates `visitorData` and retries once cleanly.
+     */
+    private suspend fun executeWebRemixRequest(
+        url: String,
+        includeAuth: Boolean,
+        buildBody: (visitorData: String?) -> JsonObject
+    ): JsonObject {
+        val initialVisitor = if (includeAuth) {
+            authManager.currentVisitorData ?: ensureVisitorData()
+        } else {
+            ensureVisitorData()
+        }
+        return try {
+            postJson(
+                url = url,
+                body = buildBody(initialVisitor),
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = includeAuth,
+                visitorDataOverride = initialVisitor
+            )
+        } catch (err: InnerTubeHttpException) {
+            if (err.statusCode == 403 || err.statusCode == 429 || err.isHtmlErrorPage) {
+                val rotatedVisitor = ensureVisitorData(forceRefresh = true)
+                if (includeAuth) {
+                    syncAuthenticatedSessionConfig(forceRefresh = true)
+                }
+                val effectiveVisitor = if (includeAuth) {
+                    authManager.currentVisitorData ?: rotatedVisitor
+                } else {
+                    rotatedVisitor
+                }
+                postJson(
+                    url = url,
+                    body = buildBody(effectiveVisitor),
+                    userAgent = WEB_REMIX_USER_AGENT,
+                    clientNameId = "67",
+                    clientVersion = WEB_REMIX_VERSION,
+                    includeAuth = includeAuth,
+                    visitorDataOverride = effectiveVisitor
+                )
+            } else {
+                throw err
+            }
+        }
+    }
+
+    private fun buildWebRemixContext(
+        includeAuth: Boolean = true,
+        visitorDataOverride: String? = null
+    ): JsonObject {
+        val visitorData = visitorDataOverride?.takeIf { it.isNotBlank() } ?: if (includeAuth) {
             authManager.currentVisitorData
         } else {
             guestPlayerVisitorData ?: authManager.currentVisitorData
@@ -736,6 +795,33 @@ class InnerTubeClient(
                 }
             }
         }
+    }
+
+    class InnerTubeHttpException(
+        val statusCode: Int,
+        val isHtmlErrorPage: Boolean,
+        message: String
+    ) : IOException(message)
+
+    private fun sanitizeHttpError(code: Int, rawBody: String): Pair<Boolean, String> {
+        val trimmed = rawBody.trimStart()
+        val isHtml = trimmed.startsWith("<", ignoreCase = true) ||
+            trimmed.contains("<html", ignoreCase = true) ||
+            trimmed.contains("<!doctype", ignoreCase = true) ||
+            trimmed.contains("<title>", ignoreCase = true)
+        val cleanMessage = when {
+            code == 403 || code == 429 ->
+                "YouTube Music temporarily rate-limited this request. Tap Retry."
+            code == 401 ->
+                "Session expired. Please sign in again from Profile."
+            code in 500..599 ->
+                "YouTube Music is temporarily unavailable (HTTP $code). Tap Retry."
+            isHtml ->
+                "Connection interrupted by YouTube Music (HTTP $code). Tap Retry."
+            else ->
+                "Request failed (HTTP $code). Please try again."
+        }
+        return isHtml to cleanMessage
     }
 
     private fun postJson(
@@ -777,7 +863,7 @@ class InnerTubeClient(
                 requestBuilder.header("X-Goog-Visitor-Id", it)
             }
         } else {
-            val visitor = visitorDataOverride ?: authManager.currentVisitorData
+            val visitor = visitorDataOverride ?: guestPlayerVisitorData ?: authManager.currentVisitorData
             visitor?.takeIf { it.isNotBlank() }?.let {
                 requestBuilder.header("X-Goog-Visitor-Id", it)
             }
@@ -785,16 +871,33 @@ class InnerTubeClient(
 
         okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
             val rawBody = response.body?.string()
-                ?: throw IOException("Empty response from InnerTube ($url)")
+                ?: throw IOException("Empty response from YouTube Music. Tap Retry.")
             if (!response.isSuccessful) {
-                throw IOException("InnerTube HTTP ${response.code}: ${rawBody.take(250)}")
+                val (isHtml, cleanMsg) = sanitizeHttpError(response.code, rawBody)
+                throw InnerTubeHttpException(
+                    statusCode = response.code,
+                    isHtmlErrorPage = isHtml,
+                    message = cleanMsg
+                )
             }
-            val parsed = json.parseToJsonElement(rawBody) as? JsonObject
-                ?: throw IOException("Unexpected JSON root from InnerTube")
+            val trimmed = rawBody.trimStart()
+            if (trimmed.startsWith("<")) {
+                throw InnerTubeHttpException(
+                    statusCode = response.code,
+                    isHtmlErrorPage = true,
+                    message = "YouTube Music returned an unexpected page. Tap Retry."
+                )
+            }
+            val parsed = runCatching { json.parseToJsonElement(rawBody) as? JsonObject }.getOrNull()
+                ?: throw IOException("Unexpected response from YouTube Music. Tap Retry.")
 
             // Opportunistically capture visitorData from responseContext if present
             InnerTubeParser.extractVisitorData(parsed)?.let { visitor ->
-                authManager.updateVisitorData(visitor)
+                if (includeAuth) {
+                    authManager.updateVisitorData(visitor)
+                } else {
+                    guestPlayerVisitorData = visitor
+                }
             }
             return parsed
         }

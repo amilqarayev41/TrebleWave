@@ -232,11 +232,21 @@ class SearchViewModel(
         }
     }
 
+    fun retrySearch() {
+        debounceJob?.cancel()
+        suggestionsJob?.cancel()
+        searchJob?.cancel()
+        detailJob?.cancel()
+        performSearch(recordInHistory = false, hideSuggestions = true, forceRefreshVisitor = true)
+    }
+
     fun performSearch(
         recordInHistory: Boolean = true,
-        hideSuggestions: Boolean = true
+        hideSuggestions: Boolean = true,
+        forceRefreshVisitor: Boolean = false
     ) {
         debounceJob?.cancel()
+        suggestionsJob?.cancel()
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isEmpty()) return
         val filter = _uiState.value.selectedFilter
@@ -263,7 +273,22 @@ class SearchViewModel(
                 )
             }
 
-            val result = musicRepository.searchAll(currentQuery, filter)
+            if (forceRefreshVisitor) {
+                musicRepository.refreshVisitorData()
+            }
+
+            val result = try {
+                kotlinx.coroutines.withTimeout(18_000L) {
+                    musicRepository.searchAll(currentQuery, filter)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                if (ce is kotlinx.coroutines.TimeoutCancellationException) {
+                    Result.failure(Exception("Search timed out. Check your connection and tap Retry."))
+                } else {
+                    throw ce
+                }
+            }
+
             result.fold(
                 onSuccess = { results ->
                     _uiState.update {
@@ -276,10 +301,20 @@ class SearchViewModel(
                 },
                 onFailure = { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
+                    val rawMsg = error.localizedMessage.orEmpty()
+                    val cleanMsg = if (rawMsg.contains("<html", ignoreCase = true) ||
+                        rawMsg.contains("<!doctype", ignoreCase = true) ||
+                        rawMsg.contains("<title>", ignoreCase = true) ||
+                        rawMsg.isBlank()
+                    ) {
+                        "YouTube Music temporarily blocked this request. Tap Retry."
+                    } else {
+                        rawMsg
+                    }
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = error.localizedMessage ?: "Search failed"
+                            errorMessage = cleanMsg
                         )
                     }
                 }

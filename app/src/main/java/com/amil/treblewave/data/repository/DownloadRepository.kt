@@ -41,6 +41,15 @@ data class TrackDownloadProgress(
     val bytesDownloaded: Long = 0L
 )
 
+data class StorageBreakdown(
+    val offlineDownloadsBytes: Long = 0L,
+    val audioCacheBytes: Long = 0L,
+    val imageCacheBytes: Long = 0L
+) {
+    val totalBytes: Long
+        get() = offlineDownloadsBytes + audioCacheBytes + imageCacheBytes
+}
+
 @OptIn(UnstableApi::class)
 class DownloadRepository(
     context: Context,
@@ -59,6 +68,9 @@ class DownloadRepository(
 
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdown())
+    val storageBreakdown: StateFlow<StorageBreakdown> = _storageBreakdown.asStateFlow()
 
     private val _cachedVideoIds = MutableStateFlow<Set<String>>(emptySet())
     val cachedVideoIds: StateFlow<Set<String>> = _cachedVideoIds.asStateFlow()
@@ -96,9 +108,14 @@ class DownloadRepository(
 
             scope.launch {
                 trackDao.updateDownloadState(videoId, mappedState.name)
-                if (mappedState == DownloadState.DOWNLOADED && !artworkLoader.hasLocalArtwork(videoId)) {
-                    val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
-                    artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.thumbnailUrl)
+                if (mappedState == DownloadState.DOWNLOADED) {
+                    // Evict any redundant entry from the streaming cache so storage is never duplicated
+                    downloadUtil.evictFromStreamCache(videoId)
+                    clearCachedOrderEntry(videoId)
+                    if (!artworkLoader.hasLocalArtwork(videoId)) {
+                        val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
+                        artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.thumbnailUrl)
+                    }
                 }
                 refreshCacheSize()
             }
@@ -121,7 +138,7 @@ class DownloadRepository(
 
         override fun onIdle(downloadManager: DownloadManager) {
             stopProgressTicker()
-            refreshCacheSize()
+            scope.launch { refreshCacheSize() }
         }
     }
 
@@ -136,7 +153,9 @@ class DownloadRepository(
         downloadUtil.downloadManager.addListener(downloadListener)
         downloadUtil.onStreamAccessedCallback = {
             scope.launch {
-                delay(2_500L)
+                delay(3_000L)
+                refreshCacheSize()
+                delay(10_000L)
                 refreshCacheSize()
             }
         }
@@ -156,23 +175,32 @@ class DownloadRepository(
     }
 
     /**
-     * Observes tracks whose audio streams are cached in ExoPlayer's persistent [SimpleCache]
-     * from recent streaming, sorted by immutable initial `firstCachedAt` timestamp descending
-     * (with alphabetical title + videoId tie-breakers) so tapping or replaying a song never
-     * reshuffles or jumps the list.
+     * Observes tracks whose audio streams are **100% fully cached** in [DownloadUtil.streamAudioCache]
+     * from recent streaming — strictly excluding local files and already-downloaded tracks — sorted
+     * by immutable initial `firstCachedAt` timestamp descending (with alphabetical title + videoId
+     * tie-breakers) so tapping or replaying a song never reshuffles or jumps the list.
      */
     fun observeCachedTracks(): Flow<List<Track>> {
         return combine(
             trackDao.observeAllTracksStable(),
-            _cachedVideoIds
-        ) { entities, cachedIds ->
+            _cachedVideoIds,
+            _downloadProgress
+        ) { entities, cachedIds, progressMap ->
             if (cachedIds.isEmpty()) {
                 emptyList()
             } else {
                 entities.mapNotNull { entity ->
+                    if (entity.videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return@mapNotNull null
+                    val liveDownloadState = progressMap[entity.videoId]?.state
+                    val isDownloadedOrDownloading = entity.downloadState == DownloadState.DOWNLOADED.name ||
+                        entity.downloadState == DownloadState.DOWNLOADING.name ||
+                        liveDownloadState == DownloadState.DOWNLOADED ||
+                        liveDownloadState == DownloadState.DOWNLOADING
+                    if (isDownloadedOrDownloading) return@mapNotNull null
+
                     val effectiveKey = streamResolver.getEffectiveCacheKey(entity.videoId)
-                    val isCachedInSimpleCache = entity.videoId in cachedIds || effectiveKey in cachedIds
-                    if (isCachedInSimpleCache) {
+                    val isCachedInStreamCache = entity.videoId in cachedIds || effectiveKey in cachedIds
+                    if (isCachedInStreamCache) {
                         entity.toDomain()
                     } else {
                         null
@@ -192,13 +220,18 @@ class DownloadRepository(
     }
 
     /**
-     * Starts an offline download for [track], persisting its metadata in Room, saving its
-     * 1080x1080 cover artwork locally, and dispatching a [DownloadRequest] to [OfflineDownloadService].
+     * Starts an offline download for [track], persisting its metadata in Room, evicting any
+     * duplicate entry from the stream cache, saving its 1080x1080 cover artwork locally, and
+     * dispatching a [DownloadRequest] to [OfflineDownloadService].
      */
     fun downloadTrack(track: Track) {
         if (track.isLocalFile) return
         scope.launch {
             streamResolver.registerTrack(track)
+            // Evict any redundant cached copy from stream cache immediately
+            downloadUtil.evictFromStreamCache(track.videoId)
+            clearCachedOrderEntry(track.videoId)
+
             val existingEntity = trackDao.getTrackById(track.videoId)
             val existing = existingEntity?.toDomain()
             val rawThumb = track.thumbnailUrl ?: existing?.thumbnailUrl
@@ -257,6 +290,7 @@ class DownloadRepository(
                 downloadUtil.downloadManager.resumeDownloads()
             }
 
+            refreshCacheSize()
             startProgressTicker()
         }
     }
@@ -337,27 +371,82 @@ class DownloadRepository(
         }
     }
 
+    private fun clearCachedOrderEntry(videoId: String) {
+        val effectiveKey = streamResolver.getEffectiveCacheKey(videoId)
+        firstCachedAtMap.remove(videoId)
+        firstCachedAtMap.remove(effectiveKey)
+        runCatching {
+            cachedOrderPrefs.edit()
+                .remove(videoId)
+                .remove(effectiveKey)
+                .apply()
+        }
+    }
+
     fun removeCachedStream(videoId: String) {
         scope.launch {
-            val effectiveKey = streamResolver.getEffectiveCacheKey(videoId)
-            firstCachedAtMap.remove(videoId)
-            firstCachedAtMap.remove(effectiveKey)
-            runCatching {
-                cachedOrderPrefs.edit()
-                    .remove(videoId)
-                    .remove(effectiveKey)
-                    .apply()
-            }
-            runCatching { downloadUtil.downloadCache.removeResource(videoId) }
-            runCatching { downloadUtil.downloadCache.removeResource(effectiveKey) }
+            clearCachedOrderEntry(videoId)
+            downloadUtil.evictFromStreamCache(videoId)
+            refreshCacheSize()
+        }
+    }
+
+    /**
+     * Clears ALL temporary streamed audio cache entries without touching permanent offline downloads.
+     */
+    fun clearAudioCache(onDone: (() -> Unit)? = null) {
+        scope.launch {
+            downloadUtil.clearAudioCache()
+            firstCachedAtMap.clear()
+            runCatching { cachedOrderPrefs.edit().clear().apply() }
+            refreshCacheSize()
+            onDone?.invoke()
+        }
+    }
+
+    /**
+     * Clears ALL cached remote artwork from disk & memory without touching permanent offline covers.
+     */
+    fun clearImageCache(onDone: (() -> Unit)? = null) {
+        scope.launch {
+            artworkLoader.clearImageCache()
+            refreshCacheSize()
+            onDone?.invoke()
+        }
+    }
+
+    fun applyAudioCacheLimit(maxBytes: Long) {
+        scope.launch {
+            downloadUtil.applyAudioCacheLimit(maxBytes)
+            refreshCacheSize()
+        }
+    }
+
+    fun applyImageCacheLimit(maxBytes: Long) {
+        scope.launch {
+            artworkLoader.applyDiskCacheLimit(maxBytes)
             refreshCacheSize()
         }
     }
 
     fun refreshCacheSize() {
         runCatching {
-            _cacheSizeBytes.value = downloadUtil.downloadCache.cacheSpace
-            val currentCachedIds = downloadUtil.getCachedStreamVideoIds()
+            val offlineAudioBytes = downloadUtil.getOfflineDownloadsAudioSizeBytes()
+            val offlineArtBytes = artworkLoader.getOfflineArtworkSizeBytes()
+            val audioCacheBytes = downloadUtil.getAudioCacheSizeBytes()
+            val imageCacheBytes = artworkLoader.getImageCacheSizeBytes()
+
+            _cacheSizeBytes.value = offlineAudioBytes + audioCacheBytes
+            _storageBreakdown.value = StorageBreakdown(
+                offlineDownloadsBytes = offlineAudioBytes + offlineArtBytes,
+                audioCacheBytes = audioCacheBytes,
+                imageCacheBytes = imageCacheBytes
+            )
+
+            val downloadedIds = _downloadProgress.value
+                .filterValues { it.state == DownloadState.DOWNLOADED || it.state == DownloadState.DOWNLOADING }
+                .keys
+            val currentCachedIds = downloadUtil.getCachedStreamVideoIds(downloadedVideoIds = downloadedIds)
             if (currentCachedIds.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 var changedPrefs = false

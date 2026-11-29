@@ -11,12 +11,17 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
 import kotlinx.coroutines.runBlocking
@@ -26,6 +31,7 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.TreeSet
 import java.util.concurrent.Executors
 import kotlin.math.min
 
@@ -33,7 +39,8 @@ import kotlin.math.min
 class DownloadUtil(
     context: Context,
     private val okHttpClient: OkHttpClient,
-    private val streamResolver: StreamResolver
+    private val streamResolver: StreamResolver,
+    private val appPreferences: AppPreferences
 ) {
     private val appContext = context.applicationContext
 
@@ -45,27 +52,104 @@ class DownloadUtil(
     }
 
     /**
-     * Persistent cache for downloaded and streamed audio tracks, keyed by `videoId`.
-     * Uses [NoOpCacheEvictor] so offline downloads and cached streams persist across app restarts.
+     * Permanent cache EXCLUSIVELY for explicit Offline Downloads managed by [DownloadManager].
+     * Uses [NoOpCacheEvictor] so offline downloads are never evicted and are untouched by Clear Audio Cache.
      */
     val downloadCache: SimpleCache by lazy {
         val cacheDir = File(appContext.filesDir, "ytm_audio_cache")
         SimpleCache(cacheDir, NoOpCacheEvictor(), databaseProvider)
     }
 
+    private val streamCacheEvictor: DynamicLruCacheEvictor by lazy {
+        DynamicLruCacheEvictor(appPreferences.settings.value.audioCacheLimitBytes)
+    }
+
     /**
-     * Returns all track `videoId`s (including original OMV IDs mapped to ATV cache keys)
-     * that currently have at least [MIN_CACHED_STREAM_BYTES] stored in [downloadCache].
+     * Separate LRU-bounded cache EXCLUSIVELY for streamed remote audio tracks.
+     * Downloaded tracks and local files are never written here.
      */
-    fun getCachedStreamVideoIds(): Set<String> {
+    val streamAudioCache: SimpleCache by lazy {
+        val cacheDir = File(appContext.filesDir, "ytm_stream_cache")
+        SimpleCache(cacheDir, streamCacheEvictor, databaseProvider)
+    }
+
+    /**
+     * Applies a new user-selected Audio Cache size limit (`Long.MAX_VALUE` for Unlimited)
+     * and immediately evicts least-recently-used spans if the cache currently exceeds the limit.
+     */
+    fun applyAudioCacheLimit(maxBytes: Long) {
+        runCatching {
+            streamCacheEvictor.updateMaxBytes(streamAudioCache, maxBytes)
+        }
+    }
+
+    /**
+     * Removes any redundant cached stream bytes for [videoId] (and its resolved ATV key)
+     * from [streamAudioCache] when a song is explicitly downloaded for offline storage.
+     */
+    fun evictFromStreamCache(videoId: String) {
+        if (videoId.isBlank() || videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
+        runCatching {
+            val effectiveKey = streamResolver.getEffectiveCacheKey(videoId)
+            streamAudioCache.removeResource(videoId)
+            if (effectiveKey != videoId) {
+                streamAudioCache.removeResource(effectiveKey)
+            }
+            val rawKey = "${StreamResolver.RAW_VIDEO_CACHE_PREFIX}$videoId"
+            streamAudioCache.removeResource(rawKey)
+        }
+    }
+
+    /**
+     * Clears ALL temporary streamed audio from [streamAudioCache] without touching permanent
+     * offline downloads in [downloadCache].
+     */
+    fun clearAudioCache() {
+        runCatching {
+            val keys = streamAudioCache.keys.toList()
+            for (key in keys) {
+                runCatching { streamAudioCache.removeResource(key) }
+            }
+        }
+    }
+
+    fun getOfflineDownloadsAudioSizeBytes(): Long {
+        return runCatching { downloadCache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+    }
+
+    fun getAudioCacheSizeBytes(): Long {
+        return runCatching { streamAudioCache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+    }
+
+    /**
+     * Returns ONLY track `videoId`s that are **100% fully cached** in [streamAudioCache]
+     * (`contentLength > 0 && streamAudioCache.isCached(key, 0, contentLength)`), strictly
+     * excluding local files and any tracks already permanently downloaded in [downloadCache].
+     */
+    fun getCachedStreamVideoIds(downloadedVideoIds: Set<String> = emptySet()): Set<String> {
         return runCatching {
-            val keys = downloadCache.keys.toList()
+            val permanentKeys = buildSet {
+                addAll(downloadCache.keys)
+                for (id in downloadedVideoIds) {
+                    add(id)
+                    add(streamResolver.getEffectiveCacheKey(id))
+                }
+            }
+            val keys = streamAudioCache.keys.toList()
             val matchedIds = mutableSetOf<String>()
             for (key in keys) {
-                val cachedBytes = downloadCache.getCachedBytes(key, 0L, C.LENGTH_UNSET.toLong())
-                if (cachedBytes >= MIN_CACHED_STREAM_BYTES) {
-                    matchedIds.addAll(streamResolver.getMatchingVideoIdsForCacheKey(key))
+                if (key.startsWith(Track.LOCAL_TRACK_PREFIX)) continue
+                if (key in permanentKeys) continue
+
+                val contentLength = ContentMetadata.getContentLength(streamAudioCache.getContentMetadata(key))
+                if (contentLength <= 0L) continue
+                if (!streamAudioCache.isCached(key, 0L, contentLength)) continue
+
+                val matchingIds = streamResolver.getMatchingVideoIdsForCacheKey(key)
+                if (matchingIds.any { it.startsWith(Track.LOCAL_TRACK_PREFIX) || it in permanentKeys }) {
+                    continue
                 }
+                matchedIds.addAll(matchingIds)
             }
             matchedIds
         }.getOrDefault(emptySet())
@@ -92,12 +176,8 @@ class DownloadUtil(
         DataSource.Factory { ChunkedRangeDataSource(okHttpClient) }
     }
 
-    /**
-     * Resolves `ytm://track/<videoId>` and `ytm://video/<videoId>` URIs into real adaptive audio
-     * stream URLs right before network opens.
-     */
-    val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
-        ResolvingDataSource.Factory(
+    private fun createResolvingDataSourceFactory(isDownload: Boolean): DataSource.Factory {
+        return ResolvingDataSource.Factory(
             chunkedHttpDataSourceFactory,
             object : ResolvingDataSource.Resolver {
                 override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
@@ -112,7 +192,8 @@ class DownloadUtil(
                     val streamInfo = runBlocking {
                         streamResolver.resolveAudioStream(
                             videoId = videoId,
-                            allowAtvReplacement = !isExplicitVideo
+                            allowAtvReplacement = !isExplicitVideo,
+                            isDownload = isDownload
                         ).getOrElse { error ->
                             throw IOException(
                                 "Stream resolution failed for $videoId: ${error.message}",
@@ -152,15 +233,40 @@ class DownloadUtil(
     }
 
     /**
-     * Primary [DataSource.Factory] used by ExoPlayer.
-     * Checks [downloadCache] by `videoId` first (allowing 100% offline playback of cached tracks)
-     * and falls back to [resolvingUpstreamDataSourceFactory] when streaming online.
+     * Resolves `ytm://track/<videoId>` and `ytm://video/<videoId>` URIs for online streaming
+     * using active network quality (Wi-Fi vs Mobile Data).
+     */
+    val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
+        createResolvingDataSourceFactory(isDownload = false)
+    }
+
+    /**
+     * Resolves `ytm://track/<videoId>` URIs for offline downloads using configured Download Audio Quality.
+     */
+    private val downloadResolvingDataSourceFactory: DataSource.Factory by lazy {
+        createResolvingDataSourceFactory(isDownload = true)
+    }
+
+    /**
+     * Primary [DataSource.Factory] used by ExoPlayer:
+     * 1. Checks permanent [downloadCache] first in READ-ONLY mode (`cacheWriteDataSinkFactory = null`),
+     *    so already-downloaded tracks play 100% offline and NEVER duplicate into [streamAudioCache].
+     * 2. Falls back to [streamAudioCache] (read+write LRU cache) backed by [resolvingUpstreamDataSourceFactory]
+     *    for non-downloaded remote tracks.
+     * (Local `content://` / `file://` files are handled by `DefaultDataSource` before reaching this factory.)
      */
     val mediaDataSourceFactory: DataSource.Factory by lazy {
+        val streamCachingFactory = CacheDataSource.Factory()
+            .setCache(streamAudioCache)
+            .setCacheKeyFactory(cacheKeyFactory)
+            .setUpstreamDataSourceFactory(resolvingUpstreamDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
         CacheDataSource.Factory()
             .setCache(downloadCache)
             .setCacheKeyFactory(cacheKeyFactory)
-            .setUpstreamDataSourceFactory(resolvingUpstreamDataSourceFactory)
+            .setCacheWriteDataSinkFactory(null) // Read-only check against permanent downloads!
+            .setUpstreamDataSourceFactory(streamCachingFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
@@ -173,7 +279,7 @@ class DownloadUtil(
             appContext,
             databaseProvider,
             downloadCache,
-            resolvingUpstreamDataSourceFactory,
+            downloadResolvingDataSourceFactory,
             Executors.newFixedThreadPool(3)
         ).apply {
             maxParallelDownloads = 3
@@ -198,6 +304,74 @@ class DownloadUtil(
                 ?.takeIf { it.isNotBlank() }
         }
         return null
+    }
+
+    /**
+     * Thread-safe LRU [CacheEvictor] whose byte ceiling can be updated dynamically at runtime
+     * from Settings (256 MB, 512 MB, 1 GB, 2 GB, or Unlimited).
+     */
+    private class DynamicLruCacheEvictor(
+        @Volatile private var maxBytes: Long
+    ) : CacheEvictor {
+        private val lock = Any()
+        private val leastRecentlyUsed = TreeSet<CacheSpan> { lhs, rhs ->
+            val cmp = lhs.lastTouchTimestamp.compareTo(rhs.lastTouchTimestamp)
+            if (cmp != 0) cmp else lhs.compareTo(rhs)
+        }
+        private var currentSize: Long = 0L
+
+        override fun requiresCacheSpanTouches(): Boolean = true
+
+        override fun onCacheInitialized() = Unit
+
+        override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+            val required = if (length == C.LENGTH_UNSET.toLong()) 0L else length.coerceAtLeast(0L)
+            evictCache(cache, required)
+        }
+
+        override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+            synchronized(lock) {
+                leastRecentlyUsed.add(span)
+                currentSize += span.length
+            }
+            evictCache(cache, 0L)
+        }
+
+        override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+            synchronized(lock) {
+                leastRecentlyUsed.remove(span)
+                currentSize = (currentSize - span.length).coerceAtLeast(0L)
+            }
+        }
+
+        override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+            synchronized(lock) {
+                leastRecentlyUsed.remove(oldSpan)
+                currentSize = (currentSize - oldSpan.length).coerceAtLeast(0L)
+                leastRecentlyUsed.add(newSpan)
+                currentSize += newSpan.length
+            }
+            evictCache(cache, 0L)
+        }
+
+        fun updateMaxBytes(cache: Cache, newMaxBytes: Long) {
+            maxBytes = newMaxBytes
+            evictCache(cache, 0L)
+        }
+
+        private fun evictCache(cache: Cache, requiredSpace: Long) {
+            val limit = maxBytes
+            if (limit == Long.MAX_VALUE) return
+            while (true) {
+                val oldest: CacheSpan = synchronized(lock) {
+                    if (currentSize + requiredSpace <= limit || leastRecentlyUsed.isEmpty()) {
+                        return
+                    }
+                    leastRecentlyUsed.first()
+                }
+                cache.removeSpan(oldest)
+            }
+        }
     }
 
     /**
