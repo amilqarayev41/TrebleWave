@@ -106,7 +106,7 @@ fun CollectionOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141414),
+        containerColor = TrebleWaveColors.Gray20,
         contentColor = TrebleWaveColors.White
     ) {
         Column(
@@ -224,7 +224,7 @@ fun ArtistOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141414),
+        containerColor = TrebleWaveColors.Gray20,
         contentColor = TrebleWaveColors.White
     ) {
         Column(

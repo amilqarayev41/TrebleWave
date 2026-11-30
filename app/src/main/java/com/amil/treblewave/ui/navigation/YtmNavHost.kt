@@ -985,7 +985,7 @@ private fun FloatingPillNavigationBar(
                         translationX = indicatorTranslationX
                     }
                     .clip(RoundedCornerShape(50))
-                    .background(TrebleWaveColors.Gray80)
+                    .background(TrebleWaveColors.NavIndicator)
             )
 
             Row(
@@ -997,7 +997,7 @@ private fun FloatingPillNavigationBar(
                     val tabLabel = localizedTabLabel(screen)
                     val interactionSource = remember { MutableInteractionSource() }
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                        targetValue = if (isSelected) TrebleWaveColors.NavActiveContent else TrebleWaveColors.Gray80,
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
                         label = "nav_pill_content_${screen.route}"
                     )
@@ -1088,7 +1088,7 @@ private fun AddToPlaylistBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141414),
+        containerColor = TrebleWaveColors.Gray20,
         contentColor = TrebleWaveColors.White
     ) {
         Column(

@@ -178,8 +178,8 @@ fun EqualizerScreen(
                         checked = enabled,
                         onCheckedChange = appPreferences::setEqEnabled,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = TrebleWaveColors.PureBlack,
-                            checkedTrackColor = TrebleWaveColors.White,
+                            checkedThumbColor = TrebleWaveColors.OnAccent,
+                            checkedTrackColor = TrebleWaveColors.Accent,
                             uncheckedThumbColor = TrebleWaveColors.Gray80,
                             uncheckedTrackColor = TrebleWaveColors.Black,
                             uncheckedBorderColor = TrebleWaveColors.Gray40
@@ -331,7 +331,7 @@ fun EqualizerScreen(
                             fontFamily = InterFontFamily,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White
+                            color = TrebleWaveColors.Accent
                         )
                     }
                     Slider(
@@ -342,8 +342,8 @@ fun EqualizerScreen(
                         },
                         valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB,
                         colors = SliderDefaults.colors(
-                            thumbColor = TrebleWaveColors.White,
-                            activeTrackColor = TrebleWaveColors.White,
+                            thumbColor = TrebleWaveColors.Accent,
+                            activeTrackColor = TrebleWaveColors.Accent,
                             inactiveTrackColor = TrebleWaveColors.Gray40
                         )
                     )
@@ -362,7 +362,7 @@ private fun PresetPillChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) TrebleWaveColors.White else TrebleWaveColors.Gray20)
+            .background(if (selected) TrebleWaveColors.Accent else TrebleWaveColors.Gray20)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
@@ -372,7 +372,7 @@ private fun PresetPillChip(
             fontFamily = InterFontFamily,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) TrebleWaveColors.PureBlack else TrebleWaveColors.White,
+            color = if (selected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
             maxLines = 1,
             softWrap = false
         )
@@ -385,7 +385,7 @@ private fun FrequencyResponseCurve(
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val lineColor = if (enabled) TrebleWaveColors.White else TrebleWaveColors.Gray80
+    val lineColor = if (enabled) TrebleWaveColors.Accent else TrebleWaveColors.Gray80
     val gridColor = TrebleWaveColors.Gray40.copy(alpha = 0.55f)
     Canvas(modifier = modifier) {
         val w = size.width
@@ -429,7 +429,7 @@ private fun FrequencyResponseCurve(
             path = fillPath,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    lineColor.copy(alpha = 0.22f),
+                    lineColor.copy(alpha = 0.24f),
                     lineColor.copy(alpha = 0.03f)
                 )
             )
@@ -457,7 +457,7 @@ private fun VerticalEqBandColumn(
     onGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeColor = if (enabled) TrebleWaveColors.White else TrebleWaveColors.Gray80
+    val activeColor = if (enabled) TrebleWaveColors.Accent else TrebleWaveColors.Gray80
     val trackColor = TrebleWaveColors.Gray40
 
     Column(

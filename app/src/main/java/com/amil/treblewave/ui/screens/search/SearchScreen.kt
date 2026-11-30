@@ -330,7 +330,7 @@ fun SearchScreen(
                         .height(32.dp)
                         .clip(RoundedCornerShape(50))
                         .background(
-                            if (isSelected) TrebleWaveColors.Gray40 else Color.Transparent
+                            if (isSelected) TrebleWaveColors.Accent else Color.Transparent
                         )
                         .clickable {
                             keyboardController?.hide()
@@ -342,7 +342,7 @@ fun SearchScreen(
                     Text(
                         text = filterLabel,
                         fontFamily = InterFontFamily,
-                        color = TrebleWaveColors.White,
+                        color = if (isSelected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
                         fontSize = 14.sp, // 28px design token
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1,

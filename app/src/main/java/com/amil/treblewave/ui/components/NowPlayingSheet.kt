@@ -17,6 +17,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -91,8 +92,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -102,6 +107,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -546,6 +552,37 @@ fun NowPlayingSheet(
                 )
 
                 if (backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) {
+                    val rawLuminance = remember(blurredBgBitmap) {
+                        computeBitmapLuminance(blurredBgBitmap)
+                    }
+                    val animatedLuminance by animateFloatAsState(
+                        targetValue = rawLuminance,
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
+                        label = "now_playing_bg_luminance"
+                    )
+                    val panelDimExtra by animateFloatAsState(
+                        targetValue = if (selectedTab != NowPlayingTab.PLAYER) 0.20f else 0f,
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 260),
+                        label = "now_playing_panel_dim"
+                    )
+
+                    // Tone down bright/white covers while keeping colors rich & saturated
+                    val brightnessScale = (0.90f - (animatedLuminance - 0.28f).coerceAtLeast(0f) * 0.52f)
+                        .coerceIn(0.48f, 0.90f)
+                    val colorFilter = remember(brightnessScale) {
+                        val saturationMatrix = ColorMatrix().apply { setToSaturation(1.16f) }
+                        val brightnessMatrix = ColorMatrix(
+                            floatArrayOf(
+                                brightnessScale, 0f, 0f, 0f, 0f,
+                                0f, brightnessScale, 0f, 0f, 0f,
+                                0f, 0f, brightnessScale, 0f, 0f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                        saturationMatrix.timesAssign(brightnessMatrix)
+                        ColorFilter.colorMatrix(saturationMatrix)
+                    }
+
                     Crossfade(
                         targetState = blurredBgBitmap,
                         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 480),
@@ -555,7 +592,7 @@ fun NowPlayingSheet(
                         val img = remember(bmp) { bmp?.asImageBitmap() }
                         if (img != null) {
                             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(20.dp)
+                                Modifier.blur(22.dp)
                             } else {
                                 Modifier
                             }
@@ -563,26 +600,33 @@ fun NowPlayingSheet(
                                 bitmap = img,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
+                                colorFilter = colorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        scaleX = 1.18f
-                                        scaleY = 1.18f
+                                        scaleX = 1.20f
+                                        scaleY = 1.20f
                                     }
                                     .then(blurMod)
                             )
                         }
                     }
-                    // Dark readability scrim so white typography & controls stay crisp on bright covers
+
+                    // Adaptive readability scrim: automatically deepens on bright album covers
+                    // and adds extra contrast when Lyrics / Queue / Related panels are open
+                    val topAlpha = (0.42f + animatedLuminance * 0.34f + panelDimExtra).coerceIn(0.42f, 0.86f)
+                    val midAlpha = (0.50f + animatedLuminance * 0.32f + panelDimExtra).coerceIn(0.50f, 0.88f)
+                    val lowerAlpha = (0.64f + animatedLuminance * 0.24f + panelDimExtra * 0.7f).coerceIn(0.64f, 0.92f)
+                    val bottomAlpha = (0.76f + animatedLuminance * 0.16f + panelDimExtra * 0.5f).coerceIn(0.76f, 0.94f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.34f),
-                                    0.45f to Color.Black.copy(alpha = 0.48f),
-                                    0.80f to Color.Black.copy(alpha = 0.66f),
-                                    1.0f to Color.Black.copy(alpha = 0.80f)
+                                    0.0f to Color.Black.copy(alpha = topAlpha),
+                                    0.42f to Color.Black.copy(alpha = midAlpha),
+                                    0.76f to Color.Black.copy(alpha = lowerAlpha),
+                                    1.0f to Color.Black.copy(alpha = bottomAlpha)
                                 )
                             )
                     )
@@ -1166,13 +1210,21 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 3. Interactive "Lyrics preview >" Row with soft fade in-out transition
+            // 3. Interactive "Lyrics preview >" Row with soft fade in-out transition & high contrast
+            val subtleTextShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 6f
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.24f))
                     .clickable(onClick = onOpenLyrics)
-                    .padding(vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnimatedContent(
@@ -1192,8 +1244,9 @@ private fun FullPlayerMainContent(
                         text = line,
                         fontFamily = InterFontFamily,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = Color.White.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.94f),
+                        style = TextStyle(shadow = subtleTextShadow),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1202,7 +1255,7 @@ private fun FullPlayerMainContent(
                 Icon(
                     imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                     contentDescription = "Open lyrics",
-                    tint = Color.White.copy(alpha = 0.56f),
+                    tint = Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1228,13 +1281,15 @@ private fun FullPlayerMainContent(
                     text = formatMillis(displayPositionMs),
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.48f)
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = TextStyle(shadow = subtleTextShadow)
                 )
                 Text(
                     text = formatMillis(durationMs),
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.48f)
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = TextStyle(shadow = subtleTextShadow)
                 )
             }
 
@@ -2276,6 +2331,14 @@ private fun LyricsPanel(
                 }
             }
 
+            val lyricShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 8f
+                )
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
@@ -2297,10 +2360,11 @@ private fun LyricsPanel(
                         Text(
                             text = displayLine,
                             fontFamily = InterFontFamily,
-                            fontSize = if (isActive) 20.sp else 16.sp,
-                            lineHeight = if (isActive) 28.sp else 24.sp,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isActive) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+                            fontSize = if (isActive) 21.sp else 16.sp,
+                            lineHeight = if (isActive) 29.sp else 24.sp,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isActive) Color.White else Color.White.copy(alpha = 0.68f),
+                            style = TextStyle(shadow = lyricShadow),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
@@ -2319,7 +2383,8 @@ private fun LyricsPanel(
                                 text = src,
                                 fontFamily = InterFontFamily,
                                 fontSize = 12.sp,
-                                color = TrebleWaveColors.Gray80
+                                color = Color.White.copy(alpha = 0.68f),
+                                style = TextStyle(shadow = lyricShadow)
                             )
                         }
                     }
@@ -2333,7 +2398,7 @@ private fun LyricsPanel(
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                0.0f to TrebleWaveColors.Black.copy(alpha = 0.72f),
+                                0.0f to Color.Black.copy(alpha = 0.60f),
                                 1.0f to Color.Transparent
                             )
                         )
@@ -2346,7 +2411,7 @@ private fun LyricsPanel(
                             .align(Alignment.TopEnd)
                             .padding(top = 12.dp, end = 16.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(TrebleWaveColors.Gray40)
+                            .background(Color.Black.copy(alpha = 0.65f))
                             .clickable {
                                 isAutoScrollPaused = false
                                 scope.launch {
@@ -2379,6 +2444,13 @@ private fun LyricsPanel(
         }
 
         else -> {
+            val plainLyricShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 8f
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 26.dp)
@@ -2389,7 +2461,8 @@ private fun LyricsPanel(
                         fontFamily = InterFontFamily,
                         fontSize = 16.sp,
                         lineHeight = 26.sp,
-                        color = TrebleWaveColors.White
+                        color = Color.White.copy(alpha = 0.94f),
+                        style = TextStyle(shadow = plainLyricShadow)
                     )
                 }
                 lyrics.source?.takeIf { it.isNotBlank() }?.let { src ->
@@ -2399,7 +2472,8 @@ private fun LyricsPanel(
                             text = src,
                             fontFamily = InterFontFamily,
                             fontSize = 12.sp,
-                            color = TrebleWaveColors.Gray80
+                            color = Color.White.copy(alpha = 0.68f),
+                            style = TextStyle(shadow = plainLyricShadow)
                         )
                     }
                 }
@@ -2778,6 +2852,43 @@ private fun extractAmbientColor(bitmap: Bitmap?): Color {
             blue = (avgB * scale).toInt().coerceIn(18, 115)
         )
     }.getOrDefault(Color(0xFF1E1E1E))
+}
+
+/**
+ * Computes average perceptual luminance (0f = pure black, 1f = pure white) of [bitmap]
+ * using a fast 8x8 pixel grid so bright album covers automatically receive deeper scrimming
+ * and brightness scaling for effortless text and lyrics legibility.
+ */
+private fun computeBitmapLuminance(bitmap: Bitmap?): Float {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return 0.25f
+    return runCatching {
+        val w = bitmap.width
+        val h = bitmap.height
+        val stepX = (w / 8).coerceAtLeast(1)
+        val stepY = (h / 8).coerceAtLeast(1)
+        var lumSum = 0.0
+        var peakSum = 0.0
+        var count = 0
+        var x = stepX / 2
+        while (x < w) {
+            var y = stepY / 2
+            while (y < h) {
+                val px = bitmap.getPixel(x, y)
+                val r = ((px shr 16) and 0xFF) / 255.0
+                val g = ((px shr 8) and 0xFF) / 255.0
+                val b = (px and 0xFF) / 255.0
+                val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                lumSum += lum
+                if (lum > 0.65) peakSum += (lum - 0.65) * 0.5
+                count++
+                y += stepY
+            }
+            x += stepX
+        }
+        if (count == 0) return@runCatching 0.25f
+        val avg = (lumSum / count) + (peakSum / count)
+        avg.toFloat().coerceIn(0f, 1f)
+    }.getOrDefault(0.25f)
 }
 
 private fun formatMillis(ms: Long): String {

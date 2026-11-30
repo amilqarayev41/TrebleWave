@@ -626,7 +626,7 @@ fun LibraryScreen(
                     modifier = Modifier
                         .height(28.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (isSelected) TrebleWaveColors.White else Color.Transparent)
+                        .background(if (isSelected) TrebleWaveColors.Accent else Color.Transparent)
                         .clickable { viewModel.selectTab(tab) }
                         .padding(horizontal = 11.dp),
                     contentAlignment = Alignment.Center
@@ -636,7 +636,7 @@ fun LibraryScreen(
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) TrebleWaveColors.Black else TrebleWaveColors.White,
+                        color = if (isSelected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1022,7 +1022,7 @@ private fun OrganizedDownloadsSection(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (selected) TrebleWaveColors.White else TrebleWaveColors.Gray20)
+                        .background(if (selected) TrebleWaveColors.Accent else TrebleWaveColors.Gray20)
                         .clickable { onSelectSubView(subView) }
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
@@ -1032,7 +1032,7 @@ private fun OrganizedDownloadsSection(
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) TrebleWaveColors.Black else TrebleWaveColors.White,
+                        color = if (selected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
                         maxLines = 1,
                         softWrap = false
                     )

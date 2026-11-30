@@ -1,16 +1,9 @@
 package com.amil.treblewave.ui.screens.profile
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +31,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -57,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,10 +65,8 @@ import com.amil.treblewave.data.repository.StorageBreakdown
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
-import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
@@ -114,7 +103,6 @@ fun ProfileSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = LocalReducedMotion.current
     val floatingBottomInset = LocalFloatingBottomInset.current
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
@@ -124,13 +112,10 @@ fun ProfileSettingsScreen(
     val downloadRepository = appContainer.downloadRepository
     val appPreferences = appContainer.appPreferences
     val streamResolver = appContainer.streamResolver
-    val playerConnection = appContainer.playerConnection
 
     val authState by authManager.authState.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
-    val syncLogs by appPreferences.syncLogs.collectAsStateWithLifecycle()
-    val audioSessionId by playerConnection.audioSessionId.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var showEqualizerScreen by remember { mutableStateOf(false) }
@@ -139,9 +124,6 @@ fun ProfileSettingsScreen(
 
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
-    var showAdvancedSection by remember { mutableStateOf(false) }
-    var showManualCookieInput by remember { mutableStateOf(false) }
-    var cookieInput by remember { mutableStateOf("") }
 
     LaunchedEffect(retapTrigger) {
         if (retapTrigger > 0) {
@@ -164,78 +146,6 @@ fun ProfileSettingsScreen(
         }
     }
 
-    // Backup Export Launcher (JSON)
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val localPlaylists = musicRepository.exportLocalPlaylistsForBackup()
-                    val jsonString = appPreferences.exportBackupJson(localPlaylists)
-                    context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(jsonString.toByteArray(Charsets.UTF_8))
-                        stream.flush()
-                    } ?: throw IllegalStateException("Unable to open destination file")
-                }
-            }
-            result.fold(
-                onSuccess = {
-                    appPreferences.addSyncLog("Exported TrebleWave backup JSON")
-                    Toast.makeText(context, "Backup exported successfully", Toast.LENGTH_SHORT).show()
-                },
-                onFailure = { err ->
-                    Toast.makeText(
-                        context,
-                        "Export failed: ${err.localizedMessage ?: "Unknown error"}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            )
-        }
-    }
-
-    // Backup Restore Launcher (JSON)
-    val restoreBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val rawJson = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: throw IllegalStateException("Unable to read backup file")
-                    val imported = appPreferences.importBackupJson(rawJson).getOrThrow()
-                    if (imported.localPlaylists.isNotEmpty()) {
-                        musicRepository.restoreLocalPlaylistsFromBackup(imported.localPlaylists)
-                    }
-                    imported
-                }
-            }
-            result.fold(
-                onSuccess = { imported ->
-                    streamResolver.clearStreamUrlCache()
-                    downloadRepository.applyAudioCacheLimit(imported.settings.audioCacheLimitBytes)
-                    downloadRepository.applyImageCacheLimit(imported.settings.imageCacheLimitBytes)
-                    Toast.makeText(
-                        context,
-                        "Backup restored (${imported.localPlaylists.size} local playlists)",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
-                onFailure = { err ->
-                    Toast.makeText(
-                        context,
-                        "Restore failed: ${err.localizedMessage ?: "Invalid backup JSON"}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            )
-        }
-    }
-
     fun onLoginCookieCaptured(cookie: String) {
         val saved = authManager.saveCredentials(cookie)
         if (!saved) {
@@ -243,7 +153,6 @@ fun ProfileSettingsScreen(
             return
         }
         showWebViewLogin = false
-        cookieInput = ""
         isSyncing = true
         statusFeedback = "Signed in. Fetching account & syncing library..."
 
@@ -293,11 +202,13 @@ fun ProfileSettingsScreen(
     fun localizedThemeLabel(mode: ThemeMode): String = when (mode) {
         ThemeMode.PURE_BLACK -> strings.themePureBlack
         ThemeMode.DARK_GREY -> strings.themeDarkGrey
+        else -> mode.label
     }
 
     fun localizedThemeSubtitle(mode: ThemeMode): String = when (mode) {
         ThemeMode.PURE_BLACK -> strings.themePureBlackSub
         ThemeMode.DARK_GREY -> strings.themeDarkGreySub
+        else -> mode.subtitle
     }
 
     fun localizedBgStyleLabel(style: NowPlayingBackgroundStyle): String = when (style) {
@@ -396,12 +307,11 @@ fun ProfileSettingsScreen(
         }
 
         SettingsPickerDialog.THEME_MODE -> {
-            OptionPickerModal(
+            ThemePickerModal(
                 title = strings.themeModeTitle,
-                options = ThemeMode.entries.map {
-                    Triple(it, localizedThemeLabel(it), localizedThemeSubtitle(it))
-                },
                 selected = settings.themeMode,
+                labelProvider = ::localizedThemeLabel,
+                subtitleProvider = ::localizedThemeSubtitle,
                 closeLabel = strings.actionClose,
                 onSelect = { mode ->
                     appPreferences.setThemeMode(mode)
@@ -746,263 +656,6 @@ fun ProfileSettingsScreen(
                 checked = settings.highResArtwork,
                 onCheckedChange = appPreferences::setHighResArtwork
             )
-        }
-
-        // 5. Advanced / Developer Section (Collapsible, collapsed by default)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = TrebleWaveColors.Gray20
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAdvancedSection = !showAdvancedSection }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.sectionAdvancedDev,
-                            fontFamily = InterFontFamily,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White
-                        )
-                        Text(
-                            text = strings.advancedDevSubtitle,
-                            fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
-                            color = TrebleWaveColors.Gray80
-                        )
-                    }
-                    Icon(
-                        imageVector = if (showAdvancedSection) {
-                            MaterialSymbolsRounded.KeyboardArrowUp
-                        } else {
-                            MaterialSymbolsRounded.KeyboardArrowDown
-                        },
-                        contentDescription = if (showAdvancedSection) "Collapse" else "Expand",
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = showAdvancedSection,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)) + expandVertically(),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)) + shrinkVertically()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        HorizontalDivider(color = TrebleWaveColors.Gray40.copy(alpha = 0.55f))
-
-                        // SAPISIDHASH Auth Status Diagnostics
-                        val signedIn = authState as? AuthState.SignedIn
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(TrebleWaveColors.Black)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "SAPISIDHASH Auth Status",
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White
-                            )
-                            Text(
-                                text = if (signedIn != null) {
-                                    "Status: Active (SAPISID ••••${signedIn.sapisid.takeLast(6)})"
-                                } else {
-                                    "Status: Guest Mode (No SAPISID cookie)"
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = if (signedIn != null) Color(0xFF7CE38B) else TrebleWaveColors.Gray80
-                            )
-                            if (signedIn != null) {
-                                Text(
-                                    text = "AuthUser: ${signedIn.sessionIndex} | Delegated: ${if (!signedIn.delegatedSessionId.isNullOrBlank()) "Yes" else "None"}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = TrebleWaveColors.Gray80
-                                )
-                                Text(
-                                    text = "VisitorId: ${signedIn.visitorData?.take(18)?.plus("…") ?: "Pending"}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = TrebleWaveColors.Gray80
-                                )
-                            }
-                            Text(
-                                text = "Audio Session ID: ${if (audioSessionId > 0) audioSessionId else "Idle"}",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = TrebleWaveColors.Gray80
-                            )
-                        }
-
-                        // Backup / Export & Restore JSON
-                        Text(
-                            text = strings.backupRestoreTitle,
-                            fontFamily = InterFontFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    exportBackupLauncher.launch("treblewave-backup.json")
-                                },
-                                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = strings.exportJsonButton,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    restoreBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
-                                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.History,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = strings.restoreJsonButton,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
-                        // Recent Sync Diagnostics / Logs
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = strings.recentSyncLogsTitle,
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White
-                            )
-                            if (syncLogs.isNotEmpty()) {
-                                Text(
-                                    text = strings.actionClear,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 12.sp,
-                                    color = TrebleWaveColors.Gray80,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { appPreferences.clearSyncLogs() }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(TrebleWaveColors.Black)
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            if (syncLogs.isEmpty()) {
-                                Text(
-                                    text = strings.noSyncLogsYet,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = TrebleWaveColors.Gray80
-                                )
-                            } else {
-                                syncLogs.take(10).forEach { entry ->
-                                    Text(
-                                        text = entry,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = TrebleWaveColors.Gray80,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        // Manual Cookie Paste (existing debug capability)
-                        TextButton(
-                            onClick = { showManualCookieInput = !showManualCookieInput },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = if (showManualCookieInput) {
-                                    strings.manualCookieHide
-                                } else {
-                                    strings.manualCookieShow
-                                },
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                color = TrebleWaveColors.White
-                            )
-                        }
-
-                        if (showManualCookieInput) {
-                            OutlinedTextField(
-                                value = cookieInput,
-                                onValueChange = {
-                                    cookieInput = it
-                                    statusFeedback = null
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Paste music.youtube.com Cookie header") },
-                                colors = opaqueDialogTextFieldColors(),
-                                maxLines = 4
-                            )
-                            OutlinedButton(
-                                onClick = { onLoginCookieCaptured(cookieInput.trim()) },
-                                enabled = cookieInput.isNotBlank() && !isSyncing,
-                                border = BorderStroke(1.dp, TrebleWaveColors.Gray40)
-                            ) {
-                                Text(strings.saveSessionCookie)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1372,8 +1025,8 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = TrebleWaveColors.PureBlack,
-                checkedTrackColor = TrebleWaveColors.White,
+                checkedThumbColor = TrebleWaveColors.OnAccent,
+                checkedTrackColor = TrebleWaveColors.Accent,
                 uncheckedThumbColor = TrebleWaveColors.Gray80,
                 uncheckedTrackColor = TrebleWaveColors.Black,
                 uncheckedBorderColor = TrebleWaveColors.Gray40
@@ -1450,7 +1103,7 @@ private fun StorageBreakdownBlock(
                     modifier = Modifier
                         .weight(offlineWeight)
                         .height(8.dp)
-                        .background(TrebleWaveColors.White)
+                        .background(TrebleWaveColors.Accent)
                 )
             }
             if (audioWeight > 0.005f) {
@@ -1458,7 +1111,7 @@ private fun StorageBreakdownBlock(
                     modifier = Modifier
                         .weight(audioWeight)
                         .height(8.dp)
-                        .background(Color(0xFF9E9E9E))
+                        .background(TrebleWaveColors.Gray80)
                 )
             }
             if (imageWeight > 0.005f) {
@@ -1472,12 +1125,12 @@ private fun StorageBreakdownBlock(
         }
 
         StorageStatRow(
-            dotColor = TrebleWaveColors.White,
+            dotColor = TrebleWaveColors.Accent,
             label = strings.storageOfflineProtected,
             value = formatStorageBytes(breakdown.offlineDownloadsBytes)
         )
         StorageStatRow(
-            dotColor = Color(0xFF9E9E9E),
+            dotColor = TrebleWaveColors.Gray80,
             label = strings.storageAudioCache,
             value = formatStorageBytes(breakdown.audioCacheBytes)
         )
@@ -1585,6 +1238,114 @@ private fun StorageStatRow(
 }
 
 @Composable
+private fun ThemePickerModal(
+    title: String,
+    selected: ThemeMode,
+    labelProvider: (ThemeMode) -> String,
+    subtitleProvider: (ThemeMode) -> String,
+    closeLabel: String = "Close",
+    onSelect: (ThemeMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    OpaqueModalDialog(
+        title = title,
+        onDismissRequest = onDismiss,
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    val isSelected = mode == selected
+                    val palette = TrebleWaveColors.paletteFor(mode)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Black.copy(alpha = 0.35f)
+                            )
+                            .border(
+                                width = if (isSelected) 1.5.dp else 0.75.dp,
+                                color = if (isSelected) palette.accent else TrebleWaveColors.Gray40.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelect(mode) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 3-circle color palette swatch preview (Background, Surface, Accent)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy((-5).dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.background)
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surface)
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent)
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = labelProvider(mode),
+                                fontFamily = InterFontFamily,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = TrebleWaveColors.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitleProvider(mode),
+                                fontFamily = InterFontFamily,
+                                fontSize = 12.sp,
+                                color = TrebleWaveColors.Gray80,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Check,
+                                contentDescription = "Selected",
+                                tint = palette.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text(closeLabel, color = TrebleWaveColors.Gray80)
+            }
+        }
+    )
+}
+
+@Composable
 private fun <T> OptionPickerModal(
     title: String,
     options: List<Triple<T, String, String>>,
@@ -1637,7 +1398,7 @@ private fun <T> OptionPickerModal(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Check,
                                 contentDescription = "Selected",
-                                tint = TrebleWaveColors.White,
+                                tint = TrebleWaveColors.Accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

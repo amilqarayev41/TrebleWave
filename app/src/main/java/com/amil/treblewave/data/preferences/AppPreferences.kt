@@ -87,8 +87,14 @@ enum class ThemeMode(
     val label: String,
     val subtitle: String
 ) {
-    PURE_BLACK("Pure Black OLED", "True #000000 OLED background"),
-    DARK_GREY("Dark Grey", "Soft #121212 dark surfaces");
+    PURE_BLACK("Pure Black OLED", "True #000000 OLED monochrome"),
+    DARK_GREY("Dark Grey", "Soft #121212 charcoal surfaces"),
+    MIDNIGHT_BLUE("Midnight Ocean", "Deep navy with electric sky blue"),
+    DEEP_EMERALD("Emerald Forest", "Nocturnal pine with mint-emerald"),
+    ROYAL_AMETHYST("Royal Amethyst", "Velvet indigo with luminous lavender"),
+    CRIMSON_VELVET("Crimson Velvet", "Deep wine obsidian with rose-crimson"),
+    AMBER_ESPRESSO("Amber Espresso", "Warm roasted bronze with golden amber"),
+    NORD_FROST("Nord Frost", "Arctic slate with crisp glacier cyan");
 
     companion object {
         fun fromNameOrDefault(raw: String?, fallback: ThemeMode): ThemeMode {
