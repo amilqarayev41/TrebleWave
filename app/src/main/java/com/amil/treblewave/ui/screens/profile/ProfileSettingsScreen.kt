@@ -1329,7 +1329,7 @@ private fun ThemePickerModal(
                             )
                             .border(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) preview.primary else cs.outlineVariant.copy(alpha = 0.5f),
+                                color = if (isSelected) preview.accent else cs.outlineVariant.copy(alpha = 0.5f),
                                 shape = MaterialTheme.shapes.large
                             )
                             .clickable { onSelect(mode) }
@@ -1359,7 +1359,7 @@ private fun ThemePickerModal(
                                 modifier = Modifier
                                     .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(preview.primary)
+                                    .background(preview.accent)
                                     .border(1.dp, cs.outline.copy(alpha = 0.55f), CircleShape)
                             )
                         }
