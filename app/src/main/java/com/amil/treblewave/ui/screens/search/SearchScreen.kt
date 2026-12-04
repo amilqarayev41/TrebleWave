@@ -33,12 +33,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -227,37 +232,40 @@ fun SearchScreen(
                         .statusBarsPadding()
                 ) {
         // 1. Top Pill Search Bar (#202020 surface, #808080 search icon, #FFFFFF input text at 32px/16sp)
-        Box(
+        val cs = MaterialTheme.colorScheme
+
+        // 1. Official Material Design 3 Docked Pill Search Bar (56dp height, 28dp shape, surfaceContainerHigh)
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
-                .height(46.dp)
-                .clip(RoundedCornerShape(50))
-                .background(TrebleWaveColors.Gray20)
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.CenterStart
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+                .height(56.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = cs.surfaceContainerHigh,
+            contentColor = cs.onSurface,
+            tonalElevation = 2.dp
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.Search,
                     contentDescription = "Search",
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(20.dp)
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
                 )
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (uiState.query.isEmpty()) {
                         Text(
                             text = strings.searchPlaceholder,
-                            fontFamily = InterFontFamily,
-                            color = TrebleWaveColors.Gray80,
-                            fontSize = 16.sp, // 32px design token
-                            fontWeight = FontWeight.Normal,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -266,13 +274,8 @@ fun SearchScreen(
                         value = uiState.query,
                         onValueChange = viewModel::onQueryChange,
                         singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = InterFontFamily,
-                            color = TrebleWaveColors.White,
-                            fontSize = 16.sp, // 32px design token
-                            fontWeight = FontWeight.Normal
-                        ),
-                        cursorBrush = SolidColor(TrebleWaveColors.White),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                        cursorBrush = SolidColor(cs.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -287,33 +290,26 @@ fun SearchScreen(
                 }
 
                 if (uiState.query.isNotEmpty()) {
-                    IconButton(
-                        onClick = viewModel::clearQuery,
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                    IconButton(onClick = viewModel::clearQuery) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Close,
                             contentDescription = "Clear search",
-                            tint = TrebleWaveColors.Gray80,
-                            modifier = Modifier.size(18.dp)
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
         }
 
-        // 2. Scrollable Segmented Pill Filter Bar (All, Songs, Artists, Albums, Playlists, Videos)
+        // 2. Official Material Design 3 Scrollable FilterChip Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 2.dp)
-                .height(40.dp)
-                .clip(RoundedCornerShape(50))
-                .background(TrebleWaveColors.Gray20)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SearchFilter.entries.forEach { filter ->
                 val isSelected = uiState.selectedFilter == filter
@@ -325,30 +321,44 @@ fun SearchScreen(
                     SearchFilter.PLAYLISTS -> strings.filterPlaylists
                     SearchFilter.VIDEOS -> strings.filterVideos
                 }
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (isSelected) TrebleWaveColors.Accent else Color.Transparent
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        keyboardController?.hide()
+                        viewModel.onFilterSelected(filter)
+                    },
+                    label = {
+                        Text(
+                            text = filterLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        .clickable {
-                            keyboardController?.hide()
-                            viewModel.onFilterSelected(filter)
+                    },
+                    leadingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
                         }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = filterLabel,
-                        fontFamily = InterFontFamily,
-                        color = if (isSelected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
-                        fontSize = 14.sp, // 28px design token
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false
+                    } else null,
+                    shape = MaterialTheme.shapes.small,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = cs.surfaceContainerLow,
+                        labelColor = cs.onSurfaceVariant,
+                        selectedContainerColor = cs.secondaryContainer,
+                        selectedLabelColor = cs.onSecondaryContainer,
+                        selectedLeadingIconColor = cs.onSecondaryContainer
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = cs.outlineVariant,
+                        selectedBorderColor = Color.Transparent
                     )
-                }
+                )
             }
         }
 
@@ -364,7 +374,7 @@ fun SearchScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         when {
             uiState.query.isBlank() -> {
@@ -386,12 +396,23 @@ fun SearchScreen(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = strings.searchEmptyPrompt,
-                            fontFamily = InterFontFamily,
-                            fontSize = 14.sp,
-                            color = TrebleWaveColors.Gray80
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Search,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Text(
+                                text = strings.searchEmptyPrompt,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
@@ -401,7 +422,7 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = TrebleWaveColors.White)
+                    CircularProgressIndicator(color = cs.primary)
                 }
             }
 
@@ -413,14 +434,21 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = uiState.errorMessage ?: "Error loading search results",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = { viewModel.retrySearch() }) {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = cs.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = uiState.errorMessage ?: "Error loading search results",
+                            color = cs.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    FilledTonalButton(onClick = { viewModel.retrySearch() }) {
                         Text(strings.actionRetry)
                     }
                 }
@@ -439,9 +467,9 @@ fun SearchScreen(
                         } else {
                             strings.searchEmptyPrompt
                         },
-                        fontFamily = InterFontFamily,
-                        fontSize = 14.sp,
-                        color = TrebleWaveColors.Gray80
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }
@@ -454,7 +482,7 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
                 ) {
-                    // Section 0: Top Result (musicCardShelfRenderer) in All tab
+                    // Section 0: Top Result (musicCardShelfRenderer) in All tab framed in an M3 tonal Card
                     val topResult = results.topResult
                     val topArtistId = (topResult as? SearchTopResult.ArtistResult)?.artist?.artistId
                     val topAlbumId = (topResult as? SearchTopResult.AlbumResult)?.album?.playlistId
@@ -466,53 +494,64 @@ fun SearchScreen(
                             SearchSectionHeader(title = strings.searchTopResult)
                         }
                         item(key = "top_result_card") {
-                            when (topResult) {
-                                is SearchTopResult.TrackResult -> {
-                                    TrackListItem(
-                                        track = topResult.track,
-                                        isCurrentTrack = currentPlayingVideoId == topResult.track.videoId,
-                                        onTrackClick = { clicked ->
-                                            keyboardController?.hide()
-                                            val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
-                                            viewModel.onTrackSelected(clicked, queue)
-                                        },
-                                        onToggleLike = viewModel::onToggleLike,
-                                        onToggleDownload = viewModel::onToggleDownload,
-                                        downloadProgress = downloadProgressMap[topResult.track.videoId]
-                                    )
-                                }
-                                is SearchTopResult.ArtistResult -> {
-                                    ArtistSearchResultRow(
-                                        artist = topResult.artist,
-                                        sharedArtworkKey = "artwork_${topResult.artist.artistId}",
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        onClick = {
-                                            keyboardController?.hide()
-                                            viewModel.openArtist(topResult.artist)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                color = cs.surfaceContainerLow,
+                                tonalElevation = 1.dp
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    when (topResult) {
+                                        is SearchTopResult.TrackResult -> {
+                                            TrackListItem(
+                                                track = topResult.track,
+                                                isCurrentTrack = currentPlayingVideoId == topResult.track.videoId,
+                                                onTrackClick = { clicked ->
+                                                    keyboardController?.hide()
+                                                    val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
+                                                    viewModel.onTrackSelected(clicked, queue)
+                                                },
+                                                onToggleLike = viewModel::onToggleLike,
+                                                onToggleDownload = viewModel::onToggleDownload,
+                                                downloadProgress = downloadProgressMap[topResult.track.videoId]
+                                            )
                                         }
-                                    )
-                                }
-                                is SearchTopResult.AlbumResult -> {
-                                    AlbumSearchResultRow(
-                                        album = topResult.album,
-                                        sharedArtworkKey = "artwork_${topResult.album.playlistId}",
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        onClick = {
-                                            keyboardController?.hide()
-                                            viewModel.openAlbum(topResult.album)
+                                        is SearchTopResult.ArtistResult -> {
+                                            ArtistSearchResultRow(
+                                                artist = topResult.artist,
+                                                sharedArtworkKey = "artwork_${topResult.artist.artistId}",
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    viewModel.openArtist(topResult.artist)
+                                                }
+                                            )
                                         }
-                                    )
-                                }
-                                is SearchTopResult.PlaylistResult -> {
-                                    PlaylistSearchResultRow(
-                                        playlist = topResult.playlist,
-                                        sharedArtworkKey = "artwork_${topResult.playlist.playlistId}",
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        onClick = {
-                                            keyboardController?.hide()
-                                            viewModel.openAlbum(topResult.playlist)
+                                        is SearchTopResult.AlbumResult -> {
+                                            AlbumSearchResultRow(
+                                                album = topResult.album,
+                                                sharedArtworkKey = "artwork_${topResult.album.playlistId}",
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    viewModel.openAlbum(topResult.album)
+                                                }
+                                            )
                                         }
-                                    )
+                                        is SearchTopResult.PlaylistResult -> {
+                                            PlaylistSearchResultRow(
+                                                playlist = topResult.playlist,
+                                                sharedArtworkKey = "artwork_${topResult.playlist.playlistId}",
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    viewModel.openAlbum(topResult.playlist)
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -722,55 +761,57 @@ private fun LiveSuggestionsPanel(
     onSuggestionClick: (String) -> Unit,
     onFillClick: (String) -> Unit
 ) {
-    Column(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(TrebleWaveColors.Gray20)
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = cs.surfaceContainer,
+        tonalElevation = 2.dp
     ) {
-        suggestions.forEachIndexed { index, suggestion ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSuggestionClick(suggestion) }
-                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.Search,
-                    contentDescription = null,
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = suggestion,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    color = TrebleWaveColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = { onFillClick(suggestion) },
-                    modifier = Modifier.size(32.dp)
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            suggestions.forEachIndexed { index, suggestion ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSuggestionClick(suggestion) }
+                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.NorthWest,
-                        contentDescription = "Fill query",
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier.size(16.dp)
+                        imageVector = MaterialSymbolsRounded.Search,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = suggestion,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onFillClick(suggestion) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.NorthWest,
+                            contentDescription = "Fill query",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (index < suggestions.lastIndex) {
+                    HorizontalDivider(
+                        color = cs.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
-            }
-            if (index < suggestions.lastIndex) {
-                HorizontalDivider(
-                    color = TrebleWaveColors.Gray40.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
             }
         }
     }
@@ -785,6 +826,7 @@ private fun RecentSearchesList(
     onClearAllClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
@@ -793,28 +835,21 @@ private fun RecentSearchesList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = strings.searchRecentSearches,
-                    fontFamily = InterFontFamily,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface
                 )
-                Text(
-                    text = strings.searchClearAll,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = TrebleWaveColors.Gray80,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onClearAllClick)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+                TextButton(onClick = onClearAllClick) {
+                    Text(
+                        text = strings.searchClearAll,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
 
@@ -826,44 +861,43 @@ private fun RecentSearchesList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onRecentClick(query) }
-                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.History,
                     contentDescription = null,
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(20.dp)
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(16.dp))
                 Text(
                     text = query,
-                    fontFamily = InterFontFamily,
-                    fontSize = 16.sp,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
                     onClick = { onFillClick(query) },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.NorthWest,
                         contentDescription = "Edit search query",
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier.size(16.dp)
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(
                     onClick = { onDeleteClick(query) },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Close,
                         contentDescription = "Remove from recent searches",
-                        tint = TrebleWaveColors.Gray80,
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -876,13 +910,11 @@ private fun RecentSearchesList(
 private fun SearchSectionHeader(title: String) {
     Text(
         text = title,
-        fontFamily = InterFontFamily,
-        fontSize = 24.sp, // 48px design token
-        fontWeight = FontWeight.Bold,
-        color = TrebleWaveColors.White,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp)
     )
 }
 
@@ -894,11 +926,10 @@ private fun SectionMoreButton(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onClick) {
             Icon(
                 imageVector = if (expanded) {
                     MaterialSymbolsRounded.KeyboardArrowUp
@@ -906,16 +937,12 @@ private fun SectionMoreButton(
                     MaterialSymbolsRounded.KeyboardArrowDown
                 },
                 contentDescription = null,
-                tint = TrebleWaveColors.Gray80,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = if (expanded) "Less" else "More",
-                fontFamily = InterFontFamily,
-                fontSize = 12.sp, // 24px design token
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80
+                style = MaterialTheme.typography.labelLarge
             )
         }
     }
@@ -929,6 +956,7 @@ private fun ArtistSearchResultRow(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -937,42 +965,38 @@ private fun ArtistSearchResultRow(
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
-            cornerRadius = 24.dp,
+            cornerRadius = 26.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Person,
             modifier = Modifier
-                .size(48.dp)
+                .size(52.dp)
                 .sharedArtworkElement(
                     key = sharedArtworkKey,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
         )
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = artist.name,
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp, // 32px design token
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = artist.cleanAudienceSubtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp, // 28px design token
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -988,6 +1012,7 @@ private fun AlbumSearchResultRow(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -996,48 +1021,44 @@ private fun AlbumSearchResultRow(
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
-            cornerRadius = 10.dp,
+            cornerRadius = 12.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Album,
             modifier = Modifier
-                .size(48.dp)
+                .size(52.dp)
                 .sharedArtworkElement(
                     key = sharedArtworkKey,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
         )
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = album.title,
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp, // 32px design token
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (album.isExplicit) {
                     ExplicitBadge(
-                        modifier = Modifier.padding(end = 5.dp)
+                        modifier = Modifier.padding(end = 6.dp)
                     )
                 }
                 Text(
                     text = album.cleanArtistSubtitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp, // 28px design token
-                    fontWeight = FontWeight.Normal,
-                    color = TrebleWaveColors.Gray80,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1054,6 +1075,7 @@ private fun PlaylistSearchResultRow(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1062,42 +1084,38 @@ private fun PlaylistSearchResultRow(
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
-            cornerRadius = 10.dp,
+            cornerRadius = 12.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
             modifier = Modifier
-                .size(48.dp)
+                .size(52.dp)
                 .sharedArtworkElement(
                     key = sharedArtworkKey,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
         )
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = playlist.title,
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = playlist.subtitle?.takeIf { it.isNotBlank() } ?: playlist.cleanArtistSubtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1112,6 +1130,7 @@ private fun VideoSearchResultRow(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1120,20 +1139,19 @@ private fun VideoSearchResultRow(
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Dedicated 16:9 widescreen video thumbnail frame with duration badge overlay
         Box(
             modifier = Modifier
-                .width(88.dp)
-                .height(50.dp)
+                .width(92.dp)
+                .height(52.dp)
         ) {
             ArtworkImage(
                 videoId = track.videoId,
                 thumbnailUrl = track.thumbnailUrl,
                 contentDescription = track.title,
-                cornerRadius = 8.dp,
+                cornerRadius = 10.dp,
                 targetSizePx = 256,
                 placeholderIcon = MaterialSymbolsRounded.OndemandVideo,
                 modifier = Modifier.fillMaxSize()
@@ -1143,22 +1161,20 @@ private fun VideoSearchResultRow(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(TrebleWaveColors.Black.copy(alpha = 0.82f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = duration,
-                        fontFamily = InterFontFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Color.White
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1166,7 +1182,7 @@ private fun VideoSearchResultRow(
                     Icon(
                         imageVector = MaterialSymbolsRounded.GraphicEq,
                         contentDescription = "Currently playing",
-                        tint = TrebleWaveColors.White,
+                        tint = cs.primary,
                         modifier = Modifier
                             .size(16.dp)
                             .padding(end = 4.dp)
@@ -1174,17 +1190,15 @@ private fun VideoSearchResultRow(
                 }
                 Text(
                     text = track.title,
-                    fontFamily = InterFontFamily,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isCurrentTrack) cs.primary else cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.isExplicit) {
-                    ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                    ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
                 }
                 val subtitle = listOfNotNull(
                     track.artist,
@@ -1192,10 +1206,8 @@ private fun VideoSearchResultRow(
                 ).joinToString(" • ")
                 Text(
                     text = subtitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = TrebleWaveColors.Gray80,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

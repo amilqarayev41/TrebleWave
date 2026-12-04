@@ -1,5 +1,6 @@
 package com.amil.treblewave.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.animateFloatAsState
@@ -22,10 +23,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,20 +44,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlin.math.abs
 
 private enum class MiniPlayerDragAxis {
@@ -61,6 +63,13 @@ private enum class MiniPlayerDragAxis {
     VERTICAL
 }
 
+/**
+ * Material Design 3 Expressive Floating Mini-Player Pill:
+ * - `surfaceContainerHigh` elevated pill (`extraLarge` 28.dp corners) with subtle `outlineVariant` stroke
+ * - Slim M3 `LinearProgressIndicator` along the bottom edge
+ * - M3 `FilledTonalIconButton` (`primaryContainer` / `onPrimaryContainer`) for Play/Pause
+ * - Full gesture fidelity: horizontal swipe to skip track, 1:1 manual vertical swipe to expand, tap to open.
+ */
 @Composable
 fun MiniPlayerBar(
     playerState: PlayerUiState,
@@ -90,38 +99,39 @@ fun MiniPlayerBar(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (playerState.errorMessage != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = TrebleWaveColors.Gray20
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                tonalElevation = 2.dp
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = playerState.errorMessage,
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
                         onClick = onDismissError,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Close,
                             contentDescription = "Dismiss error",
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -132,21 +142,22 @@ fun MiniPlayerBar(
         if (currentTrack != null) {
             val pillInteractionSource = remember { MutableInteractionSource() }
             val playInteractionSource = remember { MutableInteractionSource() }
-            val pillShape = RoundedCornerShape(50)
+            val pillShape = RoundedCornerShape(30.dp)
+            val progressFraction = if (playerState.durationMs > 0L) {
+                (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(62.dp)
                     .pressScale(
                         interactionSource = pillInteractionSource,
                         pressedScale = 0.98f
                     )
                     .clip(pillShape)
-                    // Axis-locked drag:
-                    // - Horizontal swipe slides title & artist to skip Next / Previous
-                    // - Vertical swipe drives the Now Playing sheet 1:1 continuously under the finger
-                    // - Tap opens Now Playing smoothly
                     .pointerInput(currentTrack.videoId) {
                         val velocityTracker = VelocityTracker()
                         detectDragGestures(
@@ -212,113 +223,132 @@ fun MiniPlayerBar(
                         onClick = onOpenNowPlaying
                     ),
                 shape = pillShape,
-                color = TrebleWaveColors.Gray20
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ArtworkImage(
-                        videoId = currentTrack.videoId,
-                        thumbnailUrl = currentTrack.thumbnailUrl,
-                        contentDescription = currentTrack.title,
-                        cornerRadius = 9.dp,
-                        targetSizePx = 256,
-                        modifier = Modifier.size(38.dp)
-                    )
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    // ONLY song title + artist name slide horizontally inside clipped bounds
-                    Box(
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .clipToBounds()
-                            .padding(end = 6.dp)
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
+                        ArtworkImage(
+                            videoId = currentTrack.videoId,
+                            thumbnailUrl = currentTrack.thumbnailUrl,
+                            contentDescription = currentTrack.title,
+                            cornerRadius = 22.dp,
+                            targetSizePx = 256,
+                            modifier = Modifier.size(44.dp)
+                        )
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    translationX = animatedTextOffsetX
-                                    alpha = (1f - (abs(animatedTextOffsetX) / 220f)).coerceIn(0.35f, 1f)
-                                },
-                            verticalArrangement = Arrangement.Center
+                                .weight(1f)
+                                .clipToBounds()
                         ) {
-                            Text(
-                                text = currentTrack.title,
-                                fontFamily = InterFontFamily,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (currentTrack.isExplicit) {
-                                    ExplicitBadge(modifier = Modifier.padding(end = 4.dp))
-                                }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = animatedTextOffsetX },
+                                verticalArrangement = Arrangement.Center
+                            ) {
                                 Text(
-                                    text = currentTrack.cleanArtist,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = TrebleWaveColors.Gray80,
+                                    text = currentTrack.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (currentTrack.isExplicit) {
+                                        ExplicitBadge(modifier = Modifier.padding(end = 4.dp))
+                                    }
+                                    Text(
+                                        text = currentTrack.cleanArtist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Material 3 FilledTonalIconButton for Play / Pause
+                        FilledTonalIconButton(
+                            onClick = onTogglePlayPause,
+                            interactionSource = playInteractionSource,
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .pressScale(
+                                    interactionSource = playInteractionSource,
+                                    pressedScale = 0.90f
+                                )
+                        ) {
+                            if (playerState.isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                AnimatedContent(
+                                    targetState = playerState.isPlaying,
+                                    transitionSpec = {
+                                        val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
+                                        (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
+                                            .togetherWith(
+                                                fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+                                            )
+                                    },
+                                    label = "mini_play_pause_morph"
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) {
+                                            MaterialSymbolsRounded.Pause
+                                        } else {
+                                            MaterialSymbolsRounded.PlayArrow
+                                        },
+                                        contentDescription = if (playing) "Pause" else "Play",
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Single Play/Pause button with tactile pressScale and smooth icon crossfade
-                    IconButton(
-                        onClick = onTogglePlayPause,
-                        interactionSource = playInteractionSource,
+                    // Subtle M3 playback progress indicator tucked cleanly inside the pill bottom edge
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
                         modifier = Modifier
-                            .size(44.dp)
-                            .pressScale(
-                                interactionSource = playInteractionSource,
-                                pressedScale = 0.90f
-                            )
-                    ) {
-                        if (playerState.isBuffering) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = TrebleWaveColors.White
-                            )
-                        } else {
-                            AnimatedContent(
-                                targetState = playerState.isPlaying,
-                                transitionSpec = {
-                                    val dur = if (reducedMotion) 0 else 140
-                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
-                                        .togetherWith(
-                                            fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
-                                        )
-                                },
-                                label = "mini_play_pause_morph"
-                            ) { playing ->
-                                Icon(
-                                    imageVector = if (playing) {
-                                        MaterialSymbolsRounded.Pause
-                                    } else {
-                                        MaterialSymbolsRounded.PlayArrow
-                                    },
-                                    contentDescription = if (playing) "Pause" else "Play",
-                                    tint = TrebleWaveColors.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                    }
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .height(2.5.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
+                    )
                 }
             }
         }
     }
 }
-
-

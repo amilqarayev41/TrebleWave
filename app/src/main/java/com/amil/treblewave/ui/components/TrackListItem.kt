@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -33,18 +35,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
 
 data class TrackActionHandler(
     val onPlayNext: (Track) -> Unit,
@@ -58,6 +61,11 @@ data class TrackActionHandler(
 
 val LocalTrackActionHandler = staticCompositionLocalOf<TrackActionHandler?> { null }
 
+/**
+ * Material Design 3 2-line track list item with `52.dp` `medium`-shaped artwork,
+ * M3 tonal container highlight (`secondaryContainer`) for the active playing track,
+ * M3 ripple + haptic long-press, and official M3 `ModalBottomSheet` options menu.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrackListItem(
@@ -152,9 +160,15 @@ fun TrackListItem(
         )
     }
 
+    val cs = MaterialTheme.colorScheme
+    val rowBg = if (isCurrentTrack) cs.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent
+
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = if (isCurrentTrack) 8.dp else 0.dp, vertical = 1.dp)
+            .clip(if (isCurrentTrack) MaterialTheme.shapes.large else RoundedCornerShape(0.dp))
+            .background(rowBg)
             .combinedClickable(
                 onClick = { onTrackClick(track) },
                 onLongClick = {
@@ -166,21 +180,20 @@ fun TrackListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 7.dp),
+                .padding(
+                    horizontal = if (isCurrentTrack) 10.dp else 16.dp,
+                    vertical = 8.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trackNumber != null) {
                 Text(
                     text = trackNumber.toString(),
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isCurrentTrack) {
-                        TrebleWaveColors.White
-                    } else {
-                        TrebleWaveColors.Gray80
-                    },
-                    modifier = Modifier.width(26.dp)
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (isCurrentTrack) cs.primary else cs.onSurfaceVariant,
+                    modifier = Modifier.width(28.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
@@ -190,9 +203,9 @@ fun TrackListItem(
                     videoId = track.videoId,
                     thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
-                    cornerRadius = 10.dp,
+                    cornerRadius = 12.dp,
                     targetSizePx = 256,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(52.dp)
                 )
 
                 Spacer(modifier = Modifier.width(14.dp))
@@ -201,20 +214,20 @@ fun TrackListItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 4.dp)
+                    .padding(end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrentTrack) {
-                        com.amil.treblewave.ui.motion.AnimatedEqualizerBars(
+                        AnimatedEqualizerBars(
+                            color = cs.primary,
                             modifier = Modifier.padding(end = 6.dp)
                         )
                     }
                     Text(
                         text = track.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isCurrentTrack) cs.primary else cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -239,17 +252,15 @@ fun TrackListItem(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (track.isExplicit) {
-                        ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                        ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
                     }
                     Text(
                         text = subtitle,
-                        fontFamily = InterFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = if (!track.isLocalFile && effectiveDownloadState == DownloadState.FAILED) {
-                            MaterialTheme.colorScheme.error
+                            cs.error
                         } else {
-                            TrebleWaveColors.Gray80
+                            cs.onSurfaceVariant
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -272,24 +283,22 @@ fun TrackListItem(
                                         progress = { (pct / 100f).coerceIn(0.05f, 1f) },
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp,
-                                        color = TrebleWaveColors.White,
-                                        trackColor = TrebleWaveColors.Gray40
+                                        color = cs.primary,
+                                        trackColor = cs.surfaceContainerHighest
                                     )
                                 } else {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp,
-                                        color = TrebleWaveColors.White
+                                        color = cs.primary
                                     )
                                 }
                             }
                             if (pct >= 1f) {
                                 Text(
                                     text = "${pct.toInt()}%",
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TrebleWaveColors.White
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.primary
                                 )
                             }
                         }
@@ -299,10 +308,10 @@ fun TrackListItem(
                         Icon(
                             imageVector = MaterialSymbolsRounded.DownloadDone,
                             contentDescription = "Downloaded offline",
-                            tint = TrebleWaveColors.Gray80,
+                            tint = cs.primary,
                             modifier = Modifier
                                 .padding(end = 4.dp)
-                                .size(16.dp)
+                                .size(18.dp)
                         )
                     }
 
@@ -312,19 +321,22 @@ fun TrackListItem(
 
             IconButton(
                 onClick = { showMenuSheet = true },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.MoreVert,
                     contentDescription = "Track options",
-                    tint = TrebleWaveColors.Gray80,
+                    tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        if (showDivider) {
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+        if (showDivider && !isCurrentTrack) {
+            HorizontalDivider(
+                color = cs.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(start = if (showThumbnail) 82.dp else 16.dp, end = 16.dp)
+            )
         }
     }
 }
@@ -351,47 +363,48 @@ fun TrackOptionsBottomSheet(
     onShareTrack: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cs = MaterialTheme.colorScheme
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = TrebleWaveColors.Gray20,
-        contentColor = TrebleWaveColors.White
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = cs.surfaceContainerLow,
+        contentColor = cs.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 24.dp)
+                .padding(bottom = 28.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
                     videoId = track.videoId,
                     thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
-                    cornerRadius = 10.dp,
-                    targetSizePx = 512,
-                    modifier = Modifier.size(52.dp)
+                    cornerRadius = 12.dp,
+                    targetSizePx = 256,
+                    modifier = Modifier.size(56.dp)
                 )
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (track.isExplicit) {
-                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                            ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
                         }
                         Text(
                             text = listOfNotNull(
@@ -399,10 +412,8 @@ fun TrackOptionsBottomSheet(
                                 track.cleanAlbum,
                                 track.formattedDuration
                             ).joinToString(" • "),
-                            fontFamily = InterFontFamily,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = TrebleWaveColors.Gray80,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -410,8 +421,10 @@ fun TrackOptionsBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = TrebleWaveColors.Gray40)
-            Spacer(modifier = Modifier.height(4.dp))
+            HorizontalDivider(
+                color = cs.outlineVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
 
             if (onPlayClick != null) {
                 SheetOptionRow(
@@ -449,6 +462,7 @@ fun TrackOptionsBottomSheet(
                 SheetOptionRow(
                     icon = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
                     label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                    tint = if (track.isLiked) cs.primary else cs.onSurface,
                     onClick = onToggleLike
                 )
             }
@@ -465,6 +479,7 @@ fun TrackOptionsBottomSheet(
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Delete,
                     label = "Remove from playlist",
+                    tint = cs.error,
                     onClick = onRemoveFromPlaylist
                 )
             }
@@ -486,6 +501,7 @@ fun TrackOptionsBottomSheet(
                 SheetOptionRow(
                     icon = downloadIcon,
                     label = downloadLabel,
+                    tint = if (effectiveDownloadState == DownloadState.DOWNLOADED) cs.primary else cs.onSurface,
                     onClick = onToggleDownload
                 )
             }
@@ -534,28 +550,27 @@ fun TrackOptionsBottomSheet(
 private fun SheetOptionRow(
     icon: ImageVector,
     label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = TrebleWaveColors.White,
-            modifier = Modifier.size(22.dp)
+            tint = tint,
+            modifier = Modifier.size(24.dp)
         )
         Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = label,
-            fontFamily = InterFontFamily,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Normal,
-            color = TrebleWaveColors.White
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint
         )
     }
 }

@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,17 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 /**
  * Global handler for long-press / 3-dot context menus across Home, Search, Library, and Detail screens.
@@ -106,8 +104,10 @@ fun CollectionOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = TrebleWaveColors.Gray20,
-        contentColor = TrebleWaveColors.White
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -118,35 +118,32 @@ fun CollectionOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
                     videoId = null,
                     thumbnailUrl = collection.thumbnailUrl,
                     contentDescription = collection.title,
-                    cornerRadius = 10.dp,
+                    cornerRadius = 12.dp,
                     targetSizePx = 256,
                     placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(56.dp)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = collection.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = collection.cleanArtistSubtitle
                             ?: if (isAlbum) "Album" else "Playlist",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray80,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -154,8 +151,8 @@ fun CollectionOptionsBottomSheet(
             }
 
             HorizontalDivider(
-                color = TrebleWaveColors.Gray40.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 6.dp)
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
             )
 
             ContextMenuActionRow(
@@ -224,8 +221,10 @@ fun ArtistOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = TrebleWaveColors.Gray20,
-        contentColor = TrebleWaveColors.White
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -236,34 +235,31 @@ fun ArtistOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
                     videoId = null,
                     thumbnailUrl = artist.thumbnailUrl,
                     contentDescription = artist.name,
-                    cornerRadius = 26.dp,
+                    cornerRadius = 28.dp,
                     targetSizePx = 256,
                     placeholderIcon = MaterialSymbolsRounded.Person,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(56.dp)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = artist.name,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = artist.subtitle?.takeIf { it.isNotBlank() } ?: "Artist",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray80,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -271,8 +267,8 @@ fun ArtistOptionsBottomSheet(
             }
 
             HorizontalDivider(
-                color = TrebleWaveColors.Gray40.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 6.dp)
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
             )
 
             ContextMenuActionRow(
@@ -298,28 +294,26 @@ fun ArtistOptionsBottomSheet(
 private fun ContextMenuActionRow(
     icon: ImageVector,
     label: String,
-    tint: Color = TrebleWaveColors.White,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(24.dp)
         )
         Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = label,
-            fontFamily = InterFontFamily,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.bodyLarge,
             color = tint
         )
     }

@@ -83,18 +83,34 @@ enum class AudioQuality(
     }
 }
 
+enum class AppAppearanceMode(
+    val label: String,
+    val subtitle: String
+) {
+    SYSTEM("System", "Follow device light or dark mode"),
+    DARK("Dark", "Always use dark Material 3 surfaces"),
+    LIGHT("Light", "Always use light Material 3 surfaces");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?, fallback: AppAppearanceMode): AppAppearanceMode {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
+        }
+    }
+}
+
 enum class ThemeMode(
     val label: String,
     val subtitle: String
 ) {
-    PURE_BLACK("Pure Black OLED", "True #000000 OLED monochrome"),
-    DARK_GREY("Dark Grey", "Soft #121212 charcoal surfaces"),
-    MIDNIGHT_BLUE("Midnight Ocean", "Deep navy with electric sky blue"),
-    DEEP_EMERALD("Emerald Forest", "Nocturnal pine with mint-emerald"),
-    ROYAL_AMETHYST("Royal Amethyst", "Velvet indigo with luminous lavender"),
-    CRIMSON_VELVET("Crimson Velvet", "Deep wine obsidian with rose-crimson"),
-    AMBER_ESPRESSO("Amber Espresso", "Warm roasted bronze with golden amber"),
-    NORD_FROST("Nord Frost", "Arctic slate with crisp glacier cyan");
+    DYNAMIC_YOU("Material You", "Dynamic colors from your wallpaper"),
+    PURE_BLACK("Pure Black OLED", "True #000000 OLED surfaces in dark mode"),
+    DARK_GREY("Neutral Monochrome", "Classic Material 3 neutral tonal surfaces"),
+    MIDNIGHT_BLUE("Midnight Ocean", "Deep oceanic blue Material 3 palette"),
+    DEEP_EMERALD("Emerald Forest", "Botanical emerald Material 3 palette"),
+    ROYAL_AMETHYST("Royal Amethyst", "Expressive violet Material 3 palette"),
+    CRIMSON_VELVET("Crimson Velvet", "Rich rose & burgundy Material 3 palette"),
+    AMBER_ESPRESSO("Amber Espresso", "Warm terracotta & amber Material 3 palette"),
+    NORD_FROST("Nord Frost", "Arctic slate & glacier cyan Material 3 palette");
 
     companion object {
         fun fromNameOrDefault(raw: String?, fallback: ThemeMode): ThemeMode {
@@ -173,7 +189,8 @@ data class UserSettings(
     val autoResumeBluetooth: Boolean = false,
     val audioCacheLimitMb: Int = 512, // 256, 512, 1024, 2048, -1 (Unlimited)
     val imageCacheLimitMb: Int = 250, // 100, 250, 500
-    val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
+    val appearanceMode: AppAppearanceMode = AppAppearanceMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.DYNAMIC_YOU,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.LRCLIB,
     val dynamicNowPlayingColors: Boolean = true,
@@ -268,9 +285,13 @@ class AppPreferences(context: Context) {
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
             audioCacheLimitMb = prefs.getInt(KEY_AUDIO_CACHE_LIMIT_MB, 512),
             imageCacheLimitMb = prefs.getInt(KEY_IMAGE_CACHE_LIMIT_MB, 250),
+            appearanceMode = AppAppearanceMode.fromNameOrDefault(
+                prefs.getString(KEY_APPEARANCE_MODE, null),
+                AppAppearanceMode.SYSTEM
+            ),
             themeMode = ThemeMode.fromNameOrDefault(
                 prefs.getString(KEY_THEME_MODE, null),
-                ThemeMode.PURE_BLACK
+                ThemeMode.DYNAMIC_YOU
             ),
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 prefs.getString(KEY_NOW_PLAYING_BG_STYLE, null),
@@ -302,6 +323,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_AUTO_RESUME_BT, updated.autoResumeBluetooth)
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, updated.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, updated.imageCacheLimitMb)
+            .putString(KEY_APPEARANCE_MODE, updated.appearanceMode.name)
             .putString(KEY_THEME_MODE, updated.themeMode.name)
             .putString(KEY_NOW_PLAYING_BG_STYLE, updated.nowPlayingBackgroundStyle.name)
             .putString(KEY_LYRICS_PROVIDER, updated.lyricsProvider.name)
@@ -329,6 +351,7 @@ class AppPreferences(context: Context) {
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
     fun setAudioCacheLimitMb(limitMb: Int) = updateSettings { it.copy(audioCacheLimitMb = limitMb) }
     fun setImageCacheLimitMb(limitMb: Int) = updateSettings { it.copy(imageCacheLimitMb = limitMb) }
+    fun setAppearanceMode(mode: AppAppearanceMode) = updateSettings { it.copy(appearanceMode = mode) }
     fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
     fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
         updateSettings { it.copy(nowPlayingBackgroundStyle = style) }
@@ -397,7 +420,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 3)
+            put("schemaVersion", 4)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -409,6 +432,7 @@ class AppPreferences(context: Context) {
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
+                put("appearanceMode", s.appearanceMode.name)
                 put("themeMode", s.themeMode.name)
                 put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
                 put("lyricsProvider", s.lyricsProvider.name)
@@ -475,6 +499,10 @@ class AppPreferences(context: Context) {
                 ?: current.audioCacheLimitMb,
             imageCacheLimitMb = settingsObj["imageCacheLimitMb"]?.jsonPrimitive?.intOrNull
                 ?: current.imageCacheLimitMb,
+            appearanceMode = AppAppearanceMode.fromNameOrDefault(
+                settingsObj["appearanceMode"]?.jsonPrimitive?.contentOrNull,
+                current.appearanceMode
+            ),
             themeMode = ThemeMode.fromNameOrDefault(
                 settingsObj["themeMode"]?.jsonPrimitive?.contentOrNull,
                 current.themeMode
@@ -533,6 +561,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
+        private const val KEY_APPEARANCE_MODE = "appearance_mode"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_NOW_PLAYING_BG_STYLE = "now_playing_bg_style"
         private const val KEY_LYRICS_PROVIDER = "lyrics_provider"

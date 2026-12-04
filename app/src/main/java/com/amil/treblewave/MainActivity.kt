@@ -11,13 +11,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.ui.navigation.YtmNavHost
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.YtmClientTheme
 
 class MainActivity : ComponentActivity() {
@@ -42,10 +44,9 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
         }
-        window.setBackgroundDrawableResource(android.R.color.black)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         requestNotificationPermissionIfNeeded()
 
@@ -54,15 +55,18 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
-            LaunchedEffect(userSettings.themeMode) {
-                val bgColor = if (userSettings.themeMode == ThemeMode.DARK_GREY) {
-                    Color.rgb(18, 18, 18)
-                } else {
-                    Color.BLACK
+            YtmClientTheme(
+                appearanceMode = userSettings.appearanceMode,
+                themeMode = userSettings.themeMode
+            ) {
+                val isDark = LocalIsDarkTheme.current
+                val bgArgb = MaterialTheme.colorScheme.background.toArgb()
+                SideEffect {
+                    window.decorView.setBackgroundColor(bgArgb)
+                    val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                    insetsController.isAppearanceLightStatusBars = !isDark
+                    insetsController.isAppearanceLightNavigationBars = !isDark
                 }
-                window.decorView.setBackgroundColor(bgColor)
-            }
-            YtmClientTheme(themeMode = userSettings.themeMode) {
                 YtmNavHost(appContainer = appContainer)
             }
         }

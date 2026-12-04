@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -44,7 +46,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 /**
  * Reflects the system animator duration scale (true when animations are turned off in
@@ -79,33 +80,47 @@ fun isSystemReducedMotionEnabled(context: Context): Boolean {
 }
 
 /**
- * Centralized physics-based motion tokens for TrebleWave.
+ * Centralized Material Design 3 Expressive motion tokens for TrebleWave.
  *
- * - Spatial springs drive movement, resizing, pill sliding, and shared-element bounds.
- * - Effect springs drive color/alpha fades with [Spring.DampingRatioNoBouncy] (zero overshoot).
+ * - Official M3 Emphasized easing curves & duration tokens (`Short4`, `Medium1`, `Medium2`, `Long1`).
+ * - M3 Expressive spatial springs drive movement, resizing, pill gliding, and shared-element bounds.
+ * - M3 effect springs drive color/alpha fades with [Spring.DampingRatioNoBouncy] (zero overshoot).
  */
 object TrebleMotion {
 
-    const val TAB_FADE_MS = 190
-    const val DETAIL_FADE_MS = 210
-    const val IMAGE_CROSSFADE_MS = 200
+    // Official Material Design 3 Emphasized Easing Curves
+    val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    // Official Material Design 3 Duration Tokens
+    const val DURATION_SHORT_3 = 150
+    const val DURATION_SHORT_4 = 200
+    const val DURATION_MEDIUM_1 = 250
+    const val DURATION_MEDIUM_2 = 300
+    const val DURATION_LONG_1 = 450
+
+    const val TAB_FADE_MS = DURATION_SHORT_4
+    const val DETAIL_FADE_MS = DURATION_MEDIUM_1
+    const val IMAGE_CROSSFADE_MS = DURATION_SHORT_4
 
     fun <T> spatialFast(reducedMotion: Boolean = false) =
         if (reducedMotion) snap<T>() else spring<T>(
             dampingRatio = 0.88f,
-            stiffness = 780f
+            stiffness = 800f
         )
 
     fun <T> spatialDefault(reducedMotion: Boolean = false) =
         if (reducedMotion) snap<T>() else spring<T>(
-            dampingRatio = 0.84f,
+            dampingRatio = 0.85f,
             stiffness = 460f
         )
 
     fun <T> spatialExpressive(reducedMotion: Boolean = false) =
         if (reducedMotion) snap<T>() else spring<T>(
-            dampingRatio = 0.58f,
-            stiffness = 620f
+            dampingRatio = 0.62f,
+            stiffness = 600f
         )
 
     fun <T> effectFast(reducedMotion: Boolean = false) =
@@ -226,15 +241,15 @@ fun Modifier.sharedContainerBounds(
 }
 
 /**
- * Lightweight GPU-friendly shimmer surface used for loading artwork & skeleton cards
- * on TrebleWave's pure-black OLED canvas. Falls back to a steady subtle tone under reduced motion.
+ * Material Design 3 tonal shimmer surface for loading artwork & skeleton cards.
+ * Adapts seamlessly across Light Mode, Dark Mode, OLED, and Material You palettes.
  */
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
-    baseColor: Color = Color(0xFF1C1C1C),
-    highlightColor: Color = Color(0xFF2D2D2D)
+    shape: Shape = MaterialTheme.shapes.small,
+    baseColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    highlightColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest
 ) {
     val reducedMotion = LocalReducedMotion.current
     if (reducedMotion) {
@@ -278,7 +293,7 @@ fun ShimmerBox(
 fun AnimatedEqualizerBars(
     modifier: Modifier = Modifier,
     isPlaying: Boolean = LocalIsPlaying.current,
-    color: Color = TrebleWaveColors.White,
+    color: Color = MaterialTheme.colorScheme.primary,
     barWidth: Dp = 2.5.dp,
     maxHeight: Dp = 13.dp
 ) {

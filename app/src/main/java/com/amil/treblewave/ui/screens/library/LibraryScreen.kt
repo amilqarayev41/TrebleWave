@@ -43,17 +43,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -444,16 +451,17 @@ fun LibraryScreen(
         LibraryTab.LOCAL_FILES -> sortedLocalFiles.size
     }
 
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        // Compact single-row Library header (username + inline sort & compact sync button)
+        // Compact M3 single-row Library header (username + inline M3 tonal sort chip & sync button)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -468,10 +476,9 @@ fun LibraryScreen(
             }
             Text(
                 text = headerTitle,
-                fontFamily = InterFontFamily,
-                fontSize = 22.sp,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -479,43 +486,45 @@ fun LibraryScreen(
 
             if (activeTabItemCount > 0) {
                 Box {
-                    Row(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(TrebleWaveColors.Gray20)
-                            .clickable { showSortMenu = true }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        onClick = { showSortMenu = true },
+                        shape = RoundedCornerShape(50),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.height(34.dp)
                     ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Sort,
-                            contentDescription = "Sort library",
-                            tint = TrebleWaveColors.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = sortOptionLabel(sortOrder),
-                            fontFamily = InterFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TrebleWaveColors.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = TrebleWaveColors.Gray80,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Sort,
+                                contentDescription = "Sort library",
+                                tint = cs.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = sortOptionLabel(sortOrder),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
 
                     DropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false },
-                        modifier = Modifier.background(Color(0xFF1A1A1A))
+                        containerColor = cs.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.large
                     ) {
                         LibrarySortOrder.entries.forEach { option ->
                             val isActive = option == sortOrder
@@ -523,9 +532,9 @@ fun LibraryScreen(
                                 text = {
                                     Text(
                                         text = sortOptionLabel(option),
-                                        fontFamily = InterFontFamily,
-                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                        color = TrebleWaveColors.White
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isActive) cs.primary else cs.onSurface
                                     )
                                 },
                                 trailingIcon = if (isActive) {
@@ -533,7 +542,7 @@ fun LibraryScreen(
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Check,
                                             contentDescription = "Selected",
-                                            tint = TrebleWaveColors.White,
+                                            tint = cs.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -551,38 +560,38 @@ fun LibraryScreen(
             }
 
             if (authState is AuthState.SignedIn) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(TrebleWaveColors.Gray20)
-                        .clickable(enabled = !uiState.isSyncing) { viewModel.syncLibrary() },
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = { viewModel.syncLibrary() },
+                    enabled = !uiState.isSyncing,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = cs.secondaryContainer,
+                        contentColor = cs.onSecondaryContainer
+                    ),
+                    modifier = Modifier.size(36.dp)
                 ) {
                     if (uiState.isSyncing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = TrebleWaveColors.White
+                            color = cs.onSecondaryContainer
                         )
                     } else {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Refresh,
                             contentDescription = strings.actionSyncLibrary,
-                            tint = TrebleWaveColors.White,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             } else {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onNavigateToAccount,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     modifier = Modifier.height(34.dp)
                 ) {
                     Text(
                         text = strings.actionSignInWithGoogle,
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -590,18 +599,14 @@ fun LibraryScreen(
             }
         }
 
-        // Compact primary Library tabs pill strip
+        // Official M3 scrollable FilterChip row for primary Library tabs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .height(36.dp)
-                .clip(RoundedCornerShape(50))
-                .background(TrebleWaveColors.Gray20)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LibraryTab.entries.forEach { tab ->
                 val count = when (tab) {
@@ -622,30 +627,48 @@ fun LibraryScreen(
                 }
                 val isSelected = uiState.selectedTab == tab
                 val label = if (count > 0) "$tabTitle ($count)" else tabTitle
-                Box(
-                    modifier = Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isSelected) TrebleWaveColors.Accent else Color.Transparent)
-                        .clickable { viewModel.selectTab(tab) }
-                        .padding(horizontal = 11.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
-                        maxLines = 1,
-                        softWrap = false
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { viewModel.selectTab(tab) },
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    leadingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
+                        }
+                    } else null,
+                    shape = MaterialTheme.shapes.small,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = cs.surfaceContainerLow,
+                        labelColor = cs.onSurfaceVariant,
+                        selectedContainerColor = cs.secondaryContainer,
+                        selectedLabelColor = cs.onSecondaryContainer,
+                        selectedLeadingIconColor = cs.onSecondaryContainer
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = cs.outlineVariant.copy(alpha = 0.55f),
+                        selectedBorderColor = Color.Transparent
                     )
-                }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        HorizontalDivider(color = TrebleWaveColors.Gray20, thickness = 0.5.dp)
+        HorizontalDivider(
+            color = cs.outlineVariant.copy(alpha = 0.4f),
+            thickness = 1.dp
+        )
 
         val pullRefreshState = rememberPullToRefreshState()
 
@@ -670,8 +693,8 @@ fun LibraryScreen(
                 PullToRefreshDefaults.Indicator(
                     state = pullRefreshState,
                     isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
-                    containerColor = TrebleWaveColors.Gray20,
-                    color = TrebleWaveColors.White,
+                    containerColor = cs.surfaceContainerHigh,
+                    color = cs.primary,
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
             },
@@ -806,6 +829,7 @@ private fun LikedSongsList(
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     if (tracks.isEmpty()) {
         Box(
             modifier = Modifier
@@ -813,12 +837,37 @@ private fun LikedSongsList(
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "No liked songs yet. Tap the ⋮ menu on any song to add it to Liked Songs or sign in to sync your YouTube Music library.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TrebleWaveColors.Gray80,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Favorite,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "No liked songs yet",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Tap the ⋮ menu on any song to add it to Liked Songs or sign in to sync your YouTube Music library.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
         return
     }
@@ -832,62 +881,69 @@ private fun LikedSongsList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${tracks.size} liked",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TrebleWaveColors.Gray80,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalIconButton(
                         onClick = onDownloadAll,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Download,
                             contentDescription = "Download All",
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onShuffleAll,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Shuffle",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                     Button(
                         onClick = { onTrackClick(tracks.first()) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Play All",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
             }
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         }
 
         items(
@@ -932,6 +988,7 @@ private fun OrganizedDownloadsSection(
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val downloadedById = remember(downloadedTracks) {
         downloadedTracks.associateBy { it.videoId }
     }
@@ -996,13 +1053,13 @@ private fun OrganizedDownloadsSection(
 
     val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact Sub-view Filter Chips: All Songs | Playlists | Albums | Cached Songs
+        // Official M3 Sub-view Filter Chips: All Songs | Playlists | Albums | Cached Songs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DownloadsSubView.entries.forEach { subView ->
@@ -1019,28 +1076,45 @@ private fun OrganizedDownloadsSection(
                     DownloadsSubView.ALBUMS -> strings.tabAlbums
                     DownloadsSubView.CACHED_SONGS -> strings.subViewCachedSongs
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) TrebleWaveColors.Accent else TrebleWaveColors.Gray20)
-                        .clickable { onSelectSubView(subView) }
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "$subLabel ($countBadge)",
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
-                        maxLines = 1,
-                        softWrap = false
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSubView(subView) },
+                    label = {
+                        Text(
+                            text = "$subLabel ($countBadge)",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
+                        }
+                    } else null,
+                    shape = MaterialTheme.shapes.small,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = cs.surfaceContainerLow,
+                        labelColor = cs.onSurfaceVariant,
+                        selectedContainerColor = cs.tertiaryContainer,
+                        selectedLabelColor = cs.onTertiaryContainer,
+                        selectedLeadingIconColor = cs.onTertiaryContainer
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = cs.outlineVariant.copy(alpha = 0.45f),
+                        selectedBorderColor = Color.Transparent
                     )
-                }
+                )
             }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20, thickness = 0.5.dp)
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f), thickness = 1.dp)
 
         when (selectedSubView) {
             DownloadsSubView.ALL_SONGS -> {
@@ -1105,6 +1179,7 @@ private fun DownloadedCollectionsList(
     onGroupClick: (Playlist, List<Track>) -> Unit,
     onDeleteDownloadedCollection: (List<Track>) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val contextMenu = LocalItemContextMenuHandler.current
     var pendingDeleteGroup by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
 
@@ -1119,14 +1194,13 @@ private fun DownloadedCollectionsList(
             content = {
                 Text(
                     text = "Remove ${offlineTracks.size} downloaded ${if (offlineTracks.size == 1) "song" else "songs"} from \"${collection.title}\"? The ${if (isAlbum) "album" else "playlist"} itself will NOT be deleted.",
-                    fontFamily = InterFontFamily,
-                    color = TrebleWaveColors.Gray80,
-                    fontSize = 14.sp
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
                 )
             },
             actions = {
                 TextButton(onClick = { pendingDeleteGroup = null }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     onClick = {
@@ -1136,8 +1210,8 @@ private fun DownloadedCollectionsList(
                 ) {
                     Text(
                         text = "Delete downloads",
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Bold
+                        color = cs.error,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -1152,27 +1226,32 @@ private fun DownloadedCollectionsList(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = MaterialSymbolsRounded.DownloadDone,
-                contentDescription = null,
-                tint = TrebleWaveColors.Gray80,
-                modifier = Modifier.size(42.dp)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh,
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.DownloadDone,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = emptyTitle,
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = emptySubtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -1203,55 +1282,52 @@ private fun DownloadedCollectionsList(
                     videoId = offlineTracks.firstOrNull()?.videoId,
                     thumbnailUrl = collection.thumbnailUrl ?: offlineTracks.firstOrNull()?.thumbnailUrl,
                     contentDescription = collection.title,
-                    cornerRadius = 10.dp,
+                    cornerRadius = 12.dp,
                     targetSizePx = 256,
                     placeholderIcon = if (collection.isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(54.dp)
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = collection.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${collection.cleanArtistSubtitle} • ${offlineTracks.size} downloaded",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray80,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(
                     onClick = { pendingDeleteGroup = collection to offlineTracks },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Delete,
                         contentDescription = if (collection.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
-                        tint = TrebleWaveColors.Gray80,
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(19.dp)
                     )
                 }
                 IconButton(
                     onClick = { contextMenu?.onOpenCollectionMenu?.invoke(collection, offlineTracks) },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
                         contentDescription = "Options",
-                        tint = TrebleWaveColors.Gray80,
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
         }
     }
 }
@@ -1268,6 +1344,7 @@ private fun DownloadedSongsList(
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     if (tracks.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1276,19 +1353,25 @@ private fun DownloadedSongsList(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = if (isCachedSection) MaterialSymbolsRounded.Storage else MaterialSymbolsRounded.DownloadDone,
-                contentDescription = null,
-                tint = TrebleWaveColors.Gray80,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh,
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isCachedSection) MaterialSymbolsRounded.Storage else MaterialSymbolsRounded.DownloadDone,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = if (isCachedSection) "No cached streams yet" else "No offline downloads yet",
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -1298,9 +1381,8 @@ private fun DownloadedSongsList(
                 } else {
                     "Tap the ⋮ menu on any song or the download button on an album or playlist to save tracks for offline playback."
                 },
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -1316,7 +1398,7 @@ private fun DownloadedSongsList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1326,50 +1408,57 @@ private fun DownloadedSongsList(
                     } else {
                         "${tracks.size} downloaded"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TrebleWaveColors.Gray80,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 8.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
                         onClick = onShuffleAll,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Shuffle",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                     Button(
                         onClick = { onTrackClick(tracks.first()) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Play All",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
             }
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         }
 
         items(
@@ -1411,6 +1500,7 @@ private fun PlaylistsList(
     onDeleteDownloadedCollection: ((List<Track>) -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val cs = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
     val contextMenu = LocalItemContextMenuHandler.current
     val downloadedById = remember(downloadedTracks) {
@@ -1425,18 +1515,19 @@ private fun PlaylistsList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${items.size} playlists",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TrebleWaveColors.Gray80
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant
                 )
-                Button(
+                FilledTonalButton(
                     onClick = onCreatePlaylistClick,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.height(38.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Add,
@@ -1446,12 +1537,13 @@ private fun PlaylistsList(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "New Playlist",
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         }
 
         if (items.isEmpty()) {
@@ -1461,12 +1553,31 @@ private fun PlaylistsList(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = emptyMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TrebleWaveColors.Gray80,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaylistsTab) MaterialSymbolsRounded.QueueMusic else MaterialSymbolsRounded.Album,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = emptyMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
             return
         }
@@ -1541,7 +1652,7 @@ private fun PlaylistsList(
                             videoId = refs.firstOrNull()?.videoId,
                             thumbnailUrl = playlist.thumbnailUrl,
                             contentDescription = playlist.title,
-                            cornerRadius = 10.dp,
+                            cornerRadius = 12.dp,
                             targetSizePx = 256,
                             placeholderIcon = if (playlist.isAlbum) {
                                 MaterialSymbolsRounded.Album
@@ -1549,7 +1660,7 @@ private fun PlaylistsList(
                                 MaterialSymbolsRounded.QueueMusic
                             },
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(54.dp)
                                 .sharedArtworkElement(
                                     key = "artwork_${playlist.playlistId}",
                                     animatedVisibilityScope = animatedVisibilityScope
@@ -1561,10 +1672,8 @@ private fun PlaylistsList(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = playlist.title,
-                                fontFamily = InterFontFamily,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1583,9 +1692,8 @@ private fun PlaylistsList(
                                 }
                                 Text(
                                     text = subText,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 14.sp,
-                                    color = TrebleWaveColors.Gray80,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1599,17 +1707,17 @@ private fun PlaylistsList(
                                     .padding(end = 6.dp)
                                     .size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = TrebleWaveColors.White,
-                                trackColor = TrebleWaveColors.Gray40
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHighest
                             )
                         } else if (dlCount > 0) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.DownloadDone,
                                 contentDescription = "Downloaded",
-                                tint = TrebleWaveColors.Gray80,
+                                tint = cs.primary,
                                 modifier = Modifier
                                     .padding(end = 6.dp)
-                                    .size(16.dp)
+                                    .size(17.dp)
                             )
                         }
 
@@ -1617,34 +1725,35 @@ private fun PlaylistsList(
                             Box {
                                 IconButton(
                                     onClick = { showRowMenu = true },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.MoreVert,
                                         contentDescription = "Options",
-                                        tint = TrebleWaveColors.Gray80,
+                                        tint = cs.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
                                 DropdownMenu(
                                     expanded = showRowMenu,
                                     onDismissRequest = { showRowMenu = false },
-                                    modifier = Modifier.background(TrebleWaveColors.Gray20)
+                                    containerColor = cs.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.large
                                 ) {
                                     if (downloadedInCollection.isNotEmpty() && onDeleteDownloadedCollection != null) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
                                                     text = if (playlist.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
-                                                    color = MaterialTheme.colorScheme.error,
-                                                    fontFamily = InterFontFamily
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = cs.error
                                                 )
                                             },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = MaterialSymbolsRounded.Delete,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error
+                                                    tint = cs.error
                                                 )
                                             },
                                             onClick = {
@@ -1658,15 +1767,15 @@ private fun PlaylistsList(
                                             text = {
                                                 Text(
                                                     text = "Rename playlist",
-                                                    color = TrebleWaveColors.White,
-                                                    fontFamily = InterFontFamily
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = cs.onSurface
                                                 )
                                             },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = MaterialSymbolsRounded.Edit,
                                                     contentDescription = null,
-                                                    tint = TrebleWaveColors.White
+                                                    tint = cs.onSurfaceVariant
                                                 )
                                             },
                                             onClick = {
@@ -1680,15 +1789,15 @@ private fun PlaylistsList(
                                             text = {
                                                 Text(
                                                     text = if (playlist.isAlbum) "Remove from library" else "Delete playlist",
-                                                    color = MaterialTheme.colorScheme.error,
-                                                    fontFamily = InterFontFamily
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = cs.error
                                                 )
                                             },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = MaterialSymbolsRounded.Delete,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error
+                                                    tint = cs.error
                                                 )
                                             },
                                             onClick = {
@@ -1703,11 +1812,11 @@ private fun PlaylistsList(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                                 contentDescription = "Open",
-                                tint = TrebleWaveColors.Gray80
+                                tint = cs.onSurfaceVariant
                             )
                         }
                     }
-                    HorizontalDivider(color = TrebleWaveColors.Gray20)
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
                 }
             }
         }
@@ -1723,6 +1832,7 @@ private fun SavedArtistsList(
     onUnsubscribeClick: (ArtistItem) -> Unit,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val cs = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
     val contextMenu = LocalItemContextMenuHandler.current
     if (artists.isEmpty()) {
@@ -1733,26 +1843,31 @@ private fun SavedArtistsList(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = MaterialSymbolsRounded.Person,
-                contentDescription = null,
-                tint = TrebleWaveColors.Gray80,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh,
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.Person,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = "No saved artists yet",
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = emptyMessage,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -1797,11 +1912,11 @@ private fun SavedArtistsList(
                         videoId = null,
                         thumbnailUrl = artist.highResThumbnailUrl,
                         contentDescription = artist.name,
-                        cornerRadius = 26.dp,
+                        cornerRadius = 27.dp,
                         targetSizePx = 256,
                         placeholderIcon = MaterialSymbolsRounded.Person,
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(54.dp)
                             .sharedArtworkElement(
                                 key = "artwork_${artist.artistId}",
                                 animatedVisibilityScope = animatedVisibilityScope
@@ -1811,18 +1926,15 @@ private fun SavedArtistsList(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = artist.name,
-                            fontFamily = InterFontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = formattedSubs,
-                            fontFamily = InterFontFamily,
-                            fontSize = 13.sp,
-                            color = TrebleWaveColors.Gray80,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1831,33 +1943,34 @@ private fun SavedArtistsList(
                     Box {
                         IconButton(
                             onClick = { showMenu = true },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.MoreVert,
                                 contentDescription = "Artist options",
-                                tint = TrebleWaveColors.Gray80,
+                                tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                         DropdownMenu(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
-                            modifier = Modifier.background(TrebleWaveColors.Gray20)
+                            containerColor = cs.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.large
                         ) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = "Unsubscribe",
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontFamily = InterFontFamily
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.error
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.Delete,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = cs.error
                                     )
                                 },
                                 onClick = {
@@ -1868,7 +1981,7 @@ private fun SavedArtistsList(
                         }
                     }
                 }
-                HorizontalDivider(color = TrebleWaveColors.Gray20)
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
             }
         }
     }
@@ -1879,6 +1992,7 @@ fun CreatePlaylistDialog(
     onDismiss: () -> Unit,
     onCreate: (title: String, description: String) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
 
@@ -1886,13 +2000,14 @@ fun CreatePlaylistDialog(
         title = "Create new playlist",
         onDismissRequest = onDismiss,
         content = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     singleLine = true,
                     label = { Text("Playlist title") },
                     colors = opaqueDialogTextFieldColors(),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1901,19 +2016,20 @@ fun CreatePlaylistDialog(
                     maxLines = 2,
                     label = { Text("Description (optional)") },
                     colors = opaqueDialogTextFieldColors(),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TrebleWaveColors.Gray80)
+                Text("Cancel", color = cs.onSurfaceVariant)
             }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onCreate(title.trim(), description.trim()) }
             ) {
-                Text("Create", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
+                Text("Create", color = cs.primary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -1925,6 +2041,7 @@ private fun RenamePlaylistDialog(
     onDismiss: () -> Unit,
     onRename: (String) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     var title by remember(playlist.title) { mutableStateOf(playlist.title) }
     OpaqueModalDialog(
         title = "Rename playlist",
@@ -1936,18 +2053,19 @@ private fun RenamePlaylistDialog(
                 singleLine = true,
                 label = { Text("Playlist name") },
                 colors = opaqueDialogTextFieldColors(),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth()
             )
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TrebleWaveColors.Gray80)
+                Text("Cancel", color = cs.onSurfaceVariant)
             }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onRename(title.trim()) }
             ) {
-                Text("Save", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
+                Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -1959,23 +2077,23 @@ private fun DeletePlaylistConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmDelete: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     OpaqueModalDialog(
         title = "Delete playlist?",
         onDismissRequest = onDismiss,
         content = {
             Text(
                 text = "Are you sure you want to delete \"${playlist.title}\"?",
-                fontFamily = InterFontFamily,
-                color = TrebleWaveColors.Gray80,
-                fontSize = 14.sp
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant
             )
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TrebleWaveColors.Gray80)
+                Text("Cancel", color = cs.onSurfaceVariant)
             }
             TextButton(onClick = onConfirmDelete) {
-                Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                Text("Delete", color = cs.error, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -1991,6 +2109,7 @@ private fun LocalFilesSection(
     onTrackClick: (Track) -> Unit,
     onShuffleAll: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2035,29 +2154,36 @@ private fun LocalFilesSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.FolderOpen,
-                    contentDescription = null,
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(44.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.FolderOpen,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
                 Text(
                     text = "Access local audio files",
-                    fontFamily = InterFontFamily,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = cs.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "Grant audio permission to scan and play music stored on your device.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TrebleWaveColors.Gray80,
+                    color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Button(onClick = { permissionLauncher.launch(audioPermission) }) {
                     Text(
                         text = "Allow Audio Access",
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -2079,13 +2205,13 @@ private fun LocalFilesSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 CircularProgressIndicator(
-                    color = TrebleWaveColors.White,
-                    strokeWidth = 2.dp
+                    color = cs.primary,
+                    strokeWidth = 2.5.dp
                 )
                 Text(
                     text = "Scanning local audio files...",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TrebleWaveColors.Gray80
+                    color = cs.onSurfaceVariant
                 )
             }
         }
@@ -2103,19 +2229,27 @@ private fun LocalFilesSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.FolderOpen,
-                    contentDescription = null,
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(40.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.FolderOpen,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
                 Text(
                     text = "No local audio files found on this device.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TrebleWaveColors.Gray80,
+                    color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
-                OutlinedButton(onClick = onScanLocalFiles) {
+                FilledTonalButton(onClick = onScanLocalFiles) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Refresh,
                         contentDescription = null,
@@ -2124,6 +2258,7 @@ private fun LocalFilesSection(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Rescan",
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -2142,63 +2277,70 @@ private fun LocalFilesSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${tracks.size} local files",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TrebleWaveColors.Gray80,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalIconButton(
                         onClick = onScanLocalFiles,
                         enabled = !isScanning,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Refresh,
                             contentDescription = "Rescan local files",
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onShuffleAll,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Shuffle",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                     Button(
                         onClick = { onTrackClick(tracks.first()) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Play All",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
             }
-            HorizontalDivider(color = TrebleWaveColors.Gray20)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         }
 
         items(
@@ -2219,4 +2361,5 @@ private fun LocalFilesSection(
         }
     }
 }
+
 

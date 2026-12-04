@@ -108,7 +108,7 @@ fun ArtworkImage(
     Surface(
         modifier = modifier.clip(shape),
         shape = shape,
-        color = TrebleWaveColors.Gray20
+        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -124,7 +124,7 @@ fun ArtworkImage(
                 Icon(
                     imageVector = placeholderIcon,
                     contentDescription = contentDescription,
-                    tint = TrebleWaveColors.Gray80.copy(alpha = 0.72f),
+                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.size(24.dp)
                 )
             }

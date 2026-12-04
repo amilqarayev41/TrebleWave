@@ -42,14 +42,18 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -116,6 +120,7 @@ fun AlbumDetailPage(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -165,12 +170,13 @@ fun AlbumDetailPage(
                     singleLine = true,
                     label = { Text("Playlist name") },
                     colors = opaqueDialogTextFieldColors(),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             actions = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     enabled = renameText.trim().isNotEmpty(),
@@ -182,7 +188,7 @@ fun AlbumDetailPage(
                         }
                     }
                 ) {
-                    Text("Save", color = TrebleWaveColors.White, fontWeight = FontWeight.Bold)
+                    Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -195,14 +201,13 @@ fun AlbumDetailPage(
             content = {
                 Text(
                     text = "Are you sure you want to delete \"${albumPage?.title.orEmpty()}\"?",
-                    fontFamily = InterFontFamily,
-                    color = TrebleWaveColors.Gray80,
-                    fontSize = 14.sp
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
                 )
             },
             actions = {
                 TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     onClick = {
@@ -210,7 +215,7 @@ fun AlbumDetailPage(
                         onDeletePlaylist()
                     }
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = cs.error, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -228,14 +233,13 @@ fun AlbumDetailPage(
                     } else {
                         "This removes all downloaded songs in \"${albumPage?.title.orEmpty()}\" from device storage. The album itself will remain in your library."
                     },
-                    fontFamily = InterFontFamily,
-                    color = TrebleWaveColors.Gray80,
-                    fontSize = 14.sp
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
                 )
             },
             actions = {
                 TextButton(onClick = { showDeleteDownloadsConfirmDialog = false }) {
-                    Text("Cancel", color = TrebleWaveColors.Gray80)
+                    Text("Cancel", color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     onClick = {
@@ -243,7 +247,7 @@ fun AlbumDetailPage(
                         onDeleteDownloadedCollection(collectionTracks)
                     }
                 ) {
-                    Text("Delete downloads", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Delete downloads", color = cs.error, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -253,6 +257,7 @@ fun AlbumDetailPage(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(cs.background)
             .statusBarsPadding()
             .graphicsLayer {
                 scaleX = backScale
@@ -274,13 +279,14 @@ fun AlbumDetailPage(
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back"
+                    contentDescription = "Back",
+                    tint = cs.onSurface
                 )
             }
             Text(
                 text = albumPage?.title ?: if (isPlaylist) "Playlist" else "Album",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -295,7 +301,7 @@ fun AlbumDetailPage(
                     Icon(
                         imageVector = MaterialSymbolsRounded.Edit,
                         contentDescription = "Rename playlist",
-                        tint = TrebleWaveColors.White,
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -305,14 +311,14 @@ fun AlbumDetailPage(
                     Icon(
                         imageVector = MaterialSymbolsRounded.Delete,
                         contentDescription = "Delete playlist",
-                        tint = TrebleWaveColors.Gray80,
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
         when {
             isLoading && (albumPage == null || albumPage.tracks.isEmpty()) -> {
@@ -320,27 +326,36 @@ fun AlbumDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = TrebleWaveColors.White)
+                    CircularProgressIndicator(color = cs.primary)
                 }
             }
 
             errorMessage != null && (albumPage == null || albumPage.tracks.isEmpty()) -> {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = onRetry) {
-                        Text("Retry")
+                    Surface(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = cs.errorContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                color = cs.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                            FilledTonalButton(onClick = onRetry) {
+                                Text("Retry")
+                            }
+                        }
                     }
                 }
             }
@@ -410,34 +425,41 @@ fun AlbumDetailPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            ArtworkImage(
-                                videoId = tracks.firstOrNull()?.videoId,
-                                thumbnailUrl = coverUrl,
-                                contentDescription = albumPage.title,
-                                cornerRadius = 16.dp,
-                                targetSizePx = 1080,
-                                placeholderIcon = if (isPlaylist) {
-                                    MaterialSymbolsRounded.QueueMusic
-                                } else {
-                                    MaterialSymbolsRounded.Album
-                                },
-                                modifier = Modifier
-                                    .size(204.dp)
-                                    .sharedArtworkElement(
-                                        key = sharedArtworkKey,
-                                        animatedVisibilityScope = animatedVisibilityScope
-                                    )
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                shadowElevation = 10.dp,
+                                color = cs.surfaceContainerHigh
+                            ) {
+                                ArtworkImage(
+                                    videoId = tracks.firstOrNull()?.videoId,
+                                    thumbnailUrl = coverUrl,
+                                    contentDescription = albumPage.title,
+                                    cornerRadius = 20.dp,
+                                    targetSizePx = 1080,
+                                    placeholderIcon = if (isPlaylist) {
+                                        MaterialSymbolsRounded.QueueMusic
+                                    } else {
+                                        MaterialSymbolsRounded.Album
+                                    },
+                                    modifier = Modifier
+                                        .size(212.dp)
+                                        .sharedArtworkElement(
+                                            key = sharedArtworkKey,
+                                            animatedVisibilityScope = animatedVisibilityScope
+                                        )
+                                )
+                            }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
                                 text = albumPage.title,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
+                                color = cs.onSurface,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -453,11 +475,10 @@ fun AlbumDetailPage(
                                     text = cleanArtistHeader,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                        TrebleWaveColors.White
+                                        cs.primary
                                     } else {
-                                        TrebleWaveColors.Gray80
+                                        cs.onSurfaceVariant
                                     },
-                                    fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
                                     modifier = if (!artistId.isNullOrBlank() && onArtistClick != null) {
                                         Modifier.clickable {
@@ -507,8 +528,8 @@ fun AlbumDetailPage(
                                     if (metaLine.isNotEmpty()) {
                                         Text(
                                             text = metaLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TrebleWaveColors.Gray80,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
                                     }
@@ -516,12 +537,12 @@ fun AlbumDetailPage(
                             }
 
                             if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null)) {
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(18.dp))
 
                                 val activeQueue = displayedTracks.ifEmpty { tracks }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (tracks.isNotEmpty()) {
@@ -534,9 +555,9 @@ fun AlbumDetailPage(
                                             interactionSource = playInteraction,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(42.dp)
+                                                .height(44.dp)
                                                 .pressScale(playInteraction),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
@@ -546,14 +567,14 @@ fun AlbumDetailPage(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Play",
-                                                fontSize = 14.sp,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
 
                                         val shuffleInteraction = remember { MutableInteractionSource() }
-                                        OutlinedButton(
+                                        FilledTonalButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 if (onShuffleAll != null) {
@@ -565,9 +586,9 @@ fun AlbumDetailPage(
                                             interactionSource = shuffleInteraction,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(42.dp)
+                                                .height(44.dp)
                                                 .pressScale(shuffleInteraction),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Shuffle,
@@ -577,30 +598,28 @@ fun AlbumDetailPage(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Shuffle",
-                                                fontSize = 14.sp,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
                                     }
 
-                                    // Compact circular Save-to-Library icon button on Album pages so Play & Shuffle never truncate
+                                    // Compact circular M3 FilledTonalIconButton Save-to-Library on Album pages
                                     if (!isPlaylist && onToggleSaveAlbum != null) {
                                         val saveInteraction = remember { MutableInteractionSource() }
-                                        OutlinedIconButton(
+                                        FilledTonalIconButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onToggleSaveAlbum()
                                             },
                                             interactionSource = saveInteraction,
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
-                                            colors = IconButtonDefaults.outlinedIconButtonColors(
-                                                containerColor = if (isSaved) TrebleWaveColors.Gray20 else Color.Transparent,
-                                                contentColor = TrebleWaveColors.White
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = if (isSaved) cs.secondaryContainer else cs.surfaceContainerHigh,
+                                                contentColor = if (isSaved) cs.onSecondaryContainer else cs.onSurface
                                             ),
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(44.dp)
                                                 .pressScale(saveInteraction, pressedScale = 0.92f)
                                         ) {
                                             Icon(
@@ -610,18 +629,16 @@ fun AlbumDetailPage(
                                                     MaterialSymbolsRounded.Bookmark
                                                 },
                                                 contentDescription = if (isSaved) "Saved to Library" else "Save to Library",
-                                                modifier = Modifier.size(19.dp)
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
 
-                                    // Batch Download button:
-                                    // - On Album pages (with Save icon): compact circular icon button (with partial/full progress ring)
-                                    // - On Playlist pages: labeled 'Download' / 'X/Y offline' / 'Offline'
+                                    // Batch Download button
                                     if (tracks.isNotEmpty()) {
                                         val downloadInteraction = remember { MutableInteractionSource() }
                                         if (!isPlaylist && onToggleSaveAlbum != null) {
-                                            OutlinedIconButton(
+                                            FilledTonalIconButton(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
                                                     if (isAllDownloaded && onDeleteDownloadedCollection != null) {
@@ -631,18 +648,20 @@ fun AlbumDetailPage(
                                                     }
                                                 },
                                                 interactionSource = downloadInteraction,
-                                                shape = CircleShape,
-                                                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
-                                                colors = IconButtonDefaults.outlinedIconButtonColors(
+                                                colors = IconButtonDefaults.filledTonalIconButtonColors(
                                                     containerColor = if (isAllDownloaded || isPartiallyDownloaded) {
-                                                        TrebleWaveColors.Gray20
+                                                        cs.secondaryContainer
                                                     } else {
-                                                        Color.Transparent
+                                                        cs.surfaceContainerHigh
                                                     },
-                                                    contentColor = TrebleWaveColors.White
+                                                    contentColor = if (isAllDownloaded || isPartiallyDownloaded) {
+                                                        cs.onSecondaryContainer
+                                                    } else {
+                                                        cs.onSurface
+                                                    }
                                                 ),
                                                 modifier = Modifier
-                                                    .size(42.dp)
+                                                    .size(44.dp)
                                                     .pressScale(downloadInteraction, pressedScale = 0.92f)
                                             ) {
                                                 when {
@@ -651,15 +670,15 @@ fun AlbumDetailPage(
                                                             progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
                                                             modifier = Modifier.size(18.dp),
                                                             strokeWidth = 2.dp,
-                                                            color = TrebleWaveColors.White,
-                                                            trackColor = TrebleWaveColors.Gray40
+                                                            color = cs.primary,
+                                                            trackColor = cs.surfaceContainerHighest
                                                         )
                                                     }
                                                     isAllDownloaded -> {
                                                         Icon(
                                                             imageVector = MaterialSymbolsRounded.DownloadDone,
                                                             contentDescription = "Offline",
-                                                            modifier = Modifier.size(19.dp)
+                                                            modifier = Modifier.size(20.dp)
                                                         )
                                                     }
                                                     isPartiallyDownloaded -> {
@@ -671,8 +690,8 @@ fun AlbumDetailPage(
                                                                 },
                                                                 modifier = Modifier.size(26.dp),
                                                                 strokeWidth = 2.dp,
-                                                                color = TrebleWaveColors.White,
-                                                                trackColor = TrebleWaveColors.Gray40
+                                                                color = cs.primary,
+                                                                trackColor = cs.surfaceContainerHighest
                                                             )
                                                             Icon(
                                                                 imageVector = MaterialSymbolsRounded.Download,
@@ -685,13 +704,13 @@ fun AlbumDetailPage(
                                                         Icon(
                                                             imageVector = MaterialSymbolsRounded.Download,
                                                             contentDescription = "Download album",
-                                                            modifier = Modifier.size(19.dp)
+                                                            modifier = Modifier.size(20.dp)
                                                         )
                                                     }
                                                 }
                                             }
                                         } else {
-                                            OutlinedButton(
+                                            FilledTonalButton(
                                                 onClick = {
                                                     dismissSearchKeyboardAndFocus()
                                                     if (isAllDownloaded && onDeleteDownloadedCollection != null) {
@@ -702,19 +721,20 @@ fun AlbumDetailPage(
                                                 },
                                                 interactionSource = downloadInteraction,
                                                 colors = if (isAllDownloaded || isPartiallyDownloaded) {
-                                                    ButtonDefaults.outlinedButtonColors(
-                                                        containerColor = TrebleWaveColors.Gray20,
-                                                        contentColor = TrebleWaveColors.White
+                                                    ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = cs.secondaryContainer,
+                                                        contentColor = cs.onSecondaryContainer
                                                     )
                                                 } else {
-                                                    ButtonDefaults.outlinedButtonColors(
-                                                        contentColor = TrebleWaveColors.White
+                                                    ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = cs.surfaceContainerHigh,
+                                                        contentColor = cs.onSurface
                                                     )
                                                 },
                                                 modifier = Modifier
-                                                    .height(42.dp)
+                                                    .height(44.dp)
                                                     .pressScale(downloadInteraction),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                                             ) {
                                                 when {
                                                     isBatchDownloading -> {
@@ -722,13 +742,13 @@ fun AlbumDetailPage(
                                                             progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
                                                             modifier = Modifier.size(16.dp),
                                                             strokeWidth = 2.dp,
-                                                            color = TrebleWaveColors.White,
-                                                            trackColor = TrebleWaveColors.Gray40
+                                                            color = cs.primary,
+                                                            trackColor = cs.surfaceContainerHighest
                                                         )
-                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
                                                         Text(
                                                             text = "${aggregateDownloadPercent.toInt()}%",
-                                                            fontSize = 13.sp,
+                                                            style = MaterialTheme.typography.labelLarge,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -740,10 +760,10 @@ fun AlbumDetailPage(
                                                             contentDescription = "Offline",
                                                             modifier = Modifier.size(17.dp)
                                                         )
-                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Spacer(modifier = Modifier.width(5.dp))
                                                         Text(
                                                             text = "Offline",
-                                                            fontSize = 13.sp,
+                                                            style = MaterialTheme.typography.labelLarge,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -755,10 +775,10 @@ fun AlbumDetailPage(
                                                             contentDescription = "Download remaining tracks",
                                                             modifier = Modifier.size(17.dp)
                                                         )
-                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Spacer(modifier = Modifier.width(5.dp))
                                                         Text(
                                                             text = "$downloadedTracksCount/$totalTracksCount offline",
-                                                            fontSize = 13.sp,
+                                                            style = MaterialTheme.typography.labelLarge,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -770,10 +790,10 @@ fun AlbumDetailPage(
                                                             contentDescription = "Download",
                                                             modifier = Modifier.size(17.dp)
                                                         )
-                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Spacer(modifier = Modifier.width(5.dp))
                                                         Text(
                                                             text = "Download",
-                                                            fontSize = 13.sp,
+                                                            style = MaterialTheme.typography.labelLarge,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -791,13 +811,13 @@ fun AlbumDetailPage(
                                             dismissSearchKeyboardAndFocus()
                                             showDeleteDownloadsConfirmDialog = true
                                         },
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                        border = BorderStroke(1.dp, cs.error.copy(alpha = 0.5f)),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.error
+                                            contentColor = cs.error
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(38.dp),
+                                            .height(40.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                                     ) {
                                         Icon(
@@ -812,8 +832,7 @@ fun AlbumDetailPage(
                                             } else {
                                                 "Delete downloaded album"
                                             },
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -822,7 +841,7 @@ fun AlbumDetailPage(
                             }
                         }
 
-                        HorizontalDivider(color = TrebleWaveColors.Gray20)
+                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                     }
 
                     // In-playlist / in-album Search & Sort Bar (only shown when > 5 tracks to avoid clutter on singles)
@@ -833,23 +852,23 @@ fun AlbumDetailPage(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
-                                Box(
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = cs.surfaceContainerHigh,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(46.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(TrebleWaveColors.Gray20)
-                                        .padding(horizontal = 14.dp),
-                                    contentAlignment = Alignment.CenterStart
+                                        .height(48.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 16.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Search,
                                             contentDescription = "Search tracks",
-                                            tint = TrebleWaveColors.Gray80,
+                                            tint = cs.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
                                         )
 
@@ -859,10 +878,8 @@ fun AlbumDetailPage(
                                             if (inPlaylistSearchQuery.isEmpty()) {
                                                 Text(
                                                     text = "Find in ${if (isPlaylist) "playlist" else "album"}...",
-                                                    fontFamily = InterFontFamily,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Normal,
-                                                    color = TrebleWaveColors.Gray80,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = cs.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -871,13 +888,10 @@ fun AlbumDetailPage(
                                                 value = inPlaylistSearchQuery,
                                                 onValueChange = { inPlaylistSearchQuery = it },
                                                 singleLine = true,
-                                                textStyle = TextStyle(
-                                                    fontFamily = InterFontFamily,
-                                                    color = TrebleWaveColors.White,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Normal
+                                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                                    color = cs.onSurface
                                                 ),
-                                                cursorBrush = SolidColor(TrebleWaveColors.White),
+                                                cursorBrush = SolidColor(cs.primary),
                                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                                 keyboardActions = KeyboardActions(
                                                     onSearch = { dismissSearchKeyboardAndFocus() }
@@ -897,7 +911,7 @@ fun AlbumDetailPage(
                                                 Icon(
                                                     imageVector = MaterialSymbolsRounded.Close,
                                                     contentDescription = "Clear search",
-                                                    tint = TrebleWaveColors.Gray80,
+                                                    tint = cs.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -905,7 +919,7 @@ fun AlbumDetailPage(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
 
                                 Row(
                                     modifier = Modifier
@@ -917,38 +931,53 @@ fun AlbumDetailPage(
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.Sort,
                                         contentDescription = "Sort order",
-                                        tint = TrebleWaveColors.Gray80,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     PlaylistTrackSortOrder.entries.forEach { option ->
                                         val selected = sortOrder == option
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(
-                                                    if (selected) TrebleWaveColors.White else TrebleWaveColors.Gray20
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                dismissSearchKeyboardAndFocus()
+                                                sortOrder = option
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = option.label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
-                                                .clickable {
-                                                    dismissSearchKeyboardAndFocus()
-                                                    sortOrder = option
+                                            },
+                                            leadingIcon = if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = MaterialSymbolsRounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                                    )
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = option.label,
-                                                fontFamily = InterFontFamily,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (selected) TrebleWaveColors.Black else TrebleWaveColors.White,
-                                                maxLines = 1,
-                                                softWrap = false
+                                            } else null,
+                                            shape = MaterialTheme.shapes.small,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = cs.surfaceContainerLow,
+                                                labelColor = cs.onSurfaceVariant,
+                                                selectedContainerColor = cs.secondaryContainer,
+                                                selectedLabelColor = cs.onSecondaryContainer,
+                                                selectedLeadingIconColor = cs.onSecondaryContainer
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = selected,
+                                                borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                                                selectedBorderColor = Color.Transparent
                                             )
-                                        }
+                                        )
                                     }
                                 }
                             }
-                            HorizontalDivider(color = TrebleWaveColors.Gray20)
+                            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                         }
                     }
 
@@ -967,7 +996,7 @@ fun AlbumDetailPage(
                                         "No playable tracks found in this ${if (isPlaylist) "playlist" else "album"}."
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TrebleWaveColors.Gray80
+                                    color = cs.onSurfaceVariant
                                 )
                             }
                         }
@@ -1029,70 +1058,73 @@ private fun OtherVersionsCarouselSection(
     versions: List<Playlist>,
     onAlbumClick: (Playlist) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 20.dp)
     ) {
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "Other versions",
-            fontFamily = InterFontFamily,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
+            style = MaterialTheme.typography.titleLarge,
+            color = cs.onSurface,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(
                 items = versions,
                 key = { "other_ver_${it.playlistId}" }
             ) { edition ->
-                Column(
-                    modifier = Modifier
-                        .width(142.dp)
-                        .clickable { onAlbumClick(edition) }
+                Surface(
+                    onClick = { onAlbumClick(edition) },
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.width(152.dp)
                 ) {
-                    ArtworkImage(
-                        videoId = null,
-                        thumbnailUrl = edition.highResThumbnailUrl,
-                        contentDescription = edition.title,
-                        cornerRadius = 12.dp,
-                        targetSizePx = 512,
-                        placeholderIcon = MaterialSymbolsRounded.Album,
-                        modifier = Modifier.size(142.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = edition.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (edition.isExplicit) {
-                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
-                        }
-                        val sub = edition.subtitle?.takeIf { it.isNotBlank() } ?: edition.cleanArtistSubtitle
+                    Column(
+                        modifier = Modifier.padding(8.dp)
+                    ) {
+                        ArtworkImage(
+                            videoId = null,
+                            thumbnailUrl = edition.highResThumbnailUrl,
+                            contentDescription = edition.title,
+                            cornerRadius = 12.dp,
+                            targetSizePx = 512,
+                            placeholderIcon = MaterialSymbolsRounded.Album,
+                            modifier = Modifier.size(136.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = sub,
-                            fontFamily = InterFontFamily,
-                            fontSize = 13.sp,
-                            color = TrebleWaveColors.Gray80,
+                            text = edition.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (edition.isExplicit) {
+                                ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                            }
+                            val sub = edition.subtitle?.takeIf { it.isNotBlank() } ?: edition.cleanArtistSubtitle
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+

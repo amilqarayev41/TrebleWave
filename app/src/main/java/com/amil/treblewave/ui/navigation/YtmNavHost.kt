@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,9 +39,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -711,7 +715,7 @@ fun YtmNavHost(
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = TrebleWaveColors.Black,
+                    containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0)
                 ) { _ ->
                     NavHost(
@@ -946,6 +950,7 @@ private fun FloatingPillNavigationBar(
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
     val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
     fun localizedTabLabel(screen: Screen): String = when (screen) {
@@ -958,14 +963,21 @@ private fun FloatingPillNavigationBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp),
-        shape = RoundedCornerShape(50),
-        color = TrebleWaveColors.Gray20
+            .height(68.dp),
+        shape = RoundedCornerShape(34.dp),
+        color = cs.surfaceContainerHigh,
+        contentColor = cs.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = cs.outlineVariant.copy(alpha = 0.55f)
+        )
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(4.dp)
+                .padding(5.dp)
         ) {
             val tabCount = Screen.entries.size.coerceAtLeast(1)
             val tabWidthDp = maxWidth / tabCount
@@ -976,7 +988,7 @@ private fun FloatingPillNavigationBar(
                 label = "nav_pill_glide_x"
             )
 
-            // Smooth GPU-gliding active pill indicator
+            // Material 3 Expressive GPU-gliding active pill indicator (`secondaryContainer`)
             Box(
                 modifier = Modifier
                     .width(tabWidthDp)
@@ -985,7 +997,7 @@ private fun FloatingPillNavigationBar(
                         translationX = indicatorTranslationX
                     }
                     .clip(RoundedCornerShape(50))
-                    .background(TrebleWaveColors.NavIndicator)
+                    .background(cs.secondaryContainer)
             )
 
             Row(
@@ -997,12 +1009,12 @@ private fun FloatingPillNavigationBar(
                     val tabLabel = localizedTabLabel(screen)
                     val interactionSource = remember { MutableInteractionSource() }
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) TrebleWaveColors.NavActiveContent else TrebleWaveColors.Gray80,
+                        targetValue = if (isSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
                         label = "nav_pill_content_${screen.route}"
                     )
 
-                    // Gentle spring scale pulse when a tab becomes selected
+                    // Gentle M3 Expressive spring scale pulse when a tab becomes selected
                     val selectionPulse = remember { Animatable(1f) }
                     LaunchedEffect(isSelected) {
                         if (isSelected && !reducedMotion) {
@@ -1042,7 +1054,7 @@ private fun FloatingPillNavigationBar(
                         ) {
                             Crossfade(
                                 targetState = isSelected,
-                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3),
                                 label = "nav_icon_crossfade_${screen.route}"
                             ) { active ->
                                 Icon(
@@ -1053,15 +1065,15 @@ private fun FloatingPillNavigationBar(
                                     },
                                     contentDescription = tabLabel,
                                     tint = contentColor,
-                                    modifier = Modifier.size(23.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = tabLabel,
-                                fontFamily = InterFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
                                 color = contentColor,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1085,11 +1097,14 @@ private fun AddToPlaylistBottomSheet(
     onSelectPlaylist: (Playlist) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = TrebleWaveColors.Gray20,
-        contentColor = TrebleWaveColors.White
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = cs.surfaceContainerLow,
+        contentColor = cs.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -1099,41 +1114,39 @@ private fun AddToPlaylistBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.PlaylistAdd,
                     contentDescription = null,
-                    tint = TrebleWaveColors.White,
+                    tint = cs.primary,
                     modifier = Modifier.size(24.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Add to playlist",
-                        fontFamily = InterFontFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface
                     )
                     Text(
                         text = "${track.title} • ${track.artist}",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray80,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                OutlinedButton(
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledTonalButton(
                     onClick = onCreateNewPlaylist,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -1145,9 +1158,8 @@ private fun AddToPlaylistBottomSheet(
             }
 
             HorizontalDivider(
-                color = Color(0xFF242424),
-                thickness = 1.dp,
-                modifier = Modifier.padding(vertical = 6.dp)
+                color = cs.outlineVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
             )
 
             if (playlists.isEmpty()) {
@@ -1160,23 +1172,20 @@ private fun AddToPlaylistBottomSheet(
                     Icon(
                         imageVector = MaterialSymbolsRounded.QueueMusic,
                         contentDescription = null,
-                        tint = TrebleWaveColors.Gray80,
-                        modifier = Modifier.size(36.dp)
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "No playlists yet",
-                        fontFamily = InterFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TrebleWaveColors.White
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Tap '+ New' above to create a playlist or sync your YouTube Music library.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = TrebleWaveColors.Gray80
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant
                     )
                 }
             } else {
@@ -1191,42 +1200,34 @@ private fun AddToPlaylistBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectPlaylist(playlist) }
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                .padding(horizontal = 24.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(TrebleWaveColors.Gray20),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                ArtworkImage(
-                                    videoId = playlist.playlistId,
-                                    thumbnailUrl = playlist.thumbnailUrl,
-                                    contentDescription = playlist.title,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(14.dp))
+                            ArtworkImage(
+                                videoId = playlist.playlistId,
+                                thumbnailUrl = playlist.thumbnailUrl,
+                                contentDescription = playlist.title,
+                                cornerRadius = 12.dp,
+                                targetSizePx = 256,
+                                placeholderIcon = MaterialSymbolsRounded.QueueMusic,
+                                modifier = Modifier.size(52.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
                                     text = playlist.title,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TrebleWaveColors.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = playlist.cleanArtistSubtitle,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 13.sp,
-                                    color = TrebleWaveColors.Gray80,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -8,6 +8,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -260,9 +262,11 @@ internal fun WebViewLoginView(
 
     BackHandler(onBack = onDismiss)
 
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(cs.background)
             .statusBarsPadding()
     ) {
         Row(
@@ -272,12 +276,13 @@ internal fun WebViewLoginView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onDismiss,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "Cancel",
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -285,7 +290,8 @@ internal fun WebViewLoginView(
 
             Text(
                 text = "Sign in to YouTube Music",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -304,13 +310,14 @@ internal fun WebViewLoginView(
             ) {
                 Text(
                     text = "Done",
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
                 )
             }
         }
 
-        HorizontalDivider()
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
 
         AndroidView(
             modifier = Modifier

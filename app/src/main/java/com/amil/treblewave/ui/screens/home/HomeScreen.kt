@@ -39,10 +39,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -245,14 +249,21 @@ fun HomeScreen(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = uiState.errorMessage ?: "Unable to load Home feed",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                OutlinedButton(onClick = { viewModel.loadHomeFeed() }) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = uiState.errorMessage ?: "Unable to load Home feed",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                FilledTonalButton(onClick = { viewModel.loadHomeFeed() }) {
                                     Text(strings.actionRetry)
                                 }
                             }
@@ -285,8 +296,8 @@ fun HomeScreen(
                                 PullToRefreshDefaults.Indicator(
                                     state = pullRefreshState,
                                     isRefreshing = uiState.isRefreshing,
-                                    containerColor = TrebleWaveColors.Gray20,
-                                    color = TrebleWaveColors.White,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .statusBarsPadding()
@@ -627,10 +638,11 @@ fun HomeScreen(
 
 @Composable
 private fun HomeRemoteSectionsSkeletonBlock() {
+    val cs = MaterialTheme.colorScheme
     val infiniteTransition = rememberInfiniteTransition(label = "home_inline_skeleton_pulse")
     val placeholderColor by infiniteTransition.animateColor(
-        initialValue = Color(0xFF1C1C1C),
-        targetValue = Color(0xFF2E2E2E),
+        initialValue = cs.surfaceContainerHigh,
+        targetValue = cs.surfaceContainerHighest,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse
@@ -650,12 +662,12 @@ private fun HomeRemoteSectionsSkeletonBlock() {
         ) {
             items(5) {
                 Column(
-                    modifier = Modifier.width(100.dp),
+                    modifier = Modifier.width(104.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(100.dp)
+                            .size(104.dp)
                             .clip(CircleShape)
                             .background(placeholderColor)
                     )
@@ -664,7 +676,7 @@ private fun HomeRemoteSectionsSkeletonBlock() {
                         modifier = Modifier
                             .width(72.dp)
                             .height(13.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .background(placeholderColor)
                     )
                 }
@@ -686,10 +698,11 @@ private fun HomeLoadingSkeletonFeed(
     onMoodSelected: (HomeMoodChip?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val infiniteTransition = rememberInfiniteTransition(label = "home_skeleton_pulse")
     val placeholderColor by infiniteTransition.animateColor(
-        initialValue = Color(0xFF1C1C1C),
-        targetValue = Color(0xFF2E2E2E),
+        initialValue = cs.surfaceContainerHigh,
+        targetValue = cs.surfaceContainerHighest,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse
@@ -712,7 +725,6 @@ private fun HomeLoadingSkeletonFeed(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // Recents track rows skeleton
         item(key = "skel_recents") {
             SkeletonSectionTitleBar(widthDp = 110, color = placeholderColor)
             Column(
@@ -728,8 +740,8 @@ private fun HomeLoadingSkeletonFeed(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(52.dp)
+                                .clip(MaterialTheme.shapes.medium)
                                 .background(placeholderColor)
                         )
                         Spacer(modifier = Modifier.width(14.dp))
@@ -738,14 +750,14 @@ private fun HomeLoadingSkeletonFeed(
                                 modifier = Modifier
                                     .width(170.dp)
                                     .height(14.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(MaterialTheme.shapes.extraSmall)
                                     .background(placeholderColor)
                             )
                             Box(
                                 modifier = Modifier
                                     .width(115.dp)
                                     .height(11.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(MaterialTheme.shapes.extraSmall)
                                     .background(placeholderColor)
                             )
                         }
@@ -754,13 +766,11 @@ private fun HomeLoadingSkeletonFeed(
             }
         }
 
-        // New releases / Top picks square cards skeleton
         item(key = "skel_top_picks") {
             SkeletonSectionTitleBar(widthDp = 175, color = placeholderColor)
             SkeletonSquareCardRow(color = placeholderColor)
         }
 
-        // Your favourite artists circular avatars skeleton
         item(key = "skel_artists") {
             SkeletonSectionTitleBar(widthDp = 200, color = placeholderColor)
             LazyRow(
@@ -770,12 +780,12 @@ private fun HomeLoadingSkeletonFeed(
             ) {
                 items(5) {
                     Column(
-                        modifier = Modifier.width(100.dp),
+                        modifier = Modifier.width(104.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(100.dp)
+                                .size(104.dp)
                                 .clip(CircleShape)
                                 .background(placeholderColor)
                         )
@@ -784,7 +794,7 @@ private fun HomeLoadingSkeletonFeed(
                             modifier = Modifier
                                 .width(72.dp)
                                 .height(13.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                                 .background(placeholderColor)
                         )
                     }
@@ -792,13 +802,11 @@ private fun HomeLoadingSkeletonFeed(
             }
         }
 
-        // Albums you might like square cards skeleton
         item(key = "skel_albums") {
             SkeletonSectionTitleBar(widthDp = 210, color = placeholderColor)
             SkeletonSquareCardRow(color = placeholderColor)
         }
 
-        // Featured playlists square cards skeleton
         item(key = "skel_playlists") {
             SkeletonSectionTitleBar(widthDp = 185, color = placeholderColor)
             SkeletonSquareCardRow(color = placeholderColor)
@@ -813,7 +821,7 @@ private fun SkeletonSectionTitleBar(widthDp: Int, color: Color) {
             .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 14.dp)
             .width(widthDp.dp)
             .height(22.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(color)
     )
 }
@@ -822,31 +830,31 @@ private fun SkeletonSectionTitleBar(widthDp: Int, color: Color) {
 private fun SkeletonSquareCardRow(color: Color) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         userScrollEnabled = false
     ) {
         items(5) {
-            Column(modifier = Modifier.width(108.dp)) {
+            Column(modifier = Modifier.width(136.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(108.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(136.dp)
+                        .clip(MaterialTheme.shapes.large)
                         .background(color)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
-                        .width(92.dp)
-                        .height(13.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .width(108.dp)
+                        .height(14.dp)
+                        .clip(MaterialTheme.shapes.extraSmall)
                         .background(color)
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Box(
                     modifier = Modifier
-                        .width(66.dp)
+                        .width(76.dp)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(MaterialTheme.shapes.extraSmall)
                         .background(color)
                 )
             }
@@ -860,31 +868,46 @@ private fun HomeMoodChipsRow(
     selectedMood: HomeMoodChip?,
     onMoodSelected: (HomeMoodChip?) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "mood_chip_all") {
             val isAllSelected = selectedMood == null
-            Box(
-                modifier = Modifier
-                    .height(34.dp)
-                    .pressableClickable(pressedScale = 0.95f) { onMoodSelected(null) }
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isAllSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
+            FilterChip(
+                selected = isAllSelected,
+                onClick = { onMoodSelected(null) },
+                label = {
+                    Text(
+                        text = "All",
+                        style = MaterialTheme.typography.labelLarge
                     )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "All",
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = TrebleWaveColors.White
+                },
+                leadingIcon = if (isAllSelected) {
+                    {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                        )
+                    }
+                } else null,
+                shape = MaterialTheme.shapes.small,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = cs.surfaceContainerLow,
+                    labelColor = cs.onSurfaceVariant,
+                    selectedContainerColor = cs.secondaryContainer,
+                    selectedLabelColor = cs.onSecondaryContainer,
+                    selectedLeadingIconColor = cs.onSecondaryContainer
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isAllSelected,
+                    borderColor = cs.outlineVariant,
+                    selectedBorderColor = Color.Transparent
                 )
-            }
+            )
         }
 
         items(
@@ -892,50 +915,72 @@ private fun HomeMoodChipsRow(
             key = { "mood_chip_${it.title}" }
         ) { chip ->
             val isSelected = selectedMood?.title.equals(chip.title, ignoreCase = true)
-            Box(
-                modifier = Modifier
-                    .height(34.dp)
-                    .pressableClickable(pressedScale = 0.95f) { onMoodSelected(chip) }
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Gray20
+            FilterChip(
+                selected = isSelected,
+                onClick = { onMoodSelected(chip) },
+                label = {
+                    Text(
+                        text = chip.title,
+                        style = MaterialTheme.typography.labelLarge
                     )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = chip.title,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = TrebleWaveColors.White
+                },
+                leadingIcon = if (isSelected) {
+                    {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                        )
+                    }
+                } else null,
+                shape = MaterialTheme.shapes.small,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = cs.surfaceContainerLow,
+                    labelColor = cs.onSurfaceVariant,
+                    selectedContainerColor = cs.secondaryContainer,
+                    selectedLabelColor = cs.onSecondaryContainer,
+                    selectedLeadingIconColor = cs.onSecondaryContainer
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isSelected,
+                    borderColor = cs.outlineVariant,
+                    selectedBorderColor = Color.Transparent
                 )
-            }
+            )
         }
     }
 }
 
 @Composable
 private fun TrebleWaveBrandHeader() {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            painter = painterResource(id = R.drawable.ic_music_note),
-            contentDescription = "TrebleWave Logo",
-            tint = TrebleWaveColors.White,
-            modifier = Modifier.size(34.dp)
-        )
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = cs.primaryContainer,
+            contentColor = cs.onPrimaryContainer
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_music_note),
+                    contentDescription = "TrebleWave Logo",
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = "TrebleWave",
-            fontFamily = InterFontFamily,
-            fontSize = 32.sp, // 64px design token
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White
+            style = MaterialTheme.typography.headlineMedium,
+            color = cs.onSurface
         )
     }
 }
@@ -944,13 +989,11 @@ private fun TrebleWaveBrandHeader() {
 private fun HomeSectionTitle(title: String) {
     Text(
         text = title,
-        fontFamily = InterFontFamily,
-        fontSize = 24.sp, // 48px design token
-        fontWeight = FontWeight.Bold,
-        color = TrebleWaveColors.White,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp)
     )
 }
 
@@ -960,48 +1003,51 @@ private fun TopPickSongCard(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
-    Column(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
-            .width(108.dp)
+            .width(136.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
                 onClick = onClick
-            )
+            ),
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainerLow,
+        tonalElevation = 1.dp
     ) {
-        ArtworkImage(
-            videoId = track.videoId,
-            thumbnailUrl = track.thumbnailUrl,
-            contentDescription = track.title,
-            cornerRadius = 16.dp,
-            targetSizePx = 256,
-            modifier = Modifier.size(108.dp)
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = track.title,
-            fontFamily = InterFontFamily,
-            fontSize = 16.sp, // 32px design token
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (track.isExplicit) {
-                com.amil.treblewave.ui.components.ExplicitBadge(
-                    modifier = Modifier.padding(end = 5.dp)
-                )
-            }
+        Column(modifier = Modifier.padding(8.dp)) {
+            ArtworkImage(
+                videoId = track.videoId,
+                thumbnailUrl = track.thumbnailUrl,
+                contentDescription = track.title,
+                cornerRadius = 12.dp,
+                targetSizePx = 256,
+                modifier = Modifier.size(120.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = track.artist,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp, // 28px design token
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80,
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (track.isExplicit) {
+                    com.amil.treblewave.ui.components.ExplicitBadge(
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1014,9 +1060,10 @@ private fun FavouriteArtistCircleItem(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
-            .width(100.dp)
+            .width(104.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
@@ -1028,11 +1075,11 @@ private fun FavouriteArtistCircleItem(
             videoId = null,
             thumbnailUrl = artist.thumbnailUrl,
             contentDescription = artist.name,
-            cornerRadius = 50.dp,
+            cornerRadius = 52.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Person,
             modifier = Modifier
-                .size(100.dp)
+                .size(104.dp)
                 .sharedArtworkElement(
                     key = sharedArtworkKey,
                     animatedVisibilityScope = animatedVisibilityScope
@@ -1041,10 +1088,8 @@ private fun FavouriteArtistCircleItem(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = artist.name,
-            fontFamily = InterFontFamily,
-            fontSize = 16.sp, // 32px design token
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
+            style = MaterialTheme.typography.titleSmall,
+            color = cs.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1060,54 +1105,57 @@ private fun HomeAlbumCard(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
-    Column(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
-            .width(108.dp)
+            .width(136.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                 onClick = onClick
-            )
+            ),
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainerLow,
+        tonalElevation = 1.dp
     ) {
-        ArtworkImage(
-            videoId = null,
-            thumbnailUrl = album.thumbnailUrl,
-            contentDescription = album.title,
-            cornerRadius = 16.dp,
-            targetSizePx = 256,
-            placeholderIcon = MaterialSymbolsRounded.Album,
-            modifier = Modifier
-                .size(108.dp)
-                .sharedArtworkElement(
-                    key = sharedArtworkKey,
-                    animatedVisibilityScope = animatedVisibilityScope
-                )
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = album.title,
-            fontFamily = InterFontFamily,
-            fontSize = 16.sp, // 32px design token
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (album.isExplicit) {
-                com.amil.treblewave.ui.components.ExplicitBadge(
-                    modifier = Modifier.padding(end = 5.dp)
-                )
-            }
+        Column(modifier = Modifier.padding(8.dp)) {
+            ArtworkImage(
+                videoId = null,
+                thumbnailUrl = album.thumbnailUrl,
+                contentDescription = album.title,
+                cornerRadius = 12.dp,
+                targetSizePx = 256,
+                placeholderIcon = MaterialSymbolsRounded.Album,
+                modifier = Modifier
+                    .size(120.dp)
+                    .sharedArtworkElement(
+                        key = sharedArtworkKey,
+                        animatedVisibilityScope = animatedVisibilityScope
+                    )
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = album.cleanArtistSubtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp, // 28px design token
-                fontWeight = FontWeight.Normal,
-                color = TrebleWaveColors.Gray80,
+                text = album.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (album.isExplicit) {
+                    com.amil.treblewave.ui.components.ExplicitBadge(
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+                Text(
+                    text = album.cleanArtistSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1120,38 +1168,42 @@ private fun HomePlaylistCard(
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
-    Column(
+    val cs = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier
-            .width(108.dp)
+            .width(136.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
                 onClick = onClick
-            )
+            ),
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainerLow,
+        tonalElevation = 1.dp
     ) {
-        ArtworkImage(
-            videoId = null,
-            thumbnailUrl = playlist.thumbnailUrl,
-            contentDescription = playlist.title,
-            cornerRadius = 16.dp,
-            targetSizePx = 256,
-            placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-            modifier = Modifier
-                .size(108.dp)
-                .sharedArtworkElement(
-                    key = sharedArtworkKey,
-                    animatedVisibilityScope = animatedVisibilityScope
-                )
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = playlist.title,
-            fontFamily = InterFontFamily,
-            fontSize = 16.sp, // 32px design token
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(modifier = Modifier.padding(8.dp)) {
+            ArtworkImage(
+                videoId = null,
+                thumbnailUrl = playlist.thumbnailUrl,
+                contentDescription = playlist.title,
+                cornerRadius = 12.dp,
+                targetSizePx = 256,
+                placeholderIcon = MaterialSymbolsRounded.QueueMusic,
+                modifier = Modifier
+                    .size(120.dp)
+                    .sharedArtworkElement(
+                        key = sharedArtworkKey,
+                        animatedVisibilityScope = animatedVisibilityScope
+                    )
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = playlist.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

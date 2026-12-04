@@ -1,7 +1,6 @@
 package com.amil.treblewave.ui.components
 
 import android.view.WindowManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,20 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 
-private val DialogScrimColor = Color(0xE0000000)
+private val M3DialogScrimColor = Color(0x99000000)
 
 /**
- * High-contrast, 100% opaque dark modal dialog over an edge-to-edge dark scrim
- * so underlying screen text and buttons never bleed through.
+ * Material Design 3 Basic Dialog (`extraLarge` 28.dp shape, `surfaceContainerHigh`, 24.dp padding,
+ * `headlineSmall` title, and right-aligned action row) that works cleanly in both Light & Dark themes.
  */
 @Composable
 fun OpaqueModalDialog(
@@ -51,8 +46,7 @@ fun OpaqueModalDialog(
     content: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit
 ) {
-    val dialogContainerColor = TrebleWaveColors.Gray20
-    val dialogBorderColor = TrebleWaveColors.Gray40
+    val containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -65,7 +59,7 @@ fun OpaqueModalDialog(
         SideEffect {
             dialogWindow?.apply {
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.80f)
+                setDimAmount(0.55f)
             }
         }
 
@@ -75,7 +69,7 @@ fun OpaqueModalDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(DialogScrimColor)
+                .background(M3DialogScrimColor)
                 .clickable(
                     interactionSource = backdropInteraction,
                     indication = null,
@@ -87,43 +81,39 @@ fun OpaqueModalDialog(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
+                    .widthIn(min = 280.dp, max = 420.dp)
                     .fillMaxWidth()
                     .clickable(
                         interactionSource = cardInteraction,
                         indication = null,
                         onClick = {}
                     ),
-                shape = RoundedCornerShape(20.dp),
-                color = dialogContainerColor,
-                contentColor = TrebleWaveColors.White,
-                tonalElevation = 0.dp,
-                shadowElevation = 24.dp,
-                border = BorderStroke(1.dp, dialogBorderColor)
+                shape = MaterialTheme.shapes.extraLarge,
+                color = containerColor,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(dialogContainerColor)
-                        .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 14.dp)
+                        .padding(24.dp)
                 ) {
                     Text(
                         text = title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     content()
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                         content = actions
                     )
@@ -134,14 +124,17 @@ fun OpaqueModalDialog(
 }
 
 @Composable
-fun opaqueDialogTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = TrebleWaveColors.Black,
-    unfocusedContainerColor = TrebleWaveColors.Black,
-    focusedTextColor = TrebleWaveColors.White,
-    unfocusedTextColor = TrebleWaveColors.White,
-    focusedBorderColor = TrebleWaveColors.White,
-    unfocusedBorderColor = TrebleWaveColors.Gray40,
-    focusedLabelColor = TrebleWaveColors.White,
-    unfocusedLabelColor = TrebleWaveColors.Gray80,
-    cursorColor = TrebleWaveColors.White
-)
+fun opaqueDialogTextFieldColors(): TextFieldColors {
+    val cs = MaterialTheme.colorScheme
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = cs.onSurface,
+        unfocusedTextColor = cs.onSurface,
+        focusedBorderColor = cs.primary,
+        unfocusedBorderColor = cs.outline,
+        focusedLabelColor = cs.primary,
+        unfocusedLabelColor = cs.onSurfaceVariant,
+        cursorColor = cs.primary,
+        focusedContainerColor = cs.surfaceContainerLowest,
+        unfocusedContainerColor = cs.surfaceContainerLowest
+    )
+}

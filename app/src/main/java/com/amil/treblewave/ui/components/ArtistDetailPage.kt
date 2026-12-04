@@ -2,6 +2,7 @@ package com.amil.treblewave.ui.components
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,15 +22,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistPage
@@ -53,8 +55,6 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -79,6 +79,7 @@ fun ArtistDetailPage(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
@@ -103,6 +104,7 @@ fun ArtistDetailPage(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(cs.background)
             .statusBarsPadding()
             .graphicsLayer {
                 scaleX = backScale
@@ -119,32 +121,36 @@ fun ArtistDetailPage(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back"
+                    contentDescription = "Back",
+                    tint = cs.onSurface
                 )
             }
             Text(
                 text = artistPage?.name ?: "Artist",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (onToggleSubscribe != null && artistPage != null) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onToggleSubscribe,
                     colors = if (isSubscribed) {
-                        ButtonDefaults.outlinedButtonColors(
-                            containerColor = TrebleWaveColors.Gray20,
-                            contentColor = TrebleWaveColors.White
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = cs.secondaryContainer,
+                            contentColor = cs.onSecondaryContainer
                         )
                     } else {
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = TrebleWaveColors.White
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer
                         )
                     },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.padding(end = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .height(36.dp)
                 ) {
                     Icon(
                         imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
@@ -154,7 +160,7 @@ fun ArtistDetailPage(
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = if (isSubscribed) "Subscribed" else "Subscribe",
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -162,7 +168,7 @@ fun ArtistDetailPage(
             }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
         when {
             isLoading && artistPage == null -> {
@@ -170,27 +176,36 @@ fun ArtistDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = TrebleWaveColors.White)
+                    CircularProgressIndicator(color = cs.primary)
                 }
             }
 
             errorMessage != null && artistPage == null -> {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(onClick = onRetry) {
-                        Text("Retry")
+                    Surface(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = cs.errorContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                color = cs.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                            FilledTonalButton(onClick = onRetry) {
+                                Text("Retry")
+                            }
+                        }
                     }
                 }
             }
@@ -214,32 +229,37 @@ fun ArtistDetailPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
                         ) {
-                            ArtworkImage(
-                                videoId = null,
-                                thumbnailUrl = bannerUrl,
-                                contentDescription = artistPage.name,
-                                cornerRadius = 18.dp,
-                                targetSizePx = 1080,
-                                placeholderIcon = MaterialSymbolsRounded.Person,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp)
-                                    .sharedArtworkElement(
-                                        key = sharedArtworkKey,
-                                        animatedVisibilityScope = animatedVisibilityScope
-                                    )
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                shadowElevation = 8.dp,
+                                color = cs.surfaceContainerHigh
+                            ) {
+                                ArtworkImage(
+                                    videoId = null,
+                                    thumbnailUrl = bannerUrl,
+                                    contentDescription = artistPage.name,
+                                    cornerRadius = 22.dp,
+                                    targetSizePx = 1080,
+                                    placeholderIcon = MaterialSymbolsRounded.Person,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(214.dp)
+                                        .sharedArtworkElement(
+                                            key = sharedArtworkKey,
+                                            animatedVisibilityScope = animatedVisibilityScope
+                                        )
+                                )
+                            }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
                                 text = artistPage.name,
-                                fontFamily = InterFontFamily,
-                                fontSize = 24.sp,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White,
+                                color = cs.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -247,18 +267,17 @@ fun ArtistDetailPage(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = subs,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 14.sp,
-                                    color = TrebleWaveColors.Gray80
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
 
                             // Artist Action Row: Play | Shuffle | Radio
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (topSongs.isNotEmpty()) {
@@ -268,8 +287,9 @@ fun ArtistDetailPage(
                                         interactionSource = playInteraction,
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(42.dp)
                                             .pressScale(playInteraction),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.PlayArrow,
@@ -279,13 +299,14 @@ fun ArtistDetailPage(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Play",
+                                            style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     }
 
                                     val shuffleInteraction = remember { MutableInteractionSource() }
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = {
                                             if (onShuffleTopSongs != null) {
                                                 onShuffleTopSongs(topSongs)
@@ -296,8 +317,9 @@ fun ArtistDetailPage(
                                         interactionSource = shuffleInteraction,
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(42.dp)
                                             .pressScale(shuffleInteraction),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Shuffle,
@@ -307,15 +329,16 @@ fun ArtistDetailPage(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Shuffle",
+                                            style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     }
 
                                     val radioInteraction = remember { MutableInteractionSource() }
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = {
-                                            val seed = topSongs.firstOrNull() ?: return@OutlinedButton
+                                            val seed = topSongs.firstOrNull() ?: return@FilledTonalButton
                                             if (onStartArtistRadio != null) {
                                                 onStartArtistRadio(seed)
                                             } else {
@@ -323,10 +346,15 @@ fun ArtistDetailPage(
                                             }
                                         },
                                         interactionSource = radioInteraction,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = cs.surfaceContainerHigh,
+                                            contentColor = cs.onSurface
+                                        ),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(42.dp)
                                             .pressScale(radioInteraction),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Radio,
@@ -336,6 +364,7 @@ fun ArtistDetailPage(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Radio",
+                                            style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -344,12 +373,11 @@ fun ArtistDetailPage(
                             }
 
                             artistPage.description?.takeIf { it.isNotBlank() }?.let { bio ->
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 Text(
                                     text = bio,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 14.sp,
-                                    color = TrebleWaveColors.Gray80,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
                                     maxLines = if (isBioExpanded) Int.MAX_VALUE else 3,
                                     overflow = TextOverflow.Ellipsis,
                                     onTextLayout = { layoutResult ->
@@ -367,10 +395,8 @@ fun ArtistDetailPage(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = if (isBioExpanded) "Show less" else "Read more",
-                                        fontFamily = InterFontFamily,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TrebleWaveColors.White,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = cs.primary,
                                         modifier = Modifier
                                             .clickable { isBioExpanded = !isBioExpanded }
                                             .padding(vertical = 2.dp)
@@ -379,7 +405,7 @@ fun ArtistDetailPage(
                             }
                         }
 
-                        HorizontalDivider(color = TrebleWaveColors.Gray20)
+                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                     }
 
                     if (isLoading && topSongs.isEmpty() && albums.isEmpty() && singlesAndEps.isEmpty()) {
@@ -390,7 +416,7 @@ fun ArtistDetailPage(
                                     .padding(36.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = TrebleWaveColors.White)
+                                CircularProgressIndicator(color = cs.primary)
                             }
                         }
                     }
@@ -399,15 +425,13 @@ fun ArtistDetailPage(
                         item(key = "top_songs_header") {
                             Text(
                                 text = "Top Songs",
-                                fontFamily = InterFontFamily,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = cs.onSurface,
                                 modifier = Modifier.padding(
                                     start = 16.dp,
                                     end = 16.dp,
-                                    top = 16.dp,
-                                    bottom = 6.dp
+                                    top = 18.dp,
+                                    bottom = 8.dp
                                 )
                             )
                         }
@@ -463,74 +487,76 @@ private fun DiscographyCarouselSection(
     items: List<Playlist>,
     onAlbumClick: (Playlist) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp)
+            .padding(top = 20.dp)
     ) {
         Text(
             text = title,
-            fontFamily = InterFontFamily,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White,
+            style = MaterialTheme.typography.titleLarge,
+            color = cs.onSurface,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         val itemMenuHandler = LocalItemContextMenuHandler.current
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(
                 items = items,
                 key = { it.playlistId }
             ) { album ->
-                Column(
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.surfaceContainerLow,
                     modifier = Modifier
-                        .width(148.dp)
+                        .width(156.dp)
                         .pressableLongClickable(
                             onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
-                    ArtworkImage(
-                        videoId = null,
-                        thumbnailUrl = album.highResThumbnailUrl,
-                        contentDescription = album.title,
-                        cornerRadius = 12.dp,
-                        targetSizePx = 320,
-                        placeholderIcon = MaterialSymbolsRounded.Album,
-                        modifier = Modifier.size(148.dp)
-                    )
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        ArtworkImage(
+                            videoId = null,
+                            thumbnailUrl = album.highResThumbnailUrl,
+                            contentDescription = album.title,
+                            cornerRadius = 12.dp,
+                            targetSizePx = 320,
+                            placeholderIcon = MaterialSymbolsRounded.Album,
+                            modifier = Modifier.size(140.dp)
+                        )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                    Text(
-                        text = album.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrebleWaveColors.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = album.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (album.isExplicit) {
-                            ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
-                        }
-                        album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-                            Text(
-                                text = sub,
-                                fontFamily = InterFontFamily,
-                                fontSize = 14.sp,
-                                color = TrebleWaveColors.Gray80,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (album.isExplicit) {
+                                ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                            }
+                            album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -538,3 +564,4 @@ private fun DiscographyCarouselSection(
         }
     }
 }
+

@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.screens.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,14 +23,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,7 +51,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.TenBandEqPreset
@@ -58,8 +58,6 @@ import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
-import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -71,6 +69,7 @@ fun EqualizerScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val floatingBottomInset = LocalFloatingBottomInset.current
@@ -80,7 +79,7 @@ fun EqualizerScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(TrebleWaveColors.Black)
+            .background(cs.background)
             .statusBarsPadding()
     ) {
         // Top Header Bar
@@ -94,29 +93,25 @@ fun EqualizerScreen(
                 Icon(
                     imageVector = MaterialSymbolsRounded.ArrowBack,
                     contentDescription = "Back",
-                    tint = TrebleWaveColors.White
+                    tint = cs.onSurface
                 )
             }
             Text(
                 text = strings.equalizer10BandTitle,
-                fontFamily = InterFontFamily,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleLarge,
+                color = cs.onSurface,
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = appPreferences::resetEqualizerToFlat) {
                 Text(
                     text = strings.actionReset,
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.primary
                 )
             }
         }
 
-        HorizontalDivider(color = TrebleWaveColors.Gray20)
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
         Column(
             modifier = Modifier
@@ -130,33 +125,32 @@ fun EqualizerScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Master Enable Toggle Card
+            // 1. Official M3 Main Switch Banner
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = TrebleWaveColors.Gray20
+                shape = RoundedCornerShape(24.dp),
+                color = if (enabled) cs.primaryContainer else cs.surfaceContainerHigh
             ) {
+                val bannerContentColor = if (enabled) cs.onPrimaryContainer else cs.onSurface
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { appPreferences.setEqEnabled(!enabled) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.GraphicEq,
                         contentDescription = null,
-                        tint = TrebleWaveColors.White,
-                        modifier = Modifier.size(22.dp)
+                        tint = bannerContentColor,
+                        modifier = Modifier.size(24.dp)
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = strings.equalizerEnableLabel,
-                            fontFamily = InterFontFamily,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White
+                            style = MaterialTheme.typography.titleMedium,
+                            color = bannerContentColor
                         )
                         Text(
                             text = if (enabled) {
@@ -169,34 +163,24 @@ fun EqualizerScreen(
                             } else {
                                 "Bypassed • 10-band DSP ready"
                             },
-                            fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
-                            color = TrebleWaveColors.Gray80
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bannerContentColor.copy(alpha = 0.78f)
                         )
                     }
                     Switch(
                         checked = enabled,
-                        onCheckedChange = appPreferences::setEqEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = TrebleWaveColors.OnAccent,
-                            checkedTrackColor = TrebleWaveColors.Accent,
-                            uncheckedThumbColor = TrebleWaveColors.Gray80,
-                            uncheckedTrackColor = TrebleWaveColors.Black,
-                            uncheckedBorderColor = TrebleWaveColors.Gray40
-                        )
+                        onCheckedChange = appPreferences::setEqEnabled
                     )
                 }
             }
 
-            // 2. Presets Horizontal Strip
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 2. Presets Horizontal M3 FilterChip Strip
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = strings.equalizerPresetsLabel,
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.Gray80,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.primary,
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
                 Row(
                     modifier = Modifier
@@ -205,7 +189,7 @@ fun EqualizerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (settings.eqPresetName == TenBandEqPreset.CUSTOM_PRESET_NAME) {
-                        PresetPillChip(
+                        PresetFilterChip(
                             label = strings.equalizerCustomPreset,
                             selected = enabled,
                             onClick = { appPreferences.setEqEnabled(true) }
@@ -213,7 +197,7 @@ fun EqualizerScreen(
                     }
                     TenBandEqPreset.entries.forEach { preset ->
                         val isSelected = enabled && settings.eqPresetName.equals(preset.presetName, ignoreCase = true)
-                        PresetPillChip(
+                        PresetFilterChip(
                             label = preset.presetName,
                             selected = isSelected,
                             onClick = { appPreferences.applyEqPreset(preset) }
@@ -227,13 +211,14 @@ fun EqualizerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (enabled) 1f else 0.45f),
-                shape = RoundedCornerShape(18.dp),
-                color = TrebleWaveColors.Gray20
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -241,21 +226,18 @@ fun EqualizerScreen(
                     ) {
                         Text(
                             text = "+12 dB",
-                            fontFamily = InterFontFamily,
-                            fontSize = 10.sp,
-                            color = TrebleWaveColors.Gray80
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
                         )
                         Text(
                             text = "0 dB",
-                            fontFamily = InterFontFamily,
-                            fontSize = 10.sp,
-                            color = TrebleWaveColors.Gray80
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
                         )
                         Text(
                             text = "-12 dB",
-                            fontFamily = InterFontFamily,
-                            fontSize = 10.sp,
-                            color = TrebleWaveColors.Gray80
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -264,7 +246,7 @@ fun EqualizerScreen(
                         enabled = enabled,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(86.dp)
+                            .height(88.dp)
                     )
                 }
             }
@@ -274,13 +256,14 @@ fun EqualizerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (enabled) 1f else 0.55f),
-                shape = RoundedCornerShape(18.dp),
-                color = TrebleWaveColors.Gray20
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 14.dp),
+                        .padding(horizontal = 8.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -305,13 +288,14 @@ fun EqualizerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (enabled) 1f else 0.55f),
-                shape = RoundedCornerShape(18.dp),
-                color = TrebleWaveColors.Gray20
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -320,18 +304,14 @@ fun EqualizerScreen(
                     ) {
                         Text(
                             text = strings.equalizerPreampLabel,
-                            fontFamily = InterFontFamily,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.White
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface
                         )
                         val sign = if (settings.eqPreampDb > 0.05f) "+" else ""
                         Text(
                             text = String.format(Locale.US, "%s%.1f dB", sign, settings.eqPreampDb),
-                            fontFamily = InterFontFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrebleWaveColors.Accent
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.primary
                         )
                     }
                     Slider(
@@ -340,12 +320,7 @@ fun EqualizerScreen(
                             val snapped = (raw * 2f).roundToInt() / 2f
                             appPreferences.setEqPreampDb(snapped)
                         },
-                        valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB,
-                        colors = SliderDefaults.colors(
-                            thumbColor = TrebleWaveColors.Accent,
-                            activeTrackColor = TrebleWaveColors.Accent,
-                            inactiveTrackColor = TrebleWaveColors.Gray40
-                        )
+                        valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB
                     )
                 }
             }
@@ -354,29 +329,47 @@ fun EqualizerScreen(
 }
 
 @Composable
-private fun PresetPillChip(
+private fun PresetFilterChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) TrebleWaveColors.Accent else TrebleWaveColors.Gray20)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) TrebleWaveColors.OnAccent else TrebleWaveColors.White,
-            maxLines = 1,
-            softWrap = false
+    val cs = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false
+            )
+        },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = MaterialSymbolsRounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                )
+            }
+        } else null,
+        shape = MaterialTheme.shapes.small,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = cs.surfaceContainerLow,
+            labelColor = cs.onSurfaceVariant,
+            selectedContainerColor = cs.secondaryContainer,
+            selectedLabelColor = cs.onSecondaryContainer,
+            selectedLeadingIconColor = cs.onSecondaryContainer
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = cs.outlineVariant.copy(alpha = 0.55f),
+            selectedBorderColor = Color.Transparent
         )
-    }
+    )
 }
 
 @Composable
@@ -385,8 +378,9 @@ private fun FrequencyResponseCurve(
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val lineColor = if (enabled) TrebleWaveColors.Accent else TrebleWaveColors.Gray80
-    val gridColor = TrebleWaveColors.Gray40.copy(alpha = 0.55f)
+    val cs = MaterialTheme.colorScheme
+    val lineColor = if (enabled) cs.primary else cs.onSurfaceVariant
+    val gridColor = cs.outlineVariant.copy(alpha = 0.6f)
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -457,8 +451,10 @@ private fun VerticalEqBandColumn(
     onGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeColor = if (enabled) TrebleWaveColors.Accent else TrebleWaveColors.Gray80
-    val trackColor = TrebleWaveColors.Gray40
+    val cs = MaterialTheme.colorScheme
+    val activeColor = if (enabled) cs.primary else cs.onSurfaceVariant
+    val trackColor = cs.surfaceContainerHighest
+    val notchColor = cs.outlineVariant
 
     Column(
         modifier = modifier,
@@ -471,10 +467,9 @@ private fun VerticalEqBandColumn(
         }
         Text(
             text = gainLabel,
-            fontFamily = InterFontFamily,
-            fontSize = 10.sp,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (gainDb != 0f && enabled) TrebleWaveColors.White else TrebleWaveColors.Gray80,
+            color = if (gainDb != 0f && enabled) cs.primary else cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 1
         )
@@ -517,7 +512,7 @@ private fun VerticalEqBandColumn(
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackWidth = 4.dp.toPx()
+                val trackWidth = 4.5.dp.toPx()
                 val centerX = size.width / 2f
                 val padY = 12f
                 val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
@@ -533,7 +528,7 @@ private fun VerticalEqBandColumn(
 
                 // Subtle 0 dB center notch
                 drawLine(
-                    color = TrebleWaveColors.Gray80.copy(alpha = 0.7f),
+                    color = notchColor,
                     start = Offset(centerX - 6.dp.toPx(), midY),
                     end = Offset(centerX + 6.dp.toPx(), midY),
                     strokeWidth = 1.5f
@@ -553,7 +548,7 @@ private fun VerticalEqBandColumn(
                     )
                 }
 
-                // Thumb dot
+                // M3 Thumb dot
                 drawCircle(
                     color = activeColor,
                     radius = 7.dp.toPx(),
@@ -566,12 +561,11 @@ private fun VerticalEqBandColumn(
 
         Text(
             text = freqLabel,
-            fontFamily = InterFontFamily,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            color = TrebleWaveColors.Gray80,
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 1
         )
     }
 }
+

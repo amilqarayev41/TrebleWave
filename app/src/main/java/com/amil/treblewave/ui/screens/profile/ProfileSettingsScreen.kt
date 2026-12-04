@@ -1,5 +1,6 @@
 package com.amil.treblewave.ui.screens.profile
 
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,17 +26,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,9 +58,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.data.preferences.LyricsProvider
@@ -70,7 +76,7 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
-import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,12 +101,14 @@ private enum class ClearCacheConfirmTarget {
     IMAGE_CACHE
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSettingsScreen(
     appContainer: AppContainer,
     retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val floatingBottomInset = LocalFloatingBottomInset.current
@@ -200,12 +208,14 @@ fun ProfileSettingsScreen(
     }
 
     fun localizedThemeLabel(mode: ThemeMode): String = when (mode) {
+        ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
         ThemeMode.PURE_BLACK -> strings.themePureBlack
         ThemeMode.DARK_GREY -> strings.themeDarkGrey
         else -> mode.label
     }
 
     fun localizedThemeSubtitle(mode: ThemeMode): String = when (mode) {
+        ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
         ThemeMode.PURE_BLACK -> strings.themePureBlackSub
         ThemeMode.DARK_GREY -> strings.themeDarkGreySub
         else -> mode.subtitle
@@ -219,6 +229,12 @@ fun ProfileSettingsScreen(
     fun localizedBgStyleSubtitle(style: NowPlayingBackgroundStyle): String = when (style) {
         NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefaultSub
         NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimpleSub
+    }
+
+    fun localizedAppearanceLabel(mode: AppAppearanceMode): String = when (mode) {
+        AppAppearanceMode.SYSTEM -> strings.appearanceSystem
+        AppAppearanceMode.DARK -> strings.appearanceDark
+        AppAppearanceMode.LIGHT -> strings.appearanceLight
     }
 
     // --- Picker Dialogs ---
@@ -394,15 +410,13 @@ fun ProfileSettingsScreen(
                     } else {
                         "This will free ${formatStorageBytes(storageBreakdown.imageCacheBytes)} of cached remote thumbnails. Your permanent Offline Downloads and offline cover art will NOT be deleted."
                     },
-                    fontFamily = InterFontFamily,
-                    fontSize = 14.sp,
-                    color = TrebleWaveColors.Gray80,
-                    lineHeight = 20.sp
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
                 )
             },
             actions = {
                 TextButton(onClick = { clearCacheTarget = null }) {
-                    Text(strings.actionCancel, color = TrebleWaveColors.Gray80)
+                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     onClick = {
@@ -424,35 +438,34 @@ fun ProfileSettingsScreen(
                 ) {
                     Text(
                         text = strings.actionClear,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Bold
+                        color = cs.error,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         )
     }
 
-    // --- Main Scrollable Profile & Settings UI ---
+    // --- Main Scrollable Material Design 3 Profile & Settings UI ---
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(TrebleWaveColors.Black)
+            .background(cs.background)
             .statusBarsPadding()
             .verticalScroll(scrollState)
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = 12.dp,
+                top = 14.dp,
                 bottom = floatingBottomInset + 28.dp
             ),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Text(
             text = strings.profileSettingsTitle,
-            fontFamily = InterFontFamily,
-            fontSize = 28.sp,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.White
+            color = cs.onSurface
         )
 
         // 1. Account Summary Header
@@ -608,6 +621,59 @@ fun ProfileSettingsScreen(
 
         // 4. Appearance & Language Section
         SettingsSectionCard(title = strings.sectionAppearance) {
+            // Inline M3 SingleChoiceSegmentedButtonRow for Appearance Mode (System / Dark / Light)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsIconBadge(icon = MaterialSymbolsRounded.Bedtime)
+                    Text(
+                        text = strings.appearanceModeTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface
+                    )
+                }
+
+                val modes = AppAppearanceMode.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { index, mode ->
+                        val isSelected = settings.appearanceMode == mode
+                        SegmentedButton(
+                            selected = isSelected,
+                            onClick = { appPreferences.setAppearanceMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = modes.size
+                            ),
+                            label = {
+                                Text(
+                                    text = localizedAppearanceLabel(mode),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+            SettingsRowDivider()
+
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Bedtime,
+                title = strings.themeModeTitle,
+                subtitle = localizedThemeSubtitle(settings.themeMode),
+                valueLabel = localizedThemeLabel(settings.themeMode),
+                onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
+            )
+            SettingsRowDivider()
+
             val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Language,
@@ -621,14 +687,7 @@ fun ProfileSettingsScreen(
                 onClick = { activePickerDialog = SettingsPickerDialog.APP_LANGUAGE }
             )
             SettingsRowDivider()
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Bedtime,
-                title = strings.themeModeTitle,
-                subtitle = localizedThemeSubtitle(settings.themeMode),
-                valueLabel = localizedThemeLabel(settings.themeMode),
-                onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
-            )
-            SettingsRowDivider()
+
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Album,
                 title = strings.nowPlayingBgTitle,
@@ -637,6 +696,7 @@ fun ProfileSettingsScreen(
                 onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
             )
             SettingsRowDivider()
+
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.Album,
                 title = strings.dynamicColorsTitle,
@@ -645,6 +705,7 @@ fun ProfileSettingsScreen(
                 onCheckedChange = appPreferences::setDynamicNowPlayingColors
             )
             SettingsRowDivider()
+
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.OndemandVideo,
                 title = strings.highResArtworkTitle,
@@ -661,6 +722,28 @@ fun ProfileSettingsScreen(
 }
 
 @Composable
+private fun SettingsIconBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(cs.secondaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = cs.onSecondaryContainer,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
 private fun AccountSummaryCard(
     authState: AuthState,
     isSyncing: Boolean,
@@ -669,16 +752,18 @@ private fun AccountSummaryCard(
     onSyncLibraryClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = TrebleWaveColors.Gray20
+        shape = RoundedCornerShape(24.dp),
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (authState) {
@@ -704,13 +789,13 @@ private fun AccountSummaryCard(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(CircleShape)
-                                    .background(TrebleWaveColors.Gray40),
+                                    .background(cs.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.AccountCircleFilled,
                                     contentDescription = authState.accountName,
-                                    tint = TrebleWaveColors.White,
+                                    tint = cs.onPrimaryContainer,
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
@@ -721,10 +806,8 @@ private fun AccountSummaryCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = authState.accountName,
-                                fontFamily = InterFontFamily,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -732,9 +815,8 @@ private fun AccountSummaryCard(
                                 ?: strings.connectedToYtm
                             Text(
                                 text = handleLine,
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                color = TrebleWaveColors.Gray80,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -751,10 +833,6 @@ private fun AccountSummaryCard(
                             onClick = onSyncLibraryClick,
                             enabled = !isSyncing,
                             interactionSource = syncInteraction,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = TrebleWaveColors.White,
-                                contentColor = TrebleWaveColors.PureBlack
-                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
@@ -765,10 +843,15 @@ private fun AccountSummaryCard(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = TrebleWaveColors.PureBlack
+                                    color = cs.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(strings.actionSyncing, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = strings.actionSyncing,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             } else {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.Refresh,
@@ -776,7 +859,12 @@ private fun AccountSummaryCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.actionSyncLibrary, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = strings.actionSyncLibrary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -785,7 +873,7 @@ private fun AccountSummaryCard(
                             onClick = onSignOutClick,
                             enabled = !isSyncing,
                             interactionSource = signOutInteraction,
-                            border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
+                            border = BorderStroke(1.dp, cs.outline),
                             modifier = Modifier
                                 .height(42.dp)
                                 .pressScale(signOutInteraction),
@@ -793,8 +881,8 @@ private fun AccountSummaryCard(
                         ) {
                             Text(
                                 text = strings.actionSignOut,
-                                fontSize = 14.sp,
-                                color = TrebleWaveColors.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -809,15 +897,15 @@ private fun AccountSummaryCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(54.dp)
                                 .clip(CircleShape)
-                                .background(TrebleWaveColors.Gray40),
+                                .background(cs.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.AccountCircle,
                                 contentDescription = strings.guestMode,
-                                tint = TrebleWaveColors.White,
+                                tint = cs.onPrimaryContainer,
                                 modifier = Modifier.size(30.dp)
                             )
                         }
@@ -825,16 +913,13 @@ private fun AccountSummaryCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = strings.guestMode,
-                                fontFamily = InterFontFamily,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrebleWaveColors.White
+                                style = MaterialTheme.typography.titleLarge,
+                                color = cs.onSurface
                             )
                             Text(
                                 text = strings.guestModeSubtitle,
-                                fontFamily = InterFontFamily,
-                                fontSize = 12.sp,
-                                color = TrebleWaveColors.Gray80
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
                             )
                         }
                     }
@@ -843,10 +928,6 @@ private fun AccountSummaryCard(
                     Button(
                         onClick = onSignInClick,
                         interactionSource = signInInteraction,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TrebleWaveColors.White,
-                            contentColor = TrebleWaveColors.PureBlack
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
@@ -854,8 +935,7 @@ private fun AccountSummaryCard(
                     ) {
                         Text(
                             text = strings.actionSignInWithGoogle,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
@@ -864,10 +944,8 @@ private fun AccountSummaryCard(
             if (!statusFeedback.isNullOrBlank()) {
                 Text(
                     text = statusFeedback,
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    color = TrebleWaveColors.Gray80,
-                    lineHeight = 16.sp
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
                 )
             }
         }
@@ -879,19 +957,19 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = TrebleWaveColors.Gray80,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            style = MaterialTheme.typography.labelLarge,
+            color = cs.primary,
+            modifier = Modifier.padding(horizontal = 6.dp)
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = TrebleWaveColors.Gray20
+            shape = RoundedCornerShape(24.dp),
+            color = cs.surfaceContainerLow,
+            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -904,8 +982,8 @@ private fun SettingsSectionCard(
 @Composable
 private fun SettingsRowDivider() {
     HorizontalDivider(
-        color = TrebleWaveColors.Gray40.copy(alpha = 0.45f),
-        modifier = Modifier.padding(start = 52.dp, end = 16.dp)
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        modifier = Modifier.padding(start = 66.dp, end = 16.dp)
     )
 }
 
@@ -917,6 +995,7 @@ private fun SettingsChoiceRow(
     valueLabel: String?,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -924,28 +1003,20 @@ private fun SettingsChoiceRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = TrebleWaveColors.White,
-            modifier = Modifier.size(22.dp)
-        )
+        SettingsIconBadge(icon = icon)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontFamily = InterFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 12.sp,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -955,15 +1026,13 @@ private fun SettingsChoiceRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(TrebleWaveColors.Gray40)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .background(cs.secondaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = valueLabel,
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSecondaryContainer,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -972,7 +1041,7 @@ private fun SettingsChoiceRow(
             Icon(
                 imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = TrebleWaveColors.Gray80,
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -987,6 +1056,7 @@ private fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -994,28 +1064,20 @@ private fun SettingsToggleRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = TrebleWaveColors.White,
-            modifier = Modifier.size(22.dp)
-        )
+        SettingsIconBadge(icon = icon)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontFamily = InterFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = TrebleWaveColors.White,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
-                fontFamily = InterFontFamily,
-                fontSize = 12.sp,
-                color = TrebleWaveColors.Gray80,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1023,14 +1085,7 @@ private fun SettingsToggleRow(
         Spacer(modifier = Modifier.width(10.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = TrebleWaveColors.OnAccent,
-                checkedTrackColor = TrebleWaveColors.Accent,
-                uncheckedThumbColor = TrebleWaveColors.Gray80,
-                uncheckedTrackColor = TrebleWaveColors.Black,
-                uncheckedBorderColor = TrebleWaveColors.Gray40
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
@@ -1042,6 +1097,7 @@ private fun StorageBreakdownBlock(
     onClearAudioCacheClick: () -> Unit,
     onClearImageCacheClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
@@ -1056,36 +1112,32 @@ private fun StorageBreakdownBlock(
         ) {
             Text(
                 text = strings.storageBreakdownTitle,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrebleWaveColors.White
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .clickable(onClick = onRefreshClick)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = formatStorageBytes(breakdown.totalBytes),
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TrebleWaveColors.White
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.primary
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = MaterialSymbolsRounded.Refresh,
                     contentDescription = "Refresh storage",
-                    tint = TrebleWaveColors.Gray80,
-                    modifier = Modifier.size(15.dp)
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
 
-        // Visual segmented storage bar
+        // Visual M3 segmented storage bar
         val total = breakdown.totalBytes.coerceAtLeast(1L).toFloat()
         val offlineWeight = (breakdown.offlineDownloadsBytes / total).coerceIn(0f, 1f)
         val audioWeight = (breakdown.audioCacheBytes / total).coerceIn(0f, 1f)
@@ -1096,14 +1148,14 @@ private fun StorageBreakdownBlock(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(TrebleWaveColors.Black)
+                .background(cs.surfaceContainerHighest)
         ) {
             if (offlineWeight > 0.005f) {
                 Box(
                     modifier = Modifier
                         .weight(offlineWeight)
                         .height(8.dp)
-                        .background(TrebleWaveColors.Accent)
+                        .background(cs.primary)
                 )
             }
             if (audioWeight > 0.005f) {
@@ -1111,7 +1163,7 @@ private fun StorageBreakdownBlock(
                     modifier = Modifier
                         .weight(audioWeight)
                         .height(8.dp)
-                        .background(TrebleWaveColors.Gray80)
+                        .background(cs.secondary)
                 )
             }
             if (imageWeight > 0.005f) {
@@ -1119,23 +1171,23 @@ private fun StorageBreakdownBlock(
                     modifier = Modifier
                         .weight(imageWeight)
                         .height(8.dp)
-                        .background(TrebleWaveColors.Gray40)
+                        .background(cs.tertiary)
                 )
             }
         }
 
         StorageStatRow(
-            dotColor = TrebleWaveColors.Accent,
+            dotColor = cs.primary,
             label = strings.storageOfflineProtected,
             value = formatStorageBytes(breakdown.offlineDownloadsBytes)
         )
         StorageStatRow(
-            dotColor = TrebleWaveColors.Gray80,
+            dotColor = cs.secondary,
             label = strings.storageAudioCache,
             value = formatStorageBytes(breakdown.audioCacheBytes)
         )
         StorageStatRow(
-            dotColor = TrebleWaveColors.Gray40,
+            dotColor = cs.tertiary,
             label = strings.storageImageCache,
             value = formatStorageBytes(breakdown.imageCacheBytes)
         )
@@ -1147,54 +1199,48 @@ private fun StorageBreakdownBlock(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val clearAudioInteraction = remember { MutableInteractionSource() }
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onClearAudioCacheClick,
                 interactionSource = clearAudioInteraction,
-                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
                     .pressScale(clearAudioInteraction),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.Delete,
                     contentDescription = null,
-                    tint = TrebleWaveColors.White,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = strings.clearAudioCacheButton,
-                    fontSize = 13.sp,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
                 )
             }
 
             val clearImageInteraction = remember { MutableInteractionSource() }
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onClearImageCacheClick,
                 interactionSource = clearImageInteraction,
-                border = BorderStroke(1.dp, TrebleWaveColors.Gray40),
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
                     .pressScale(clearImageInteraction),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.ClearAll,
                     contentDescription = null,
-                    tint = TrebleWaveColors.White,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = strings.clearImageCacheButton,
-                    fontSize = 13.sp,
-                    color = TrebleWaveColors.White,
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -1209,6 +1255,7 @@ private fun StorageStatRow(
     label: String,
     value: String
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -1222,17 +1269,14 @@ private fun StorageStatRow(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = label,
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            color = TrebleWaveColors.Gray80,
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
         Text(
             text = value,
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = TrebleWaveColors.White
+            style = MaterialTheme.typography.labelMedium,
+            color = cs.onSurface
         )
     }
 }
@@ -1247,6 +1291,17 @@ private fun ThemePickerModal(
     onSelect: (ThemeMode) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
+    val isDarkTheme = LocalIsDarkTheme.current
+    val context = LocalContext.current
+    val dynamicScheme = remember(isDarkTheme, context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (isDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            null
+        }
+    }
+
     OpaqueModalDialog(
         title = title,
         onDismissRequest = onDismiss,
@@ -1260,66 +1315,68 @@ private fun ThemePickerModal(
             ) {
                 ThemeMode.entries.forEach { mode ->
                     val isSelected = mode == selected
-                    val palette = TrebleWaveColors.paletteFor(mode)
+                    val preview = TrebleWaveColors.previewFor(
+                        mode = mode,
+                        darkTheme = isDarkTheme,
+                        dynamicScheme = dynamicScheme
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(MaterialTheme.shapes.large)
                             .background(
-                                if (isSelected) TrebleWaveColors.Gray40 else TrebleWaveColors.Black.copy(alpha = 0.35f)
+                                if (isSelected) cs.secondaryContainer else cs.surfaceContainer
                             )
                             .border(
-                                width = if (isSelected) 1.5.dp else 0.75.dp,
-                                color = if (isSelected) palette.accent else TrebleWaveColors.Gray40.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(14.dp)
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) preview.primary else cs.outlineVariant.copy(alpha = 0.5f),
+                                shape = MaterialTheme.shapes.large
                             )
                             .clickable { onSelect(mode) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 3-circle color palette swatch preview (Background, Surface, Accent)
+                        // 3-circle M3 tonal swatch preview (Background, SurfaceContainer, Primary)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy((-5).dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(palette.background)
-                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                    .background(preview.background)
+                                    .border(1.dp, cs.outline.copy(alpha = 0.45f), CircleShape)
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(palette.surface)
-                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                    .background(preview.surface)
+                                    .border(1.dp, cs.outline.copy(alpha = 0.45f), CircleShape)
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(palette.accent)
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .background(preview.primary)
+                                    .border(1.dp, cs.outline.copy(alpha = 0.55f), CircleShape)
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = labelProvider(mode),
-                                fontFamily = InterFontFamily,
-                                fontSize = 15.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = TrebleWaveColors.White,
+                                color = if (isSelected) cs.onSecondaryContainer else cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = subtitleProvider(mode),
-                                fontFamily = InterFontFamily,
-                                fontSize = 12.sp,
-                                color = TrebleWaveColors.Gray80,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSelected) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1329,7 +1386,7 @@ private fun ThemePickerModal(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Check,
                                 contentDescription = "Selected",
-                                tint = palette.accent,
+                                tint = cs.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1339,7 +1396,7 @@ private fun ThemePickerModal(
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text(closeLabel, color = TrebleWaveColors.Gray80)
+                Text(closeLabel, color = cs.primary)
             }
         }
     )
@@ -1354,6 +1411,7 @@ private fun <T> OptionPickerModal(
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     OpaqueModalDialog(
         title = title,
         onDismissRequest = onDismiss,
@@ -1370,9 +1428,9 @@ private fun <T> OptionPickerModal(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .background(
-                                if (isSelected) TrebleWaveColors.Gray40 else Color.Transparent
+                                if (isSelected) cs.secondaryContainer else Color.Transparent
                             )
                             .clickable { onSelect(value) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1381,16 +1439,14 @@ private fun <T> OptionPickerModal(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = label,
-                                fontFamily = InterFontFamily,
-                                fontSize = 15.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = TrebleWaveColors.White
+                                color = if (isSelected) cs.onSecondaryContainer else cs.onSurface
                             )
                             Text(
                                 text = subtitle,
-                                fontFamily = InterFontFamily,
-                                fontSize = 12.sp,
-                                color = TrebleWaveColors.Gray80
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSelected) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
                             )
                         }
                         if (isSelected) {
@@ -1398,7 +1454,7 @@ private fun <T> OptionPickerModal(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Check,
                                 contentDescription = "Selected",
-                                tint = TrebleWaveColors.Accent,
+                                tint = cs.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1408,7 +1464,7 @@ private fun <T> OptionPickerModal(
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text(closeLabel, color = TrebleWaveColors.Gray80)
+                Text(closeLabel, color = cs.primary)
             }
         }
     )
@@ -1426,3 +1482,4 @@ private fun formatStorageBytes(bytes: Long): String {
         else -> "$safe B"
     }
 }
+
