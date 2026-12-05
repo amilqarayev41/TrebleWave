@@ -663,10 +663,10 @@ class ArtworkLoader(
         remoteUrl: String?,
         targetSizePx: Int = 512
     ): ByteArray? = withContext(Dispatchers.IO) {
-        val bitmap = loadArtwork(
+        val bitmap = loadBitmapForTrack(
             videoId = videoId,
             remoteUrl = remoteUrl,
-            requestedSize = targetSizePx
+            size = targetSizePx
         ) ?: return@withContext null
         runCatching {
             val out = java.io.ByteArrayOutputStream()

@@ -142,10 +142,10 @@ class TrebleWaveWidgetProvider : AppWidgetProvider() {
                 widgetScope.launch {
                     val app = context.applicationContext as? YtmApplication ?: return@launch
                     val rawBmp = runCatching {
-                        app.container.artworkLoader.loadArtwork(
+                        app.container.artworkLoader.loadBitmapForTrack(
                             videoId = videoId,
                             remoteUrl = thumbnailUrl,
-                            requestedSize = 256
+                            size = 256
                         )
                     }.getOrNull() ?: return@launch
 
