@@ -83,6 +83,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.amil.treblewave.IncomingAppAction
+import com.amil.treblewave.IncomingIntentParser
+import com.amil.treblewave.PendingAppIntentEvent
+import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.DownloadState
@@ -131,6 +135,8 @@ val LocalFloatingBottomInset = compositionLocalOf { 0.dp }
 @Composable
 fun YtmNavHost(
     appContainer: AppContainer,
+    pendingIntentEvent: PendingAppIntentEvent? = null,
+    onConsumeIntentEvent: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -355,6 +361,67 @@ fun YtmNavHost(
                     ).show()
                 }
             )
+        }
+    }
+
+    // Handle Phase 6 incoming intents: Widget Now Playing launch, Local Audio "Open With",
+    // and YouTube Music / YouTube "Open With" & "Share To" links
+    LaunchedEffect(pendingIntentEvent?.id) {
+        val event = pendingIntentEvent ?: return@LaunchedEffect
+        onConsumeIntentEvent(event.id)
+        when (val action = event.action) {
+            IncomingAppAction.OpenNowPlaying -> {
+                if (playerState.currentTrack != null) {
+                    expandNowPlaying()
+                }
+            }
+
+            is IncomingAppAction.PlayLocalAudioUri -> {
+                val localTrack = IncomingIntentParser.buildLocalTrackFromUri(context, action.uri)
+                appContainer.playerConnection.playTrack(localTrack, listOf(localTrack))
+                expandNowPlaying()
+            }
+
+            is IncomingAppAction.PlayYouTubeTrack -> {
+                Toast.makeText(context, "Opening track...", Toast.LENGTH_SHORT).show()
+                appContainer.musicRepository.fetchTrackByVideoId(action.videoId).fold(
+                    onSuccess = { resolvedTrack ->
+                        appContainer.playerConnection.playTrack(resolvedTrack, listOf(resolvedTrack))
+                        expandNowPlaying()
+                    },
+                    onFailure = { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                        Toast.makeText(
+                            context,
+                            err.localizedMessage ?: "Could not open YouTube Music link",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            }
+
+            is IncomingAppAction.OpenCollection -> {
+                openAlbumOrPlaylistDestination(
+                    Playlist(
+                        playlistId = action.collectionId,
+                        title = if (action.isAlbum) "Album" else "Playlist",
+                        subtitle = null,
+                        thumbnailUrl = null,
+                        isAlbum = action.isAlbum
+                    )
+                )
+            }
+
+            is IncomingAppAction.OpenArtist -> {
+                openArtistDestination(
+                    ArtistItem(
+                        artistId = action.artistId,
+                        name = "Artist",
+                        subtitle = null,
+                        thumbnailUrl = null
+                    )
+                )
+            }
         }
     }
 
@@ -906,7 +973,16 @@ fun YtmNavHost(
                             onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
                             onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
                             onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
-                            onFetchLyrics = appContainer.musicRepository::fetchTrackLyrics,
+                            onFetchLyrics = { track, provider, allowFallback ->
+                                appContainer.musicRepository.fetchTrackLyrics(
+                                    track = track,
+                                    providerOverride = provider,
+                                    allowFallback = allowFallback
+                                )
+                            },
+                            onSelectLyricsProvider = { provider ->
+                                appContainer.appPreferences.setLyricsProvider(provider)
+                            },
                             onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
                             onPlayTrackFromRelated = { track, queue ->
                                 appContainer.playerConnection.playTrack(track, queue)

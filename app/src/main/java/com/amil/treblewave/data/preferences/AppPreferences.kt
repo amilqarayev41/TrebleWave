@@ -166,11 +166,12 @@ enum class LyricsProvider(
     val label: String,
     val subtitle: String
 ) {
+    AUTO("Auto", "Automatic best match with fallback"),
     LRCLIB("LRCLIB", "Open synced LRC & plain lyrics"),
-    LYRICFIND("LyricFind", "Licensed lyrics catalog"),
+    YOUTUBE_MUSIC("YouTube Music", "Official YouTube Music lyrics"),
     GENIUS("Genius", "Community lyrics database"),
     MUSIXMATCH("Musixmatch", "Synced & plain lyrics catalog"),
-    YOUTUBE_MUSIC("YouTube Music", "Official YouTube Music lyrics");
+    LYRICFIND("LyricFind", "Licensed lyrics catalog");
 
     companion object {
         fun fromNameOrDefault(raw: String?, fallback: LyricsProvider): LyricsProvider {
@@ -192,7 +193,7 @@ data class UserSettings(
     val appearanceMode: AppAppearanceMode = AppAppearanceMode.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.DYNAMIC_YOU,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
-    val lyricsProvider: LyricsProvider = LyricsProvider.LRCLIB,
+    val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
     val dynamicNowPlayingColors: Boolean = true,
     val highResArtwork: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -299,7 +300,7 @@ class AppPreferences(context: Context) {
             ),
             lyricsProvider = LyricsProvider.fromNameOrDefault(
                 prefs.getString(KEY_LYRICS_PROVIDER, null),
-                LyricsProvider.LRCLIB
+                LyricsProvider.AUTO
             ),
             dynamicNowPlayingColors = prefs.getBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true),
             highResArtwork = prefs.getBoolean(KEY_HIGH_RES_ARTWORK, true),

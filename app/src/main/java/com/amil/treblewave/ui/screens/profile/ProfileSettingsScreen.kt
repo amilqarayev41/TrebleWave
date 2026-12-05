@@ -1,6 +1,9 @@
 package com.amil.treblewave.ui.screens.profile
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -718,6 +722,39 @@ fun ProfileSettingsScreen(
                 onCheckedChange = appPreferences::setHighResArtwork
             )
         }
+
+        // System Integration (Android Default Links)
+        SettingsSectionCard(title = "System Integration") {
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Share,
+                title = "Open supported links",
+                subtitle = "Set TrebleWave as your default app for YouTube Music & YouTube links",
+                valueLabel = null,
+                onClick = {
+                    val pkgUri = Uri.fromParts("package", context.packageName, null)
+                    val openByDefaultIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkgUri)
+                    } else {
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                    }
+                    runCatching {
+                        context.startActivity(openByDefaultIntent)
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                            )
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                "Open Android Settings → Apps → TrebleWave → Open by default",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -1010,7 +1047,7 @@ private fun SettingsChoiceRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -1025,16 +1062,18 @@ private fun SettingsChoiceRow(
         if (!valueLabel.isNullOrBlank()) {
             Box(
                 modifier = Modifier
+                    .widthIn(max = 128.dp)
                     .clip(RoundedCornerShape(50))
                     .background(cs.secondaryContainer)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = valueLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSecondaryContainer,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         } else {
@@ -1071,7 +1110,7 @@ private fun SettingsToggleRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(

@@ -42,6 +42,8 @@ object LocalAudioScanner {
     @Suppress("DEPRECATION")
     suspend fun scanDeviceAudioTracks(context: Context): List<Track> = withContext(Dispatchers.IO) {
         val tracks = mutableListOf<Track>()
+        val seenPaths = HashSet<String>()
+        val seenUris = HashSet<String>()
         val projectionList = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -95,6 +97,14 @@ object LocalAudioScanner {
                     val combinedPathLower = "$relPath/$fullPath".lowercase().replace('\\', '/')
                     if (isExcludedFolder(combinedPathLower)) continue
 
+                    val canonicalPath = fullPath.trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { raw ->
+                            runCatching { java.io.File(raw).canonicalPath }.getOrDefault(raw)
+                        }
+                        ?.lowercase()
+                    if (canonicalPath != null && !seenPaths.add(canonicalPath)) continue
+
                     val id = cursor.getLong(idCol)
                     val title = cursor.getString(titleCol)?.trim().takeUnless { it.isNullOrBlank() } ?: continue
                     val rawArtist = cursor.getString(artistCol)?.trim()
@@ -110,6 +120,7 @@ object LocalAudioScanner {
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         id
                     ).toString()
+                    if (!seenUris.add(contentUri)) continue
                     val artUri = if (albumId > 0L) {
                         ContentUris.withAppendedId(ALBUM_ART_URI, albumId).toString()
                     } else {

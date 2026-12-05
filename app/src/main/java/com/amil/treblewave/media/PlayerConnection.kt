@@ -183,6 +183,53 @@ class PlayerConnection(
         }
     }
 
+    @Volatile
+    private var isStreamRecovering: Boolean = false
+
+    fun setStreamRecovering(recovering: Boolean) {
+        isStreamRecovering = recovering
+        if (recovering) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    isBuffering = true
+                )
+            }
+        }
+    }
+
+    fun reportUnrecoverableError(detail: String) {
+        isStreamRecovering = false
+        isResolvingTrack = false
+        isInitialTrackStart = false
+        _uiState.update {
+            it.copy(
+                isBuffering = false,
+                isPlaying = false,
+                errorMessage = detail
+            )
+        }
+    }
+
+    private fun isRecoverableRemoteStreamError(error: PlaybackException): Boolean {
+        val current = _uiState.value.currentTrack
+        if (current?.isLocalFile == true) return false
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_REMOTE_ERROR,
+            PlaybackException.ERROR_CODE_UNSPECIFIED -> true
+            else -> error.errorCode in 2000..3999
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncPlayerState(player)
@@ -201,6 +248,11 @@ class PlayerConnection(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (isStreamRecovering || isRecoverableRemoteStreamError(error)) {
+                // PlaybackService handles up to 2 automatic retries silently; keep UI cleanly buffering
+                _uiState.update { it.copy(errorMessage = null, isBuffering = true) }
+                return
+            }
             isResolvingTrack = false
             isInitialTrackStart = false
             val detail = error.cause?.localizedMessage
@@ -1072,8 +1124,13 @@ class PlayerConnection(
     private fun Track.toMediaItem(playbackVideoId: String = videoId): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
+            .setDisplayTitle(title)
             .setArtist(cleanArtist)
             .setAlbumTitle(cleanAlbum)
+
+        durationSeconds?.takeIf { it > 0 }?.let { secs ->
+            metadataBuilder.setDurationMs(secs * 1000L)
+        }
 
         artworkLoader.getEffectiveArtworkUri(videoId, thumbnailUrl)?.let { uri ->
             metadataBuilder.setArtworkUri(uri)

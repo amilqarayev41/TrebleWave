@@ -341,6 +341,7 @@ class DownloadRepository(
             runCatching {
                 downloadUtil.downloadCache.removeResource(videoId)
             }
+            pruneOrphanedOfflineFiles()
             refreshCacheSize()
         }
     }
@@ -375,6 +376,7 @@ class DownloadRepository(
                     downloadUtil.downloadCache.removeResource(videoId)
                 }
             }
+            pruneOrphanedOfflineFiles()
             refreshCacheSize()
         }
     }
@@ -401,6 +403,7 @@ class DownloadRepository(
             }.onFailure {
                 downloadUtil.downloadManager.removeAllDownloads()
             }
+            downloadUtil.pruneOrphanedDownloadCacheEntries(emptySet())
             refreshCacheSize()
         }
     }
@@ -463,41 +466,82 @@ class DownloadRepository(
         }
     }
 
-    fun refreshCacheSize() {
+    private suspend fun collectValidTrackedDownloadIdsAndKeys(): Pair<Set<String>, Set<String>> {
+        val validIds = mutableSetOf<String>()
         runCatching {
-            val offlineAudioBytes = downloadUtil.getOfflineDownloadsAudioSizeBytes()
-            val offlineArtBytes = artworkLoader.getOfflineArtworkSizeBytes()
-            val audioCacheBytes = downloadUtil.getAudioCacheSizeBytes()
-            val imageCacheBytes = artworkLoader.getImageCacheSizeBytes()
-
-            _cacheSizeBytes.value = offlineAudioBytes + audioCacheBytes
-            _storageBreakdown.value = StorageBreakdown(
-                offlineDownloadsBytes = offlineAudioBytes + offlineArtBytes,
-                audioCacheBytes = audioCacheBytes,
-                imageCacheBytes = imageCacheBytes
-            )
-
-            val downloadedIds = _downloadProgress.value
-                .filterValues { it.state == DownloadState.DOWNLOADED || it.state == DownloadState.DOWNLOADING }
-                .keys
-            val currentCachedIds = downloadUtil.getCachedStreamVideoIds(downloadedVideoIds = downloadedIds)
-            if (currentCachedIds.isNotEmpty()) {
-                val now = System.currentTimeMillis()
-                var changedPrefs = false
-                val editor = cachedOrderPrefs.edit()
-                currentCachedIds.sorted().forEachIndexed { idx, id ->
-                    if (!firstCachedAtMap.containsKey(id)) {
-                        val assigned = now - idx
-                        firstCachedAtMap[id] = assigned
-                        editor.putLong(id, assigned)
-                        changedPrefs = true
+            downloadUtil.downloadManager.downloadIndex.getDownloads().use { cursor ->
+                while (cursor.moveToNext()) {
+                    val dl = cursor.download
+                    if (dl.state == Download.STATE_COMPLETED ||
+                        dl.state == Download.STATE_DOWNLOADING ||
+                        dl.state == Download.STATE_QUEUED ||
+                        dl.state == Download.STATE_RESTARTING
+                    ) {
+                        validIds.add(dl.request.id)
                     }
                 }
-                if (changedPrefs) {
-                    editor.apply()
+            }
+        }
+        runCatching {
+            _downloadProgress.value.forEach { (id, progress) ->
+                if (progress.state == DownloadState.DOWNLOADED || progress.state == DownloadState.DOWNLOADING) {
+                    validIds.add(id)
                 }
             }
-            _cachedVideoIds.value = currentCachedIds
+        }
+        val validKeys = mutableSetOf<String>()
+        for (id in validIds) {
+            validKeys.add(id)
+            val effective = streamResolver.getEffectiveCacheKey(id)
+            if (effective.isNotBlank()) validKeys.add(effective)
+            validKeys.add("${StreamResolver.RAW_VIDEO_CACHE_PREFIX}$id")
+        }
+        return validIds to validKeys
+    }
+
+    private suspend fun pruneOrphanedOfflineFiles() {
+        runCatching {
+            val (validIds, validKeys) = collectValidTrackedDownloadIdsAndKeys()
+            downloadUtil.pruneOrphanedDownloadCacheEntries(validKeys)
+            artworkLoader.pruneOrphanedOfflineArtwork(validIds)
+        }
+    }
+
+    fun refreshCacheSize() {
+        scope.launch {
+            runCatching {
+                val (validIds, validKeys) = collectValidTrackedDownloadIdsAndKeys()
+                val offlineAudioBytes = downloadUtil.getTrackedOfflineDownloadsSizeBytes(validKeys)
+                val offlineArtBytes = artworkLoader.getTrackedOfflineArtworkSizeBytes(validIds)
+                val audioCacheBytes = downloadUtil.getAudioCacheSizeBytes()
+                val imageCacheBytes = artworkLoader.getImageCacheSizeBytes()
+
+                _cacheSizeBytes.value = offlineAudioBytes + audioCacheBytes
+                _storageBreakdown.value = StorageBreakdown(
+                    offlineDownloadsBytes = offlineAudioBytes + offlineArtBytes,
+                    audioCacheBytes = audioCacheBytes,
+                    imageCacheBytes = imageCacheBytes
+                )
+
+                val currentCachedIds = downloadUtil.getCachedStreamVideoIds(downloadedVideoIds = validIds)
+                if (currentCachedIds.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    var changedPrefs = false
+                    val editor = cachedOrderPrefs.edit()
+                    currentCachedIds.sorted().forEachIndexed { idx, id ->
+                        if (!firstCachedAtMap.containsKey(id)) {
+                            val assigned = now - idx
+                            firstCachedAtMap[id] = assigned
+                            editor.putLong(id, assigned)
+                            changedPrefs = true
+                        }
+                    }
+                    if (changedPrefs) {
+                        editor.apply()
+                    }
+                }
+                _cachedVideoIds.value = currentCachedIds
+            }
         }
     }
 
@@ -535,9 +579,9 @@ class DownloadRepository(
                 }
             }
         }
-        if (loadedProgress.isNotEmpty()) {
-            _downloadProgress.update { it + loadedProgress }
-        }
+        _downloadProgress.value = loadedProgress
+        // Clean up any orphaned/legacy spans in downloadCache & offlineArtworkDir
+        pruneOrphanedOfflineFiles()
     }
 
     private fun startProgressTicker() {

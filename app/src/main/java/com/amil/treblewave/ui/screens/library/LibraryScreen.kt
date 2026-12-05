@@ -457,7 +457,7 @@ fun LibraryScreen(
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        // Compact M3 single-row Library header (username + inline M3 tonal sort chip & sync button)
+        // Clean top app bar (full-width username + sync/sign-in action only so display name never clips)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -483,81 +483,6 @@ fun LibraryScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-
-            if (activeTabItemCount > 0) {
-                Box {
-                    Surface(
-                        onClick = { showSortMenu = true },
-                        shape = RoundedCornerShape(50),
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Sort,
-                                contentDescription = "Sort library",
-                                tint = cs.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = sortOptionLabel(sortOrder),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        containerColor = cs.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.large
-                    ) {
-                        LibrarySortOrder.entries.forEach { option ->
-                            val isActive = option == sortOrder
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = sortOptionLabel(option),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isActive) cs.primary else cs.onSurface
-                                    )
-                                },
-                                trailingIcon = if (isActive) {
-                                    {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Check,
-                                            contentDescription = "Selected",
-                                            tint = cs.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                onClick = {
-                                    showSortMenu = false
-                                    viewModel.selectSortOrder(option)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
 
             if (authState is AuthState.SignedIn) {
                 FilledTonalIconButton(
@@ -662,6 +587,91 @@ fun LibraryScreen(
                         selectedBorderColor = Color.Transparent
                     )
                 )
+            }
+        }
+
+        // Dedicated compact sort subheader row below FilterChips so username never truncates
+        if (activeTabItemCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                Box {
+                    Surface(
+                        onClick = { showSortMenu = true },
+                        shape = RoundedCornerShape(50),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Sort,
+                                contentDescription = "Sort library",
+                                tint = cs.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = sortOptionLabel(sortOrder),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                        containerColor = cs.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        LibrarySortOrder.entries.forEach { option ->
+                            val isActive = option == sortOrder
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = sortOptionLabel(option),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isActive) cs.primary else cs.onSurface
+                                    )
+                                },
+                                trailingIcon = if (isActive) {
+                                    {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = cs.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    viewModel.selectSortOrder(option)
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -2274,65 +2284,83 @@ private fun LocalFilesSection(
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
         item(key = "local_files_header") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "${tracks.size} local files",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1
-                )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalIconButton(
+                    Text(
+                        text = if (tracks.size == 1) "1 local file" else "${tracks.size} local files",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    FilledTonalButton(
                         onClick = onScanLocalFiles,
                         enabled = !isScanning,
-                        modifier = Modifier.size(38.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Refresh,
                             contentDescription = "Rescan local files",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onShuffleAll,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Shuffle,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Shuffle",
+                            text = "Rescan",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { onTrackClick(tracks.first()) },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Play All",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
-                    Button(
-                        onClick = { onTrackClick(tracks.first()) },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
+                    FilledTonalButton(
+                        onClick = onShuffleAll,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
                     ) {
                         Icon(
-                            imageVector = MaterialSymbolsRounded.PlayArrow,
+                            imageVector = MaterialSymbolsRounded.Shuffle,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Play All",
+                            text = "Shuffle",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false

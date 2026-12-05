@@ -117,6 +117,49 @@ class DownloadUtil(
         return runCatching { downloadCache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
     }
 
+    /**
+     * Measures ONLY cached audio bytes in [downloadCache] belonging to [validKeys] (actual tracked
+     * offline downloads from Room / DownloadManager), preventing legacy or orphaned spans in
+     * `ytm_audio_cache` from inflating Offline Downloads storage.
+     */
+    fun getTrackedOfflineDownloadsSizeBytes(validKeys: Set<String>): Long {
+        if (validKeys.isEmpty()) return 0L
+        return runCatching {
+            var total = 0L
+            for (key in downloadCache.keys.toList()) {
+                if (key in validKeys) {
+                    val spans = downloadCache.getCachedSpans(key)
+                    for (span in spans) {
+                        if (span.isCached) {
+                            total += span.length.coerceAtLeast(0L)
+                        }
+                    }
+                }
+            }
+            total.coerceAtLeast(0L)
+        }.getOrDefault(0L)
+    }
+
+    /**
+     * Safely deletes any orphaned/unreferenced audio spans inside [downloadCache] whose cache keys
+     * are not tracked in [validKeys] (e.g. legacy streamed audio spans left behind from older versions
+     * or partially removed downloads).
+     */
+    fun pruneOrphanedDownloadCacheEntries(validKeys: Set<String>): Int {
+        return runCatching {
+            var removed = 0
+            for (key in downloadCache.keys.toList()) {
+                if (key !in validKeys) {
+                    runCatching {
+                        downloadCache.removeResource(key)
+                        removed++
+                    }
+                }
+            }
+            removed
+        }.getOrDefault(0)
+    }
+
     fun getAudioCacheSizeBytes(): Long {
         return runCatching { streamAudioCache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
     }

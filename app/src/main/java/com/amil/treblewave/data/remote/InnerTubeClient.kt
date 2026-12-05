@@ -333,23 +333,24 @@ class InnerTubeClient(
 
     /**
      * Likes or removes like on a track in the user's YouTube Music account, with automatic
-     * authenticated session config sync and retry on transient/session errors.
+     * authenticated session config sync, server response error verification, and multi-endpoint
+     * fallback (`/like/removelike` -> `/like/indifferent` -> YouTube `like/removelike`) when un-liking.
      */
     suspend fun setTrackLikeRemote(
         videoId: String,
         isLiked: Boolean
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
-        val endpoint = if (isLiked) "like/like" else "like/removelike"
-        val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
-        try {
+
+        suspend fun executeMutation(baseUrl: String, endpoint: String): JsonObject {
+            val url = "$baseUrl/$endpoint?prettyPrint=false"
             val payload = buildJsonObject {
                 put("context", buildWebRemixContext(includeAuth = true))
                 putJsonObject("target") {
                     put("videoId", cleanId)
                 }
             }
-            postJson(
+            val resp = postJson(
                 url = url,
                 body = payload,
                 userAgent = WEB_REMIX_USER_AGENT,
@@ -357,23 +358,42 @@ class InnerTubeClient(
                 clientVersion = WEB_REMIX_VERSION,
                 includeAuth = true
             )
-        } catch (firstErr: IOException) {
-            syncAuthenticatedSessionConfig(forceRefresh = true)
-            val retryPayload = buildJsonObject {
-                put("context", buildWebRemixContext(includeAuth = true))
-                putJsonObject("target") {
-                    put("videoId", cleanId)
-                }
+            if (resp["error"] != null) {
+                val errMsg = resp["error"]?.toString() ?: "InnerTube like mutation error"
+                throw IOException("InnerTube $endpoint rejected: $errMsg")
             }
-            postJson(
-                url = url,
-                body = retryPayload,
-                userAgent = WEB_REMIX_USER_AGENT,
-                clientNameId = "67",
-                clientVersion = WEB_REMIX_VERSION,
-                includeAuth = true
-            )
+            return resp
         }
+
+        if (isLiked) {
+            try {
+                return@withContext executeMutation(YTM_BASE_URL, "like/like")
+            } catch (_: IOException) {
+                syncAuthenticatedSessionConfig(forceRefresh = true)
+                return@withContext executeMutation(YTM_BASE_URL, "like/like")
+            }
+        }
+
+        // Removing like: try YTM like/removelike, then refresh session & retry, then like/indifferent,
+        // and finally standard YouTube like/removelike so un-liking always sticks server-side.
+        var lastError: Throwable? = null
+        val attempts = listOf(
+            Triple(YTM_BASE_URL, "like/removelike", false),
+            Triple(YTM_BASE_URL, "like/removelike", true),
+            Triple(YTM_BASE_URL, "like/indifferent", false),
+            Triple(YT_BASE_URL, "like/removelike", false)
+        )
+        for ((baseUrl, endpoint, refreshFirst) in attempts) {
+            if (refreshFirst) {
+                syncAuthenticatedSessionConfig(forceRefresh = true)
+            }
+            val result = runCatching { executeMutation(baseUrl, endpoint) }
+            if (result.isSuccess) {
+                return@withContext result.getOrThrow()
+            }
+            lastError = result.exceptionOrNull()
+        }
+        throw (lastError ?: IOException("Failed to remove like on YouTube Music for $cleanId"))
     }
 
     /**
@@ -708,10 +728,14 @@ class InnerTubeClient(
                 .url(url)
                 .get()
                 .header("User-Agent", "TrebleWave/0.2 (https://github.com/amilqarayev41/sono-music)")
+                .header("Accept", "application/json")
                 .build()
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
+                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                if (contentType.isNotBlank() && !contentType.contains("json")) return@use null
                 val rawBody = response.body?.string() ?: return@use null
+                if (!rawBody.trimStart().startsWith("[")) return@use null
                 val array = json.parseToJsonElement(rawBody) as? JsonArray ?: return@use null
                 if (array.isEmpty()) return@use null
 

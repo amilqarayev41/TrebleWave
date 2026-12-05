@@ -13,6 +13,7 @@ import com.amil.treblewave.data.local.entity.TrackEntity
 import com.amil.treblewave.data.local.entity.toEntity
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.ExportedLocalPlaylist
+import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.data.remote.LyricsFetcher
@@ -1330,16 +1331,29 @@ class MusicRepository(
             // Reconcile liked/library songs cleanly so unsaving an album or unliking songs
             // never leaves orphaned stale tracks in Library -> Songs.
             if (likedFetchSucceeded) {
-                if (remoteLiked.isEmpty()) {
+                val now = System.currentTimeMillis()
+                recentlyUnlikedAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
+                val effectiveRemoteLiked = remoteLiked.filter { track ->
+                    val unlikedTs = recentlyUnlikedAtMs[track.videoId]
+                    if (unlikedTs != null && (now - unlikedTs) <= 45_000L) {
+                        // YouTube's read replica may lag briefly; re-confirm removal server-side
+                        runCatchingCancellable {
+                            innerTubeClient.setTrackLikeRemote(track.videoId, false)
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
+                if (effectiveRemoteLiked.isEmpty()) {
                     trackDao.clearAllLikedStates()
                 } else {
-                    val remoteLikedIdSet = remoteLiked.map { it.videoId }.toSet()
+                    val remoteLikedIdSet = effectiveRemoteLiked.map { it.videoId }.toSet()
                     val existingById = trackDao
-                        .getTracksByIds(remoteLiked.map { it.videoId })
+                        .getTracksByIds(effectiveRemoteLiked.map { it.videoId })
                         .associateBy { it.videoId }
 
-                    val now = System.currentTimeMillis()
-                    val likedEntities = remoteLiked.mapIndexed { index, remote ->
+                    val likedEntities = effectiveRemoteLiked.mapIndexed { index, remote ->
                         val existingEntity = existingById[remote.videoId]
                         val local = existingEntity?.toDomain()
                         remote.copy(
@@ -1605,6 +1619,25 @@ class MusicRepository(
     }
 
     /**
+     * Returns recently played tracks (falling back to liked tracks) so Android OS MediaSession
+     * `onPlaybackResumption()` and the Home Screen Widget can resume playback cleanly after process death.
+     */
+    suspend fun getRecentTracksForResumption(limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
+        val recentIds = _recentVideoIds.value.take(limit)
+        if (recentIds.isNotEmpty()) {
+            val byId = trackDao.getTracksByIds(recentIds).associateBy { it.videoId }
+            val ordered = recentIds.mapNotNull { id -> byId[id]?.toDomain() }
+            if (ordered.isNotEmpty()) return@withContext ordered
+        }
+        val likedIds = trackDao.getLikedTrackIds().take(limit)
+        if (likedIds.isNotEmpty()) {
+            val byId = trackDao.getTracksByIds(likedIds).associateBy { it.videoId }
+            return@withContext likedIds.mapNotNull { id -> byId[id]?.toDomain() }
+        }
+        emptyList()
+    }
+
+    /**
      * Upserts a single [track] while preserving its existing `isLiked`, `downloadState`,
      * `downloadedAtEpochMs`, and `updatedAtEpochMs` so playing a downloaded or liked song
      * never re-sorts `Library -> Downloads` or `Library -> Liked`.
@@ -1666,6 +1699,8 @@ class MusicRepository(
         trackDao.upsertTracks(entities)
     }
 
+    private val recentlyUnlikedAtMs = ConcurrentHashMap<String, Long>()
+
     suspend fun toggleLike(track: Track): Boolean {
         val existing = trackDao.getTrackById(track.videoId)
         val newLiked = !(existing?.isLiked ?: track.isLiked)
@@ -1675,31 +1710,66 @@ class MusicRepository(
             trackDao.updateLikedState(track.videoId, newLiked)
         }
 
+        if (newLiked) {
+            recentlyUnlikedAtMs.remove(track.videoId)
+        }
+
         if (authManager.isSignedIn && !track.isLocalFile) {
-            val remoteIds = buildSet {
-                add(track.videoId)
-                if (!newLiked) {
-                    streamResolver?.getEffectiveCacheKey(track.videoId)
-                        ?.takeIf { it.isNotBlank() && !it.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) }
-                        ?.let { add(it) }
+            val remoteIds = linkedSetOf(track.videoId)
+            if (!newLiked) {
+                // Include resolved ATV/OMV counterpart IDs so un-liking removes whichever variant is in LM
+                streamResolver?.getEffectiveCacheKey(track.videoId)
+                    ?.takeIf { it.isNotBlank() && !it.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) }
+                    ?.let { remoteIds.add(it) }
+                streamResolver?.getMatchingVideoIdsForCacheKey(track.videoId)
+                    ?.filter { it.isNotBlank() && !it.startsWith(Track.LOCAL_TRACK_PREFIX) }
+                    ?.let { remoteIds.addAll(it) }
+                // Also query /next counterpart wrapper in case track was liked as OMV or ATV in a prior session
+                runCatchingCancellable {
+                    val nextRoot = innerTubeClient.next(
+                        videoId = track.videoId,
+                        playlistId = "RDAMVM${track.videoId}",
+                        includeAuth = false
+                    )
+                    InnerTubeParser.extractCounterpartAtvVideoId(nextRoot, track.videoId)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { remoteIds.add(it) }
+                }
+                for (id in remoteIds) {
+                    if (id != track.videoId) {
+                        runCatching { trackDao.updateLikedState(id, false) }
+                    }
                 }
             }
-            val remoteResult = runCatchingCancellable {
+
+            var anySucceeded = false
+            var lastError: Throwable? = null
+            runCatchingCancellable {
                 innerTubeClient.syncAuthenticatedSessionConfig()
-                for (vid in remoteIds) {
+            }
+            for (vid in remoteIds) {
+                val res = runCatchingCancellable {
                     innerTubeClient.setTrackLikeRemote(vid, newLiked)
                 }
-            }
-            remoteResult.fold(
-                onSuccess = {
-                    val action = if (newLiked) "Liked" else "Removed like on"
-                    appPreferences.addSyncLog("$action ${track.title} (${remoteIds.joinToString()})")
-                },
-                onFailure = { err ->
-                    val action = if (newLiked) "Like" else "Unlike"
-                    appPreferences.addSyncLog("$action failed for ${track.title}: ${err.localizedMessage}")
+                if (res.isSuccess) {
+                    anySucceeded = true
+                    if (!newLiked) {
+                        recentlyUnlikedAtMs[vid] = System.currentTimeMillis()
+                    } else {
+                        recentlyUnlikedAtMs.remove(vid)
+                    }
+                } else {
+                    lastError = res.exceptionOrNull()
                 }
-            )
+            }
+
+            if (anySucceeded) {
+                val action = if (newLiked) "Liked" else "Removed like on"
+                appPreferences.addSyncLog("$action ${track.title} (${remoteIds.joinToString()})")
+            } else {
+                val action = if (newLiked) "Like" else "Unlike"
+                appPreferences.addSyncLog("$action failed for ${track.title}: ${lastError?.localizedMessage}")
+            }
         }
         return newLiked
     }
@@ -2036,22 +2106,98 @@ class MusicRepository(
     private val relatedCache = ConcurrentHashMap<String, RelatedContent>()
 
     /**
-     * Fetches lyrics using the user's selected [LyricsProvider] (`LRCLIB`, `LyricFind`, `Genius`,
-     * `Musixmatch`, or `YouTube Music`), with clean fallback when the primary provider has no match.
+     * Fetches lyrics using [providerOverride] or the user's selected [LyricsProvider]
+     * (`Auto`, `LRCLIB`, `YouTube Music`, `Genius`, `Musixmatch`, or `LyricFind`),
+     * with clean fallback when the primary provider has no valid match.
      */
-    suspend fun fetchTrackLyrics(track: Track): Result<TrackLyrics> = runCatchingCancellable {
-        val provider = appPreferences.settings.value.lyricsProvider
-        val cacheKey = "${provider.name}:${track.videoId}"
+    suspend fun fetchTrackLyrics(
+        track: Track,
+        providerOverride: LyricsProvider? = null,
+        allowFallback: Boolean = true
+    ): Result<TrackLyrics> = runCatchingCancellable {
+        val provider = providerOverride ?: appPreferences.settings.value.lyricsProvider
+        val cacheKey = "${provider.name}:${allowFallback}:${track.videoId}"
         lyricsCache[cacheKey]?.let { return@runCatchingCancellable it }
 
         lyricsFetcher.fetchLyrics(
             track = track,
-            preferredProvider = provider
+            preferredProvider = provider,
+            allowFallback = allowFallback
         ).also { resolved ->
             if (!resolved.isEmpty) {
                 lyricsCache[cacheKey] = resolved
             }
         }
+    }
+
+    /**
+     * Resolves a [Track] from a raw YouTube / YouTube Music `videoId` (e.g., from an incoming
+     * "Open With" or "Share To" deep link), checking Room first and falling back to InnerTube
+     * `/next` + `/player` while preserving official ATV audio resolution.
+     */
+    suspend fun fetchTrackByVideoId(videoId: String): Result<Track> = runCatchingCancellable {
+        val cleanId = videoId.trim()
+        require(cleanId.isNotEmpty()) { "Missing videoId" }
+
+        trackDao.getTrackById(cleanId)?.toDomain()?.let { cached ->
+            if (!cached.title.isBlank()) return@runCatchingCancellable cached
+        }
+
+        // 1. Try InnerTube /next to get YTM track metadata + linked ATV counterpart
+        val nextRoot = runCatchingCancellable {
+            innerTubeClient.next(
+                videoId = cleanId,
+                playlistId = "RDAMVM$cleanId",
+                includeAuth = false
+            )
+        }.getOrNull()
+
+        val counterpartAtvId = nextRoot?.let {
+            InnerTubeParser.extractCounterpartAtvVideoId(it, cleanId)
+        }?.takeIf { it.isNotBlank() }
+
+        val targetId = counterpartAtvId ?: cleanId
+        val playerRoot = runCatchingCancellable {
+            innerTubeClient.player(
+                videoId = targetId,
+                profile = InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
+            )
+        }.getOrNull() ?: runCatchingCancellable {
+            innerTubeClient.player(
+                videoId = cleanId,
+                profile = InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
+            )
+        }.getOrNull()
+
+        val details = playerRoot?.let { InnerTubeParser.extractPlayerVideoDetails(it) }
+        val albumPair = nextRoot?.let { InnerTubeParser.extractTrackAlbumFromNext(it, cleanId) }
+
+        val rawTitle = details?.title?.takeIf { it.isNotBlank() } ?: "YouTube Music Track"
+        val rawArtist = details?.author
+            ?.removeSuffix(" - Topic")
+            ?.removeSuffix("- Topic")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "Unknown Artist"
+
+        val resolvedTrack = Track(
+            videoId = targetId,
+            title = rawTitle,
+            artist = rawArtist,
+            album = albumPair?.second,
+            albumId = albumPair?.first,
+            durationSeconds = details?.lengthSeconds?.takeIf { it > 0 },
+            thumbnailUrl = "https://i.ytimg.com/vi/$targetId/hqdefault.jpg",
+            musicVideoType = if (counterpartAtvId != null) {
+                Track.MUSIC_VIDEO_TYPE_ATV
+            } else {
+                Track.MUSIC_VIDEO_TYPE_OMV
+            },
+            preserveOriginalVideo = false
+        )
+        val merged = mergeWithLocalState(listOf(resolvedTrack)).firstOrNull() ?: resolvedTrack
+        saveTrack(merged)
+        merged
     }
 
     /**

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -15,6 +16,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -35,6 +37,10 @@ import com.amil.treblewave.R
 import com.amil.treblewave.YtmApplication
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.UserSettings
+import com.amil.treblewave.data.remote.StreamResolver
+import com.amil.treblewave.data.repository.MusicRepository
+import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.widget.TrebleWaveWidgetProvider
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -46,7 +52,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -55,23 +64,32 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var playerConnection: PlayerConnection
     private lateinit var appPreferences: AppPreferences
+    private lateinit var musicRepository: MusicRepository
+    private lateinit var streamResolver: StreamResolver
+    private lateinit var downloadUtil: DownloadUtil
+    private lateinit var artworkLoader: ArtworkLoader
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val tenBandEqualizerProcessor = TenBandEqualizerAudioProcessor()
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var gapPauseJob: Job? = null
+    private var streamRecoveryJob: Job? = null
     private var audioManager: AudioManager? = null
     private var bluetoothDeviceCallback: AudioDeviceCallback? = null
+
+    private var recoveryVideoId: String? = null
+    private var recoveryAttemptCount: Int = 0
 
     override fun onCreate() {
         super.onCreate()
         ensurePlaybackNotificationChannel()
 
         val appContainer = (application as YtmApplication).container
-        val downloadUtil = appContainer.downloadUtil
-        val streamResolver = appContainer.streamResolver
-        val artworkLoader = appContainer.artworkLoader
+        downloadUtil = appContainer.downloadUtil
+        streamResolver = appContainer.streamResolver
+        artworkLoader = appContainer.artworkLoader
+        musicRepository = appContainer.musicRepository
         appPreferences = appContainer.appPreferences
         playerConnection = appContainer.playerConnection
 
@@ -130,9 +148,27 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                player.currentMediaItem?.mediaId?.let { videoId ->
-                    streamResolver.invalidate(videoId)
+                handlePlayerErrorWithRecovery(error)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    val activeId = player.currentMediaItem?.mediaId
+                    if (activeId != null && activeId == recoveryVideoId) {
+                        recoveryAttemptCount = 0
+                        streamResolver.resetClientProfileOffset(activeId)
+                    }
+                    playerConnection.setStreamRecovering(false)
                 }
+                pushWidgetUpdate()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    recoveryAttemptCount = 0
+                    playerConnection.setStreamRecovering(false)
+                }
+                pushWidgetUpdate()
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -142,6 +178,12 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                streamRecoveryJob?.cancel()
+                recoveryVideoId = mediaItem?.mediaId
+                recoveryAttemptCount = 0
+                playerConnection.setStreamRecovering(false)
+                pushWidgetUpdate()
+
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     !appPreferences.settings.value.gaplessPlayback &&
                     player.playWhenReady
@@ -183,15 +225,21 @@ class PlaybackService : MediaSessionService() {
 
         registerBluetoothAutoResumeCallback()
 
+        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
+        }
         val sessionActivityPendingIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            sessionActivityIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val initialState = playerConnection.uiState.value
         val initialButtons = buildNotificationCustomButtons(
-            shuffleEnabled = playerConnection.uiState.value.shuffleEnabled,
+            isLiked = initialState.currentTrack?.isLiked == true,
+            shuffleEnabled = initialState.shuffleEnabled,
             repeatMode = player.repeatMode
         )
 
@@ -206,11 +254,14 @@ class PlaybackService : MediaSessionService() {
                 ): MediaSession.ConnectionResult {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
+                        .add(COMMAND_TOGGLE_LIKE)
                         .add(COMMAND_TOGGLE_SHUFFLE)
                         .add(COMMAND_CYCLE_REPEAT)
                         .build()
+                    val state = playerConnection.uiState.value
                     val currentButtons = buildNotificationCustomButtons(
-                        shuffleEnabled = playerConnection.uiState.value.shuffleEnabled,
+                        isLiked = state.currentTrack?.isLiked == true,
+                        shuffleEnabled = state.shuffleEnabled,
                         repeatMode = player.repeatMode
                     )
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -226,6 +277,18 @@ class PlaybackService : MediaSessionService() {
                     args: Bundle
                 ): ListenableFuture<SessionResult> {
                     when (customCommand.customAction) {
+                        ACTION_TOGGLE_LIKE -> {
+                            val currentTrack = playerConnection.uiState.value.currentTrack
+                            if (currentTrack != null && !currentTrack.isLocalFile) {
+                                serviceScope.launch {
+                                    val newLiked = musicRepository.toggleLike(currentTrack)
+                                    playerConnection.updateTrackLikedState(currentTrack.videoId, newLiked)
+                                    updateNotificationCustomButtons()
+                                }
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
                         ACTION_TOGGLE_SHUFFLE -> {
                             playerConnection.toggleShuffle()
                             updateNotificationCustomButtons()
@@ -270,23 +333,249 @@ class PlaybackService : MediaSessionService() {
                         )
                     )
                 }
+
+                override fun onPlaybackResumption(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    return serviceScope.future {
+                        val recentTracks = musicRepository.getRecentTracksForResumption(limit = 15)
+                        if (recentTracks.isEmpty()) {
+                            return@future MediaSession.MediaItemsWithStartPosition(
+                                emptyList(),
+                                C.INDEX_UNSET,
+                                C.TIME_UNSET
+                            )
+                        }
+                        streamResolver.registerTracks(recentTracks)
+                        val items = recentTracks.map { track ->
+                            buildMediaItemFromTrack(track)
+                        }
+                        MediaSession.MediaItemsWithStartPosition(items, 0, C.TIME_UNSET)
+                    }
+                }
             })
             .build()
 
-        // Keep notification Shuffle & Repeat icons synced when toggled in-app or from notification
+        // Keep notification Like, Shuffle & Repeat icons and Home Screen Widget synced live
         serviceScope.launch {
             playerConnection.uiState
-                .map { it.shuffleEnabled to it.repeatMode }
+                .map { state ->
+                    WidgetAndNotifSnapshot(
+                        videoId = state.currentTrack?.videoId,
+                        title = state.currentTrack?.title,
+                        artist = state.currentTrack?.cleanArtist,
+                        thumbnailUrl = state.currentTrack?.thumbnailUrl,
+                        isPlaying = state.isPlaying,
+                        isLiked = state.currentTrack?.isLiked == true,
+                        shuffleEnabled = state.shuffleEnabled,
+                        repeatMode = state.repeatMode
+                    )
+                }
                 .distinctUntilChanged()
-                .collect { (shuffleEnabled, repeatMode) ->
+                .collect { snap ->
                     mediaSession?.setMediaButtonPreferences(
                         buildNotificationCustomButtons(
-                            shuffleEnabled = shuffleEnabled,
-                            repeatMode = repeatMode
+                            isLiked = snap.isLiked,
+                            shuffleEnabled = snap.shuffleEnabled,
+                            repeatMode = snap.repeatMode
                         )
+                    )
+                    TrebleWaveWidgetProvider.updateAllWidgets(
+                        context = this@PlaybackService,
+                        title = snap.title,
+                        artist = snap.artist,
+                        videoId = snap.videoId,
+                        thumbnailUrl = snap.thumbnailUrl,
+                        isPlaying = snap.isPlaying
                     )
                 }
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_WIDGET_PLAY_PAUSE -> {
+                serviceScope.launch {
+                    if (::player.isInitialized && player.mediaItemCount > 0) {
+                        if (player.playWhenReady &&
+                            player.playbackState != Player.STATE_IDLE &&
+                            player.playbackState != Player.STATE_ENDED
+                        ) {
+                            player.pause()
+                        } else {
+                            if (player.playbackState == Player.STATE_IDLE ||
+                                player.playbackState == Player.STATE_ENDED
+                            ) {
+                                player.prepare()
+                            }
+                            player.play()
+                        }
+                    } else {
+                        val recentTracks = musicRepository.getRecentTracksForResumption(limit = 15)
+                        if (recentTracks.isNotEmpty()) {
+                            playerConnection.playTrack(recentTracks.first(), recentTracks)
+                        }
+                    }
+                    pushWidgetUpdate()
+                }
+            }
+
+            ACTION_WIDGET_NEXT -> {
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToNext()
+                } else if (::player.isInitialized && player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.play()
+                }
+            }
+
+            ACTION_WIDGET_PREVIOUS -> {
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToPrevious()
+                } else if (::player.isInitialized) {
+                    if (player.currentPosition > 3_000L || !player.hasPreviousMediaItem()) {
+                        player.seekTo(0L)
+                    } else {
+                        player.seekToPreviousMediaItem()
+                    }
+                    player.play()
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /**
+     * Automatic Stream Recovery for random `"Source error"` / HTTP 403 / IO / expired URL /
+     * corrupted SimpleCache span errors: retries up to 2 times with exponential backoff,
+     * rotating InnerTube client profiles, evicting stale URL & stream cache spans, and
+     * seeking back to the exact saved position without surfacing an error unless all retries fail.
+     */
+    private fun handlePlayerErrorWithRecovery(error: PlaybackException) {
+        val currentItem = player.currentMediaItem
+        val videoId = currentItem?.mediaId
+        val uriScheme = currentItem?.localConfiguration?.uri?.scheme?.lowercase()
+        val isLocalFile = uriScheme == "content" ||
+            uriScheme == "file" ||
+            videoId?.startsWith(Track.LOCAL_TRACK_PREFIX) == true
+
+        if (videoId.isNullOrBlank() || isLocalFile || !isRecoverableError(error)) {
+            playerConnection.setStreamRecovering(false)
+            val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error.localizedMessage
+                ?: "Playback error (${error.errorCodeName})"
+            playerConnection.reportUnrecoverableError(detail)
+            return
+        }
+
+        if (recoveryVideoId != videoId) {
+            recoveryVideoId = videoId
+            recoveryAttemptCount = 0
+        }
+
+        if (recoveryAttemptCount >= MAX_STREAM_RECOVERY_ATTEMPTS) {
+            playerConnection.setStreamRecovering(false)
+            streamResolver.invalidate(videoId)
+            val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error.localizedMessage
+                ?: "Source error (${error.errorCodeName})"
+            playerConnection.reportUnrecoverableError(detail)
+            return
+        }
+
+        recoveryAttemptCount++
+        val attemptNumber = recoveryAttemptCount
+        val savedIndex = player.currentMediaItemIndex.coerceAtLeast(0)
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
+        val savedPlayWhenReady = player.playWhenReady
+        val isExplicitVideo = currentItem.localConfiguration?.uri?.host == DownloadUtil.YTM_VIDEO_HOST ||
+            currentItem.localConfiguration?.customCacheKey?.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) == true
+
+        playerConnection.setStreamRecovering(true)
+        streamRecoveryJob?.cancel()
+        streamRecoveryJob = serviceScope.launch {
+            // Backoff before retrying (450ms -> 1100ms)
+            delay(if (attemptNumber == 1) 450L else 1_100L)
+
+            // Evict expired/403 stream URL, rotate InnerTube client profile, and drop any broken stream cache span
+            val freshResult = withContext(Dispatchers.IO) {
+                streamResolver.rotateClientProfileForVideo(videoId)
+                downloadUtil.evictFromStreamCache(videoId)
+                streamResolver.resolveAudioStream(
+                    videoId = videoId,
+                    allowAtvReplacement = !isExplicitVideo,
+                    isDownload = false
+                )
+            }
+
+            if (!::player.isInitialized || player.mediaItemCount == 0) {
+                playerConnection.setStreamRecovering(false)
+                return@launch
+            }
+
+            if (freshResult.isSuccess) {
+                val safeIndex = savedIndex.coerceIn(0, player.mediaItemCount - 1)
+                player.seekTo(safeIndex, savedPositionMs)
+                player.prepare()
+                if (savedPlayWhenReady) {
+                    player.play()
+                }
+            } else if (attemptNumber >= MAX_STREAM_RECOVERY_ATTEMPTS) {
+                playerConnection.setStreamRecovering(false)
+                val detail = freshResult.exceptionOrNull()?.localizedMessage
+                    ?: error.cause?.localizedMessage
+                    ?: error.localizedMessage
+                    ?: "Source error"
+                playerConnection.reportUnrecoverableError(detail)
+            } else {
+                // Retry once more by letting player prepare trigger next recovery cycle
+                val safeIndex = savedIndex.coerceIn(0, player.mediaItemCount - 1)
+                player.seekTo(safeIndex, savedPositionMs)
+                player.prepare()
+                if (savedPlayWhenReady) {
+                    player.play()
+                }
+            }
+        }
+    }
+
+    private fun isRecoverableError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_REMOTE_ERROR,
+            PlaybackException.ERROR_CODE_UNSPECIFIED -> true
+            else -> error.errorCode in 2000..3999
+        }
+    }
+
+    private fun pushWidgetUpdate() {
+        val state = playerConnection.uiState.value
+        val track = state.currentTrack
+        val currentMeta = if (::player.isInitialized) player.currentMediaItem?.mediaMetadata else null
+        val playing = if (::player.isInitialized) {
+            player.playWhenReady &&
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
+        } else {
+            state.isPlaying
+        }
+        TrebleWaveWidgetProvider.updateAllWidgets(
+            context = this,
+            title = track?.title ?: currentMeta?.title?.toString(),
+            artist = track?.cleanArtist ?: currentMeta?.artist?.toString(),
+            videoId = track?.videoId ?: if (::player.isInitialized) player.currentMediaItem?.mediaId else null,
+            thumbnailUrl = track?.thumbnailUrl ?: currentMeta?.artworkUri?.toString(),
+            isPlaying = playing
+        )
     }
 
     private fun updateNotificationCustomButtons() {
@@ -294,6 +583,7 @@ class PlaybackService : MediaSessionService() {
         val effectiveRepeatMode = if (::player.isInitialized) player.repeatMode else state.repeatMode
         mediaSession?.setMediaButtonPreferences(
             buildNotificationCustomButtons(
+                isLiked = state.currentTrack?.isLiked == true,
                 shuffleEnabled = state.shuffleEnabled,
                 repeatMode = effectiveRepeatMode
             )
@@ -301,14 +591,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun buildNotificationCustomButtons(
+        isLiked: Boolean,
         shuffleEnabled: Boolean,
         repeatMode: Int
     ): List<CommandButton> {
-        val shuffleButton = CommandButton.Builder(
-            if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
+        val likeButton = CommandButton.Builder(
+            if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
         )
-            .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
-            .setDisplayName(if (shuffleEnabled) "Shuffle on" else "Shuffle off")
+            .setSessionCommand(COMMAND_TOGGLE_LIKE)
+            .setDisplayName(if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs")
             .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build()
 
@@ -323,8 +614,16 @@ class PlaybackService : MediaSessionService() {
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build()
 
-        // Custom action order: [0] Shuffle (left of Previous), [1] Repeat (right of Next)
-        return listOf(shuffleButton, repeatButton)
+        val shuffleButton = CommandButton.Builder(
+            if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
+        )
+            .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
+            .setDisplayName(if (shuffleEnabled) "Shuffle on" else "Shuffle off")
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        // Custom action order: [0] Like/Heart (left of Previous), [1] Repeat (right of Next), [2] Shuffle (overflow)
+        return listOf(likeButton, repeatButton, shuffleButton)
     }
 
     private class TrebleWaveMediaNotificationProvider(
@@ -345,8 +644,8 @@ class PlaybackService : MediaSessionService() {
             mediaButtonPreferences: ImmutableList<CommandButton>,
             showPauseButton: Boolean
         ): ImmutableList<CommandButton> {
-            val shuffleButton = mediaButtonPreferences.firstOrNull {
-                it.sessionCommand?.customAction == ACTION_TOGGLE_SHUFFLE
+            val likeButton = mediaButtonPreferences.firstOrNull {
+                it.sessionCommand?.customAction == ACTION_TOGGLE_LIKE
             }
             val repeatButton = mediaButtonPreferences.firstOrNull {
                 it.sessionCommand?.customAction == ACTION_CYCLE_REPEAT
@@ -358,13 +657,53 @@ class PlaybackService : MediaSessionService() {
                 showPauseButton
             )
             // Exact 5-button notification order:
-            // Shuffle | Skip to Previous | Play/Pause | Skip to Next | Repeat
+            // Heart (Like) | Skip to Previous | Play/Pause | Skip to Next | Repeat
             return ImmutableList.builder<CommandButton>().apply {
-                if (shuffleButton != null) add(shuffleButton)
+                if (likeButton != null) add(likeButton)
                 addAll(transportButtons)
                 if (repeatButton != null) add(repeatButton)
             }.build()
         }
+    }
+
+    private fun buildMediaItemFromTrack(track: Track): MediaItem {
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setDisplayTitle(track.title)
+            .setArtist(track.cleanArtist)
+            .setAlbumTitle(track.cleanAlbum)
+
+        track.durationSeconds?.takeIf { it > 0 }?.let { secs ->
+            metaBuilder.setDurationMs(secs * 1000L)
+        }
+        artworkLoader.getEffectiveArtworkUri(track.videoId, track.thumbnailUrl)?.let { uri ->
+            metaBuilder.setArtworkUri(uri)
+        }
+        val rawItem = if (!track.localContentUri.isNullOrBlank()) {
+            MediaItem.Builder()
+                .setMediaId(track.videoId)
+                .setUri(android.net.Uri.parse(track.localContentUri))
+                .setMediaMetadata(metaBuilder.build())
+                .build()
+        } else {
+            val uri = if (track.preserveOriginalVideo) {
+                DownloadUtil.buildVideoUri(track.videoId)
+            } else {
+                DownloadUtil.buildTrackUri(track.videoId)
+            }
+            val cacheKey = if (track.preserveOriginalVideo) {
+                "${StreamResolver.RAW_VIDEO_CACHE_PREFIX}${track.videoId}"
+            } else {
+                track.videoId
+            }
+            MediaItem.Builder()
+                .setMediaId(track.videoId)
+                .setUri(uri)
+                .setCustomCacheKey(cacheKey)
+                .setMediaMetadata(metaBuilder.build())
+                .build()
+        }
+        return resolveMediaItemWithArtwork(rawItem, artworkLoader)
     }
 
     private fun resolveMediaItemWithArtwork(
@@ -376,14 +715,14 @@ class PlaybackService : MediaSessionService() {
         val existingScheme = existingUri?.scheme?.lowercase()
         val isLocalMedia = existingScheme == "content" ||
             existingScheme == "file" ||
-            videoId.startsWith(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX)
+            videoId.startsWith(Track.LOCAL_TRACK_PREFIX)
 
         if (isLocalMedia) {
             val resolvedLocalUri = when {
                 existingUri != null && (existingScheme == "content" || existingScheme == "file") -> existingUri
-                videoId.startsWith(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX) -> {
+                videoId.startsWith(Track.LOCAL_TRACK_PREFIX) -> {
                     val mediaStoreId = videoId
-                        .removePrefix(com.amil.treblewave.domain.model.Track.LOCAL_TRACK_PREFIX)
+                        .removePrefix(Track.LOCAL_TRACK_PREFIX)
                         .toLongOrNull()
                     if (mediaStoreId != null) {
                         android.content.ContentUris.withAppendedId(
@@ -406,9 +745,21 @@ class PlaybackService : MediaSessionService() {
         val remoteThumb = item.mediaMetadata.artworkUri?.toString()
         val effectiveArtworkUri = artworkLoader.getEffectiveArtworkUri(videoId, remoteThumb)
 
-        val updatedMetadata = item.mediaMetadata.buildUpon()
+        val metaBuilder = item.mediaMetadata.buildUpon()
             .setArtworkUri(effectiveArtworkUri)
-            .build()
+
+        // Attach cached JPEG artworkData bytes synchronously when available for instant KWGT/lock-screen rendering
+        val cachedBmp = artworkLoader.getMemoryCached(videoId, remoteThumb, 512)
+        if (cachedBmp != null && item.mediaMetadata.artworkData == null) {
+            runCatching {
+                val out = ByteArrayOutputStream()
+                cachedBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                val bytes = out.toByteArray()
+                if (bytes.isNotEmpty()) {
+                    metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+            }
+        }
 
         val effectiveUri = if (existingScheme == DownloadUtil.YTM_URI_SCHEME && existingUri != null) {
             existingUri
@@ -422,7 +773,7 @@ class PlaybackService : MediaSessionService() {
         return item.buildUpon()
             .setUri(effectiveUri)
             .setCustomCacheKey(effectiveCacheKey)
-            .setMediaMetadata(updatedMetadata)
+            .setMediaMetadata(metaBuilder.build())
             .build()
     }
 
@@ -513,6 +864,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         gapPauseJob?.cancel()
+        streamRecoveryJob?.cancel()
         bluetoothDeviceCallback?.let { cb ->
             runCatching { audioManager?.unregisterAudioDeviceCallback(cb) }
         }
@@ -541,13 +893,31 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private data class WidgetAndNotifSnapshot(
+        val videoId: String?,
+        val title: String?,
+        val artist: String?,
+        val thumbnailUrl: String?,
+        val isPlaying: Boolean,
+        val isLiked: Boolean,
+        val shuffleEnabled: Boolean,
+        val repeatMode: Int
+    )
+
     companion object {
         const val PLAYBACK_CHANNEL_ID = "ytm_playback_channel"
+        const val ACTION_TOGGLE_LIKE = "com.amil.treblewave.action.TOGGLE_LIKE"
         const val ACTION_TOGGLE_SHUFFLE = "com.amil.treblewave.action.TOGGLE_SHUFFLE"
         const val ACTION_CYCLE_REPEAT = "com.amil.treblewave.action.CYCLE_REPEAT"
 
+        const val ACTION_WIDGET_PLAY_PAUSE = "com.amil.treblewave.action.WIDGET_PLAY_PAUSE"
+        const val ACTION_WIDGET_NEXT = "com.amil.treblewave.action.WIDGET_NEXT"
+        const val ACTION_WIDGET_PREVIOUS = "com.amil.treblewave.action.WIDGET_PREVIOUS"
+
+        private const val MAX_STREAM_RECOVERY_ATTEMPTS = 2
+
+        private val COMMAND_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
     }
 }
-

@@ -625,6 +625,56 @@ class ArtworkLoader(
         }.getOrDefault(0L)
     }
 
+    fun getTrackedOfflineArtworkSizeBytes(validVideoIds: Set<String>): Long {
+        if (validVideoIds.isEmpty()) return 0L
+        return runCatching {
+            offlineArtworkDir.listFiles()
+                ?.filter { file ->
+                    file.isFile &&
+                        !file.name.endsWith(".tmp") &&
+                        file.nameWithoutExtension in validVideoIds
+                }
+                ?.sumOf { it.length() }
+                ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    fun pruneOrphanedOfflineArtwork(validVideoIds: Set<String>): Int {
+        return runCatching {
+            var removed = 0
+            offlineArtworkDir.listFiles()?.forEach { file ->
+                val isTracked = file.isFile &&
+                    !file.name.endsWith(".tmp") &&
+                    file.nameWithoutExtension in validVideoIds
+                if (!isTracked) {
+                    if (file.delete()) removed++
+                }
+            }
+            removed
+        }.getOrDefault(0)
+    }
+
+    /**
+     * Loads and encodes a crisp JPEG byte array (e.g. for Media3 `MediaMetadata.artworkData`,
+     * lock screen, Android Auto, and KWGT `$mi(cover)$` integration).
+     */
+    suspend fun loadArtworkJpegBytes(
+        videoId: String?,
+        remoteUrl: String?,
+        targetSizePx: Int = 512
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val bitmap = loadArtwork(
+            videoId = videoId,
+            remoteUrl = remoteUrl,
+            requestedSize = targetSizePx
+        ) ?: return@withContext null
+        runCatching {
+            val out = java.io.ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
     fun getImageCacheSizeBytes(): Long {
         return runCatching {
             val primary = diskCacheDir.listFiles()

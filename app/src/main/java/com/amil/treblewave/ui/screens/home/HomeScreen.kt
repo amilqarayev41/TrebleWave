@@ -325,8 +325,8 @@ fun HomeScreen(
                                         )
                                         if (uiState.isMoodLoading) {
                                             LinearProgressIndicator(
-                                                color = TrebleWaveColors.White,
-                                                trackColor = TrebleWaveColors.Gray20,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp, vertical = 2.dp)

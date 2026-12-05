@@ -89,8 +89,15 @@ class SearchViewModel(
     private var suggestionsJob: Job? = null
     private var detailJob: Job? = null
 
+    private var cachedResultsQuery: String = ""
+    private val filterResultsCache = mutableMapOf<SearchFilter, SearchResults>()
+
     fun onQueryChange(newQuery: String) {
         val trimmed = newQuery.trim()
+        if (!trimmed.equals(cachedResultsQuery, ignoreCase = true)) {
+            cachedResultsQuery = ""
+            filterResultsCache.clear()
+        }
         _uiState.update {
             it.copy(
                 query = newQuery,
@@ -118,7 +125,7 @@ class SearchViewModel(
             val suggestions = musicRepository.fetchSearchSuggestions(trimmed).getOrDefault(emptyList())
                 .filterNot { it.equals(trimmed, ignoreCase = true) }
             _uiState.update { state ->
-                if (state.query.trim() == trimmed) {
+                if (state.query.trim() == trimmed && state.showSuggestions) {
                     state.copy(suggestions = suggestions)
                 } else {
                     state
@@ -134,7 +141,12 @@ class SearchViewModel(
     fun onSuggestionSelected(suggestion: String) {
         val cleaned = suggestion.trim()
         if (cleaned.isEmpty()) return
+        if (!cleaned.equals(cachedResultsQuery, ignoreCase = true)) {
+            cachedResultsQuery = ""
+            filterResultsCache.clear()
+        }
         suggestionsJob?.cancel()
+        debounceJob?.cancel()
         _uiState.update {
             it.copy(
                 query = cleaned,
@@ -150,13 +162,19 @@ class SearchViewModel(
     }
 
     fun dismissSuggestions() {
-        _uiState.update { it.copy(showSuggestions = false) }
+        suggestionsJob?.cancel()
+        _uiState.update { it.copy(showSuggestions = false, suggestions = emptyList()) }
     }
 
     fun onRecentSearchSelected(recentQuery: String) {
         val cleaned = recentQuery.trim()
         if (cleaned.isEmpty()) return
+        if (!cleaned.equals(cachedResultsQuery, ignoreCase = true)) {
+            cachedResultsQuery = ""
+            filterResultsCache.clear()
+        }
         suggestionsJob?.cancel()
+        debounceJob?.cancel()
         _uiState.update {
             it.copy(
                 query = cleaned,
@@ -177,14 +195,45 @@ class SearchViewModel(
 
     fun onFilterSelected(filter: SearchFilter) {
         if (_uiState.value.selectedFilter == filter && _uiState.value.detailStack.isEmpty()) return
+        suggestionsJob?.cancel()
+        val currentQuery = _uiState.value.query.trim()
+        val normalizedQuery = currentQuery.lowercase()
+        val cachedForTab = if (normalizedQuery.isNotEmpty() && normalizedQuery == cachedResultsQuery) {
+            filterResultsCache[filter]
+        } else {
+            null
+        }
+        if (cachedForTab != null) {
+            searchJob?.cancel()
+            detailJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedFilter = filter,
+                    isLoading = false,
+                    errorMessage = null,
+                    hasSearched = true,
+                    searchResults = cachedForTab,
+                    showSuggestions = false,
+                    suggestions = emptyList(),
+                    expandedSongs = false,
+                    expandedArtists = false,
+                    expandedAlbums = false,
+                    expandedPlaylists = false,
+                    expandedVideos = false,
+                    detailStack = emptyList()
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedFilter = filter,
                 showSuggestions = false,
+                suggestions = emptyList(),
                 detailStack = emptyList()
             )
         }
-        if (_uiState.value.query.isNotBlank()) {
+        if (currentQuery.isNotBlank()) {
             performSearch(recordInHistory = false, hideSuggestions = true)
         }
     }
@@ -214,6 +263,8 @@ class SearchViewModel(
         suggestionsJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
+        cachedResultsQuery = ""
+        filterResultsCache.clear()
         _uiState.update {
             it.copy(
                 query = "",
@@ -238,6 +289,7 @@ class SearchViewModel(
         suggestionsJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
+        filterResultsCache.remove(_uiState.value.selectedFilter)
         performSearch(recordInHistory = false, hideSuggestions = true, forceRefreshVisitor = true)
     }
 
@@ -247,13 +299,36 @@ class SearchViewModel(
         forceRefreshVisitor: Boolean = false
     ) {
         debounceJob?.cancel()
-        suggestionsJob?.cancel()
+        if (hideSuggestions) {
+            suggestionsJob?.cancel()
+        }
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isEmpty()) return
+        val normalizedQuery = currentQuery.lowercase()
         val filter = _uiState.value.selectedFilter
 
         if (recordInHistory) {
             musicRepository.addRecentSearch(currentQuery)
+        }
+
+        if (!forceRefreshVisitor && normalizedQuery == cachedResultsQuery) {
+            val cached = filterResultsCache[filter]
+            if (cached != null) {
+                searchJob?.cancel()
+                detailJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        hasSearched = true,
+                        searchResults = cached,
+                        showSuggestions = if (hideSuggestions) false else it.showSuggestions,
+                        suggestions = if (hideSuggestions) emptyList() else it.suggestions,
+                        detailStack = emptyList()
+                    )
+                }
+                return
+            }
         }
 
         searchJob?.cancel()
@@ -265,6 +340,7 @@ class SearchViewModel(
                     errorMessage = null,
                     hasSearched = true,
                     showSuggestions = if (hideSuggestions) false else it.showSuggestions,
+                    suggestions = if (hideSuggestions) emptyList() else it.suggestions,
                     expandedSongs = false,
                     expandedArtists = false,
                     expandedAlbums = false,
@@ -292,6 +368,11 @@ class SearchViewModel(
 
             result.fold(
                 onSuccess = { results ->
+                    if (cachedResultsQuery != normalizedQuery) {
+                        cachedResultsQuery = normalizedQuery
+                        filterResultsCache.clear()
+                    }
+                    filterResultsCache[filter] = results
                     _uiState.update {
                         it.copy(
                             isLoading = false,

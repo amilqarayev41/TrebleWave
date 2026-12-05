@@ -1,6 +1,7 @@
 package com.amil.treblewave
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -21,8 +22,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.ui.navigation.YtmNavHost
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.YtmClientTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class PendingAppIntentEvent(
+    val id: Long = System.nanoTime(),
+    val action: IncomingAppAction
+)
 
 class MainActivity : ComponentActivity() {
+
+    private val _pendingIntentEvent = MutableStateFlow<PendingAppIntentEvent?>(null)
+    private val pendingIntentEvent = _pendingIntentEvent.asStateFlow()
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -53,8 +64,11 @@ class MainActivity : ComponentActivity() {
         val appContainer = (application as YtmApplication).container
         appContainer.playerConnection.connect()
 
+        dispatchIncomingIntent(intent)
+
         setContent {
             val userSettings by appContainer.appPreferences.settings.collectAsStateWithLifecycle()
+            val pendingEvent by pendingIntentEvent.collectAsStateWithLifecycle()
             YtmClientTheme(
                 appearanceMode = userSettings.appearanceMode,
                 themeMode = userSettings.themeMode
@@ -67,9 +81,28 @@ class MainActivity : ComponentActivity() {
                     insetsController.isAppearanceLightStatusBars = !isDark
                     insetsController.isAppearanceLightNavigationBars = !isDark
                 }
-                YtmNavHost(appContainer = appContainer)
+                YtmNavHost(
+                    appContainer = appContainer,
+                    pendingIntentEvent = pendingEvent,
+                    onConsumeIntentEvent = { consumedId ->
+                        if (_pendingIntentEvent.value?.id == consumedId) {
+                            _pendingIntentEvent.value = null
+                        }
+                    }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIncomingIntent(intent)
+    }
+
+    private fun dispatchIncomingIntent(intent: Intent?) {
+        val action = IncomingIntentParser.parse(intent) ?: return
+        _pendingIntentEvent.value = PendingAppIntentEvent(action = action)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -82,5 +115,9 @@ class MainActivity : ComponentActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_NOW_PLAYING = "com.amil.treblewave.extra.OPEN_NOW_PLAYING"
     }
 }

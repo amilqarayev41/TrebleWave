@@ -225,15 +225,13 @@ fun SearchScreen(
             }
 
             null -> {
+                val cs = MaterialTheme.colorScheme
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(TrebleWaveColors.Black)
+                        .background(cs.background)
                         .statusBarsPadding()
                 ) {
-        // 1. Top Pill Search Bar (#202020 surface, #808080 search icon, #FFFFFF input text at 32px/16sp)
-        val cs = MaterialTheme.colorScheme
-
         // 1. Official Material Design 3 Docked Pill Search Bar (56dp height, 28dp shape, surfaceContainerHigh)
         Surface(
             modifier = Modifier
@@ -279,6 +277,7 @@ fun SearchScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
+                                focusManager.clearFocus()
                                 keyboardController?.hide()
                                 viewModel.performSearch(recordInHistory = true, hideSuggestions = true)
                             }

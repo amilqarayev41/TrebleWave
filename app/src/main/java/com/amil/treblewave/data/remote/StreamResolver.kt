@@ -2,6 +2,7 @@ package com.amil.treblewave.data.remote
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.AudioQuality
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 class StreamResolver(
@@ -30,6 +32,8 @@ class StreamResolver(
 
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
     private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<StreamInfo>>>()
+    private val failedProfileOffset = ConcurrentHashMap<String, Int>()
+    private val lastActiveNetworkId = AtomicReference<String?>(null)
 
     // Maps original OMV videoId -> strictly verified MUSIC_VIDEO_TYPE_ATV videoId
     private val resolvedAtvIdCache = ConcurrentHashMap<String, String>()
@@ -60,6 +64,19 @@ class StreamResolver(
                     }
                 }
             }
+        }
+        // Automatically invalidate cached IP-bound stream URLs on network switch (Wi-Fi <-> Mobile)
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val networkId = network.toString()
+                    val previous = lastActiveNetworkId.getAndSet(networkId)
+                    if (previous != null && previous != networkId) {
+                        clearStreamUrlCache()
+                    }
+                }
+            })
         }
         // Pre-warm visitorData on startup so the first stream resolution has zero handshake delay
         scope.launch {
@@ -163,6 +180,27 @@ class StreamResolver(
             streamCache.remove(streamCacheKey(videoId, q))
             streamCache.remove(streamCacheKey(effectiveId, q))
         }
+    }
+
+    /**
+     * Advances the starting InnerTube `/player` client profile for [videoId] (and its resolved ATV ID)
+     * and evicts cached URLs so an automatic stream recovery retry immediately uses a fresh client
+     * if the previous profile returned HTTP 403 or a broken stream.
+     */
+    fun rotateClientProfileForVideo(videoId: String) {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
+        val effectiveId = getEffectiveCacheKey(videoId)
+        val nextOffset = ((failedProfileOffset[effectiveId] ?: failedProfileOffset[videoId] ?: 0) + 1) % clientProfiles.size
+        failedProfileOffset[videoId] = nextOffset
+        failedProfileOffset[effectiveId] = nextOffset
+        invalidate(videoId)
+    }
+
+    fun resetClientProfileOffset(videoId: String) {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
+        val effectiveId = getEffectiveCacheKey(videoId)
+        failedProfileOffset.remove(videoId)
+        failedProfileOffset.remove(effectiveId)
     }
 
     /**
@@ -494,7 +532,11 @@ class StreamResolver(
         capturedDetailsOut: MutableList<InnerTubeParser.PlayerVideoDetails>? = null,
         errorsOut: MutableList<String>? = null
     ): Result<StreamInfo> {
-        for (profile in clientProfiles) {
+        val startOffset = (failedProfileOffset[videoId] ?: 0).coerceIn(0, clientProfiles.lastIndex)
+        val orderedProfiles = List(clientProfiles.size) { idx ->
+            clientProfiles[(startOffset + idx) % clientProfiles.size]
+        }
+        for (profile in orderedProfiles) {
             val attempt = runCatching {
                 val response = innerTubeClient.player(
                     videoId = videoId,
@@ -517,10 +559,10 @@ class StreamResolver(
             }
         }
 
-        // Refresh visitorData once and retry VISIONOS_1_02 if all profiles failed
+        // Refresh visitorData once and retry next fallback profile if all profiles failed
         innerTubeClient.ensureVisitorData(forceRefresh = true)
         val retryAttempt = runCatching {
-            val profile = InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
+            val profile = orderedProfiles.firstOrNull() ?: InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
             val response = innerTubeClient.player(videoId = videoId, profile = profile)
             capturedDetailsOut?.add(InnerTubeParser.extractPlayerVideoDetails(response))
             InnerTubeParser.parsePlayerStreamInfo(
