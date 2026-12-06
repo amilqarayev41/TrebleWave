@@ -1964,8 +1964,9 @@ private fun AudioOutputBottomSheet(
                 .fillMaxWidth()
                 .padding(bottom = 26.dp)
         ) {
+            val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
             Text(
-                text = "Audio Output",
+                text = strings.audioOutputTitle,
                 style = MaterialTheme.typography.titleLarge,
                 color = cs.onSurface,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
@@ -2029,7 +2030,7 @@ private fun AudioOutputBottomSheet(
                 )
                 Spacer(modifier = Modifier.width(16.dp))
                 Text(
-                    text = "Bluetooth & audio devices",
+                    text = strings.audioOutputTitle,
                     style = MaterialTheme.typography.bodyLarge,
                     color = cs.onSurface,
                     modifier = Modifier.weight(1f)
@@ -2070,6 +2071,7 @@ private fun UpNextQueuePanel(
     onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit
 ) {
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val listState = rememberLazyListState()
     val rowHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
 
@@ -2110,7 +2112,7 @@ private fun UpNextQueuePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (queue.size == 1) "Up Next • 1 song" else "Up Next • ${queue.size} songs",
+                    text = "${strings.tabUpNext} • ${queue.size} ${strings.labelSongsUnit}",
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.onBackdropVariant
                 )
@@ -2126,7 +2128,7 @@ private fun UpNextQueuePanel(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Shuffle,
-                                contentDescription = "Toggle shuffle",
+                                contentDescription = strings.actionShuffle,
                                 tint = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropMuted,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -2186,13 +2188,13 @@ private fun UpNextQueuePanel(
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Radio,
-                        contentDescription = "Autoplay",
+                        contentDescription = null,
                         tint = palette.onBackdrop,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (autoplayEnabled) "Autoplay: ON" else "Autoplay: OFF",
+                        text = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (autoplayEnabled) FontWeight.SemiBold else FontWeight.Medium,
                         color = palette.onBackdrop
@@ -2219,13 +2221,13 @@ private fun UpNextQueuePanel(
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.ClearAll,
-                            contentDescription = "Clear Queue",
+                            contentDescription = strings.actionClearQueue,
                             tint = palette.onBackdropVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Clear Queue",
+                            text = strings.actionClearQueue,
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.onBackdrop
                         )
@@ -2244,7 +2246,7 @@ private fun UpNextQueuePanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Queue is empty",
+                    text = strings.queueEmpty,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onBackdropVariant
                 )
@@ -2440,6 +2442,9 @@ private fun LyricsProviderChipDropdown(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    fun providerLabel(p: LyricsProvider): String =
+        if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
     Box(modifier = modifier) {
         Surface(
             onClick = { expanded = true },
@@ -2469,7 +2474,7 @@ private fun LyricsProviderChipDropdown(
                     )
                 }
                 Text(
-                    text = activeProvider.label,
+                    text = providerLabel(activeProvider),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.onBackdrop,
@@ -2478,7 +2483,7 @@ private fun LyricsProviderChipDropdown(
                 )
                 Icon(
                     imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                    contentDescription = "Switch lyrics provider",
+                    contentDescription = strings.lyricsProviderTitle,
                     tint = palette.onBackdropVariant,
                     modifier = Modifier.size(16.dp)
                 )
@@ -2497,7 +2502,7 @@ private fun LyricsProviderChipDropdown(
                     text = {
                         Column {
                             Text(
-                                text = provider.label,
+                                text = providerLabel(provider),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (isSelected) cs.primary else cs.onSurface
@@ -2515,7 +2520,7 @@ private fun LyricsProviderChipDropdown(
                         {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Check,
-                                contentDescription = "Selected",
+                                contentDescription = null,
                                 tint = cs.primary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2541,6 +2546,7 @@ private fun LyricsPanel(
     onSelectProvider: (LyricsProvider) -> Unit,
     onSeekTo: (Long) -> Unit
 ) {
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val verticalEdgeFadeModifier = Modifier
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
@@ -2620,19 +2626,12 @@ private fun LyricsPanel(
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = if (activeProvider == LyricsProvider.AUTO) {
-                                "No lyrics found for this song"
+                                strings.noLyricsFound
                             } else {
-                                "No lyrics found on ${activeProvider.label}"
+                                "${strings.noLyricsFound} (${activeProvider.label})"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.onBackdrop,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Try switching lyrics providers right here.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.onBackdropVariant,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
@@ -2659,7 +2658,7 @@ private fun LyricsPanel(
                                         modifier = Modifier.padding(horizontal = 14.dp)
                                     ) {
                                         Text(
-                                            text = "Try Auto",
+                                            text = strings.actionTryAuto,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = palette.onBackdrop,
@@ -2805,12 +2804,12 @@ private fun LyricsPanel(
                                 ) {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.Lyrics,
-                                        contentDescription = "Re-sync lyrics",
+                                        contentDescription = strings.actionSyncLyrics,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Sync",
+                                        text = strings.actionSyncLyrics,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -2885,6 +2884,7 @@ private fun RelatedPanel(
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     when {
         isLoading -> {
             Box(
@@ -2903,7 +2903,7 @@ private fun RelatedPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No related tracks found.",
+                    text = strings.searchNoResults,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onBackdropVariant,
                     textAlign = TextAlign.Center
@@ -2919,7 +2919,7 @@ private fun RelatedPanel(
                 if (relatedContent.tracks.isNotEmpty()) {
                     item(key = "related_tracks_header") {
                         Text(
-                            text = "Similar songs",
+                            text = strings.tabSongs,
                             style = MaterialTheme.typography.titleLarge,
                             color = palette.onBackdrop,
                             modifier = Modifier.padding(
@@ -2950,7 +2950,7 @@ private fun RelatedPanel(
                 if (relatedContent.albumsAndPlaylists.isNotEmpty()) {
                     item(key = "related_albums_playlists_section") {
                         Text(
-                            text = "Related albums & playlists",
+                            text = "${strings.tabAlbums} & ${strings.tabPlaylists}",
                             style = MaterialTheme.typography.titleLarge,
                             color = palette.onBackdrop,
                             modifier = Modifier.padding(
@@ -3010,7 +3010,7 @@ private fun RelatedPanel(
                 if (relatedContent.artists.isNotEmpty()) {
                     item(key = "related_artists_section") {
                         Text(
-                            text = "Similar artists",
+                            text = strings.tabArtists,
                             style = MaterialTheme.typography.titleLarge,
                             color = palette.onBackdrop,
                             modifier = Modifier.padding(
@@ -3075,6 +3075,7 @@ private fun SleepTimerBottomSheet(
     onCancelTimer: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetMinutes = listOf(5, 15, 30, 45, 60)
 
@@ -3099,15 +3100,15 @@ private fun SleepTimerBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Sleep Timer",
+                    text = strings.menuSleepTimer,
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onSurface
                 )
                 if (remainingMs != null || isEndOfTrackActive) {
                     val statusText = if (isEndOfTrackActive) {
-                        "Active: End of song"
+                        strings.sleepTimerEndOfTrack
                     } else {
-                        "Active: ${formatMillis(remainingMs ?: 0L)}"
+                        formatMillis(remainingMs ?: 0L)
                     }
                     Text(
                         text = statusText,
@@ -3128,7 +3129,7 @@ private fun SleepTimerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "$mins minutes",
+                        text = "$mins min",
                         style = MaterialTheme.typography.bodyLarge,
                         color = cs.onSurface
                     )
@@ -3143,7 +3144,7 @@ private fun SleepTimerBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "End of current track",
+                    text = strings.sleepTimerEndOfTrack,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (isEndOfTrackActive) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (isEndOfTrackActive) cs.primary else cs.onSurface
@@ -3160,7 +3161,7 @@ private fun SleepTimerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Turn off sleep timer",
+                        text = strings.sleepTimerOff,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = cs.error

@@ -2,6 +2,7 @@ package com.amil.treblewave.data.remote
 
 import android.net.Uri
 import android.text.Html
+import android.util.Base64
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,18 +22,23 @@ import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
+import kotlin.math.abs
 
 /**
  * Multi-provider lyrics resolver supporting:
- * - **Auto** (tries best available providers in priority order with strict validation & fallback)
- * - **LRCLIB** (synced LRC + plain lyrics)
- * - **YouTube Music** (InnerTube `/next` -> `MPLYt_...` `/browse`)
- * - **Genius** (public search API + balanced `<div>` lyrics container extraction)
+ * - **Auto** (tries best synced providers in priority order with strict validation & fallback)
+ * - **YouTube Music** (official `ANDROID_MUSIC` time-synced lyrics with `WEB_REMIX` plain fallback)
+ * - **LRCLIB** (open synced LRC + plain lyrics)
+ * - **SimpMusic** (synced YouTube Music LRC API by `videoId`)
+ * - **NetEase** (NetEase Cloud Music synced LRC & international catalog)
+ * - **KuGou** (KuGou synced LRC catalog)
  * - **Musixmatch** (public desktop token + synced subtitles / plain lyrics)
+ * - **Genius** (public search API + balanced `<div>` lyrics container extraction)
  * - **LyricFind** (YouTube Music LyricFind source + public lookup fallback)
  *
- * Every response is validated for HTTP success, expected Content-Type, clean UTF-8 / gzip decoding,
- * and strict lyrics sanity (rejecting HTML, JS, Cloudflare challenges, JSON dumps, and garbled binary noise).
+ * Every response is strictly validated for HTTP success, expected Content-Type, clean UTF-8 / gzip
+ * decoding, and lyrics sanity (rejecting HTML, JS, Cloudflare challenges, JSON dumps, mojibake,
+ * and garbled binary noise so missing lyrics never display gibberish).
  */
 class LyricsFetcher(
     private val okHttpClient: OkHttpClient,
@@ -58,21 +65,22 @@ class LyricsFetcher(
             val rawResult = runCatching {
                 when (provider) {
                     LyricsProvider.AUTO -> null
-                    LyricsProvider.LRCLIB -> fetchFromLrcLib(track)
                     LyricsProvider.YOUTUBE_MUSIC -> fetchFromYouTubeMusic(track)
-                    LyricsProvider.GENIUS -> fetchFromGenius(track.videoId, cleanTitle, cleanArtist)
+                    LyricsProvider.LRCLIB -> fetchFromLrcLib(track)
+                    LyricsProvider.SIMPMUSIC -> fetchFromSimpMusic(track)
+                    LyricsProvider.NETEASE -> fetchFromNetEase(track, cleanTitle, cleanArtist)
+                    LyricsProvider.KUGOU -> fetchFromKuGou(track, cleanTitle, cleanArtist)
                     LyricsProvider.MUSIXMATCH -> fetchFromMusixmatch(track, cleanTitle, cleanArtist)
+                    LyricsProvider.GENIUS -> fetchFromGenius(track.videoId, cleanTitle, cleanArtist)
                     LyricsProvider.LYRICFIND -> fetchFromLyricFind(track, cleanTitle, cleanArtist)
                 }
             }.getOrNull()
 
             val result = rawResult?.let(::sanitizeAndValidateTrackLyrics)
             if (result != null && !result.isEmpty) {
-                // If the user explicitly selected this concrete provider, return it immediately
                 if (preferredProvider != LyricsProvider.AUTO && provider == preferredProvider) {
                     return@withContext result
                 }
-                // In Auto mode or fallback, immediately return synced lyrics; otherwise hold best plain
                 if (result.hasSyncedLyrics) {
                     return@withContext result
                 }
@@ -90,9 +98,12 @@ class LyricsFetcher(
         allowFallback: Boolean
     ): List<LyricsProvider> {
         val defaultOrder = listOf(
-            LyricsProvider.LRCLIB,
-            LyricsProvider.MUSIXMATCH,
             LyricsProvider.YOUTUBE_MUSIC,
+            LyricsProvider.LRCLIB,
+            LyricsProvider.SIMPMUSIC,
+            LyricsProvider.MUSIXMATCH,
+            LyricsProvider.NETEASE,
+            LyricsProvider.KUGOU,
             LyricsProvider.GENIUS,
             LyricsProvider.LYRICFIND
         )
@@ -124,23 +135,59 @@ class LyricsFetcher(
         )
     }
 
+    /**
+     * Fetches official YouTube Music lyrics — trying mobile `ANDROID_MUSIC` first so tracks
+     * with official timed lyrics play **line-by-line synced** just like the YouTube Music app,
+     * falling back cleanly to `WEB_REMIX` plain lyrics when timed lyrics are not available.
+     */
     private suspend fun fetchFromYouTubeMusic(track: Track): TrackLyrics? {
         if (track.isLocalFile) return null
-        val nextRoot = innerTubeClient.next(
-            videoId = track.videoId,
-            playlistId = "RDAMVM${track.videoId}",
-            includeAuth = false
-        )
-        val nextData = InnerTubeParser.parseNextResponse(
-            root = nextRoot,
-            excludeVideoId = track.videoId
-        )
-        val lyricsBrowseId = nextData.lyricsBrowseId ?: return null
-        val browseRoot = innerTubeClient.browse(
-            browseId = lyricsBrowseId,
-            includeAuth = false
-        )
-        val ytmPair = InnerTubeParser.parseLyricsBrowse(browseRoot) ?: return null
+
+        // 1. Obtain lyrics browseId (MPLYt_...) from ANDROID_MUSIC /next (fallback to WEB_REMIX /next)
+        val mobileNext = runCatching { innerTubeClient.nextAndroidMusic(track.videoId) }.getOrNull()
+        val mobileBrowseId = mobileNext?.let {
+            InnerTubeParser.parseNextResponse(it, excludeVideoId = track.videoId).lyricsBrowseId
+        }
+        val lyricsBrowseId = mobileBrowseId ?: runCatching {
+            val webNext = innerTubeClient.next(
+                videoId = track.videoId,
+                playlistId = "RDAMVM${track.videoId}",
+                includeAuth = false
+            )
+            InnerTubeParser.parseNextResponse(webNext, excludeVideoId = track.videoId).lyricsBrowseId
+        }.getOrNull() ?: return null
+
+        // 2. Query ANDROID_MUSIC /browse for official time-synced lyrics (`timedLyricsModel`)
+        val mobileBrowse = runCatching { innerTubeClient.browseAndroidMusic(lyricsBrowseId) }.getOrNull()
+        if (mobileBrowse != null) {
+            val timedPair = InnerTubeParser.parseSyncedYtmLyricsBrowse(mobileBrowse)
+            if (timedPair != null && timedPair.first.isNotEmpty()) {
+                val synced = timedPair.first
+                val plain = synced.joinToString("\n") { it.text }.trim()
+                return TrackLyrics(
+                    videoId = track.videoId,
+                    syncedLines = synced,
+                    plainLyrics = plain.takeIf { it.isNotBlank() },
+                    source = timedPair.second?.takeIf { it.isNotBlank() } ?: "Source: YouTube Music"
+                )
+            }
+            // Some tracks on ANDROID_MUSIC return plain musicDescriptionShelfRenderer directly
+            val mobilePlain = InnerTubeParser.parseLyricsBrowse(mobileBrowse)
+            if (mobilePlain != null && mobilePlain.first.isNotBlank()) {
+                return TrackLyrics(
+                    videoId = track.videoId,
+                    syncedLines = emptyList(),
+                    plainLyrics = mobilePlain.first,
+                    source = mobilePlain.second?.takeIf { it.isNotBlank() } ?: "Source: YouTube Music"
+                )
+            }
+        }
+
+        // 3. Fallback to WEB_REMIX /browse plain lyrics
+        val webBrowse = runCatching {
+            innerTubeClient.browse(browseId = lyricsBrowseId, includeAuth = false)
+        }.getOrNull() ?: return null
+        val ytmPair = InnerTubeParser.parseLyricsBrowse(webBrowse) ?: return null
         val plain = ytmPair.first.takeIf { it.isNotBlank() } ?: return null
         return TrackLyrics(
             videoId = track.videoId,
@@ -148,6 +195,208 @@ class LyricsFetcher(
             plainLyrics = plain,
             source = ytmPair.second?.takeIf { it.isNotBlank() } ?: "Source: YouTube Music"
         )
+    }
+
+    /**
+     * Queries SimpMusic's public synced lyrics API directly by YouTube Music `videoId`.
+     */
+    private fun fetchFromSimpMusic(track: Track): TrackLyrics? {
+        if (track.isLocalFile || track.videoId.isBlank()) return null
+        val url = "https://api-lyrics.simpmusic.org/v1/${Uri.encode(track.videoId)}"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return okHttpClient.newCall(req).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = "application/json")
+                ?: return null
+            val trimmed = body.trimStart()
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+            val rootEl = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
+            val items = when {
+                rootEl is kotlinx.serialization.json.JsonArray -> rootEl.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                rootEl is kotlinx.serialization.json.JsonObject -> {
+                    val dataArr = rootEl["data"] as? kotlinx.serialization.json.JsonArray
+                    if (dataArr != null) {
+                        dataArr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    } else {
+                        listOf(rootEl)
+                    }
+                }
+                else -> emptyList()
+            }
+            val best = items.firstOrNull { obj ->
+                !obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() ||
+                    !obj["plainLyric"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() ||
+                    !obj["plainLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            } ?: return null
+
+            val rawSynced = best["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val rawPlain = (best["plainLyrics"] ?: best["plainLyric"])?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val synced = InnerTubeParser.parseLrcSyncedLyrics(rawSynced)
+            val effectivePlain = rawPlain ?: synced.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
+            if (synced.isEmpty() && effectivePlain.isNullOrBlank()) return null
+
+            TrackLyrics(
+                videoId = track.videoId,
+                syncedLines = synced,
+                plainLyrics = effectivePlain,
+                source = "Source: SimpMusic"
+            )
+        }
+    }
+
+    /**
+     * Queries NetEase Cloud Music's public search & LRC lyrics API for broad international synced lyrics.
+     */
+    private fun fetchFromNetEase(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank()) return null
+        val query = Uri.encode("$title $artist".trim())
+        val searchUrl = "https://music.163.com/api/search/get?s=$query&type=1&limit=5&offset=0"
+        val searchReq = Request.Builder()
+            .url(searchUrl)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Referer", "https://music.163.com/")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        val normTitle = normalizeMatchToken(title)
+        val normArtist = normalizeMatchToken(artist)
+
+        val songId = okHttpClient.newCall(searchReq).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
+            if (!body.trimStart().startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val songs = root["result"]?.jsonObject?.get("songs")?.jsonArray ?: return null
+
+            songs.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                .firstNotNullOfOrNull { song ->
+                    val id = song["id"]?.jsonPrimitive?.contentOrNull ?: return@firstNotNullOfOrNull null
+                    val name = normalizeMatchToken(song["name"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val artistNames = song["artists"]?.jsonArray?.joinToString(" ") { a ->
+                        (a as? kotlinx.serialization.json.JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    }.orEmpty()
+                    val normSongArtists = normalizeMatchToken(artistNames)
+                    val titleOk = normTitle.isBlank() || name.contains(normTitle) || normTitle.contains(name)
+                    val artistOk = normArtist.isBlank() ||
+                        artist.equals("Unknown Artist", ignoreCase = true) ||
+                        normSongArtists.contains(normArtist) ||
+                        normArtist.contains(normSongArtists)
+                    val durMs = song["duration"]?.jsonPrimitive?.intOrNull
+                    val durOk = track.durationSeconds == null || durMs == null || durMs <= 0 ||
+                        abs(track.durationSeconds - (durMs / 1000)) <= 15
+                    if (titleOk && artistOk && durOk) id else null
+                }
+        } ?: return null
+
+        val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1"
+        val lyricReq = Request.Builder()
+            .url(lyricUrl)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Referer", "https://music.163.com/")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return okHttpClient.newCall(lyricReq).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
+            if (!body.trimStart().startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val lrc = root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return null
+
+            val synced = InnerTubeParser.parseLrcSyncedLyrics(lrc)
+            val plain = if (synced.isNotEmpty()) {
+                synced.joinToString("\n") { it.text }.trim()
+            } else {
+                lrc.replace(Regex("""\[[^\]]*\]"""), "").trim()
+            }
+            if (synced.isEmpty() && plain.isBlank()) return null
+            TrackLyrics(
+                videoId = track.videoId,
+                syncedLines = synced,
+                plainLyrics = plain.takeIf { it.isNotBlank() },
+                source = "Source: NetEase"
+            )
+        }
+    }
+
+    /**
+     * Queries KuGou's synced LRC endpoint and safely decodes base64 UTF-8 LRC payloads.
+     */
+    private fun fetchFromKuGou(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank()) return null
+        val keyword = Uri.encode("$artist - $title".trim(' ', '-'))
+        val durParam = track.durationSeconds?.takeIf { it > 0 }?.let { "&duration=${it * 1000}" }.orEmpty()
+        val searchUrl = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=$keyword$durParam"
+        val searchReq = Request.Builder()
+            .url(searchUrl)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        val candidate = okHttpClient.newCall(searchReq).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
+            if (!body.trimStart().startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val list = root["candidates"]?.jsonArray ?: return null
+            list.firstNotNullOfOrNull { el ->
+                val obj = el as? kotlinx.serialization.json.JsonObject ?: return@firstNotNullOfOrNull null
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@firstNotNullOfOrNull null
+                val accesskey = obj["accesskey"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@firstNotNullOfOrNull null
+                id to accesskey
+            }
+        } ?: return null
+
+        val dlUrl = "https://lyrics.kugou.com/download?ver=1&client=pc&id=${Uri.encode(candidate.first)}" +
+            "&accesskey=${Uri.encode(candidate.second)}&fmt=lrc&charset=utf8"
+        val dlReq = Request.Builder()
+            .url(dlUrl)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return okHttpClient.newCall(dlReq).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
+            if (!body.trimStart().startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val encodedContent = root["content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return null
+            val decodedBytes = runCatching { Base64.decode(encodedContent, Base64.DEFAULT) }.getOrNull()
+                ?: return null
+            val lrcText = String(decodedBytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+            if (lrcText.isBlank()) return null
+
+            val synced = InnerTubeParser.parseLrcSyncedLyrics(lrcText)
+            val plain = if (synced.isNotEmpty()) {
+                synced.joinToString("\n") { it.text }.trim()
+            } else {
+                lrcText.replace(Regex("""\[[^\]]*\]"""), "").trim()
+            }
+            if (synced.isEmpty() && plain.isBlank()) return null
+            TrackLyrics(
+                videoId = track.videoId,
+                syncedLines = synced,
+                plainLyrics = plain.takeIf { it.isNotBlank() },
+                source = "Source: KuGou"
+            )
+        }
     }
 
     private fun fetchFromGenius(
@@ -249,11 +498,6 @@ class LyricsFetcher(
         )
     }
 
-    /**
-     * Extracts all `<div ... data-lyrics-container="true" ...>...</div>` blocks using balanced
-     * tag depth tracking so nested `<div>` elements (headers, contributor bars, annotations)
-     * never truncate or corrupt extracted lyrics.
-     */
     private fun extractGeniusLyricsContainers(html: String): List<String> {
         val results = mutableListOf<String>()
         var searchIndex = 0
@@ -384,13 +628,11 @@ class LyricsFetcher(
         title: String,
         artist: String
     ): TrackLyrics? {
-        // 1. Check YouTube Music lyrics first when its official source is LyricFind
         val ytm = runCatching { fetchFromYouTubeMusic(track) }.getOrNull()
         if (ytm != null && !ytm.isEmpty && ytm.source?.contains("LyricFind", ignoreCase = true) == true) {
             return ytm
         }
 
-        // 2. Public lyrics.ovh / LyricFind-indexed catalog lookup
         if (title.isNotBlank() && artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
             val url = "https://api.lyrics.ovh/v1/${Uri.encode(artist)}/${Uri.encode(title)}"
             val req = Request.Builder()
@@ -425,13 +667,6 @@ class LyricsFetcher(
         return ytm
     }
 
-    /**
-     * Safely decodes an OkHttp [Response] into a UTF-8 string:
-     * - Verifies `response.isSuccessful`
-     * - Verifies expected `Content-Type` when provided (rejecting unexpected HTML/binary pages)
-     * - Transparently handles gzip/deflate decompression if a server still sends a `Content-Encoding` header
-     * - Rejects unsupported binary/brotli streams instead of decoding compressed bytes into gibberish
-     */
     private fun readDecodedTextResponse(
         response: Response,
         expectedContentTypePrefix: String?
@@ -450,7 +685,6 @@ class LyricsFetcher(
 
         val decodedBytes = when {
             encoding.isEmpty() || encoding == "identity" -> {
-                // Guard against raw gzip magic bytes (0x1F 0x8B) even if header was stripped
                 if (rawBytes.size >= 2 && rawBytes[0] == 0x1F.toByte() && rawBytes[1] == 0x8B.toByte()) {
                     runCatching { GZIPInputStream(ByteArrayInputStream(rawBytes)).use { it.readBytes() } }
                         .getOrNull() ?: return null
@@ -464,10 +698,7 @@ class LyricsFetcher(
             encoding == "deflate" -> runCatching {
                 InflaterInputStream(ByteArrayInputStream(rawBytes)).use { it.readBytes() }
             }.getOrNull() ?: return null
-            else -> {
-                // Reject br / zstd / unknown compressed streams rather than rendering binary gibberish
-                return null
-            }
+            else -> return null
         }
 
         val charset: Charset = response.body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
@@ -480,8 +711,9 @@ class LyricsFetcher(
             val t = line.text.trim()
             t.isEmpty() || !containsGarbageOrMarkup(t)
         }
-        val syncedCombined = validSynced.joinToString("\n") { it.text }.trim()
-        val syncedOk = validSynced.size >= 2 && isValidLyricsText(syncedCombined)
+        val nonEmptySyncedLines = validSynced.filter { it.text.isNotBlank() }
+        val syncedCombined = nonEmptySyncedLines.joinToString("\n") { it.text }.trim()
+        val syncedOk = nonEmptySyncedLines.size >= 2 && isValidLyricsText(syncedCombined)
 
         val cleanPlain = candidate.plainLyrics?.trim()?.takeIf { isValidLyricsText(it) }
         val finalSynced = if (syncedOk) validSynced else emptyList()
@@ -516,7 +748,11 @@ class LyricsFetcher(
             lower.contains("window.__") ||
             lower.contains("function(") ||
             lower.contains("{\"message\":") ||
-            lower.contains("{\"error\":")
+            lower.contains("{\"error\":") ||
+            lower.contains("no lyrics found") ||
+            lower.contains("lyrics not found") ||
+            lower.contains("instrumental only") ||
+            lower.contains("纯音乐，请欣赏")
         ) {
             return true
         }
@@ -524,15 +760,18 @@ class LyricsFetcher(
     }
 
     /**
-     * Strict sanity validator for lyrics text:
-     * - Rejects blank or tiny strings (< 16 chars)
-     * - Rejects HTML/JS/JSON/Cloudflare fragments
-     * - Rejects garbled binary / gzip noise (replacement chars `\uFFFD`, control chars, or low letter ratio)
+     * Strict sanity validator rejecting HTML/JS/JSON/Cloudflare, binary/gzip noise, mojibake
+     * (UTF-8 decoded as Latin-1 like `Ã©`, `Ð°`), and symbol-heavy gibberish while preserving
+     * all legitimate Unicode scripts (Latin, Azerbaijani, Turkish, Cyrillic, CJK, Hindi, Arabic).
      */
     internal fun isValidLyricsText(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.length < 16) return false
+        if (trimmed.length < 20) return false
         if (containsGarbageOrMarkup(trimmed)) return false
+
+        // Reject common UTF-8-as-Latin-1 mojibake patterns
+        val mojibakeHits = MOJIBAKE_REGEX.findAll(trimmed).count()
+        if (mojibakeHits >= 4) return false
 
         var replacementCount = 0
         var controlCount = 0
@@ -547,25 +786,25 @@ class LyricsFetcher(
                 nonWhitespaceCount++
                 if (ch.isLetterOrDigit()) {
                     letterOrDigitCount++
-                } else if (ch.code < 0x20 || ch.code in 0x7F..0x9F) {
+                } else if (ch.code < 0x20 || ch.code in 0x7F..0x9F || ch.code in 0xE000..0xF8FF) {
                     controlCount++
                 }
             }
         }
 
-        if (nonWhitespaceCount == 0) return false
+        if (nonWhitespaceCount < 16) return false
         val badRatio = (replacementCount + controlCount).toFloat() / nonWhitespaceCount.toFloat()
-        if (replacementCount >= 3 || badRatio > 0.02f) return false
+        if (replacementCount >= 2 || badRatio > 0.015f) return false
 
         val alnumRatio = letterOrDigitCount.toFloat() / nonWhitespaceCount.toFloat()
-        if (alnumRatio < 0.45f) return false
+        if (alnumRatio < 0.50f) return false
 
         return true
     }
 
     private fun normalizeMatchToken(raw: String): String {
         return raw.lowercase()
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }
@@ -588,6 +827,7 @@ class LyricsFetcher(
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+        private val MOJIBAKE_REGEX = Regex("""(?:Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]|â[\u0080-\u00BF]{2}|Ð[\u0080-\u00BF]|Ñ[\u0080-\u00BF])""")
         private val GENIUS_CONTAINER_OPEN_REGEX = Regex(
             """<div\b[^>]*data-lyrics-container="true"[^>]*>""",
             RegexOption.IGNORE_CASE

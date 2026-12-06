@@ -1260,40 +1260,48 @@ class MusicRepository(
             }
 
             val playlistsDeferred = async {
-                val primary = fetchMultiPagePlaylists(
+                val (primaryOk, primary) = fetchMultiPagePlaylistsChecked(
                     browseId = InnerTubeClient.BROWSE_LIKED_PLAYLISTS,
                     isAlbum = false,
                     maxContinuationPages = 1
                 )
-                val source = if (primary.isNotEmpty()) {
-                    primary
+                val (ok, source) = if (primaryOk && primary.isNotEmpty()) {
+                    true to primary
                 } else {
-                    runCatching {
+                    val fallbackResult = runCatching {
                         val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIBRARY_LANDING)
                         InnerTubeParser.parseBrowsePlaylists(root, isAlbum = false)
-                    }.getOrDefault(emptyList())
+                    }
+                    if (fallbackResult.isSuccess) {
+                        true to fallbackResult.getOrDefault(emptyList())
+                    } else {
+                        primaryOk to primary
+                    }
                 }
-                source
+                val filtered = source
                     .filter { item ->
                         !item.playlistId.startsWith("MPREb_") &&
                             !item.playlistId.startsWith("OLAK5uy_")
                     }
                     .map { it.copy(isAlbum = false, isExplicit = false) }
                     .distinctBy { it.playlistId }
+                ok to filtered
             }
 
             val albumsDeferred = async {
-                fetchMultiPagePlaylists(
+                val (albumsOk, rawAlbums) = fetchMultiPagePlaylistsChecked(
                     browseId = InnerTubeClient.BROWSE_LIKED_ALBUMS,
                     isAlbum = true,
                     maxContinuationPages = 1
                 )
+                val filtered = rawAlbums
                     .filter { item ->
                         item.playlistId.startsWith("MPREb_") ||
                             item.playlistId.startsWith("OLAK5uy_")
                     }
                     .map { it.copy(isAlbum = true) }
                     .distinctBy { it.playlistId }
+                albumsOk to filtered
             }
 
             // Query authoritative Subscriptions endpoint (FEmusic_liked_artists) so unsubscribed
@@ -1322,23 +1330,27 @@ class MusicRepository(
 
             val (likedFetchSucceeded, likedBrowse) = likedResultDeferred.await()
             val remoteLiked = likedBrowse.tracks
-            val remotePlaylists = playlistsDeferred.await()
+            val (playlistsFetchSucceeded, remotePlaylists) = playlistsDeferred.await()
             val playlistIdSet = remotePlaylists.map { it.playlistId }.toSet()
-            val remoteAlbums = albumsDeferred.await()
-                .filter { it.playlistId !in playlistIdSet }
+            val (albumsFetchSucceeded, rawRemoteAlbums) = albumsDeferred.await()
+            val remoteAlbums = rawRemoteAlbums.filter { it.playlistId !in playlistIdSet }
             val (artistsFetchSucceeded, remoteArtists) = artistsDeferred.await()
+
+            val now = System.currentTimeMillis()
+            recentlyUnlikedAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
+            recentlyRemovedAlbumAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
+            recentlyUnsubscribedArtistAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
 
             // Reconcile liked/library songs cleanly so unsaving an album or unliking songs
             // never leaves orphaned stale tracks in Library -> Songs.
             if (likedFetchSucceeded) {
-                val now = System.currentTimeMillis()
-                recentlyUnlikedAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
                 val effectiveRemoteLiked = remoteLiked.filter { track ->
                     val unlikedTs = recentlyUnlikedAtMs[track.videoId]
                     if (unlikedTs != null && (now - unlikedTs) <= 45_000L) {
                         // YouTube's read replica may lag briefly; re-confirm removal server-side
                         runCatchingCancellable {
                             innerTubeClient.setTrackLikeRemote(track.videoId, false)
+                            innerTubeClient.removeTrackFromPlaylistRemote("LM", track.videoId)
                         }
                         false
                     } else {
@@ -1374,22 +1386,77 @@ class MusicRepository(
                 }
             }
 
-            playlistDao.clearRemotePlaylistsByType(isAlbum = false)
-            if (remotePlaylists.isNotEmpty()) {
-                playlistDao.upsertPlaylists(remotePlaylists.map { it.toEntity() })
+            val downloadedCollectionIds = playlistDao.getPlaylistIdsWithDownloadedTracks().toSet()
+
+            // Only update playlists when the network fetch actually succeeded — never wipe cached
+            // playlists while offline! Always preserve playlists that contain downloaded tracks.
+            if (playlistsFetchSucceeded) {
+                val existingPlaylists = playlistDao.getPlaylistsByType(isAlbum = false)
+                val remoteIds = remotePlaylists.map { it.playlistId }.toSet()
+                val preservedDownloadedPlaylists = existingPlaylists.filter { entity ->
+                    entity.playlistId !in remoteIds &&
+                        !entity.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) &&
+                        (entity.playlistId in downloadedCollectionIds ||
+                            entity.playlistId.removePrefix("VL") in downloadedCollectionIds)
+                }
+                playlistDao.clearRemotePlaylistsByType(isAlbum = false)
+                if (remotePlaylists.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(remotePlaylists.map { it.toEntity() })
+                }
+                if (preservedDownloadedPlaylists.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(preservedDownloadedPlaylists)
+                }
             }
 
-            playlistDao.clearRemotePlaylistsByType(isAlbum = true)
-            if (remoteAlbums.isNotEmpty()) {
-                playlistDao.upsertPlaylists(remoteAlbums.map { it.toEntity() })
+            if (albumsFetchSucceeded) {
+                val effectiveRemoteAlbums = remoteAlbums.filter { album ->
+                    val removedTs = recentlyRemovedAlbumAtMs[album.playlistId]
+                        ?: recentlyRemovedAlbumAtMs[album.playlistId.removePrefix("VL")]
+                    if (removedTs != null && (now - removedTs) <= 45_000L) {
+                        runCatchingCancellable {
+                            syncAlbumSaveRemote(albumId = album.playlistId, albumPage = null, save = false)
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
+                val existingAlbums = playlistDao.getPlaylistsByType(isAlbum = true)
+                val remoteAlbumIds = effectiveRemoteAlbums.map { it.playlistId }.toSet()
+                val preservedDownloadedAlbums = existingAlbums.filter { entity ->
+                    val isRecentlyRemoved = recentlyRemovedAlbumAtMs.containsKey(entity.playlistId) ||
+                        recentlyRemovedAlbumAtMs.containsKey(entity.playlistId.removePrefix("VL"))
+                    !isRecentlyRemoved &&
+                        entity.playlistId !in remoteAlbumIds &&
+                        (entity.playlistId in downloadedCollectionIds ||
+                            entity.playlistId.removePrefix("VL") in downloadedCollectionIds)
+                }
+                playlistDao.clearRemotePlaylistsByType(isAlbum = true)
+                if (effectiveRemoteAlbums.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(effectiveRemoteAlbums.map { it.toEntity() })
+                }
+                if (preservedDownloadedAlbums.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(preservedDownloadedAlbums)
+                }
             }
 
             // Reconcile subscribed artists cleanly against server truth
             if (artistsFetchSucceeded) {
+                val effectiveRemoteArtists = remoteArtists.filter { artist ->
+                    val cleanId = artist.artistId.removePrefix("MPLA").trim()
+                    val unsubTs = recentlyUnsubscribedArtistAtMs[cleanId]
+                    if (unsubTs != null && (now - unsubTs) <= 45_000L) {
+                        runCatchingCancellable {
+                            unsubscribeArtistRemoteBestEffort(cleanId)
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
                 artistDao.clearAllSubscribedArtists()
-                if (remoteArtists.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    val artistEntities = remoteArtists.mapIndexed { idx, artist ->
+                if (effectiveRemoteArtists.isNotEmpty()) {
+                    val artistEntities = effectiveRemoteArtists.mapIndexed { idx, artist ->
                         ArtistEntity(
                             artistId = artist.artistId.removePrefix("MPLA").trim(),
                             name = artist.name,
@@ -1534,14 +1601,14 @@ class MusicRepository(
         )
     }
 
-    private suspend fun fetchMultiPagePlaylists(
+    private suspend fun fetchMultiPagePlaylistsChecked(
         browseId: String,
         isAlbum: Boolean,
         maxContinuationPages: Int
-    ): List<Playlist> {
+    ): Pair<Boolean, List<Playlist>> {
         val all = mutableListOf<Playlist>()
         val firstRoot = runCatching { innerTubeClient.browse(browseId) }.getOrNull()
-            ?: return emptyList()
+            ?: return false to emptyList()
         all.addAll(InnerTubeParser.parseBrowsePlaylists(firstRoot, isAlbum = isAlbum))
 
         var nextToken = InnerTubeParser.extractContinuationToken(firstRoot)
@@ -1554,7 +1621,46 @@ class MusicRepository(
             all.addAll(InnerTubeParser.parseBrowsePlaylists(nextRoot, isAlbum = isAlbum))
             nextToken = InnerTubeParser.extractContinuationToken(nextRoot)
         }
-        return all.distinctBy { it.playlistId }
+        return true to all.distinctBy { it.playlistId }
+    }
+
+    private suspend fun fetchMultiPagePlaylists(
+        browseId: String,
+        isAlbum: Boolean,
+        maxContinuationPages: Int
+    ): List<Playlist> = fetchMultiPagePlaylistsChecked(
+        browseId = browseId,
+        isAlbum = isAlbum,
+        maxContinuationPages = maxContinuationPages
+    ).second
+
+    /**
+     * Ensures a downloaded playlist or album and its track memberships are persisted in Room
+     * so they always remain visible under Downloads -> Playlists / Albums when completely offline.
+     */
+    suspend fun ensureCollectionCachedForOffline(
+        playlist: Playlist,
+        tracks: List<Track>
+    ) = withContext(Dispatchers.IO) {
+        if (playlist.playlistId.isBlank() || tracks.isEmpty()) return@withContext
+        val existing = playlistDao.getPlaylistById(playlist.playlistId)
+        val mergedPlaylist = playlist.copy(
+            title = playlist.title.ifBlank { existing?.title ?: "Playlist" },
+            subtitle = playlist.subtitle ?: existing?.subtitle,
+            thumbnailUrl = playlist.highResThumbnailUrl ?: existing?.thumbnailUrl ?: tracks.firstOrNull()?.highResThumbnailUrl,
+            trackCount = maxOf(playlist.trackCount ?: 0, tracks.size)
+        )
+        playlistDao.upsertPlaylist(mergedPlaylist.toEntity())
+        upsertTracksPreservingTimestamps(tracks)
+        val crossRefs = tracks.mapIndexed { index, track ->
+            PlaylistTrackCrossRef(
+                playlistId = playlist.playlistId,
+                videoId = track.videoId,
+                position = index
+            )
+        }
+        playlistDao.clearPlaylistTracks(playlist.playlistId)
+        playlistDao.upsertPlaylistTrackCrossRefs(crossRefs)
     }
 
     /**
@@ -1700,6 +1806,8 @@ class MusicRepository(
     }
 
     private val recentlyUnlikedAtMs = ConcurrentHashMap<String, Long>()
+    private val recentlyRemovedAlbumAtMs = ConcurrentHashMap<String, Long>()
+    private val recentlyUnsubscribedArtistAtMs = ConcurrentHashMap<String, Long>()
 
     suspend fun toggleLike(track: Track): Boolean {
         val existing = trackDao.getTrackById(track.videoId)
@@ -1712,10 +1820,19 @@ class MusicRepository(
 
         if (newLiked) {
             recentlyUnlikedAtMs.remove(track.videoId)
+        } else {
+            recentlyUnlikedAtMs[track.videoId] = System.currentTimeMillis()
         }
 
         if (authManager.isSignedIn && !track.isLocalFile) {
             val remoteIds = linkedSetOf(track.videoId)
+            var removeLikeParams: String? = null
+            var removeFeedbackToken: String? = null
+
+            runCatchingCancellable {
+                innerTubeClient.syncAuthenticatedSessionConfig()
+            }
+
             if (!newLiked) {
                 // Include resolved ATV/OMV counterpart IDs so un-liking removes whichever variant is in LM
                 streamResolver?.getEffectiveCacheKey(track.videoId)
@@ -1724,32 +1841,53 @@ class MusicRepository(
                 streamResolver?.getMatchingVideoIdsForCacheKey(track.videoId)
                     ?.filter { it.isNotBlank() && !it.startsWith(Track.LOCAL_TRACK_PREFIX) }
                     ?.let { remoteIds.addAll(it) }
-                // Also query /next counterpart wrapper in case track was liked as OMV or ATV in a prior session
+
+                // Query authenticated /next to extract exact server removeLikeParams, feedbackToken,
+                // and any linked OMV/ATV counterpart videoId for this user's Liked Songs state.
                 runCatchingCancellable {
-                    val nextRoot = innerTubeClient.next(
+                    val authNextRoot = innerTubeClient.next(
                         videoId = track.videoId,
                         playlistId = "RDAMVM${track.videoId}",
-                        includeAuth = false
+                        includeAuth = true
                     )
-                    InnerTubeParser.extractCounterpartAtvVideoId(nextRoot, track.videoId)
+                    val meta = InnerTubeParser.extractTrackUnlikeMetaFromNext(authNextRoot, track.videoId)
+                    remoteIds.addAll(meta.candidateVideoIds)
+                    removeLikeParams = meta.removeLikeParams
+                    removeFeedbackToken = meta.removeFeedbackToken
+                    InnerTubeParser.extractCounterpartAtvVideoId(authNextRoot, track.videoId)
                         ?.takeIf { it.isNotBlank() }
                         ?.let { remoteIds.add(it) }
                 }
+
                 for (id in remoteIds) {
                     if (id != track.videoId) {
                         runCatching { trackDao.updateLikedState(id, false) }
                     }
+                    recentlyUnlikedAtMs[id] = System.currentTimeMillis()
                 }
             }
 
             var anySucceeded = false
             var lastError: Throwable? = null
-            runCatchingCancellable {
-                innerTubeClient.syncAuthenticatedSessionConfig()
+
+            if (!newLiked && !removeFeedbackToken.isNullOrBlank()) {
+                val fbRes = runCatchingCancellable {
+                    innerTubeClient.sendFeedback(listOf(removeFeedbackToken!!))
+                }
+                if (fbRes.isSuccess) {
+                    anySucceeded = true
+                } else {
+                    lastError = fbRes.exceptionOrNull()
+                }
             }
+
             for (vid in remoteIds) {
                 val res = runCatchingCancellable {
-                    innerTubeClient.setTrackLikeRemote(vid, newLiked)
+                    innerTubeClient.setTrackLikeRemote(
+                        videoId = vid,
+                        isLiked = newLiked,
+                        params = if (!newLiked) removeLikeParams else null
+                    )
                 }
                 if (res.isSuccess) {
                     anySucceeded = true
@@ -1760,6 +1898,16 @@ class MusicRepository(
                     }
                 } else {
                     lastError = res.exceptionOrNull()
+                }
+
+                // Secondary backup: explicitly remove from Liked Music playlist ("LM") when un-liking
+                if (!newLiked) {
+                    val lmRes = runCatchingCancellable {
+                        innerTubeClient.removeTrackFromPlaylistRemote("LM", vid)
+                    }
+                    if (lmRes.isSuccess) {
+                        anySucceeded = true
+                    }
                 }
             }
 
@@ -1806,6 +1954,24 @@ class MusicRepository(
         return artistDao.observeIsArtistSubscribed(artistId)
     }
 
+    private suspend fun unsubscribeArtistRemoteBestEffort(cleanArtistId: String) {
+        if (!cleanArtistId.startsWith("UC")) return
+        var channelIds: List<String>? = null
+        var unsubParams: String? = null
+        runCatchingCancellable {
+            val authBrowse = innerTubeClient.browse(cleanArtistId, includeAuth = true)
+            val endpoints = InnerTubeParser.extractArtistSubscriptionEndpoints(authBrowse)
+            channelIds = endpoints.channelIds.takeIf { it.isNotEmpty() }
+            unsubParams = endpoints.unsubscribeParams
+        }
+        innerTubeClient.setArtistSubscriptionRemote(
+            artistChannelId = cleanArtistId,
+            subscribe = false,
+            params = unsubParams,
+            channelIdsOverride = channelIds
+        )
+    }
+
     suspend fun toggleArtistSubscription(artist: ArtistItem): Boolean {
         val cleanArtistId = artist.artistId.removePrefix("MPLA").trim()
         val existing = artistDao.getArtistById(cleanArtistId)
@@ -1813,6 +1979,7 @@ class MusicRepository(
             ?: artistDao.getArtistById("MPLA$cleanArtistId")
         val newSubscribed = !(existing?.isSubscribed == true)
         if (newSubscribed) {
+            recentlyUnsubscribedArtistAtMs.remove(cleanArtistId)
             artistDao.upsertArtist(
                 ArtistEntity(
                     artistId = cleanArtistId,
@@ -1824,6 +1991,7 @@ class MusicRepository(
                 )
             )
         } else {
+            recentlyUnsubscribedArtistAtMs[cleanArtistId] = System.currentTimeMillis()
             artistDao.deleteArtistById(cleanArtistId)
             artistDao.deleteArtistById("MPLA$cleanArtistId")
             if (cleanArtistId != artist.artistId) {
@@ -1834,7 +2002,21 @@ class MusicRepository(
         if (authManager.isSignedIn && cleanArtistId.startsWith("UC")) {
             val remoteResult = runCatchingCancellable {
                 innerTubeClient.syncAuthenticatedSessionConfig()
-                innerTubeClient.setArtistSubscriptionRemote(cleanArtistId, newSubscribed)
+                var channelIds: List<String>? = null
+                var subParams: String? = null
+                // Fetch authoritative channelIds + subscribe/unsubscribe params from authenticated artist page
+                runCatchingCancellable {
+                    val authBrowse = innerTubeClient.browse(cleanArtistId, includeAuth = true)
+                    val endpoints = InnerTubeParser.extractArtistSubscriptionEndpoints(authBrowse)
+                    channelIds = endpoints.channelIds.takeIf { it.isNotEmpty() }
+                    subParams = if (newSubscribed) endpoints.subscribeParams else endpoints.unsubscribeParams
+                }
+                innerTubeClient.setArtistSubscriptionRemote(
+                    artistChannelId = cleanArtistId,
+                    subscribe = newSubscribed,
+                    params = subParams,
+                    channelIdsOverride = channelIds
+                )
             }
             remoteResult.fold(
                 onSuccess = {
@@ -1858,28 +2040,36 @@ class MusicRepository(
      * Saves or removes an Album in both Room and the user's YouTube Music Library:
      * - Preserves rich album metadata (artist, year, trackCount, explicitness, cover art) locally.
      * - Syncs with YouTube Music via authenticated `/feedback` (`addToLibraryFeedbackToken` /
-     *   `removeFromLibraryFeedbackToken`) or `/like/like` & `/like/removelike` targeting the album's
-     *   `audioPlaylistId` (`OLAK5uy_...`), never sending raw `MPREb_...` IDs to `/like/like`.
+     *   `removeFromLibraryFeedbackToken`) AND `/like/like` / `/like/removelike` targeting the album's
+     *   `audioPlaylistId` (`OLAK5uy_...`) with server-provided params.
      */
     suspend fun toggleSaveAlbum(
         album: Playlist,
         albumPage: AlbumPage? = null
     ): Boolean {
+        val cleanId = album.playlistId.removePrefix("VL")
         val existing = playlistDao.getPlaylistById(album.playlistId)
-            ?: playlistDao.getPlaylistById("VL${album.playlistId}")
+            ?: playlistDao.getPlaylistById("VL$cleanId")
+            ?: playlistDao.getPlaylistById(cleanId)
         val newSaved = existing == null
 
         val enrichedAlbum = buildEnrichedAlbumForSave(album, albumPage)
         if (newSaved) {
+            recentlyRemovedAlbumAtMs.remove(album.playlistId)
+            recentlyRemovedAlbumAtMs.remove(cleanId)
             playlistDao.upsertPlaylist(
                 enrichedAlbum.copy(isAlbum = true).toEntity()
             )
         } else {
+            val now = System.currentTimeMillis()
+            recentlyRemovedAlbumAtMs[album.playlistId] = now
+            recentlyRemovedAlbumAtMs[cleanId] = now
             playlistDao.deletePlaylistById(album.playlistId)
+            playlistDao.deletePlaylistById(cleanId)
         }
 
         if (authManager.isSignedIn) {
-            runCatchingCancellable {
+            val res = runCatchingCancellable {
                 innerTubeClient.syncAuthenticatedSessionConfig()
                 syncAlbumSaveRemote(
                     albumId = album.playlistId,
@@ -1887,6 +2077,16 @@ class MusicRepository(
                     save = newSaved
                 )
             }
+            res.fold(
+                onSuccess = {
+                    val action = if (newSaved) "Saved album" else "Removed album"
+                    appPreferences.addSyncLog("$action ${album.title}")
+                },
+                onFailure = { err ->
+                    val action = if (newSaved) "Save album" else "Remove album"
+                    appPreferences.addSyncLog("$action failed for ${album.title}: ${err.localizedMessage}")
+                }
+            )
         }
         return newSaved
     }
@@ -1919,16 +2119,18 @@ class MusicRepository(
         save: Boolean
     ) {
         var audioPlaylistId = albumPage?.audioPlaylistId?.takeIf { it.startsWith("OLAK5uy_") }
-            ?: albumId.takeIf { it.startsWith("OLAK5uy_") }
+            ?: albumId.removePrefix("VL").takeIf { it.startsWith("OLAK5uy_") }
         var feedbackToken = if (save) {
             albumPage?.addToLibraryFeedbackToken
         } else {
             albumPage?.removeFromLibraryFeedbackToken
         }
+        var removeLikeParams: String? = null
 
-        // If we don't yet have an authenticated feedback token or OLAK5uy_ audioPlaylistId,
-        // fetch the authenticated album browse response so we obtain the exact server tokens.
-        if (feedbackToken.isNullOrBlank() && audioPlaylistId.isNullOrBlank()) {
+        // Always fetch authenticated album browse when feedbackToken is missing (especially for
+        // un-saving an album, because unauthenticated fetchAlbumPage never returns user-scoped
+        // removeFromLibraryFeedbackToken or removeLikeParams!).
+        if (feedbackToken.isNullOrBlank() || audioPlaylistId.isNullOrBlank() || !save) {
             val authBrowseRoot = runCatchingCancellable {
                 innerTubeClient.browse(normalizeBrowseId(albumId), includeAuth = true)
             }.getOrNull()
@@ -1937,50 +2139,56 @@ class MusicRepository(
                     albumId = albumId,
                     root = authBrowseRoot
                 )
-                audioPlaylistId = parsedAuthPage.audioPlaylistId?.takeIf { it.startsWith("OLAK5uy_") }
-                feedbackToken = if (save) {
-                    parsedAuthPage.addToLibraryFeedbackToken
-                } else {
-                    parsedAuthPage.removeFromLibraryFeedbackToken
+                if (audioPlaylistId.isNullOrBlank()) {
+                    audioPlaylistId = parsedAuthPage.audioPlaylistId?.takeIf { it.startsWith("OLAK5uy_") }
+                }
+                if (feedbackToken.isNullOrBlank()) {
+                    feedbackToken = if (save) {
+                        parsedAuthPage.addToLibraryFeedbackToken
+                    } else {
+                        parsedAuthPage.removeFromLibraryFeedbackToken
+                    }
+                }
+                if (!save) {
+                    removeLikeParams = InnerTubeParser.extractAlbumRemoveLikeParams(authBrowseRoot)
                 }
             }
         }
 
-        if (!feedbackToken.isNullOrBlank()) {
-            val fbResult = runCatchingCancellable {
-                innerTubeClient.sendFeedback(listOf(feedbackToken))
-            }
-            if (fbResult.isSuccess) return
-        }
-
-        if (!audioPlaylistId.isNullOrBlank()) {
-            val likeResult = runCatchingCancellable {
-                innerTubeClient.setPlaylistOrAlbumLikeRemote(audioPlaylistId, save)
-            }
-            if (likeResult.isSuccess) return
-        }
-
-        // Last-resort fallback: fetch authenticated album browse to get feedbackToken if only OLAK5uy_ was tried
-        if (feedbackToken.isNullOrBlank()) {
-            val authBrowseRoot = runCatchingCancellable {
-                innerTubeClient.browse(normalizeBrowseId(albumId), includeAuth = true)
-            }.getOrNull() ?: return
-            val parsedAuthPage = InnerTubeParser.parseAlbumPage(
-                albumId = albumId,
-                root = authBrowseRoot
-            )
-            val fallbackToken = if (save) {
-                parsedAuthPage.addToLibraryFeedbackToken
-            } else {
-                parsedAuthPage.removeFromLibraryFeedbackToken
-            }
-            if (!fallbackToken.isNullOrBlank()) {
-                innerTubeClient.sendFeedback(listOf(fallbackToken))
-            } else {
-                val fallbackAudioId = parsedAuthPage.audioPlaylistId?.takeIf { it.startsWith("OLAK5uy_") }
-                if (!fallbackAudioId.isNullOrBlank()) {
-                    innerTubeClient.setPlaylistOrAlbumLikeRemote(fallbackAudioId, save)
+        if (save) {
+            if (!feedbackToken.isNullOrBlank()) {
+                val fbResult = runCatchingCancellable {
+                    innerTubeClient.sendFeedback(listOf(feedbackToken!!))
                 }
+                if (fbResult.isSuccess) return
+            }
+            if (!audioPlaylistId.isNullOrBlank()) {
+                innerTubeClient.setPlaylistOrAlbumLikeRemote(audioPlaylistId!!, isSaved = true)
+            }
+        } else {
+            // For removing an album, execute BOTH the feedback token AND like/removelike when
+            // available because YouTube Music may hold the album via either library feedback
+            // or playlist like state depending on how it was originally added.
+            var anySuccess = false
+            var lastErr: Throwable? = null
+            if (!feedbackToken.isNullOrBlank()) {
+                val fbResult = runCatchingCancellable {
+                    innerTubeClient.sendFeedback(listOf(feedbackToken!!))
+                }
+                if (fbResult.isSuccess) anySuccess = true else lastErr = fbResult.exceptionOrNull()
+            }
+            if (!audioPlaylistId.isNullOrBlank()) {
+                val likeResult = runCatchingCancellable {
+                    innerTubeClient.setPlaylistOrAlbumLikeRemote(
+                        playlistId = audioPlaylistId!!,
+                        isSaved = false,
+                        params = removeLikeParams
+                    )
+                }
+                if (likeResult.isSuccess) anySuccess = true else lastErr = likeResult.exceptionOrNull()
+            }
+            if (!anySuccess && lastErr != null) {
+                throw lastErr
             }
         }
     }

@@ -332,23 +332,108 @@ class InnerTubeClient(
     }
 
     /**
+     * Calls YouTube Music's mobile `ANDROID_MUSIC` `/next` endpoint to retrieve lyrics browse IDs
+     * capable of returning official time-synced lyrics (`timedLyricsModel`).
+     */
+    suspend fun nextAndroidMusic(
+        videoId: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val visitorData = ensureVisitorData()
+        val payload = buildJsonObject {
+            put("context", buildAndroidMusicContext(visitorData))
+            put("videoId", videoId)
+            put("playlistId", "RDAMVM$videoId")
+            put("isAudioOnly", true)
+        }
+        postJson(
+            url = "$YTM_BASE_URL/next?prettyPrint=false",
+            body = payload,
+            userAgent = ANDROID_MUSIC_USER_AGENT,
+            clientNameId = "21",
+            clientVersion = ANDROID_MUSIC_VERSION,
+            includeAuth = false,
+            visitorDataOverride = visitorData
+        )
+    }
+
+    /**
+     * Calls YouTube Music's mobile `ANDROID_MUSIC` `/browse` endpoint (used for `MPLYt_...`
+     * timed lyrics so YouTube Music lyrics are synced line-by-line just like the official app).
+     */
+    suspend fun browseAndroidMusic(
+        browseId: String
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val visitorData = ensureVisitorData()
+        val payload = buildJsonObject {
+            put("context", buildAndroidMusicContext(visitorData))
+            put("browseId", browseId)
+        }
+        postJson(
+            url = "$YTM_BASE_URL/browse?prettyPrint=false",
+            body = payload,
+            userAgent = ANDROID_MUSIC_USER_AGENT,
+            clientNameId = "21",
+            clientVersion = ANDROID_MUSIC_VERSION,
+            includeAuth = false,
+            visitorDataOverride = visitorData
+        )
+    }
+
+    private fun buildAndroidMusicContext(visitorData: String?): JsonObject {
+        return buildJsonObject {
+            putJsonObject("client") {
+                put("clientName", "ANDROID_MUSIC")
+                put("clientVersion", ANDROID_MUSIC_VERSION)
+                put("androidSdkVersion", 34)
+                put("osName", "Android")
+                put("osVersion", "14")
+                put("hl", "en")
+                put("gl", "US")
+                visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+            }
+        }
+    }
+
+    private fun buildYoutubeWebContext(includeAuth: Boolean = true): JsonObject {
+        val visitorData = if (includeAuth) authManager.currentVisitorData else guestPlayerVisitorData
+        val delegatedSessionId = if (includeAuth) authManager.currentDelegatedSessionId else null
+        return buildJsonObject {
+            putJsonObject("client") {
+                put("clientName", "WEB")
+                put("clientVersion", YT_WEB_VERSION)
+                put("hl", "en")
+                put("gl", "US")
+                visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+            }
+            if (!delegatedSessionId.isNullOrBlank()) {
+                putJsonObject("user") {
+                    put("onBehalfOfUser", delegatedSessionId)
+                }
+            }
+        }
+    }
+
+    /**
      * Likes or removes like on a track in the user's YouTube Music account, with automatic
-     * authenticated session config sync, server response error verification, and multi-endpoint
-     * fallback (`/like/removelike` -> `/like/indifferent` -> YouTube `like/removelike`) when un-liking.
+     * authenticated session config sync, optional server `removeLikeParams`, response error
+     * verification, and multi-endpoint fallback (`YTM like/removelike` -> `YT WEB like/removelike`
+     * -> `YTM like/indifferent`) when un-liking.
      */
     suspend fun setTrackLikeRemote(
         videoId: String,
-        isLiked: Boolean
+        isLiked: Boolean,
+        removeLikeParams: String? = null
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
 
-        suspend fun executeMutation(baseUrl: String, endpoint: String): JsonObject {
-            val url = "$baseUrl/$endpoint?prettyPrint=false"
+        suspend fun executeYtm(endpoint: String, params: String?): JsonObject {
+            val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
             val payload = buildJsonObject {
                 put("context", buildWebRemixContext(includeAuth = true))
                 putJsonObject("target") {
                     put("videoId", cleanId)
                 }
+                params?.takeIf { it.isNotBlank() }?.let { put("params", it) }
             }
             val resp = postJson(
                 url = url,
@@ -359,40 +444,69 @@ class InnerTubeClient(
                 includeAuth = true
             )
             if (resp["error"] != null) {
-                val errMsg = resp["error"]?.toString() ?: "InnerTube like mutation error"
-                throw IOException("InnerTube $endpoint rejected: $errMsg")
+                throw IOException("InnerTube $endpoint rejected: ${resp["error"]}")
+            }
+            return resp
+        }
+
+        suspend fun executeYtWeb(endpoint: String, params: String?): JsonObject {
+            val url = "$YT_BASE_URL/$endpoint?prettyPrint=false"
+            val payload = buildJsonObject {
+                put("context", buildYoutubeWebContext(includeAuth = true))
+                putJsonObject("target") {
+                    put("videoId", cleanId)
+                }
+                params?.takeIf { it.isNotBlank() }?.let { put("params", it) }
+            }
+            val resp = postJson(
+                url = url,
+                body = payload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "1",
+                clientVersion = YT_WEB_VERSION,
+                includeAuth = true
+            )
+            if (resp["error"] != null) {
+                throw IOException("YouTube WEB $endpoint rejected: ${resp["error"]}")
             }
             return resp
         }
 
         if (isLiked) {
             try {
-                return@withContext executeMutation(YTM_BASE_URL, "like/like")
+                return@withContext executeYtm("like/like", null)
             } catch (_: IOException) {
                 syncAuthenticatedSessionConfig(forceRefresh = true)
-                return@withContext executeMutation(YTM_BASE_URL, "like/like")
+                return@withContext executeYtm("like/like", null)
             }
         }
 
-        // Removing like: try YTM like/removelike, then refresh session & retry, then like/indifferent,
-        // and finally standard YouTube like/removelike so un-liking always sticks server-side.
+        // Removing like: try YTM like/removelike (with params if extracted), then refreshed session,
+        // then standard YouTube WEB like/removelike, then like/indifferent.
         var lastError: Throwable? = null
-        val attempts = listOf(
-            Triple(YTM_BASE_URL, "like/removelike", false),
-            Triple(YTM_BASE_URL, "like/removelike", true),
-            Triple(YTM_BASE_URL, "like/indifferent", false),
-            Triple(YT_BASE_URL, "like/removelike", false)
-        )
-        for ((baseUrl, endpoint, refreshFirst) in attempts) {
-            if (refreshFirst) {
-                syncAuthenticatedSessionConfig(forceRefresh = true)
-            }
-            val result = runCatching { executeMutation(baseUrl, endpoint) }
-            if (result.isSuccess) {
-                return@withContext result.getOrThrow()
-            }
-            lastError = result.exceptionOrNull()
+        val ytmFirst = runCatching { executeYtm("like/removelike", removeLikeParams) }
+        if (ytmFirst.isSuccess) return@withContext ytmFirst.getOrThrow()
+        lastError = ytmFirst.exceptionOrNull()
+
+        syncAuthenticatedSessionConfig(forceRefresh = true)
+        val ytmRetry = runCatching { executeYtm("like/removelike", removeLikeParams) }
+        if (ytmRetry.isSuccess) return@withContext ytmRetry.getOrThrow()
+        lastError = ytmRetry.exceptionOrNull()
+
+        if (!removeLikeParams.isNullOrBlank()) {
+            val ytmNoParams = runCatching { executeYtm("like/removelike", null) }
+            if (ytmNoParams.isSuccess) return@withContext ytmNoParams.getOrThrow()
+            lastError = ytmNoParams.exceptionOrNull()
         }
+
+        val ytWebAttempt = runCatching { executeYtWeb("like/removelike", removeLikeParams) }
+        if (ytWebAttempt.isSuccess) return@withContext ytWebAttempt.getOrThrow()
+        lastError = ytWebAttempt.exceptionOrNull()
+
+        val indifferentAttempt = runCatching { executeYtm("like/indifferent", null) }
+        if (indifferentAttempt.isSuccess) return@withContext indifferentAttempt.getOrThrow()
+        lastError = indifferentAttempt.exceptionOrNull()
+
         throw (lastError ?: IOException("Failed to remove like on YouTube Music for $cleanId"))
     }
 
@@ -401,22 +515,60 @@ class InnerTubeClient(
      */
     suspend fun setPlaylistOrAlbumLikeRemote(
         playlistId: String,
-        isSaved: Boolean
+        isSaved: Boolean,
+        params: String? = null
     ): JsonObject = withContext(Dispatchers.IO) {
-        val cleanId = playlistId.removePrefix("VL")
+        val cleanId = playlistId.removePrefix("VL").trim()
         val endpoint = if (isSaved) "like/like" else "like/removelike"
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = true))
+
+        suspend fun runYtm(p: String?): JsonObject {
+            val payload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                putJsonObject("target") {
+                    put("playlistId", cleanId)
+                }
+                p?.takeIf { it.isNotBlank() }?.let { put("params", it) }
+            }
+            val resp = postJson(
+                url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
+                body = payload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
+            if (resp["error"] != null) {
+                throw IOException("InnerTube album $endpoint rejected: ${resp["error"]}")
+            }
+            return resp
+        }
+
+        val first = runCatching { runYtm(params) }
+        if (first.isSuccess) return@withContext first.getOrThrow()
+
+        syncAuthenticatedSessionConfig(forceRefresh = true)
+        val retry = runCatching { runYtm(params) }
+        if (retry.isSuccess) return@withContext retry.getOrThrow()
+
+        if (!params.isNullOrBlank()) {
+            val noParams = runCatching { runYtm(null) }
+            if (noParams.isSuccess) return@withContext noParams.getOrThrow()
+        }
+
+        // Standard YouTube WEB fallback for playlist/album un-save
+        val webPayload = buildJsonObject {
+            put("context", buildYoutubeWebContext(includeAuth = true))
             putJsonObject("target") {
                 put("playlistId", cleanId)
             }
+            params?.takeIf { it.isNotBlank() }?.let { put("params", it) }
         }
         postJson(
-            url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
-            body = payload,
+            url = "$YT_BASE_URL/$endpoint?prettyPrint=false",
+            body = webPayload,
             userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
+            clientNameId = "1",
+            clientVersion = YT_WEB_VERSION,
             includeAuth = true
         )
     }
@@ -446,48 +598,74 @@ class InnerTubeClient(
     }
 
     /**
-     * Subscribes or unsubscribes to an artist channel (`UC...`) in the user's YouTube Music account.
+     * Subscribes or unsubscribes to an artist channel (`UC...`) in the user's YouTube Music account,
+     * supporting exact server-provided `channelIds` and `params` plus standard YouTube WEB fallback.
      */
     suspend fun setArtistSubscriptionRemote(
         artistChannelId: String,
-        subscribe: Boolean
+        subscribe: Boolean,
+        params: String? = null,
+        channelIdsOverride: List<String>? = null
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanChannelId = artistChannelId.removePrefix("MPLA").trim()
+        val effectiveIds = channelIdsOverride
+            ?.map { it.removePrefix("MPLA").trim() }
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf(cleanChannelId)
         val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
-        val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
-        try {
+
+        suspend fun runYtm(p: String?): JsonObject {
             val payload = buildJsonObject {
                 put("context", buildWebRemixContext(includeAuth = true))
                 putJsonArray("channelIds") {
-                    add(cleanChannelId)
+                    effectiveIds.forEach { add(it) }
                 }
+                p?.takeIf { it.isNotBlank() }?.let { put("params", it) }
             }
-            postJson(
-                url = url,
+            val resp = postJson(
+                url = "$YTM_BASE_URL/$endpoint?prettyPrint=false",
                 body = payload,
                 userAgent = WEB_REMIX_USER_AGENT,
                 clientNameId = "67",
                 clientVersion = WEB_REMIX_VERSION,
                 includeAuth = true
             )
-        } catch (firstErr: IOException) {
-            // Refresh authenticated session metadata (visitorData, delegatedSessionId, sessionIndex) and retry once
-            syncAuthenticatedSessionConfig(forceRefresh = true)
-            val retryPayload = buildJsonObject {
-                put("context", buildWebRemixContext(includeAuth = true))
-                putJsonArray("channelIds") {
-                    add(cleanChannelId)
-                }
+            if (resp["error"] != null) {
+                throw IOException("InnerTube $endpoint rejected: ${resp["error"]}")
             }
-            postJson(
-                url = url,
-                body = retryPayload,
-                userAgent = WEB_REMIX_USER_AGENT,
-                clientNameId = "67",
-                clientVersion = WEB_REMIX_VERSION,
-                includeAuth = true
-            )
+            return resp
         }
+
+        val first = runCatching { runYtm(params) }
+        if (first.isSuccess) return@withContext first.getOrThrow()
+
+        syncAuthenticatedSessionConfig(forceRefresh = true)
+        val retry = runCatching { runYtm(params) }
+        if (retry.isSuccess) return@withContext retry.getOrThrow()
+
+        if (!params.isNullOrBlank()) {
+            val noParams = runCatching { runYtm(null) }
+            if (noParams.isSuccess) return@withContext noParams.getOrThrow()
+        }
+
+        // Standard YouTube WEB fallback (handles accounts where channel unsubscribe goes through www.youtube.com)
+        val webPayload = buildJsonObject {
+            put("context", buildYoutubeWebContext(includeAuth = true))
+            putJsonArray("channelIds") {
+                effectiveIds.forEach { add(it) }
+            }
+            params?.takeIf { it.isNotBlank() }?.let { put("params", it) }
+        }
+        postJson(
+            url = "$YT_BASE_URL/$endpoint?prettyPrint=false",
+            body = webPayload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "1",
+            clientVersion = YT_WEB_VERSION,
+            includeAuth = true
+        )
     }
 
     /**
@@ -953,8 +1131,11 @@ class InnerTubeClient(
         private const val YT_BASE_URL = "https://www.youtube.com/youtubei/v1"
         private const val WEB_REMIX_VERSION = "1.20260707.12.00"
         private const val YT_WEB_VERSION = "2.20260707.01.00"
+        private const val ANDROID_MUSIC_VERSION = "7.29.52"
         private const val WEB_REMIX_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        private const val ANDROID_MUSIC_USER_AGENT =
+            "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14) gzip"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val VISITOR_DATA_REGEX = Regex("""Cgt[a-zA-Z0-9_%-]+""")
         private val DELEGATED_SESSION_ID_REGEX = Regex(""""DELEGATED_SESSION_ID"\s*:\s*"([^"]+)"""")

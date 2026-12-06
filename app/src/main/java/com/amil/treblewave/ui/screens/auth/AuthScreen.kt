@@ -255,10 +255,13 @@ fun AuthScreen(
 internal fun WebViewLoginView(
     onCookieCaptured: (String) -> Unit,
     onDismiss: () -> Unit,
+    switchAccount: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    var currentUrl by remember { mutableStateOf(GOOGLE_YTM_LOGIN_URL) }
-    var hasCaptured by remember { mutableStateOf(false) }
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val initialUrl = if (switchAccount) GOOGLE_YTM_SWITCH_ACCOUNT_URL else GOOGLE_YTM_LOGIN_URL
+    var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var hasCaptured by remember(initialUrl) { mutableStateOf(false) }
 
     BackHandler(onBack = onDismiss)
 
@@ -281,7 +284,7 @@ internal fun WebViewLoginView(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "Cancel",
+                    text = strings.actionCancel,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
@@ -289,7 +292,7 @@ internal fun WebViewLoginView(
             }
 
             Text(
-                text = "Sign in to YouTube Music",
+                text = if (switchAccount) strings.switchAccountTitle else strings.signInYtmTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
                 maxLines = 1,
@@ -309,7 +312,7 @@ internal fun WebViewLoginView(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "Done",
+                    text = strings.actionDone,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
@@ -365,7 +368,16 @@ internal fun WebViewLoginView(
                         }
                     }
 
-                    loadUrl(GOOGLE_YTM_LOGIN_URL)
+                    if (switchAccount) {
+                        // Clear existing WebView session cookies first so Google presents a clean
+                        // account picker / sign-in flow instead of auto-returning to the previous account.
+                        cookieManager.removeAllCookies {
+                            cookieManager.flush()
+                            loadUrl(GOOGLE_YTM_SWITCH_ACCOUNT_URL)
+                        }
+                    } else {
+                        loadUrl(GOOGLE_YTM_LOGIN_URL)
+                    }
                 }
             }
         )
@@ -374,3 +386,6 @@ internal fun WebViewLoginView(
 
 private const val GOOGLE_YTM_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+
+private const val GOOGLE_YTM_SWITCH_ACCOUNT_URL =
+    "https://accounts.google.com/AccountChooser?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"

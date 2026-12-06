@@ -130,6 +130,7 @@ fun ProfileSettingsScreen(
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
+    var switchAccountMode by remember { mutableStateOf(false) }
     var showEqualizerScreen by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
@@ -165,8 +166,10 @@ fun ProfileSettingsScreen(
             return
         }
         showWebViewLogin = false
+        switchAccountMode = false
+        streamResolver.clearStreamUrlCache()
         isSyncing = true
-        statusFeedback = "Signed in. Fetching account & syncing library..."
+        statusFeedback = strings.actionSyncing
 
         scope.launch {
             val accountName = musicRepository.fetchAccountProfile()
@@ -175,13 +178,13 @@ fun ProfileSettingsScreen(
             isSyncing = false
             statusFeedback = syncResult.fold(
                 onSuccess = { summary ->
-                    "Signed in as $accountName • ${summary.likedSongsCount} liked, " +
-                        "${summary.playlistsCount} playlists, ${summary.albumsCount} albums, " +
-                        "${summary.artistsCount} artists"
+                    "$accountName • ${summary.likedSongsCount} ${strings.labelLikedUnit}, " +
+                        "${summary.playlistsCount} ${strings.tabPlaylists.lowercase()}, " +
+                        "${summary.albumsCount} ${strings.tabAlbums.lowercase()}"
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
-                    "Signed in as $accountName (sync error: ${err.localizedMessage})"
+                    "$accountName (${err.localizedMessage ?: "Sync error"})"
                 }
             )
         }
@@ -190,7 +193,11 @@ fun ProfileSettingsScreen(
     if (showWebViewLogin) {
         WebViewLoginView(
             onCookieCaptured = ::onLoginCookieCaptured,
-            onDismiss = { showWebViewLogin = false },
+            onDismiss = {
+                showWebViewLogin = false
+                switchAccountMode = false
+            },
+            switchAccount = switchAccountMode,
             modifier = modifier
         )
         return
@@ -479,32 +486,19 @@ fun ProfileSettingsScreen(
             statusFeedback = statusFeedback,
             onSignInClick = {
                 statusFeedback = null
+                switchAccountMode = false
                 showWebViewLogin = true
             },
-            onSyncLibraryClick = {
+            onSwitchAccountClick = {
                 if (isSyncing) return@AccountSummaryCard
-                isSyncing = true
-                statusFeedback = strings.actionSyncing
-                scope.launch {
-                    runCatching { musicRepository.fetchAccountProfile() }
-                    val res = musicRepository.syncLibrary()
-                    isSyncing = false
-                    statusFeedback = res.fold(
-                        onSuccess = { summary ->
-                            "Synced ${summary.likedSongsCount} liked • ${summary.playlistsCount} playlists • " +
-                                "${summary.albumsCount} albums • ${summary.artistsCount} artists"
-                        },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            "Sync error: ${err.localizedMessage ?: "Failed"}"
-                        }
-                    )
-                }
+                statusFeedback = null
+                switchAccountMode = true
+                showWebViewLogin = true
             },
             onSignOutClick = {
                 authManager.signOut()
                 appPreferences.addSyncLog("Signed out of Google account")
-                statusFeedback = "Signed out."
+                statusFeedback = null
             }
         )
 
@@ -699,36 +693,14 @@ fun ProfileSettingsScreen(
                 valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
                 onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
             )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Album,
-                title = strings.dynamicColorsTitle,
-                subtitle = strings.dynamicColorsSubtitle,
-                checked = settings.dynamicNowPlayingColors,
-                onCheckedChange = appPreferences::setDynamicNowPlayingColors
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.OndemandVideo,
-                title = strings.highResArtworkTitle,
-                subtitle = if (settings.highResArtwork) {
-                    strings.highResArtworkOnSub
-                } else {
-                    strings.highResArtworkOffSub
-                },
-                checked = settings.highResArtwork,
-                onCheckedChange = appPreferences::setHighResArtwork
-            )
         }
 
         // System Integration (Android Default Links)
-        SettingsSectionCard(title = "System Integration") {
+        SettingsSectionCard(title = strings.sectionSystemIntegration) {
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Share,
-                title = "Open supported links",
-                subtitle = "Set TrebleWave as your default app for YouTube Music & YouTube links",
+                title = strings.openSupportedLinksTitle,
+                subtitle = strings.openSupportedLinksSubtitle,
                 valueLabel = null,
                 onClick = {
                     val pkgUri = Uri.fromParts("package", context.packageName, null)
@@ -786,7 +758,7 @@ private fun AccountSummaryCard(
     isSyncing: Boolean,
     statusFeedback: String?,
     onSignInClick: () -> Unit,
-    onSyncLibraryClick: () -> Unit,
+    onSwitchAccountClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -865,15 +837,15 @@ private fun AccountSummaryCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val syncInteraction = remember { MutableInteractionSource() }
+                        val switchInteraction = remember { MutableInteractionSource() }
                         Button(
-                            onClick = onSyncLibraryClick,
+                            onClick = onSwitchAccountClick,
                             enabled = !isSyncing,
-                            interactionSource = syncInteraction,
+                            interactionSource = switchInteraction,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
-                                .pressScale(syncInteraction),
+                                .pressScale(switchInteraction),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                         ) {
                             if (isSyncing) {
@@ -891,13 +863,13 @@ private fun AccountSummaryCard(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = MaterialSymbolsRounded.Refresh,
+                                    imageVector = MaterialSymbolsRounded.AccountCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = strings.actionSyncLibrary,
+                                    text = strings.actionSwitchAccount,
                                     style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
                                     softWrap = false

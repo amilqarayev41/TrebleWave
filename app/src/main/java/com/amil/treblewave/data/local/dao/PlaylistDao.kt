@@ -85,4 +85,13 @@ interface PlaylistDao {
         """
     )
     suspend fun getTracksForPlaylist(playlistId: String): List<TrackEntity>
+
+    @Query(
+        """
+        SELECT DISTINCT pt.playlistId FROM playlist_tracks pt
+        INNER JOIN tracks t ON t.videoId = pt.videoId
+        WHERE t.downloadState = 'DOWNLOADED'
+        """
+    )
+    suspend fun getPlaylistIdsWithDownloadedTracks(): List<String>
 }

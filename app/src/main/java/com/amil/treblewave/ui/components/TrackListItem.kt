@@ -233,18 +233,19 @@ fun TrackListItem(
                     )
                 }
 
+                val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
                 val subtitle = buildList {
                     add(track.cleanArtist)
                     if (!track.isLocalFile) {
                         when (effectiveDownloadState) {
                             DownloadState.DOWNLOADING -> {
                                 val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
-                                if (pct > 0) add("Downloading $pct%") else add("Downloading...")
+                                if (pct > 0) add("${strings.labelDownloading.removeSuffix("...")} $pct%") else add(strings.labelDownloading)
                             }
-                            DownloadState.DOWNLOADED -> add("Offline")
-                            DownloadState.FAILED -> add("Download failed")
+                            DownloadState.DOWNLOADED -> add(strings.labelOffline)
+                            DownloadState.FAILED -> add(strings.labelDownloadFailed)
                             DownloadState.NOT_DOWNLOADED -> {
-                                if (isCachedOffline) add("Cached")
+                                if (isCachedOffline) add(strings.labelCached)
                             }
                         }
                     }
@@ -364,6 +365,7 @@ fun TrackOptionsBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cs = MaterialTheme.colorScheme
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -429,7 +431,7 @@ fun TrackOptionsBottomSheet(
             if (onPlayClick != null) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.PlayArrow,
-                    label = "Play song",
+                    label = strings.actionPlay,
                     onClick = onPlayClick
                 )
             }
@@ -437,7 +439,7 @@ fun TrackOptionsBottomSheet(
             if (onPlayNext != null) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.PlaylistPlay,
-                    label = "Play next",
+                    label = strings.menuPlayNext,
                     onClick = onPlayNext
                 )
             }
@@ -445,7 +447,7 @@ fun TrackOptionsBottomSheet(
             if (onAddToQueue != null) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.QueueMusic,
-                    label = "Add to queue",
+                    label = strings.menuAddToQueue,
                     onClick = onAddToQueue
                 )
             }
@@ -453,7 +455,7 @@ fun TrackOptionsBottomSheet(
             if (onStartRadio != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Radio,
-                    label = "Start radio",
+                    label = strings.menuStartRadio,
                     onClick = onStartRadio
                 )
             }
@@ -461,7 +463,7 @@ fun TrackOptionsBottomSheet(
             if (onToggleLike != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
-                    label = if (track.isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                    label = if (track.isLiked) strings.menuRemoveFromLiked else strings.menuAddToLiked,
                     tint = if (track.isLiked) cs.primary else cs.onSurface,
                     onClick = onToggleLike
                 )
@@ -470,7 +472,7 @@ fun TrackOptionsBottomSheet(
             if (onAddToPlaylist != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.PlaylistAdd,
-                    label = "Add to playlist",
+                    label = strings.menuAddToPlaylist,
                     onClick = onAddToPlaylist
                 )
             }
@@ -478,7 +480,7 @@ fun TrackOptionsBottomSheet(
             if (onRemoveFromPlaylist != null) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Delete,
-                    label = "Remove from playlist",
+                    label = strings.menuRemoveFromPlaylist,
                     tint = cs.error,
                     onClick = onRemoveFromPlaylist
                 )
@@ -486,13 +488,13 @@ fun TrackOptionsBottomSheet(
 
             if (onToggleDownload != null && !track.isLocalFile) {
                 val downloadLabel = when (effectiveDownloadState) {
-                    DownloadState.NOT_DOWNLOADED -> "Download for offline listening"
+                    DownloadState.NOT_DOWNLOADED -> strings.menuDownload
                     DownloadState.DOWNLOADING -> {
                         val pct = downloadProgress?.percentDownloaded?.toInt() ?: 0
-                        "Downloading ($pct%) — Tap to cancel"
+                        "${strings.labelDownloading.removeSuffix("...")} ($pct%)"
                     }
-                    DownloadState.DOWNLOADED -> "Remove offline download"
-                    DownloadState.FAILED -> "Retry offline download"
+                    DownloadState.DOWNLOADED -> strings.menuRemoveDownload
+                    DownloadState.FAILED -> strings.actionRetry
                 }
                 val downloadIcon = when (effectiveDownloadState) {
                     DownloadState.DOWNLOADED -> MaterialSymbolsRounded.DownloadDone
@@ -508,9 +510,9 @@ fun TrackOptionsBottomSheet(
 
             if (onSleepTimerClick != null) {
                 val timerText = if (!sleepTimerBadge.isNullOrBlank()) {
-                    "Sleep timer • $sleepTimerBadge"
+                    "${strings.menuSleepTimer} • $sleepTimerBadge"
                 } else {
-                    "Sleep timer"
+                    strings.menuSleepTimer
                 }
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Bedtime,
@@ -522,7 +524,7 @@ fun TrackOptionsBottomSheet(
             if (onGoToArtist != null && !track.isLocalFile && !track.artist.equals("Unknown Artist", ignoreCase = true)) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Person,
-                    label = "Go to artist",
+                    label = strings.menuGoToArtist,
                     onClick = onGoToArtist
                 )
             }
@@ -530,7 +532,7 @@ fun TrackOptionsBottomSheet(
             if (onGoToAlbum != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Album,
-                    label = "Go to album",
+                    label = strings.menuGoToAlbum,
                     onClick = onGoToAlbum
                 )
             }
@@ -538,7 +540,7 @@ fun TrackOptionsBottomSheet(
             if (onShareTrack != null && !track.isLocalFile) {
                 SheetOptionRow(
                     icon = MaterialSymbolsRounded.Share,
-                    label = "Share",
+                    label = strings.menuShare,
                     onClick = onShareTrack
                 )
             }

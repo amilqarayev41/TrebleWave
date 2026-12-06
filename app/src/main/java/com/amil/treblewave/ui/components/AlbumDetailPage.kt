@@ -508,7 +508,7 @@ fun AlbumDetailPage(
                             val secondarySub = when {
                                 primaryHasCount && secondaryHasCount -> null
                                 secondaryCandidate != null -> secondaryCandidate
-                                !primaryHasCount && tracks.isNotEmpty() -> "${tracks.size} songs"
+                                !primaryHasCount && tracks.isNotEmpty() -> "${tracks.size} ${com.amil.treblewave.ui.i18n.LocalAppStrings.current.labelSongsUnit}"
                                 else -> null
                             }
 
@@ -540,6 +540,7 @@ fun AlbumDetailPage(
                                 Spacer(modifier = Modifier.height(18.dp))
 
                                 val activeQueue = displayedTracks.ifEmpty { tracks }
+                                val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
@@ -566,7 +567,7 @@ fun AlbumDetailPage(
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Play",
+                                                text = strings.actionPlay,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false
@@ -597,7 +598,7 @@ fun AlbumDetailPage(
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Shuffle",
+                                                text = strings.actionShuffle,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false
@@ -1067,7 +1068,7 @@ private fun OtherVersionsCarouselSection(
         HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Other versions",
+            text = com.amil.treblewave.ui.i18n.LocalAppStrings.current.albumOtherVersions,
             style = MaterialTheme.typography.titleLarge,
             color = cs.onSurface,
             modifier = Modifier.padding(horizontal = 16.dp)

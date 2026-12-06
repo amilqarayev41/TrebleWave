@@ -3033,6 +3033,208 @@ object InnerTubeParser {
         return resolvedLyrics to footerText
     }
 
+    /**
+     * Parses official time-synced lyrics from YouTube Music `ANDROID_MUSIC` `/browse` (`MPLYt_...`):
+     * `timedLyricsModel.lyricsData.timedLyricsData[]` -> `(List<SyncedLyricLine>, sourceMessage)`.
+     */
+    fun parseSyncedYtmLyricsBrowse(root: JsonObject): Pair<List<SyncedLyricLine>, String?>? {
+        var syncedLines: List<SyncedLyricLine>? = null
+        var sourceMessage: String? = null
+
+        fun visit(node: JsonElement?) {
+            if (syncedLines != null) return
+            when (node) {
+                is JsonObject -> {
+                    val lyricsDataObj = node["timedLyricsModel"]?.jsonObject
+                        ?.get("lyricsData")?.jsonObject
+                        ?: node["lyricsData"]?.jsonObject
+                    val timedArr = lyricsDataObj?.get("timedLyricsData")?.jsonArray
+                    if (timedArr != null && timedArr.isNotEmpty()) {
+                        val parsed = mutableListOf<SyncedLyricLine>()
+                        for (entry in timedArr) {
+                            val obj = entry as? JsonObject ?: continue
+                            val text = obj["lyricLine"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            val cue = obj["cueRange"]?.jsonObject
+                            val startMs = cue?.get("startTimeMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                                ?: obj["startTimeMilliseconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                                ?: continue
+                            parsed.add(SyncedLyricLine(timeMs = startMs.coerceAtLeast(0L), text = text))
+                        }
+                        if (parsed.isNotEmpty()) {
+                            syncedLines = parsed.sortedBy { it.timeMs }
+                            sourceMessage = lyricsDataObj["sourceMessage"]?.jsonPrimitive?.contentOrNull
+                                ?.trim()?.takeIf { it.isNotBlank() }
+                            return
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        val lines = syncedLines ?: return null
+        return lines to sourceMessage
+    }
+
+    data class TrackUnlikeMeta(
+        val candidateVideoIds: Set<String> = emptySet(),
+        val removeLikeParams: String? = null,
+        val removeFeedbackToken: String? = null
+    )
+
+    /**
+     * Extracts exact `likeEndpoint` (`status == "INDIFFERENT"`), `removeLikeParams`, counterpart
+     * `videoId`, and library-remove feedback tokens from an authenticated `/next` response.
+     */
+    fun extractTrackUnlikeMetaFromNext(root: JsonObject, targetVideoId: String): TrackUnlikeMeta {
+        val candidateIds = linkedSetOf(targetVideoId)
+        var removeParams: String? = null
+        var removeFeedback: String? = null
+
+        extractCounterpartAtvVideoId(root, targetVideoId)?.takeIf { it.isNotBlank() }?.let {
+            candidateIds.add(it)
+        }
+
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["likeEndpoint"]?.jsonObject?.let { ep ->
+                        val status = ep["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val vid = ep["target"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                        val params = ep["removeLikeParams"]?.jsonPrimitive?.contentOrNull
+                            ?: ep["params"]?.jsonPrimitive?.contentOrNull
+                        if (status.equals("INDIFFERENT", ignoreCase = true)) {
+                            if (!vid.isNullOrBlank()) candidateIds.add(vid)
+                            if (removeParams == null && !params.isNullOrBlank()) {
+                                removeParams = params
+                            }
+                        } else if (!params.isNullOrBlank() && removeParams == null && ep["removeLikeParams"] != null) {
+                            removeParams = ep["removeLikeParams"]?.jsonPrimitive?.contentOrNull
+                        }
+                    }
+                    node["toggleMenuServiceItemRenderer"]?.jsonObject?.let { toggle ->
+                        val defaultIcon = toggle["defaultIcon"]?.jsonObject?.get("iconType")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val toggledIcon = toggle["toggledIcon"]?.jsonObject?.get("iconType")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (defaultIcon == "LIBRARY_SAVED" || defaultIcon == "LIBRARY_REMOVE") {
+                            val fb = toggle["defaultServiceEndpoint"]?.jsonObject
+                                ?.get("feedbackEndpoint")?.jsonObject
+                                ?.get("feedbackToken")?.jsonPrimitive?.contentOrNull
+                            if (removeFeedback == null && !fb.isNullOrBlank()) removeFeedback = fb
+                        } else if (toggledIcon == "LIBRARY_SAVED" || toggledIcon == "LIBRARY_REMOVE") {
+                            val fb = toggle["toggledServiceEndpoint"]?.jsonObject
+                                ?.get("feedbackEndpoint")?.jsonObject
+                                ?.get("feedbackToken")?.jsonPrimitive?.contentOrNull
+                            if (removeFeedback == null && !fb.isNullOrBlank()) removeFeedback = fb
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        return TrackUnlikeMeta(
+            candidateVideoIds = candidateIds,
+            removeLikeParams = removeParams,
+            removeFeedbackToken = removeFeedback
+        )
+    }
+
+    data class ArtistSubscriptionEndpoints(
+        val channelIds: List<String> = emptyList(),
+        val subscribeParams: String? = null,
+        val unsubscribeParams: String? = null
+    )
+
+    /**
+     * Extracts authoritative `subscribeEndpoint` / `unsubscribeEndpoint` `channelIds` and `params`
+     * from an authenticated artist `/browse` response so subscribe & unsubscribe always stick server-side.
+     */
+    fun extractArtistSubscriptionEndpoints(root: JsonObject): ArtistSubscriptionEndpoints {
+        val channelIds = linkedSetOf<String>()
+        var subParams: String? = null
+        var unsubParams: String? = null
+
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["subscribeButtonRenderer"]?.jsonObject?.let { btn ->
+                        btn["channelId"]?.jsonPrimitive?.contentOrNull
+                            ?.removePrefix("MPLA")?.trim()
+                            ?.takeIf { it.startsWith("UC") }
+                            ?.let { channelIds.add(it) }
+                    }
+                    node["subscribeEndpoint"]?.jsonObject?.let { ep ->
+                        ep["channelIds"]?.jsonArray?.forEach { elem ->
+                            elem.jsonPrimitive.contentOrNull
+                                ?.removePrefix("MPLA")?.trim()
+                                ?.takeIf { it.startsWith("UC") }
+                                ?.let { channelIds.add(it) }
+                        }
+                        if (subParams == null) {
+                            subParams = ep["params"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        }
+                    }
+                    node["unsubscribeEndpoint"]?.jsonObject?.let { ep ->
+                        ep["channelIds"]?.jsonArray?.forEach { elem ->
+                            elem.jsonPrimitive.contentOrNull
+                                ?.removePrefix("MPLA")?.trim()
+                                ?.takeIf { it.startsWith("UC") }
+                                ?.let { channelIds.add(it) }
+                        }
+                        if (unsubParams == null) {
+                            unsubParams = ep["params"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root)
+        return ArtistSubscriptionEndpoints(
+            channelIds = channelIds.toList(),
+            subscribeParams = subParams,
+            unsubscribeParams = unsubParams
+        )
+    }
+
+    /**
+     * Extracts `removeLikeParams` / `params` from an authenticated album `/browse` response's
+     * `likeEndpoint` (`status == "INDIFFERENT"`) so album un-saving works reliably.
+     */
+    fun extractAlbumRemoveLikeParams(root: JsonObject): String? {
+        var found: String? = null
+        fun visit(node: JsonElement?) {
+            if (found != null) return
+            when (node) {
+                is JsonObject -> {
+                    node["likeEndpoint"]?.jsonObject?.let { ep ->
+                        val status = ep["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val hasPlaylistTarget = ep["target"]?.jsonObject?.get("playlistId") != null
+                        if (hasPlaylistTarget && status.equals("INDIFFERENT", ignoreCase = true)) {
+                            found = ep["removeLikeParams"]?.jsonPrimitive?.contentOrNull
+                                ?: ep["params"]?.jsonPrimitive?.contentOrNull
+                            if (found != null) return
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+        visit(root)
+        return found
+    }
+
     private val LRC_LINE_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)""")
 
     /**

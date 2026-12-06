@@ -159,7 +159,7 @@ fun ArtistDetailPage(
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (isSubscribed) "Subscribed" else "Subscribe",
+                        text = if (isSubscribed) com.amil.treblewave.ui.i18n.LocalAppStrings.current.actionSubscribed else com.amil.treblewave.ui.i18n.LocalAppStrings.current.actionSubscribe,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
@@ -170,6 +170,7 @@ fun ArtistDetailPage(
 
         HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
+        val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
         when {
             isLoading && artistPage == null -> {
                 Box(
@@ -203,7 +204,7 @@ fun ArtistDetailPage(
                                 textAlign = TextAlign.Center
                             )
                             FilledTonalButton(onClick = onRetry) {
-                                Text("Retry")
+                                Text(strings.actionRetry)
                             }
                         }
                     }
@@ -225,7 +226,7 @@ fun ArtistDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
-                    item(key = "artist_banner_header") {
+                    item(key = "artist_banner_header", contentType = "header") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -298,7 +299,7 @@ fun ArtistDetailPage(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "Play",
+                                            text = strings.actionPlay,
                                             style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
@@ -328,7 +329,7 @@ fun ArtistDetailPage(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "Shuffle",
+                                            text = strings.actionShuffle,
                                             style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
@@ -394,7 +395,7 @@ fun ArtistDetailPage(
                                 if (isBioTruncated || isBioExpanded || bio.length > 140) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = if (isBioExpanded) "Show less" else "Read more",
+                                        text = if (isBioExpanded) strings.actionShowLess else strings.actionShowMore,
                                         style = MaterialTheme.typography.labelLarge,
                                         color = cs.primary,
                                         modifier = Modifier
@@ -422,9 +423,9 @@ fun ArtistDetailPage(
                     }
 
                     if (topSongs.isNotEmpty()) {
-                        item(key = "top_songs_header") {
+                        item(key = "top_songs_header", contentType = "section_title") {
                             Text(
-                                text = "Top Songs",
+                                text = strings.artistTopSongs,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = cs.onSurface,
                                 modifier = Modifier.padding(
@@ -438,7 +439,8 @@ fun ArtistDetailPage(
 
                         itemsIndexed(
                             items = topSongs,
-                            key = { _, track -> "artist_song_${track.videoId}" }
+                            key = { _, track -> "artist_song_${track.videoId}" },
+                            contentType = { _, _ -> "track_row" }
                         ) { index, track ->
                             TrackListItem(
                                 track = track,
@@ -453,9 +455,9 @@ fun ArtistDetailPage(
                     }
 
                     if (albums.isNotEmpty()) {
-                        item(key = "discography_albums_section") {
+                        item(key = "discography_albums_section", contentType = "carousel") {
                             DiscographyCarouselSection(
-                                title = "Albums",
+                                title = strings.tabAlbums,
                                 items = albums,
                                 onAlbumClick = onAlbumClick
                             )
@@ -463,9 +465,9 @@ fun ArtistDetailPage(
                     }
 
                     if (singlesAndEps.isNotEmpty()) {
-                        item(key = "discography_singles_section") {
+                        item(key = "discography_singles_section", contentType = "carousel") {
                             DiscographyCarouselSection(
-                                title = "Singles & EPs",
+                                title = strings.artistSingles,
                                 items = singlesAndEps,
                                 onAlbumClick = onAlbumClick
                             )

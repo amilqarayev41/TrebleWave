@@ -275,17 +275,6 @@ fun HomeScreen(
                         val recentColumns = remember(feed.recents) {
                             feed.recents.chunked(4)
                         }
-                        // Ensure every playlist/album ID gets a shared element key on its first shelf only
-                        val sharedOwnerByPlaylistId = remember(feed) {
-                            val map = mutableMapOf<String, String>()
-                            feed.newReleases.forEach { map.putIfAbsent(it.playlistId, "new_rel") }
-                            feed.recommendedAlbums.forEach { map.putIfAbsent(it.playlistId, "rec_album") }
-                            feed.fromYourLibrary.forEach { map.putIfAbsent(it.playlistId, "from_lib") }
-                            feed.fromTheCommunity.forEach { map.putIfAbsent(it.playlistId, "community") }
-                            feed.featuredPlaylists.forEach { map.putIfAbsent(it.playlistId, "feat") }
-                            feed.mixesForYou.forEach { map.putIfAbsent(it.playlistId, "mix") }
-                            map
-                        }
                         val pullRefreshState = rememberPullToRefreshState()
 
                         PullToRefreshBox(
@@ -312,11 +301,11 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
                             ) {
-                                item(key = "home_brand_header") {
+                                item(key = "home_brand_header", contentType = "brand_header") {
                                     TrebleWaveBrandHeader()
                                 }
 
-                                item(key = "home_mood_chips") {
+                                item(key = "home_mood_chips", contentType = "mood_chips") {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         HomeMoodChipsRow(
                                             moodChips = feed.moodChips,
@@ -341,7 +330,7 @@ fun HomeScreen(
 
                                 // 1. Recents
                                 if (recentColumns.isNotEmpty()) {
-                                    item(key = "section_recents") {
+                                    item(key = "section_recents", contentType = "recents_shelf") {
                                         HomeSectionTitle(title = strings.sectionRecents)
                                         LazyRow(
                                             contentPadding = PaddingValues(end = 24.dp),
@@ -349,7 +338,8 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = recentColumns,
-                                                key = { col -> "recent_col_${col.firstOrNull()?.videoId}" }
+                                                key = { col -> "recent_col_${col.firstOrNull()?.videoId}" },
+                                                contentType = { "recent_col" }
                                             ) { columnTracks ->
                                                 Column(
                                                     modifier = Modifier.width(324.dp)
@@ -374,7 +364,7 @@ fun HomeScreen(
 
                                 // 2. New releases
                                 if (feed.newReleases.isNotEmpty()) {
-                                    item(key = "section_new_releases") {
+                                    item(key = "section_new_releases", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionNewReleases)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -382,14 +372,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.newReleases,
-                                                key = { "new_rel_${it.playlistId}" }
+                                                key = { "new_rel_${it.playlistId}" },
+                                                contentType = { "album_card" }
                                             ) { release ->
                                                 HomeAlbumCard(
                                                     album = release,
-                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[release.playlistId] == "new_rel") {
-                                                        "artwork_${release.playlistId}"
-                                                    } else null,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openAlbumOrPlaylist(release) }
                                                 )
                                             }
@@ -399,7 +386,7 @@ fun HomeScreen(
 
                                 // 3. Top picks for you
                                 if (feed.topPicks.isNotEmpty()) {
-                                    item(key = "section_top_picks") {
+                                    item(key = "section_top_picks", contentType = "media_shelf") {
                                         val title = uiState.activeFeedMood?.let { "${it.title} • ${strings.sectionTopPicks}" }
                                             ?: strings.sectionTopPicks
                                         HomeSectionTitle(title = title)
@@ -409,7 +396,8 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.topPicks,
-                                                key = { "top_pick_${it.videoId}" }
+                                                key = { "top_pick_${it.videoId}" },
+                                                contentType = { "song_card" }
                                             ) { track ->
                                                 TopPickSongCard(
                                                     track = track,
@@ -422,7 +410,7 @@ fun HomeScreen(
 
                                 // 4. Your favourite artists
                                 if (feed.favouriteArtists.isNotEmpty()) {
-                                    item(key = "section_favourite_artists") {
+                                    item(key = "section_favourite_artists", contentType = "artist_shelf") {
                                         HomeSectionTitle(title = strings.sectionFavouriteArtists)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -430,12 +418,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.favouriteArtists,
-                                                key = { "fav_artist_${it.artistId}" }
+                                                key = { "fav_artist_${it.artistId}" },
+                                                contentType = { "artist_circle" }
                                             ) { artist ->
                                                 FavouriteArtistCircleItem(
                                                     artist = artist,
-                                                    sharedArtworkKey = "artwork_${artist.artistId}",
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openArtist(artist) }
                                                 )
                                             }
@@ -445,7 +432,7 @@ fun HomeScreen(
 
                                 // 5. Albums you might like
                                 if (feed.recommendedAlbums.isNotEmpty()) {
-                                    item(key = "section_recommended_albums") {
+                                    item(key = "section_recommended_albums", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionRecommendedAlbums)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -453,14 +440,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.recommendedAlbums,
-                                                key = { "rec_album_${it.playlistId}" }
+                                                key = { "rec_album_${it.playlistId}" },
+                                                contentType = { "album_card" }
                                             ) { album ->
                                                 HomeAlbumCard(
                                                     album = album,
-                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[album.playlistId] == "rec_album") {
-                                                        "artwork_${album.playlistId}"
-                                                    } else null,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openAlbumOrPlaylist(album) }
                                                 )
                                             }
@@ -470,7 +454,7 @@ fun HomeScreen(
 
                                 // 6. Trendings for you
                                 if (feed.trendingsForYou.isNotEmpty()) {
-                                    item(key = "section_trendings_for_you") {
+                                    item(key = "section_trendings_for_you", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionTrendingsForYou)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -478,7 +462,8 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.trendingsForYou,
-                                                key = { "trending_${it.videoId}" }
+                                                key = { "trending_${it.videoId}" },
+                                                contentType = { "song_card" }
                                             ) { track ->
                                                 TopPickSongCard(
                                                     track = track,
@@ -491,7 +476,7 @@ fun HomeScreen(
 
                                 // 7. From your library
                                 if (feed.fromYourLibrary.isNotEmpty()) {
-                                    item(key = "section_from_your_library") {
+                                    item(key = "section_from_your_library", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionFromYourLibrary)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -499,23 +484,17 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.fromYourLibrary,
-                                                key = { "from_lib_${it.playlistId}" }
+                                                key = { "from_lib_${it.playlistId}" },
+                                                contentType = { if (it.isAlbum) "album_card" else "playlist_card" }
                                             ) { item ->
-                                                val key = if (sharedOwnerByPlaylistId[item.playlistId] == "from_lib") {
-                                                    "artwork_${item.playlistId}"
-                                                } else null
                                                 if (item.isAlbum) {
                                                     HomeAlbumCard(
                                                         album = item,
-                                                        sharedArtworkKey = key,
-                                                        animatedVisibilityScope = animatedVisibilityScope,
                                                         onClick = { viewModel.openAlbumOrPlaylist(item) }
                                                     )
                                                 } else {
                                                     HomePlaylistCard(
                                                         playlist = item,
-                                                        sharedArtworkKey = key,
-                                                        animatedVisibilityScope = animatedVisibilityScope,
                                                         onClick = { viewModel.openAlbumOrPlaylist(item) }
                                                     )
                                                 }
@@ -526,7 +505,7 @@ fun HomeScreen(
 
                                 // 8. From the community
                                 if (feed.fromTheCommunity.isNotEmpty()) {
-                                    item(key = "section_from_the_community") {
+                                    item(key = "section_from_the_community", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionFromTheCommunity)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -534,14 +513,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.fromTheCommunity,
-                                                key = { "community_${it.playlistId}" }
+                                                key = { "community_${it.playlistId}" },
+                                                contentType = { "playlist_card" }
                                             ) { playlist ->
                                                 HomePlaylistCard(
                                                     playlist = playlist,
-                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[playlist.playlistId] == "community") {
-                                                        "artwork_${playlist.playlistId}"
-                                                    } else null,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openAlbumOrPlaylist(playlist) }
                                                 )
                                             }
@@ -551,7 +527,7 @@ fun HomeScreen(
 
                                 // 9. Forgotten favorites
                                 if (feed.forgottenFavorites.isNotEmpty()) {
-                                    item(key = "section_forgotten_favorites") {
+                                    item(key = "section_forgotten_favorites", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionForgottenFavorites)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -559,7 +535,8 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.forgottenFavorites,
-                                                key = { "forgotten_${it.videoId}" }
+                                                key = { "forgotten_${it.videoId}" },
+                                                contentType = { "song_card" }
                                             ) { track ->
                                                 TopPickSongCard(
                                                     track = track,
@@ -572,7 +549,7 @@ fun HomeScreen(
 
                                 // 10. Featured playlists
                                 if (feed.featuredPlaylists.isNotEmpty()) {
-                                    item(key = "section_featured_playlists") {
+                                    item(key = "section_featured_playlists", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionFeaturedPlaylists)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -580,14 +557,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.featuredPlaylists,
-                                                key = { "feat_playlist_${it.playlistId}" }
+                                                key = { "feat_playlist_${it.playlistId}" },
+                                                contentType = { "playlist_card" }
                                             ) { playlist ->
                                                 HomePlaylistCard(
                                                     playlist = playlist,
-                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[playlist.playlistId] == "feat") {
-                                                        "artwork_${playlist.playlistId}"
-                                                    } else null,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openAlbumOrPlaylist(playlist) }
                                                 )
                                             }
@@ -597,7 +571,7 @@ fun HomeScreen(
 
                                 // 11. Mixes for you
                                 if (feed.mixesForYou.isNotEmpty()) {
-                                    item(key = "section_mixes_for_you") {
+                                    item(key = "section_mixes_for_you", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionMixesForYou)
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -605,14 +579,11 @@ fun HomeScreen(
                                         ) {
                                             items(
                                                 items = feed.mixesForYou,
-                                                key = { "mix_${it.playlistId}" }
+                                                key = { "mix_${it.playlistId}" },
+                                                contentType = { "playlist_card" }
                                             ) { mix ->
                                                 HomePlaylistCard(
                                                     playlist = mix,
-                                                    sharedArtworkKey = if (sharedOwnerByPlaylistId[mix.playlistId] == "mix") {
-                                                        "artwork_${mix.playlistId}"
-                                                    } else null,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
                                                     onClick = { viewModel.openAlbumOrPlaylist(mix) }
                                                 )
                                             }
@@ -623,7 +594,7 @@ fun HomeScreen(
                                 // Show pulsing gray loading placeholders for remote sections while
                                 // initial YouTube Music feed is still loading (e.g. when local Recents loaded first)
                                 if (uiState.isLoading && !uiState.hasLoadedRemoteFeed) {
-                                    item(key = "remote_sections_loading_skeleton") {
+                                    item(key = "remote_sections_loading_skeleton", contentType = "skeleton") {
                                         HomeRemoteSectionsSkeletonBlock()
                                     }
                                 }
@@ -869,18 +840,19 @@ private fun HomeMoodChipsRow(
     onMoodSelected: (HomeMoodChip?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item(key = "mood_chip_all") {
+        item(key = "mood_chip_all", contentType = "mood_chip") {
             val isAllSelected = selectedMood == null
             FilterChip(
                 selected = isAllSelected,
                 onClick = { onMoodSelected(null) },
                 label = {
                     Text(
-                        text = "All",
+                        text = strings.filterAll,
                         style = MaterialTheme.typography.labelLarge
                     )
                 },
@@ -912,7 +884,8 @@ private fun HomeMoodChipsRow(
 
         items(
             items = moodChips,
-            key = { "mood_chip_${it.title}" }
+            key = { "mood_chip_${it.title}" },
+            contentType = { "mood_chip" }
         ) { chip ->
             val isSelected = selectedMood?.title.equals(chip.title, ignoreCase = true)
             FilterChip(
@@ -961,22 +934,13 @@ private fun TrebleWaveBrandHeader() {
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            modifier = Modifier.size(40.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = cs.primaryContainer,
-            contentColor = cs.onPrimaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_music_note),
-                    contentDescription = "TrebleWave Logo",
-                    tint = cs.onPrimaryContainer,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+        Icon(
+            painter = painterResource(id = R.drawable.ic_music_note),
+            contentDescription = "TrebleWave Logo",
+            tint = cs.primary,
+            modifier = Modifier.size(30.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = "TrebleWave",
             style = MaterialTheme.typography.headlineMedium,
@@ -1004,50 +968,48 @@ private fun TopPickSongCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    Surface(
+    Column(
         modifier = Modifier
             .width(136.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.surfaceContainerLow)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
                 onClick = onClick
-            ),
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainerLow,
-        tonalElevation = 1.dp
-    ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            ArtworkImage(
-                videoId = track.videoId,
-                thumbnailUrl = track.thumbnailUrl,
-                contentDescription = track.title,
-                cornerRadius = 12.dp,
-                targetSizePx = 256,
-                modifier = Modifier.size(120.dp)
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            .padding(8.dp)
+    ) {
+        ArtworkImage(
+            videoId = track.videoId,
+            thumbnailUrl = track.thumbnailUrl,
+            contentDescription = track.title,
+            cornerRadius = 12.dp,
+            targetSizePx = 256,
+            modifier = Modifier.size(120.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = track.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (track.isExplicit) {
+                com.amil.treblewave.ui.components.ExplicitBadge(
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
             Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = cs.onSurface,
+                text = track.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (track.isExplicit) {
-                    com.amil.treblewave.ui.components.ExplicitBadge(
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                }
-                Text(
-                    text = track.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
@@ -1055,8 +1017,6 @@ private fun TopPickSongCard(
 @Composable
 private fun FavouriteArtistCircleItem(
     artist: ArtistItem,
-    sharedArtworkKey: String? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
@@ -1078,12 +1038,7 @@ private fun FavouriteArtistCircleItem(
             cornerRadius = 52.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Person,
-            modifier = Modifier
-                .size(104.dp)
-                .sharedArtworkElement(
-                    key = sharedArtworkKey,
-                    animatedVisibilityScope = animatedVisibilityScope
-                )
+            modifier = Modifier.size(104.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -1100,62 +1055,53 @@ private fun FavouriteArtistCircleItem(
 @Composable
 private fun HomeAlbumCard(
     album: Playlist,
-    sharedArtworkKey: String? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    Surface(
+    Column(
         modifier = Modifier
             .width(136.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.surfaceContainerLow)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                 onClick = onClick
-            ),
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainerLow,
-        tonalElevation = 1.dp
-    ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            ArtworkImage(
-                videoId = null,
-                thumbnailUrl = album.thumbnailUrl,
-                contentDescription = album.title,
-                cornerRadius = 12.dp,
-                targetSizePx = 256,
-                placeholderIcon = MaterialSymbolsRounded.Album,
-                modifier = Modifier
-                    .size(120.dp)
-                    .sharedArtworkElement(
-                        key = sharedArtworkKey,
-                        animatedVisibilityScope = animatedVisibilityScope
-                    )
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            .padding(8.dp)
+    ) {
+        ArtworkImage(
+            videoId = null,
+            thumbnailUrl = album.thumbnailUrl,
+            contentDescription = album.title,
+            cornerRadius = 12.dp,
+            targetSizePx = 256,
+            placeholderIcon = MaterialSymbolsRounded.Album,
+            modifier = Modifier.size(120.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (album.isExplicit) {
+                com.amil.treblewave.ui.components.ExplicitBadge(
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
             Text(
-                text = album.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = cs.onSurface,
+                text = album.cleanArtistSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (album.isExplicit) {
-                    com.amil.treblewave.ui.components.ExplicitBadge(
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                }
-                Text(
-                    text = album.cleanArtistSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
@@ -1163,47 +1109,38 @@ private fun HomeAlbumCard(
 @Composable
 private fun HomePlaylistCard(
     playlist: Playlist,
-    sharedArtworkKey: String? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    Surface(
+    Column(
         modifier = Modifier
             .width(136.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.surfaceContainerLow)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
                 onClick = onClick
-            ),
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainerLow,
-        tonalElevation = 1.dp
+            )
+            .padding(8.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            ArtworkImage(
-                videoId = null,
-                thumbnailUrl = playlist.thumbnailUrl,
-                contentDescription = playlist.title,
-                cornerRadius = 12.dp,
-                targetSizePx = 256,
-                placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-                modifier = Modifier
-                    .size(120.dp)
-                    .sharedArtworkElement(
-                        key = sharedArtworkKey,
-                        animatedVisibilityScope = animatedVisibilityScope
-                    )
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = playlist.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        ArtworkImage(
+            videoId = null,
+            thumbnailUrl = playlist.thumbnailUrl,
+            contentDescription = playlist.title,
+            cornerRadius = 12.dp,
+            targetSizePx = 256,
+            placeholderIcon = MaterialSymbolsRounded.QueueMusic,
+            modifier = Modifier.size(120.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = playlist.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -96,6 +96,7 @@ fun CollectionOptionsBottomSheet(
     onShare: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val isAlbum = collection.isAlbum &&
         !collection.playlistId.startsWith("VL") &&
         !collection.playlistId.startsWith("PL") &&
@@ -141,7 +142,7 @@ fun CollectionOptionsBottomSheet(
                     )
                     Text(
                         text = collection.cleanArtistSubtitle
-                            ?: if (isAlbum) "Album" else "Playlist",
+                            ?: if (isAlbum) strings.labelAlbum else strings.labelPlaylist,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -157,34 +158,34 @@ fun CollectionOptionsBottomSheet(
 
             ContextMenuActionRow(
                 icon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
-                label = if (isAlbum) "Open album" else "Open playlist",
+                label = if (isAlbum) strings.menuOpenAlbum else strings.menuOpenPlaylist,
                 onClick = onOpen
             )
             if (onPlay != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.PlayArrow,
-                    label = "Play",
+                    label = strings.actionPlay,
                     onClick = onPlay
                 )
             }
             if (onShuffle != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Shuffle,
-                    label = "Shuffle",
+                    label = strings.actionShuffle,
                     onClick = onShuffle
                 )
             }
             if (onDownloadAll != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Download,
-                    label = if (isAlbum) "Download album" else "Download playlist",
+                    label = if (isAlbum) strings.menuDownloadAlbum else strings.menuDownloadPlaylist,
                     onClick = onDownloadAll
                 )
             }
             if (hasDownloadedTracks && onDeleteDownloadedCollection != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Delete,
-                    label = if (isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                    label = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
                     tint = MaterialTheme.colorScheme.error,
                     onClick = onDeleteDownloadedCollection
                 )
@@ -192,14 +193,14 @@ fun CollectionOptionsBottomSheet(
             if (onToggleSave != null) {
                 ContextMenuActionRow(
                     icon = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
-                    label = if (isSaved) "Remove from library" else "Save to library",
+                    label = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
                     onClick = onToggleSave
                 )
             }
             if (onShare != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Share,
-                    label = "Share",
+                    label = strings.menuShare,
                     onClick = onShare
                 )
             }
@@ -218,6 +219,7 @@ fun ArtistOptionsBottomSheet(
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -257,7 +259,7 @@ fun ArtistOptionsBottomSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = artist.subtitle?.takeIf { it.isNotBlank() } ?: "Artist",
+                        text = artist.subtitle?.takeIf { it.isNotBlank() } ?: strings.labelArtist,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -273,17 +275,17 @@ fun ArtistOptionsBottomSheet(
 
             ContextMenuActionRow(
                 icon = MaterialSymbolsRounded.Person,
-                label = "Go to artist",
+                label = strings.menuGoToArtist,
                 onClick = onOpen
             )
             ContextMenuActionRow(
                 icon = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
-                label = if (isSubscribed) "Unsubscribe" else "Subscribe",
+                label = if (isSubscribed) strings.actionUnsubscribe else strings.actionSubscribe,
                 onClick = onToggleSubscribe
             )
             ContextMenuActionRow(
                 icon = MaterialSymbolsRounded.Share,
-                label = "Share",
+                label = strings.menuShare,
                 onClick = onShare
             )
         }

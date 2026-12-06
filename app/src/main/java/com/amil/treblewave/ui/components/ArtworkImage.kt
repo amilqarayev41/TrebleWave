@@ -4,12 +4,13 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,9 +31,7 @@ import com.amil.treblewave.domain.util.ThumbnailUtils
 import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
-import com.amil.treblewave.ui.motion.ShimmerBox
 import com.amil.treblewave.ui.motion.TrebleMotion
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
 
@@ -48,12 +47,14 @@ fun ArtworkImage(
 ) {
     val artworkLoader = LocalArtworkLoader.current
     val reducedMotion = LocalReducedMotion.current
-    val identityKey = ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
-        ?: thumbnailUrl?.takeIf { it.isNotBlank() }
-        ?: videoId
+    val identityKey = remember(thumbnailUrl, videoId) {
+        ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
+            ?: thumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: videoId
+    }
 
-    // Synchronously check in-memory cache (including 512px preview for 1080px detail headers)
-    // during composition so cached images render immediately on frame 0 without flashing a placeholder.
+    // Synchronously check in-memory cache during composition so cached images render immediately
+    // on frame 0 with zero animation or placeholder overhead.
     val memCached = remember(identityKey, targetSizePx, artworkLoader) {
         artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
@@ -64,8 +65,6 @@ fun ArtworkImage(
     val startedFromCache = remember(identityKey) { memCached != null }
 
     val effectiveBitmap = asyncBitmap ?: memCached
-    val isLoadingRemote = effectiveBitmap == null &&
-        (!thumbnailUrl.isNullOrBlank() || !videoId.isNullOrBlank())
 
     LaunchedEffect(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
         if (artworkLoader == null) return@LaunchedEffect
@@ -92,55 +91,47 @@ fun ArtworkImage(
         }
     }
 
-    // 200ms GPU crossfade only for freshly loaded async images; instant 1f for cached bitmaps
-    val imageAlpha by animateFloatAsState(
-        targetValue = if (effectiveBitmap != null) 1f else 0f,
-        animationSpec = if (startedFromCache || reducedMotion) {
-            tween(durationMillis = 0)
-        } else {
-            tween(durationMillis = TrebleMotion.IMAGE_CROSSFADE_MS)
-        },
-        label = "artwork_crossfade_alpha"
-    )
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val cs = MaterialTheme.colorScheme
+    val imageBitmap = remember(effectiveBitmap) { effectiveBitmap?.asImageBitmap() }
 
-    val shape = RoundedCornerShape(cornerRadius)
-
-    Surface(
-        modifier = modifier.clip(shape),
-        shape = shape,
-        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(cs.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            if (effectiveBitmap == null || imageAlpha < 0.99f) {
-                if (isLoadingRemote) {
-                    ShimmerBox(
-                        modifier = Modifier.fillMaxSize(),
-                        shape = shape
-                    )
-                }
-                Icon(
-                    imageVector = placeholderIcon,
-                    contentDescription = contentDescription,
-                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            val imageBitmap = remember(effectiveBitmap) { effectiveBitmap?.asImageBitmap() }
-            if (imageBitmap != null) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = imageAlpha }
-                )
-            }
+        if (imageBitmap == null) {
+            Icon(
+                imageVector = placeholderIcon,
+                contentDescription = contentDescription,
+                tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(24.dp)
+            )
+        } else if (startedFromCache || reducedMotion) {
+            // Fast path: zero animateFloatAsState allocation for cached bitmaps during fast scroll
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val imageAlpha by animateFloatAsState(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = TrebleMotion.IMAGE_CROSSFADE_MS),
+                label = "artwork_crossfade_alpha"
+            )
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = imageAlpha }
+            )
         }
     }
 }

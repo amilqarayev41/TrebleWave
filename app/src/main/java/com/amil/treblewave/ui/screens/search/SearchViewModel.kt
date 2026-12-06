@@ -697,6 +697,20 @@ class SearchViewModel(
     }
 
     fun onDownloadAll(tracks: List<Track>) {
+        val activeAlbum = _uiState.value.activeDetail as? SearchDetailDestination.Album
+        if (activeAlbum != null && tracks.isNotEmpty()) {
+            val page = activeAlbum.page
+            val enriched = activeAlbum.albumItem.copy(
+                title = page?.title?.takeIf { it.isNotBlank() } ?: activeAlbum.albumItem.title,
+                subtitle = page?.yearOrSubtitle ?: activeAlbum.albumItem.subtitle,
+                thumbnailUrl = page?.thumbnailUrl ?: activeAlbum.albumItem.thumbnailUrl,
+                isAlbum = if (page != null) !page.isPlaylist else activeAlbum.albumItem.isAlbum,
+                trackCount = maxOf(activeAlbum.albumItem.trackCount ?: 0, tracks.size)
+            )
+            viewModelScope.launch {
+                musicRepository.ensureCollectionCachedForOffline(enriched, tracks)
+            }
+        }
         downloadRepository.downloadTracks(tracks)
     }
 

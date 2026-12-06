@@ -462,7 +462,7 @@ fun SearchScreen(
                 ) {
                     Text(
                         text = if (uiState.hasSearched) {
-                            "No results found for \"${uiState.query}\"."
+                            "${strings.searchNoResults}: \"${uiState.query}\""
                         } else {
                             strings.searchEmptyPrompt
                         },
@@ -483,16 +483,12 @@ fun SearchScreen(
                 ) {
                     // Section 0: Top Result (musicCardShelfRenderer) in All tab framed in an M3 tonal Card
                     val topResult = results.topResult
-                    val topArtistId = (topResult as? SearchTopResult.ArtistResult)?.artist?.artistId
-                    val topAlbumId = (topResult as? SearchTopResult.AlbumResult)?.album?.playlistId
-                    val topPlaylistId = (topResult as? SearchTopResult.PlaylistResult)?.playlist?.playlistId
-                    val albumIdsShown = results.albums.map { it.playlistId }.toSet()
 
                     if (isAllMode && topResult != null) {
-                        item(key = "section_header_top_result") {
+                        item(key = "section_header_top_result", contentType = "section_header") {
                             SearchSectionHeader(title = strings.searchTopResult)
                         }
-                        item(key = "top_result_card") {
+                        item(key = "top_result_card", contentType = "top_result") {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -520,8 +516,6 @@ fun SearchScreen(
                                         is SearchTopResult.ArtistResult -> {
                                             ArtistSearchResultRow(
                                                 artist = topResult.artist,
-                                                sharedArtworkKey = "artwork_${topResult.artist.artistId}",
-                                                animatedVisibilityScope = animatedVisibilityScope,
                                                 onClick = {
                                                     keyboardController?.hide()
                                                     viewModel.openArtist(topResult.artist)
@@ -531,8 +525,6 @@ fun SearchScreen(
                                         is SearchTopResult.AlbumResult -> {
                                             AlbumSearchResultRow(
                                                 album = topResult.album,
-                                                sharedArtworkKey = "artwork_${topResult.album.playlistId}",
-                                                animatedVisibilityScope = animatedVisibilityScope,
                                                 onClick = {
                                                     keyboardController?.hide()
                                                     viewModel.openAlbum(topResult.album)
@@ -542,8 +534,6 @@ fun SearchScreen(
                                         is SearchTopResult.PlaylistResult -> {
                                             PlaylistSearchResultRow(
                                                 playlist = topResult.playlist,
-                                                sharedArtworkKey = "artwork_${topResult.playlist.playlistId}",
-                                                animatedVisibilityScope = animatedVisibilityScope,
                                                 onClick = {
                                                     keyboardController?.hide()
                                                     viewModel.openAlbum(topResult.playlist)
@@ -560,7 +550,7 @@ fun SearchScreen(
                     if (results.songs.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.SONGS)
                     ) {
-                        item(key = "section_header_songs") {
+                        item(key = "section_header_songs", contentType = "section_header") {
                             SearchSectionHeader(title = strings.filterSongs)
                         }
                         val displayedSongs = if (isAllMode && !uiState.expandedSongs) {
@@ -570,7 +560,8 @@ fun SearchScreen(
                         }
                         items(
                             items = displayedSongs,
-                            key = { "song_${it.videoId}" }
+                            key = { "song_${it.videoId}" },
+                            contentType = { "track_row" }
                         ) { track ->
                             TrackListItem(
                                 track = track,
@@ -585,7 +576,7 @@ fun SearchScreen(
                             )
                         }
                         if (isAllMode && results.songs.size > INITIAL_SECTION_LIMIT) {
-                            item(key = "more_songs_button") {
+                            item(key = "more_songs_button", contentType = "more_button") {
                                 SectionMoreButton(
                                     expanded = uiState.expandedSongs,
                                     onClick = viewModel::toggleExpandSongs
@@ -598,7 +589,7 @@ fun SearchScreen(
                     if (results.artists.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.ARTISTS)
                     ) {
-                        item(key = "section_header_artists") {
+                        item(key = "section_header_artists", contentType = "section_header") {
                             SearchSectionHeader(title = strings.filterArtists)
                         }
                         val displayedArtists = if (isAllMode && !uiState.expandedArtists) {
@@ -608,14 +599,11 @@ fun SearchScreen(
                         }
                         items(
                             items = displayedArtists,
-                            key = { "artist_${it.artistId}" }
+                            key = { "artist_${it.artistId}" },
+                            contentType = { "artist_row" }
                         ) { artist ->
                             ArtistSearchResultRow(
                                 artist = artist,
-                                sharedArtworkKey = if (!isAllMode || artist.artistId != topArtistId) {
-                                    "artwork_${artist.artistId}"
-                                } else null,
-                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openArtist(artist)
@@ -623,7 +611,7 @@ fun SearchScreen(
                             )
                         }
                         if (isAllMode && results.artists.size > INITIAL_SECTION_LIMIT) {
-                            item(key = "more_artists_button") {
+                            item(key = "more_artists_button", contentType = "more_button") {
                                 SectionMoreButton(
                                     expanded = uiState.expandedArtists,
                                     onClick = viewModel::toggleExpandArtists
@@ -636,7 +624,7 @@ fun SearchScreen(
                     if (results.albums.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.ALBUMS)
                     ) {
-                        item(key = "section_header_albums") {
+                        item(key = "section_header_albums", contentType = "section_header") {
                             SearchSectionHeader(title = strings.filterAlbums)
                         }
                         val displayedAlbums = if (isAllMode && !uiState.expandedAlbums) {
@@ -646,14 +634,11 @@ fun SearchScreen(
                         }
                         items(
                             items = displayedAlbums,
-                            key = { "album_${it.playlistId}" }
+                            key = { "album_${it.playlistId}" },
+                            contentType = { "album_row" }
                         ) { album ->
                             AlbumSearchResultRow(
                                 album = album,
-                                sharedArtworkKey = if (!isAllMode || (album.playlistId != topAlbumId && album.playlistId != topPlaylistId)) {
-                                    "artwork_${album.playlistId}"
-                                } else null,
-                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openAlbum(album)
@@ -661,7 +646,7 @@ fun SearchScreen(
                             )
                         }
                         if (isAllMode && results.albums.size > INITIAL_SECTION_LIMIT) {
-                            item(key = "more_albums_button") {
+                            item(key = "more_albums_button", contentType = "more_button") {
                                 SectionMoreButton(
                                     expanded = uiState.expandedAlbums,
                                     onClick = viewModel::toggleExpandAlbums
@@ -674,7 +659,7 @@ fun SearchScreen(
                     if (results.playlists.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.PLAYLISTS)
                     ) {
-                        item(key = "section_header_playlists") {
+                        item(key = "section_header_playlists", contentType = "section_header") {
                             SearchSectionHeader(title = strings.filterPlaylists)
                         }
                         val displayedPlaylists = if (isAllMode && !uiState.expandedPlaylists) {
@@ -684,14 +669,11 @@ fun SearchScreen(
                         }
                         items(
                             items = displayedPlaylists,
-                            key = { "playlist_${it.playlistId}" }
+                            key = { "playlist_${it.playlistId}" },
+                            contentType = { "playlist_row" }
                         ) { playlist ->
                             PlaylistSearchResultRow(
                                 playlist = playlist,
-                                sharedArtworkKey = if (!isAllMode || (playlist.playlistId != topPlaylistId && playlist.playlistId != topAlbumId && playlist.playlistId !in albumIdsShown)) {
-                                    "artwork_${playlist.playlistId}"
-                                } else null,
-                                animatedVisibilityScope = animatedVisibilityScope,
                                 onClick = {
                                     keyboardController?.hide()
                                     viewModel.openAlbum(playlist)
@@ -699,7 +681,7 @@ fun SearchScreen(
                             )
                         }
                         if (isAllMode && results.playlists.size > INITIAL_SECTION_LIMIT) {
-                            item(key = "more_playlists_button") {
+                            item(key = "more_playlists_button", contentType = "more_button") {
                                 SectionMoreButton(
                                     expanded = uiState.expandedPlaylists,
                                     onClick = viewModel::toggleExpandPlaylists
@@ -712,7 +694,7 @@ fun SearchScreen(
                     if (results.videos.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.VIDEOS)
                     ) {
-                        item(key = "section_header_videos") {
+                        item(key = "section_header_videos", contentType = "section_header") {
                             SearchSectionHeader(title = strings.filterVideos)
                         }
                         val displayedVideos = if (isAllMode && !uiState.expandedVideos) {
@@ -722,7 +704,8 @@ fun SearchScreen(
                         }
                         items(
                             items = displayedVideos,
-                            key = { "video_${it.videoId}" }
+                            key = { "video_${it.videoId}" },
+                            contentType = { "video_row" }
                         ) { video ->
                             VideoSearchResultRow(
                                 track = video,
@@ -737,7 +720,7 @@ fun SearchScreen(
                             )
                         }
                         if (isAllMode && results.videos.size > INITIAL_SECTION_LIMIT) {
-                            item(key = "more_videos_button") {
+                            item(key = "more_videos_button", contentType = "more_button") {
                                 SectionMoreButton(
                                     expanded = uiState.expandedVideos,
                                     onClick = viewModel::toggleExpandVideos
@@ -922,6 +905,7 @@ private fun SectionMoreButton(
     expanded: Boolean,
     onClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -940,7 +924,7 @@ private fun SectionMoreButton(
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = if (expanded) "Less" else "More",
+                text = if (expanded) strings.actionShowLess else strings.actionShowMore,
                 style = MaterialTheme.typography.labelLarge
             )
         }

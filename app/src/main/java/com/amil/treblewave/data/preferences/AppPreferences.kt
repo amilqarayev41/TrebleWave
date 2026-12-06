@@ -167,10 +167,13 @@ enum class LyricsProvider(
     val subtitle: String
 ) {
     AUTO("Auto", "Automatic best match with fallback"),
+    YOUTUBE_MUSIC("YouTube Music", "Official synced & plain lyrics"),
     LRCLIB("LRCLIB", "Open synced LRC & plain lyrics"),
-    YOUTUBE_MUSIC("YouTube Music", "Official YouTube Music lyrics"),
-    GENIUS("Genius", "Community lyrics database"),
+    SIMPMUSIC("SimpMusic", "Synced YouTube Music LRC catalog"),
+    NETEASE("NetEase", "Synced LRC & international catalog"),
+    KUGOU("KuGou", "Synced LRC catalog"),
     MUSIXMATCH("Musixmatch", "Synced & plain lyrics catalog"),
+    GENIUS("Genius", "Community lyrics database"),
     LYRICFIND("LyricFind", "Licensed lyrics catalog");
 
     companion object {
@@ -302,8 +305,8 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_LYRICS_PROVIDER, null),
                 LyricsProvider.AUTO
             ),
-            dynamicNowPlayingColors = prefs.getBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true),
-            highResArtwork = prefs.getBoolean(KEY_HIGH_RES_ARTWORK, true),
+            dynamicNowPlayingColors = true,
+            highResArtwork = true,
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
@@ -314,29 +317,33 @@ class AppPreferences(context: Context) {
     }
 
     private fun persistSettings(updated: UserSettings) {
+        val enforced = updated.copy(
+            dynamicNowPlayingColors = true,
+            highResArtwork = true
+        )
         prefs.edit()
-            .putString(KEY_WIFI_QUALITY, updated.wifiQuality.name)
-            .putString(KEY_MOBILE_QUALITY, updated.mobileQuality.name)
-            .putString(KEY_DOWNLOAD_QUALITY, updated.downloadQuality.name)
-            .putBoolean(KEY_GAPLESS_PLAYBACK, updated.gaplessPlayback)
-            .putBoolean(KEY_VOLUME_NORMALIZATION, updated.volumeNormalization)
-            .putBoolean(KEY_SKIP_SILENCE, updated.skipSilence)
-            .putBoolean(KEY_AUTO_RESUME_BT, updated.autoResumeBluetooth)
-            .putInt(KEY_AUDIO_CACHE_LIMIT_MB, updated.audioCacheLimitMb)
-            .putInt(KEY_IMAGE_CACHE_LIMIT_MB, updated.imageCacheLimitMb)
-            .putString(KEY_APPEARANCE_MODE, updated.appearanceMode.name)
-            .putString(KEY_THEME_MODE, updated.themeMode.name)
-            .putString(KEY_NOW_PLAYING_BG_STYLE, updated.nowPlayingBackgroundStyle.name)
-            .putString(KEY_LYRICS_PROVIDER, updated.lyricsProvider.name)
-            .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, updated.dynamicNowPlayingColors)
-            .putBoolean(KEY_HIGH_RES_ARTWORK, updated.highResArtwork)
-            .putString(KEY_APP_LANGUAGE, updated.appLanguage.code)
-            .putBoolean(KEY_EQ_ENABLED, updated.eqEnabled)
-            .putString(KEY_EQ_PRESET_NAME, updated.eqPresetName)
-            .putString(KEY_EQ_BANDS_DB, serializeEqBands(updated.eqBandGainsDb))
-            .putFloat(KEY_EQ_PREAMP_DB, updated.eqPreampDb.coerceIn(-6f, 6f))
+            .putString(KEY_WIFI_QUALITY, enforced.wifiQuality.name)
+            .putString(KEY_MOBILE_QUALITY, enforced.mobileQuality.name)
+            .putString(KEY_DOWNLOAD_QUALITY, enforced.downloadQuality.name)
+            .putBoolean(KEY_GAPLESS_PLAYBACK, enforced.gaplessPlayback)
+            .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
+            .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
+            .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
+            .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
+            .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
+            .putString(KEY_APPEARANCE_MODE, enforced.appearanceMode.name)
+            .putString(KEY_THEME_MODE, enforced.themeMode.name)
+            .putString(KEY_NOW_PLAYING_BG_STYLE, enforced.nowPlayingBackgroundStyle.name)
+            .putString(KEY_LYRICS_PROVIDER, enforced.lyricsProvider.name)
+            .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true)
+            .putBoolean(KEY_HIGH_RES_ARTWORK, true)
+            .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
+            .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
+            .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
+            .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
+            .putFloat(KEY_EQ_PREAMP_DB, enforced.eqPreampDb.coerceIn(-6f, 6f))
             .apply()
-        _settings.value = updated
+        _settings.value = enforced
     }
 
     fun updateSettings(transform: (UserSettings) -> UserSettings) {
@@ -358,8 +365,10 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(nowPlayingBackgroundStyle = style) }
     fun setLyricsProvider(provider: LyricsProvider) =
         updateSettings { it.copy(lyricsProvider = provider) }
-    fun setDynamicNowPlayingColors(enabled: Boolean) = updateSettings { it.copy(dynamicNowPlayingColors = enabled) }
-    fun setHighResArtwork(enabled: Boolean) = updateSettings { it.copy(highResArtwork = enabled) }
+    fun setDynamicNowPlayingColors(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
+        updateSettings { it.copy(dynamicNowPlayingColors = true) }
+    fun setHighResArtwork(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
+        updateSettings { it.copy(highResArtwork = true) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setEqEnabled(enabled: Boolean) = updateSettings { it.copy(eqEnabled = enabled) }
@@ -516,10 +525,8 @@ class AppPreferences(context: Context) {
                 settingsObj["lyricsProvider"]?.jsonPrimitive?.contentOrNull,
                 current.lyricsProvider
             ),
-            dynamicNowPlayingColors = settingsObj["dynamicNowPlayingColors"]?.jsonPrimitive?.booleanOrNull
-                ?: current.dynamicNowPlayingColors,
-            highResArtwork = settingsObj["highResArtwork"]?.jsonPrimitive?.booleanOrNull
-                ?: current.highResArtwork,
+            dynamicNowPlayingColors = true,
+            highResArtwork = true,
             appLanguage = AppLanguage.fromCodeOrDefault(
                 settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
             ),

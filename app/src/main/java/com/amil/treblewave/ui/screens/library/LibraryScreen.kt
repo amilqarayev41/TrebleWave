@@ -430,10 +430,12 @@ fun LibraryScreen(
         val isTrackTab = uiState.selectedTab == LibraryTab.SONGS ||
             uiState.selectedTab == LibraryTab.DOWNLOADS ||
             uiState.selectedTab == LibraryTab.LOCAL_FILES
-        if (option == LibrarySortOrder.MOST_TRACKS && isTrackTab) {
-            "Artist (A–Z)"
-        } else {
-            option.label
+        when (option) {
+            LibrarySortOrder.RECENTLY_ADDED -> strings.sortRecentlyAdded
+            LibrarySortOrder.LAST_LISTENED -> strings.sortLastListened
+            LibrarySortOrder.NAME_ASC -> strings.sortNameAsc
+            LibrarySortOrder.NAME_DESC -> strings.sortNameDesc
+            LibrarySortOrder.MOST_TRACKS -> if (isTrackTab) strings.sortArtistAsc else strings.sortMostSongs
         }
     }
 
@@ -484,31 +486,7 @@ fun LibraryScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            if (authState is AuthState.SignedIn) {
-                FilledTonalIconButton(
-                    onClick = { viewModel.syncLibrary() },
-                    enabled = !uiState.isSyncing,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = cs.secondaryContainer,
-                        contentColor = cs.onSecondaryContainer
-                    ),
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    if (uiState.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = cs.onSecondaryContainer
-                        )
-                    } else {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Refresh,
-                            contentDescription = strings.actionSyncLibrary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            } else {
+            if (authState !is AuthState.SignedIn) {
                 FilledTonalButton(
                     onClick = onNavigateToAccount,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -534,14 +512,6 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LibraryTab.entries.forEach { tab ->
-                val count = when (tab) {
-                    LibraryTab.DOWNLOADS -> downloadedTracks.size
-                    LibraryTab.PLAYLISTS -> playlists.size
-                    LibraryTab.SONGS -> likedTracks.size
-                    LibraryTab.ALBUMS -> albums.size
-                    LibraryTab.ARTISTS -> subscribedArtists.size
-                    LibraryTab.LOCAL_FILES -> uiState.localAudioTracks.size
-                }
                 val tabTitle = when (tab) {
                     LibraryTab.DOWNLOADS -> strings.tabDownloads
                     LibraryTab.PLAYLISTS -> strings.tabPlaylists
@@ -551,13 +521,12 @@ fun LibraryScreen(
                     LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
                 }
                 val isSelected = uiState.selectedTab == tab
-                val label = if (count > 0) "$tabTitle ($count)" else tabTitle
                 FilterChip(
                     selected = isSelected,
                     onClick = { viewModel.selectTab(tab) },
                     label = {
                         Text(
-                            text = label,
+                            text = tabTitle,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -840,6 +809,7 @@ private fun LikedSongsList(
     onToggleDownload: (Track) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     if (tracks.isEmpty()) {
         Box(
             modifier = Modifier
@@ -866,13 +836,13 @@ private fun LikedSongsList(
                     }
                 }
                 Text(
-                    text = "No liked songs yet",
+                    text = strings.emptyLikedSongsTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Tap the ⋮ menu on any song to add it to Liked Songs or sign in to sync your YouTube Music library.",
+                    text = strings.guestModeSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -887,7 +857,7 @@ private fun LikedSongsList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
-        item(key = "liked_play_all_header") {
+        item(key = "liked_play_all_header", contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -896,7 +866,7 @@ private fun LikedSongsList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${tracks.size} liked",
+                    text = "${tracks.size} ${strings.labelLikedUnit}",
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.onSurfaceVariant,
                     maxLines = 1
@@ -911,7 +881,7 @@ private fun LikedSongsList(
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Download,
-                            contentDescription = "Download All",
+                            contentDescription = strings.menuDownload,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -927,7 +897,7 @@ private fun LikedSongsList(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Shuffle",
+                            text = strings.actionShuffle,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -945,7 +915,7 @@ private fun LikedSongsList(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Play All",
+                            text = strings.actionPlayAll,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -958,7 +928,8 @@ private fun LikedSongsList(
 
         items(
             items = tracks,
-            key = { "liked_${it.videoId}" }
+            key = { "liked_${it.videoId}" },
+            contentType = { "track_row" }
         ) { track ->
             val reducedMotion = LocalReducedMotion.current
             TrackListItem(
@@ -1003,21 +974,55 @@ private fun OrganizedDownloadsSection(
         downloadedTracks.associateBy { it.videoId }
     }
 
-    // Group downloaded tracks by saved Playlists
-    val downloadedPlaylistGroups = remember(playlists, crossRefs, downloadedById) {
+    // Group downloaded tracks by saved Playlists (plus fallback synthesis from crossRefs
+    // so downloaded playlists always remain grouped when completely offline)
+    val downloadedPlaylistGroups = remember(playlists, albums, crossRefs, downloadedById) {
+        val result = mutableListOf<Pair<Playlist, List<Track>>>()
+        val seenKeys = mutableSetOf<String>()
+        val albumIdKeys = albums.flatMap { listOf(it.playlistId, it.playlistId.removePrefix("VL")) }.toSet()
         val refsByPlaylist = crossRefs.groupBy { it.playlistId }
-        playlists.mapNotNull { pl ->
+
+        for (pl in playlists) {
             val refs = refsByPlaylist[pl.playlistId]
                 ?: refsByPlaylist["VL${pl.playlistId}"]
                 ?: refsByPlaylist[pl.playlistId.removePrefix("VL")]
                 ?: emptyList()
             val tracksInPlaylist = refs.mapNotNull { downloadedById[it.videoId] }.distinctBy { it.videoId }
             if (tracksInPlaylist.isNotEmpty()) {
-                pl to tracksInPlaylist
-            } else {
-                null
+                result.add(pl to tracksInPlaylist)
+                seenKeys.add(pl.playlistId)
+                seenKeys.add(pl.playlistId.removePrefix("VL"))
+                seenKeys.add("VL${pl.playlistId.removePrefix("VL")}")
             }
         }
+
+        // Safety net: if any downloaded tracks belong to playlist_tracks crossRefs whose parent
+        // playlist row was previously cleared while offline, still display them as a downloaded playlist.
+        var fallbackIndex = 1
+        for ((plId, refs) in refsByPlaylist) {
+            val cleanId = plId.removePrefix("VL")
+            val isAlbumId = cleanId.startsWith("MPREb_") || cleanId.startsWith("OLAK5uy_") ||
+                plId in albumIdKeys || cleanId in albumIdKeys
+            if (isAlbumId || plId in seenKeys || cleanId in seenKeys) continue
+            val tracksInPlaylist = refs.mapNotNull { downloadedById[it.videoId] }.distinctBy { it.videoId }
+            if (tracksInPlaylist.isNotEmpty()) {
+                val firstTrack = tracksInPlaylist.first()
+                val fallbackPlaylist = Playlist(
+                    playlistId = plId,
+                    title = "Downloaded Playlist $fallbackIndex",
+                    subtitle = "${tracksInPlaylist.size} downloaded",
+                    thumbnailUrl = firstTrack.highResThumbnailUrl,
+                    trackCount = tracksInPlaylist.size,
+                    isAlbum = false,
+                    isExplicit = false
+                )
+                fallbackIndex++
+                result.add(fallbackPlaylist to tracksInPlaylist)
+                seenKeys.add(plId)
+                seenKeys.add(cleanId)
+            }
+        }
+        result
     }
 
     // Group downloaded tracks by Album (using saved albums + track.album metadata)
@@ -1190,6 +1195,7 @@ private fun DownloadedCollectionsList(
     onDeleteDownloadedCollection: (List<Track>) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val contextMenu = LocalItemContextMenuHandler.current
     var pendingDeleteGroup by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
 
@@ -1199,18 +1205,18 @@ private fun DownloadedCollectionsList(
             !collection.playlistId.startsWith("PL") &&
             !collection.playlistId.startsWith("LOCAL_PL_")
         OpaqueModalDialog(
-            title = if (isAlbum) "Delete downloaded album?" else "Delete downloaded playlist?",
+            title = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
             onDismissRequest = { pendingDeleteGroup = null },
             content = {
                 Text(
-                    text = "Remove ${offlineTracks.size} downloaded ${if (offlineTracks.size == 1) "song" else "songs"} from \"${collection.title}\"? The ${if (isAlbum) "album" else "playlist"} itself will NOT be deleted.",
+                    text = "${collection.title} (${offlineTracks.size} ${strings.labelSongsUnit})",
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant
                 )
             },
             actions = {
                 TextButton(onClick = { pendingDeleteGroup = null }) {
-                    Text("Cancel", color = cs.onSurfaceVariant)
+                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
                 }
                 TextButton(
                     onClick = {
@@ -1219,7 +1225,7 @@ private fun DownloadedCollectionsList(
                     }
                 ) {
                     Text(
-                        text = "Delete downloads",
+                        text = strings.actionDelete,
                         color = cs.error,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1275,7 +1281,8 @@ private fun DownloadedCollectionsList(
     ) {
         items(
             items = groups,
-            key = { "dl_group_${it.first.playlistId}" }
+            key = { "dl_group_${it.first.playlistId}" },
+            contentType = { "dl_collection_row" }
         ) { (collection, offlineTracks) ->
             Row(
                 modifier = Modifier
@@ -1307,7 +1314,7 @@ private fun DownloadedCollectionsList(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${collection.cleanArtistSubtitle} • ${offlineTracks.size} downloaded",
+                        text = "${collection.cleanArtistSubtitle} • ${offlineTracks.size} ${strings.labelDownloadedUnit}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -1320,7 +1327,7 @@ private fun DownloadedCollectionsList(
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Delete,
-                        contentDescription = if (collection.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                        contentDescription = if (collection.isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1331,7 +1338,7 @@ private fun DownloadedCollectionsList(
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
-                        contentDescription = "Options",
+                        contentDescription = strings.actionMore,
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1355,6 +1362,7 @@ private fun DownloadedSongsList(
     onToggleDownload: (Track) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     if (tracks.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1379,20 +1387,9 @@ private fun DownloadedSongsList(
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = if (isCachedSection) "No cached streams yet" else "No offline downloads yet",
+                text = strings.emptyDownloadsTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (isCachedSection) {
-                    "Songs you stream are automatically stored in the persistent audio cache so you can replay them here without manual downloading."
-                } else {
-                    "Tap the ⋮ menu on any song or the download button on an album or playlist to save tracks for offline playback."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -1404,7 +1401,7 @@ private fun DownloadedSongsList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
-        item(key = "downloads_play_all_header") {
+        item(key = "downloads_play_all_header", contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1414,9 +1411,9 @@ private fun DownloadedSongsList(
             ) {
                 Text(
                     text = if (isCachedSection) {
-                        "${tracks.size} cached songs"
+                        "${tracks.size} ${strings.labelCachedUnit}"
                     } else {
-                        "${tracks.size} downloaded"
+                        "${tracks.size} ${strings.labelDownloadedUnit}"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.onSurfaceVariant,
@@ -1442,7 +1439,7 @@ private fun DownloadedSongsList(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Shuffle",
+                            text = strings.actionShuffle,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -1460,7 +1457,7 @@ private fun DownloadedSongsList(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Play All",
+                            text = strings.actionPlayAll,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -1473,7 +1470,8 @@ private fun DownloadedSongsList(
 
         items(
             items = tracks,
-            key = { "download_${if (isCachedSection) "cache" else "dl"}_${it.videoId}" }
+            key = { "download_${if (isCachedSection) "cache" else "dl"}_${it.videoId}" },
+            contentType = { "track_row" }
         ) { track ->
             val reducedMotion = LocalReducedMotion.current
             TrackListItem(
@@ -1511,6 +1509,7 @@ private fun PlaylistsList(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
     val contextMenu = LocalItemContextMenuHandler.current
     val downloadedById = remember(downloadedTracks) {
@@ -1530,7 +1529,7 @@ private fun PlaylistsList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${items.size} playlists",
+                    text = "${items.size} ${strings.tabPlaylists.lowercase()}",
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.onSurfaceVariant
                 )
@@ -1546,7 +1545,7 @@ private fun PlaylistsList(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "New Playlist",
+                        text = strings.actionNewPlaylist,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
@@ -1599,7 +1598,8 @@ private fun PlaylistsList(
         ) {
             items(
                 items = items,
-                key = { it.playlistId }
+                key = { it.playlistId },
+                contentType = { "collection_row" }
             ) { playlist ->
                 var showRowMenu by remember { mutableStateOf(false) }
 
@@ -1669,12 +1669,7 @@ private fun PlaylistsList(
                             } else {
                                 MaterialSymbolsRounded.QueueMusic
                             },
-                            modifier = Modifier
-                                .size(54.dp)
-                                .sharedArtworkElement(
-                                    key = "artwork_${playlist.playlistId}",
-                                    animatedVisibilityScope = animatedVisibilityScope
-                                )
+                            modifier = Modifier.size(54.dp)
                         )
 
                         Spacer(modifier = Modifier.width(14.dp))
@@ -1690,9 +1685,9 @@ private fun PlaylistsList(
                             val subText = buildList {
                                 add(playlist.cleanArtistSubtitle)
                                 when {
-                                    activeDownloadingCount > 0 -> add("Downloading $aggregatePct%")
-                                    dlCount > 0 && totalKnown > 0 && dlCount == totalKnown -> add("Offline")
-                                    dlCount > 0 -> add("$dlCount offline")
+                                    activeDownloadingCount > 0 -> add("${strings.labelDownloading.removeSuffix("...")} $aggregatePct%")
+                                    dlCount > 0 && totalKnown > 0 && dlCount == totalKnown -> add(strings.labelOffline)
+                                    dlCount > 0 -> add("$dlCount ${strings.labelOffline.lowercase()}")
                                 }
                             }.joinToString(" • ")
 
@@ -1723,7 +1718,7 @@ private fun PlaylistsList(
                         } else if (dlCount > 0) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.DownloadDone,
-                                contentDescription = "Downloaded",
+                                contentDescription = strings.labelOffline,
                                 tint = cs.primary,
                                 modifier = Modifier
                                     .padding(end = 6.dp)
@@ -1739,7 +1734,7 @@ private fun PlaylistsList(
                                 ) {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.MoreVert,
-                                        contentDescription = "Options",
+                                        contentDescription = strings.actionMore,
                                         tint = cs.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1754,7 +1749,7 @@ private fun PlaylistsList(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = if (playlist.isAlbum) "Delete downloaded album" else "Delete downloaded playlist",
+                                                    text = if (playlist.isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = cs.error
                                                 )
@@ -1776,7 +1771,7 @@ private fun PlaylistsList(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = "Rename playlist",
+                                                    text = strings.actionRename,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = cs.onSurface
                                                 )
@@ -1798,7 +1793,7 @@ private fun PlaylistsList(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = if (playlist.isAlbum) "Remove from library" else "Delete playlist",
+                                                    text = if (playlist.isAlbum) strings.menuRemoveFromLibrary else strings.actionDelete,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = cs.error
                                                 )
@@ -1821,7 +1816,7 @@ private fun PlaylistsList(
                         } else {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
-                                contentDescription = "Open",
+                                contentDescription = null,
                                 tint = cs.onSurfaceVariant
                             )
                         }
@@ -1843,6 +1838,7 @@ private fun SavedArtistsList(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
     val contextMenu = LocalItemContextMenuHandler.current
     if (artists.isEmpty()) {
@@ -1869,12 +1865,6 @@ private fun SavedArtistsList(
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "No saved artists yet",
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
                 text = emptyMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
@@ -1891,11 +1881,12 @@ private fun SavedArtistsList(
     ) {
         items(
             items = artists,
-            key = { "lib_artist_${it.artistId}" }
+            key = { "lib_artist_${it.artistId}" },
+            contentType = { "artist_row" }
         ) { artist ->
             var showMenu by remember { mutableStateOf(false) }
-            val formattedSubs = remember(artist.subtitle) {
-                InnerTubeParser.formatSubscriberCount(artist.subtitle) ?: "Subscribed artist"
+            val formattedSubs = remember(artist.subtitle, strings.labelArtist) {
+                InnerTubeParser.formatSubscriberCount(artist.subtitle) ?: strings.labelArtist
             }
 
             Column(
@@ -1925,12 +1916,7 @@ private fun SavedArtistsList(
                         cornerRadius = 27.dp,
                         targetSizePx = 256,
                         placeholderIcon = MaterialSymbolsRounded.Person,
-                        modifier = Modifier
-                            .size(54.dp)
-                            .sharedArtworkElement(
-                                key = "artwork_${artist.artistId}",
-                                animatedVisibilityScope = animatedVisibilityScope
-                            )
+                        modifier = Modifier.size(54.dp)
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1957,7 +1943,7 @@ private fun SavedArtistsList(
                         ) {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.MoreVert,
-                                contentDescription = "Artist options",
+                                contentDescription = strings.actionMore,
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1971,7 +1957,7 @@ private fun SavedArtistsList(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "Unsubscribe",
+                                        text = strings.actionUnsubscribe,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = cs.error
                                     )
@@ -2003,11 +1989,12 @@ fun CreatePlaylistDialog(
     onCreate: (title: String, description: String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
 
     OpaqueModalDialog(
-        title = "Create new playlist",
+        title = strings.actionNewPlaylist,
         onDismissRequest = onDismiss,
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2015,7 +2002,7 @@ fun CreatePlaylistDialog(
                     value = title,
                     onValueChange = { title = it },
                     singleLine = true,
-                    label = { Text("Playlist title") },
+                    label = { Text(strings.labelPlaylist) },
                     colors = opaqueDialogTextFieldColors(),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
@@ -2024,7 +2011,7 @@ fun CreatePlaylistDialog(
                     value = description,
                     onValueChange = { description = it },
                     maxLines = 2,
-                    label = { Text("Description (optional)") },
+                    label = { Text(strings.artistAbout) },
                     colors = opaqueDialogTextFieldColors(),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
@@ -2033,13 +2020,13 @@ fun CreatePlaylistDialog(
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = cs.onSurfaceVariant)
+                Text(strings.actionCancel, color = cs.onSurfaceVariant)
             }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onCreate(title.trim(), description.trim()) }
             ) {
-                Text("Create", color = cs.primary, fontWeight = FontWeight.SemiBold)
+                Text(strings.actionCreate, color = cs.primary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -2052,16 +2039,17 @@ private fun RenamePlaylistDialog(
     onRename: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     var title by remember(playlist.title) { mutableStateOf(playlist.title) }
     OpaqueModalDialog(
-        title = "Rename playlist",
+        title = strings.actionRename,
         onDismissRequest = onDismiss,
         content = {
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 singleLine = true,
-                label = { Text("Playlist name") },
+                label = { Text(strings.labelPlaylist) },
                 colors = opaqueDialogTextFieldColors(),
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth()
@@ -2069,13 +2057,13 @@ private fun RenamePlaylistDialog(
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = cs.onSurfaceVariant)
+                Text(strings.actionCancel, color = cs.onSurfaceVariant)
             }
             TextButton(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onRename(title.trim()) }
             ) {
-                Text("Save", color = cs.primary, fontWeight = FontWeight.SemiBold)
+                Text(strings.actionSave, color = cs.primary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -2088,22 +2076,23 @@ private fun DeletePlaylistConfirmDialog(
     onConfirmDelete: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     OpaqueModalDialog(
-        title = "Delete playlist?",
+        title = "${strings.actionDelete}?",
         onDismissRequest = onDismiss,
         content = {
             Text(
-                text = "Are you sure you want to delete \"${playlist.title}\"?",
+                text = "\"${playlist.title}\"",
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant
             )
         },
         actions = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = cs.onSurfaceVariant)
+                Text(strings.actionCancel, color = cs.onSurfaceVariant)
             }
             TextButton(onClick = onConfirmDelete) {
-                Text("Delete", color = cs.error, fontWeight = FontWeight.SemiBold)
+                Text(strings.actionDelete, color = cs.error, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -2120,6 +2109,7 @@ private fun LocalFilesSection(
     onShuffleAll: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2179,20 +2169,14 @@ private fun LocalFilesSection(
                     }
                 }
                 Text(
-                    text = "Access local audio files",
+                    text = strings.tabLocalFiles,
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onSurface,
                     textAlign = TextAlign.Center
                 )
-                Text(
-                    text = "Grant audio permission to scan and play music stored on your device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
                 Button(onClick = { permissionLauncher.launch(audioPermission) }) {
                     Text(
-                        text = "Allow Audio Access",
+                        text = strings.actionAllowAudioAccess,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
@@ -2217,11 +2201,6 @@ private fun LocalFilesSection(
                 CircularProgressIndicator(
                     color = cs.primary,
                     strokeWidth = 2.5.dp
-                )
-                Text(
-                    text = "Scanning local audio files...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant
                 )
             }
         }
@@ -2254,7 +2233,7 @@ private fun LocalFilesSection(
                     }
                 }
                 Text(
-                    text = "No local audio files found on this device.",
+                    text = strings.emptyLocalFilesTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -2267,7 +2246,7 @@ private fun LocalFilesSection(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Rescan",
+                        text = strings.actionRescan,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
@@ -2283,7 +2262,7 @@ private fun LocalFilesSection(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
-        item(key = "local_files_header") {
+        item(key = "local_files_header", contentType = "header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2296,7 +2275,7 @@ private fun LocalFilesSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (tracks.size == 1) "1 local file" else "${tracks.size} local files",
+                        text = "${tracks.size} ${strings.labelLocalFilesUnit}",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1
@@ -2309,12 +2288,12 @@ private fun LocalFilesSection(
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Refresh,
-                            contentDescription = "Rescan local files",
+                            contentDescription = strings.actionRescan,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Rescan",
+                            text = strings.actionRescan,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false
@@ -2340,7 +2319,7 @@ private fun LocalFilesSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Play All",
+                            text = strings.actionPlayAll,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -2360,7 +2339,7 @@ private fun LocalFilesSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Shuffle",
+                            text = strings.actionShuffle,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
@@ -2373,7 +2352,8 @@ private fun LocalFilesSection(
 
         items(
             items = tracks,
-            key = { "local_${it.videoId}" }
+            key = { "local_${it.videoId}" },
+            contentType = { "track_row" }
         ) { track ->
             val reducedMotion = LocalReducedMotion.current
             TrackListItem(
