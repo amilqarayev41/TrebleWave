@@ -991,7 +991,7 @@ private fun MiniPlayerOverlaySlot(
 private fun NowPlayingOverlaySlot(
     appContainer: AppContainer,
     likedTrackIds: Set<String>,
-    downloadProgressMap: Map<String, com.amil.treblewave.data.download.DownloadProgressInfo>,
+    downloadProgressMap: Map<String, com.amil.treblewave.data.repository.TrackDownloadProgress>,
     userSettings: com.amil.treblewave.data.preferences.UserSettings,
     travelPx: Float,
     expandProgressProvider: () -> Float,

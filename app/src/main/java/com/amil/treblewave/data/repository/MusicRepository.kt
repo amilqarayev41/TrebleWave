@@ -1886,7 +1886,7 @@ class MusicRepository(
                     innerTubeClient.setTrackLikeRemote(
                         videoId = vid,
                         isLiked = newLiked,
-                        params = if (!newLiked) removeLikeParams else null
+                        removeLikeParams = if (!newLiked) removeLikeParams else null
                     )
                 }
                 if (res.isSuccess) {
