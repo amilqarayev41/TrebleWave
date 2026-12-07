@@ -515,6 +515,40 @@ class LibraryViewModel(
         }
     }
 
+    suspend fun searchSongsToAdd(query: String): List<Track> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return musicRepository.searchAll(
+            query = trimmed,
+            filter = com.amil.treblewave.domain.model.SearchFilter.SONGS
+        ).getOrNull()?.songs.orEmpty()
+    }
+
+    fun addTrackToSelectedPlaylist(track: Track) {
+        val activeAlbum = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        val playlist = activeAlbum.albumItem
+        val playlistId = playlist.playlistId
+        viewModelScope.launch {
+            runCatching { musicRepository.addTrackToLocalPlaylist(playlist, track) }
+            updateTopDetail { dest ->
+                if (dest is SearchDetailDestination.Album &&
+                    dest.albumItem.playlistId == playlistId
+                ) {
+                    val page = dest.page ?: return@updateTopDetail dest
+                    if (page.tracks.any { it.videoId == track.videoId }) {
+                        dest
+                    } else {
+                        dest.copy(
+                            page = page.copy(tracks = page.tracks + track)
+                        )
+                    }
+                } else {
+                    dest
+                }
+            }
+        }
+    }
+
     fun toggleSaveAlbum(album: Playlist, albumPage: AlbumPage? = null) {
         viewModelScope.launch {
             musicRepository.toggleSaveAlbum(album, albumPage)

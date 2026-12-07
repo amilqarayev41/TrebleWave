@@ -91,10 +91,12 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
     val currentPlayingVideoId by viewModel.currentPlayingVideoId.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val subscribedArtists by viewModel.subscribedArtists.collectAsStateWithLifecycle()
     val savedPlaylists by viewModel.savedPlaylists.collectAsStateWithLifecycle()
+    val likedTracks by viewModel.likedTracks.collectAsStateWithLifecycle()
 
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
@@ -182,6 +184,27 @@ fun HomeScreen(
                 val isSaved = savedPlaylists.any {
                     it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
                 }
+                val isPlaylist = activeDetail.page?.isPlaylist ?: (
+                    !activeDetail.albumItem.isAlbum ||
+                        albumId.startsWith("VL") ||
+                        albumId.startsWith("PL") ||
+                        albumId.startsWith("RDCLAK5uy_") ||
+                        albumId.startsWith("RDTMAK5uy_") ||
+                        albumId.startsWith("RDEM") ||
+                        albumId.startsWith("LOCAL_PL_")
+                    )
+                val isEditableUserPlaylist = isPlaylist && isSaved &&
+                    !albumId.startsWith("RDCLAK5uy_") &&
+                    !albumId.startsWith("RDTMAK5uy_") &&
+                    !albumId.startsWith("RDEM") &&
+                    !albumId.startsWith("OLAK5uy_") &&
+                    albumId != "LM" &&
+                    albumId != "VLLM"
+                val ownerDisplayName = (authState as? com.amil.treblewave.data.auth.AuthState.SignedIn)
+                    ?.accountName
+                    ?.substringBefore(" (")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
                 val currentAlbumItem = activeDetail.page?.let { page ->
                     activeDetail.albumItem.copy(
                         title = page.title,
@@ -211,6 +234,23 @@ fun HomeScreen(
                     onAlbumClick = viewModel::openAlbumOrPlaylist,
                     isSaved = isSaved,
                     onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
+                    onRemoveTrackFromPlaylist = if (isEditableUserPlaylist) {
+                        { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
+                    } else {
+                        null
+                    },
+                    ownerDisplayName = if (isEditableUserPlaylist) ownerDisplayName else null,
+                    onAddTrackToPlaylist = if (isEditableUserPlaylist) {
+                        { track -> viewModel.addTrackToSelectedPlaylist(track) }
+                    } else {
+                        null
+                    },
+                    onSearchSongsToAdd = if (isEditableUserPlaylist) {
+                        { query -> viewModel.searchSongsToAdd(query) }
+                    } else {
+                        null
+                    },
+                    suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
                     sharedArtworkKey = "artwork_$albumId",
                     animatedVisibilityScope = animatedVisibilityScope,
                     modifier = Modifier.fillMaxSize()

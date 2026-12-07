@@ -260,6 +260,20 @@ fun LibraryScreen(
                     )
                 } ?: selectedPlaylist
 
+                val rawPid = selectedPlaylist.playlistId
+                val isEditableUserPlaylist = isPlaylist &&
+                    !rawPid.startsWith("RDCLAK5uy_") &&
+                    !rawPid.startsWith("RDTMAK5uy_") &&
+                    !rawPid.startsWith("RDEM") &&
+                    !rawPid.startsWith("OLAK5uy_") &&
+                    rawPid != "LM" &&
+                    rawPid != "VLLM"
+                val ownerDisplayName = (authState as? AuthState.SignedIn)
+                    ?.accountName
+                    ?.substringBefore(" (")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+
                 AlbumDetailPage(
                     albumPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
@@ -287,21 +301,33 @@ fun LibraryScreen(
                     } else {
                         null
                     },
-                    onRenamePlaylist = if (isPlaylist) {
+                    onRenamePlaylist = if (isEditableUserPlaylist) {
                         { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
                     } else {
                         null
                     },
-                    onDeletePlaylist = if (isPlaylist) {
+                    onDeletePlaylist = if (isEditableUserPlaylist) {
                         { viewModel.deletePlaylist(selectedPlaylist) }
                     } else {
                         null
                     },
-                    onRemoveTrackFromPlaylist = if (isPlaylist) {
+                    onRemoveTrackFromPlaylist = if (isEditableUserPlaylist) {
                         { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
                     } else {
                         null
                     },
+                    ownerDisplayName = if (isEditableUserPlaylist) ownerDisplayName else null,
+                    onAddTrackToPlaylist = if (isEditableUserPlaylist) {
+                        { track -> viewModel.addTrackToSelectedPlaylist(track) }
+                    } else {
+                        null
+                    },
+                    onSearchSongsToAdd = if (isEditableUserPlaylist) {
+                        { query -> viewModel.searchSongsToAdd(query) }
+                    } else {
+                        null
+                    },
+                    suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
                     sharedArtworkKey = "artwork_${selectedPlaylist.playlistId}",
                     animatedVisibilityScope = animatedVisibilityScope,
                     modifier = Modifier.fillMaxSize()

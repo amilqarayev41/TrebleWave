@@ -229,7 +229,18 @@ data class AppStrings(
     val actionShowMore: String = "Show more",
     val actionShowLess: String = "Show less",
     val labelPlayingFrom: String = "Playing from",
-    val labelProviderAuto: String = "Auto"
+    val labelProviderAuto: String = "Auto",
+    val actionAddSong: String = "Add a song",
+    val labelAdded: String = "Added",
+    val labelTracksUnit: String = "tracks",
+    val durationHoursUnit: String = "hours",
+    val durationHourSingular: String = "hour",
+    val durationMinutesUnit: String = "minutes",
+    val durationMinuteSingular: String = "minute",
+    val findInPlaylistPlaceholder: String = "Search in playlist...",
+    val searchSongsToAddPlaceholder: String = "Search songs to add...",
+    val sortDefaultOrder: String = "Default order",
+    val sortTitleAsc: String = "Title (A–Z)"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { stringsForLanguage(AppLanguage.ENGLISH) }
@@ -573,7 +584,18 @@ private val TurkishStrings = AppStrings(
     actionShowMore = "Daha fazla göster",
     actionShowLess = "Daha az göster",
     labelPlayingFrom = "Çalınan kaynak",
-    labelProviderAuto = "Otomatik"
+    labelProviderAuto = "Otomatik",
+    actionAddSong = "Şarkı ekle",
+    labelAdded = "Eklendi",
+    labelTracksUnit = "parça",
+    durationHoursUnit = "saat",
+    durationHourSingular = "saat",
+    durationMinutesUnit = "dakika",
+    durationMinuteSingular = "dakika",
+    findInPlaylistPlaceholder = "Çalma listesinde ara...",
+    searchSongsToAddPlaceholder = "Eklenecek şarkı ara...",
+    sortDefaultOrder = "Varsayılan sıra",
+    sortTitleAsc = "Başlık (A–Z)"
 )
 
 private val AzerbaijaniStrings = AppStrings(
@@ -786,7 +808,18 @@ private val AzerbaijaniStrings = AppStrings(
     actionShowMore = "Daha çox göstər",
     actionShowLess = "Daha az göstər",
     labelPlayingFrom = "Oynadılır",
-    labelProviderAuto = "Avtomatik"
+    labelProviderAuto = "Avtomatik",
+    actionAddSong = "Mahnı əlavə et",
+    labelAdded = "Əlavə edildi",
+    labelTracksUnit = "mahnı",
+    durationHoursUnit = "saat",
+    durationHourSingular = "saat",
+    durationMinutesUnit = "dəqiqə",
+    durationMinuteSingular = "dəqiqə",
+    findInPlaylistPlaceholder = "Pleylistdə axtar...",
+    searchSongsToAddPlaceholder = "Əlavə etmək üçün mahnı axtar...",
+    sortDefaultOrder = "Standart sıra",
+    sortTitleAsc = "Ad (A–Z)"
 )
 
 private val GermanStrings = AppStrings(
@@ -999,7 +1032,18 @@ private val GermanStrings = AppStrings(
     actionShowMore = "Mehr anzeigen",
     actionShowLess = "Weniger anzeigen",
     labelPlayingFrom = "Wiedergabe aus",
-    labelProviderAuto = "Auto"
+    labelProviderAuto = "Auto",
+    actionAddSong = "Song hinzufügen",
+    labelAdded = "Hinzugefügt",
+    labelTracksUnit = "Titel",
+    durationHoursUnit = "Stunden",
+    durationHourSingular = "Stunde",
+    durationMinutesUnit = "Minuten",
+    durationMinuteSingular = "Minute",
+    findInPlaylistPlaceholder = "In Playlist suchen...",
+    searchSongsToAddPlaceholder = "Songs zum Hinzufügen suchen...",
+    sortDefaultOrder = "Standardreihenfolge",
+    sortTitleAsc = "Titel (A–Z)"
 )
 
 private val SpanishStrings = AppStrings(
@@ -1212,7 +1256,18 @@ private val SpanishStrings = AppStrings(
     actionShowMore = "Mostrar más",
     actionShowLess = "Mostrar menos",
     labelPlayingFrom = "Reproduciendo desde",
-    labelProviderAuto = "Auto"
+    labelProviderAuto = "Auto",
+    actionAddSong = "Añadir una canción",
+    labelAdded = "Añadida",
+    labelTracksUnit = "pistas",
+    durationHoursUnit = "horas",
+    durationHourSingular = "hora",
+    durationMinutesUnit = "minutos",
+    durationMinuteSingular = "minuto",
+    findInPlaylistPlaceholder = "Buscar en playlist...",
+    searchSongsToAddPlaceholder = "Buscar canciones para añadir...",
+    sortDefaultOrder = "Orden predeterminado",
+    sortTitleAsc = "Título (A–Z)"
 )
 
 private val FrenchStrings = AppStrings(
@@ -1425,7 +1480,18 @@ private val FrenchStrings = AppStrings(
     actionShowMore = "Afficher plus",
     actionShowLess = "Afficher moins",
     labelPlayingFrom = "Lecture depuis",
-    labelProviderAuto = "Auto"
+    labelProviderAuto = "Auto",
+    actionAddSong = "Ajouter un titre",
+    labelAdded = "Ajouté",
+    labelTracksUnit = "titres",
+    durationHoursUnit = "heures",
+    durationHourSingular = "heure",
+    durationMinutesUnit = "minutes",
+    durationMinuteSingular = "minute",
+    findInPlaylistPlaceholder = "Rechercher dans la playlist...",
+    searchSongsToAddPlaceholder = "Rechercher des titres à ajouter...",
+    sortDefaultOrder = "Ordre par défaut",
+    sortTitleAsc = "Titre (A–Z)"
 )
 
 private val JapaneseStrings = AppStrings(
@@ -1638,7 +1704,18 @@ private val JapaneseStrings = AppStrings(
     actionShowMore = "もっと見る",
     actionShowLess = "折りたたむ",
     labelPlayingFrom = "再生元",
-    labelProviderAuto = "自動"
+    labelProviderAuto = "自動",
+    actionAddSong = "曲を追加",
+    labelAdded = "追加済み",
+    labelTracksUnit = "曲",
+    durationHoursUnit = "時間",
+    durationHourSingular = "時間",
+    durationMinutesUnit = "分",
+    durationMinuteSingular = "分",
+    findInPlaylistPlaceholder = "プレイリスト内を検索...",
+    searchSongsToAddPlaceholder = "追加する曲を検索...",
+    sortDefaultOrder = "標準順",
+    sortTitleAsc = "タイトル (A–Z)"
 )
 
 private val ChineseStrings = AppStrings(
@@ -1851,7 +1928,18 @@ private val ChineseStrings = AppStrings(
     actionShowMore = "展开更多",
     actionShowLess = "收起",
     labelPlayingFrom = "正在播放",
-    labelProviderAuto = "自动"
+    labelProviderAuto = "自动",
+    actionAddSong = "添加歌曲",
+    labelAdded = "已添加",
+    labelTracksUnit = "首曲目",
+    durationHoursUnit = "小时",
+    durationHourSingular = "小时",
+    durationMinutesUnit = "分钟",
+    durationMinuteSingular = "分钟",
+    findInPlaylistPlaceholder = "在歌单中查找...",
+    searchSongsToAddPlaceholder = "搜索要添加的歌曲...",
+    sortDefaultOrder = "默认顺序",
+    sortTitleAsc = "标题 (A–Z)"
 )
 
 private val HindiStrings = AppStrings(
@@ -2064,5 +2152,16 @@ private val HindiStrings = AppStrings(
     actionShowMore = "और दिखाएं",
     actionShowLess = "कम दिखाएं",
     labelPlayingFrom = "यहाँ से चल रहा है",
-    labelProviderAuto = "ऑटो"
+    labelProviderAuto = "ऑटो",
+    actionAddSong = "गाना जोड़ें",
+    labelAdded = "जोड़ा गया",
+    labelTracksUnit = "ट्रैक",
+    durationHoursUnit = "घंटे",
+    durationHourSingular = "घंटा",
+    durationMinutesUnit = "मिनट",
+    durationMinuteSingular = "मिनट",
+    findInPlaylistPlaceholder = "प्लेलिस्ट में खोजें...",
+    searchSongsToAddPlaceholder = "जोड़ने के लिए गाने खोजें...",
+    sortDefaultOrder = "डिफ़ॉल्ट क्रम",
+    sortTitleAsc = "शीर्षक (A–Z)"
 )

@@ -80,6 +80,10 @@ class SearchViewModel(
         musicRepository.observeSubscribedArtists()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val likedTracks: StateFlow<List<Track>> =
+        musicRepository.observeLikedTracks()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val savedPlaylists: StateFlow<List<Playlist>> =
         musicRepository.observePlaylists()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -731,6 +735,60 @@ class SearchViewModel(
     fun toggleSaveAlbum(album: Playlist, albumPage: AlbumPage? = null) {
         viewModelScope.launch {
             musicRepository.toggleSaveAlbum(album, albumPage)
+        }
+    }
+
+    suspend fun searchSongsToAdd(query: String): List<Track> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return musicRepository.searchAll(
+            query = trimmed,
+            filter = SearchFilter.SONGS
+        ).getOrNull()?.songs.orEmpty()
+    }
+
+    fun addTrackToSelectedPlaylist(track: Track) {
+        val activeAlbum = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        val playlist = activeAlbum.albumItem
+        val playlistId = playlist.playlistId
+        viewModelScope.launch {
+            runCatching { musicRepository.addTrackToLocalPlaylist(playlist, track) }
+            updateTopDetail { dest ->
+                if (dest is SearchDetailDestination.Album &&
+                    dest.albumItem.playlistId == playlistId
+                ) {
+                    val page = dest.page ?: return@updateTopDetail dest
+                    if (page.tracks.any { it.videoId == track.videoId }) {
+                        dest
+                    } else {
+                        dest.copy(page = page.copy(tracks = page.tracks + track))
+                    }
+                } else {
+                    dest
+                }
+            }
+        }
+    }
+
+    fun removeTrackFromSelectedPlaylist(track: Track) {
+        val activeAlbum = _uiState.value.activeDetail as? SearchDetailDestination.Album ?: return
+        val playlistId = activeAlbum.albumItem.playlistId
+        viewModelScope.launch {
+            val result = musicRepository.removeTrackFromPlaylist(playlistId, track)
+            result.onSuccess {
+                updateTopDetail { dest ->
+                    if (dest is SearchDetailDestination.Album &&
+                        dest.albumItem.playlistId == playlistId
+                    ) {
+                        val updatedPage = dest.page?.copy(
+                            tracks = dest.page.tracks.filterNot { it.videoId == track.videoId }
+                        )
+                        dest.copy(page = updatedPage)
+                    } else {
+                        dest
+                    }
+                }
+            }
         }
     }
 
