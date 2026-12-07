@@ -257,6 +257,30 @@ class AppPreferences(context: Context) {
     private val _syncLogs = MutableStateFlow(loadSyncLogs())
     val syncLogs: StateFlow<List<String>> = _syncLogs.asStateFlow()
 
+    private val _downloadedCollectionIds = MutableStateFlow(loadDownloadedCollectionIds())
+    val downloadedCollectionIds: StateFlow<Set<String>> = _downloadedCollectionIds.asStateFlow()
+
+    private fun loadDownloadedCollectionIds(): Set<String> {
+        val raw = prefs.getStringSet(KEY_DOWNLOADED_COLLECTION_IDS, emptySet()).orEmpty()
+        return raw.map { it.removePrefix("VL").trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun markCollectionDownloaded(playlistId: String) {
+        val canonical = playlistId.removePrefix("VL").trim()
+        if (canonical.isEmpty()) return
+        val updated = _downloadedCollectionIds.value + canonical
+        _downloadedCollectionIds.value = updated
+        prefs.edit().putStringSet(KEY_DOWNLOADED_COLLECTION_IDS, updated).apply()
+    }
+
+    fun unmarkCollectionDownloaded(playlistId: String) {
+        val canonical = playlistId.removePrefix("VL").trim()
+        if (canonical.isEmpty()) return
+        val updated = _downloadedCollectionIds.value - canonical
+        _downloadedCollectionIds.value = updated
+        prefs.edit().putStringSet(KEY_DOWNLOADED_COLLECTION_IDS, updated).apply()
+    }
+
     private fun parseEqBands(raw: String?): List<Float> {
         if (raw.isNullOrBlank()) return TenBandEqPreset.FLAT.gainsDb
         val parsed = raw.split(",").mapNotNull { it.trim().toFloatOrNull()?.coerceIn(-12f, 12f) }
@@ -581,6 +605,7 @@ class AppPreferences(context: Context) {
         private const val KEY_EQ_BANDS_DB = "eq_bands_db"
         private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"
+        private const val KEY_DOWNLOADED_COLLECTION_IDS = "explicitly_downloaded_collection_ids"
         private const val MAX_SYNC_LOGS = 25
     }
 }

@@ -719,6 +719,9 @@ class SearchViewModel(
     }
 
     fun onDeleteDownloadedCollection(tracks: List<Track>) {
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.unmarkCollectionDownloaded(it.albumItem.playlistId)
+        }
         downloadRepository.deleteDownloadsForTracks(tracks)
     }
 

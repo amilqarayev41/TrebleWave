@@ -127,6 +127,7 @@ fun LibraryScreen(
     val playlistTrackCrossRefs by viewModel.playlistTrackCrossRefs.collectAsStateWithLifecycle()
     val playlistLastListened by viewModel.playlistLastListened.collectAsStateWithLifecycle()
     val recentVideoIds by viewModel.recentVideoIds.collectAsStateWithLifecycle()
+    val downloadedCollectionIds by viewModel.downloadedCollectionIds.collectAsStateWithLifecycle()
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
@@ -290,7 +291,9 @@ fun LibraryScreen(
                     },
                     onShuffleAll = viewModel::shuffleTracks,
                     onDownloadAll = viewModel::downloadAll,
-                    onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
+                    onDeleteDownloadedCollection = { tracks ->
+                        viewModel.deleteDownloadedCollection(tracks, selectedPlaylist.playlistId)
+                    },
                     onToggleLike = viewModel::toggleLike,
                     onToggleDownload = viewModel::toggleDownload,
                     onArtistClick = viewModel::openArtist,
@@ -715,6 +718,7 @@ fun LibraryScreen(
                         playlists = playlists,
                         albums = albums,
                         crossRefs = playlistTrackCrossRefs,
+                        explicitlyDownloadedCollectionIds = downloadedCollectionIds,
                         currentPlayingVideoId = currentPlayingVideoId,
                         downloadProgressMap = downloadProgressMap,
                         songsListState = downloadsListState,
@@ -724,7 +728,9 @@ fun LibraryScreen(
                         onOpenDownloadedCollection = { collection, tracks ->
                             viewModel.openVirtualDownloadPlaylist(collection, tracks)
                         },
-                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
+                        onDeleteDownloadedCollection = { tracks, collectionId ->
+                            viewModel.deleteDownloadedCollection(tracks, collectionId)
+                        },
                         onToggleLike = viewModel::toggleLike,
                         onToggleDownload = viewModel::toggleDownload
                     )
@@ -747,7 +753,7 @@ fun LibraryScreen(
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = { playlistToRename = it },
                         onDeletePlaylistClick = { playlistToDelete = it },
-                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
+                        onDeleteDownloadedCollection = { tracks -> viewModel.deleteDownloadedCollection(tracks) },
                         animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
@@ -783,7 +789,7 @@ fun LibraryScreen(
                         onPlaylistClick = viewModel::openPlaylist,
                         onRenamePlaylistClick = null,
                         onDeletePlaylistClick = { viewModel.toggleSaveAlbum(it) },
-                        onDeleteDownloadedCollection = viewModel::deleteDownloadedCollection,
+                        onDeleteDownloadedCollection = { tracks -> viewModel.deleteDownloadedCollection(tracks) },
                         animatedVisibilityScope = animatedVisibilityScope
                     )
                 }
@@ -984,6 +990,7 @@ private fun OrganizedDownloadsSection(
     playlists: List<Playlist>,
     albums: List<Playlist>,
     crossRefs: List<PlaylistTrackCrossRef>,
+    explicitlyDownloadedCollectionIds: Set<String>,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
     songsListState: LazyListState,
@@ -991,7 +998,7 @@ private fun OrganizedDownloadsSection(
     onTrackClick: (Track, List<Track>) -> Unit,
     onShuffleAll: (List<Track>) -> Unit,
     onOpenDownloadedCollection: (Playlist, List<Track>) -> Unit,
-    onDeleteDownloadedCollection: (List<Track>) -> Unit,
+    onDeleteDownloadedCollection: (List<Track>, String?) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit
 ) {
@@ -1000,52 +1007,39 @@ private fun OrganizedDownloadsSection(
         downloadedTracks.associateBy { it.videoId }
     }
 
-    // Group downloaded tracks by saved Playlists (plus fallback synthesis from crossRefs
-    // so downloaded playlists always remain grouped when completely offline)
-    val downloadedPlaylistGroups = remember(playlists, albums, crossRefs, downloadedById) {
+    // Group downloaded tracks strictly by explicitly downloaded playlists (or legacy fully-downloaded
+    // playlists from prior installs), eliminating phantom "Downloaded Playlist 1/2" buckets and
+    // accidental 1-track overlaps from unrelated playlists.
+    val downloadedPlaylistGroups = remember(
+        playlists,
+        crossRefs,
+        downloadedById,
+        explicitlyDownloadedCollectionIds
+    ) {
         val result = mutableListOf<Pair<Playlist, List<Track>>>()
-        val seenKeys = mutableSetOf<String>()
-        val albumIdKeys = albums.flatMap { listOf(it.playlistId, it.playlistId.removePrefix("VL")) }.toSet()
-        val refsByPlaylist = crossRefs.groupBy { it.playlistId }
+        val seenCanonicalIds = mutableSetOf<String>()
+        val refsByCanonicalId = crossRefs.groupBy { it.playlistId.removePrefix("VL") }
 
         for (pl in playlists) {
-            val refs = refsByPlaylist[pl.playlistId]
-                ?: refsByPlaylist["VL${pl.playlistId}"]
-                ?: refsByPlaylist[pl.playlistId.removePrefix("VL")]
-                ?: emptyList()
+            val canonicalId = pl.playlistId.removePrefix("VL")
+            if (!seenCanonicalIds.add(canonicalId)) continue
+            val refs = refsByCanonicalId[canonicalId].orEmpty()
+            val totalRefCount = refs.map { it.videoId }.distinct().size
             val tracksInPlaylist = refs.mapNotNull { downloadedById[it.videoId] }.distinctBy { it.videoId }
-            if (tracksInPlaylist.isNotEmpty()) {
-                result.add(pl to tracksInPlaylist)
-                seenKeys.add(pl.playlistId)
-                seenKeys.add(pl.playlistId.removePrefix("VL"))
-                seenKeys.add("VL${pl.playlistId.removePrefix("VL")}")
-            }
-        }
+            if (tracksInPlaylist.isEmpty()) continue
 
-        // Safety net: if any downloaded tracks belong to playlist_tracks crossRefs whose parent
-        // playlist row was previously cleared while offline, still display them as a downloaded playlist.
-        var fallbackIndex = 1
-        for ((plId, refs) in refsByPlaylist) {
-            val cleanId = plId.removePrefix("VL")
-            val isAlbumId = cleanId.startsWith("MPREb_") || cleanId.startsWith("OLAK5uy_") ||
-                plId in albumIdKeys || cleanId in albumIdKeys
-            if (isAlbumId || plId in seenKeys || cleanId in seenKeys) continue
-            val tracksInPlaylist = refs.mapNotNull { downloadedById[it.videoId] }.distinctBy { it.videoId }
-            if (tracksInPlaylist.isNotEmpty()) {
-                val firstTrack = tracksInPlaylist.first()
-                val fallbackPlaylist = Playlist(
-                    playlistId = plId,
-                    title = "Downloaded Playlist $fallbackIndex",
-                    subtitle = "${tracksInPlaylist.size} downloaded",
-                    thumbnailUrl = firstTrack.highResThumbnailUrl,
-                    trackCount = tracksInPlaylist.size,
-                    isAlbum = false,
-                    isExplicit = false
-                )
-                fallbackIndex++
-                result.add(fallbackPlaylist to tracksInPlaylist)
-                seenKeys.add(plId)
-                seenKeys.add(cleanId)
+            val isExplicitlyDownloaded = canonicalId in explicitlyDownloadedCollectionIds
+            val expectedTotal = maxOf(totalRefCount, pl.trackCount ?: 0)
+            val isLegacyFullyDownloaded = if (expectedTotal <= 1) {
+                totalRefCount == 1 &&
+                    tracksInPlaylist.size == 1 &&
+                    (pl.trackCount == null || pl.trackCount <= 1)
+            } else {
+                tracksInPlaylist.size.toFloat() / expectedTotal.toFloat() >= 0.80f
+            }
+
+            if (isExplicitlyDownloaded || isLegacyFullyDownloaded) {
+                result.add(pl to tracksInPlaylist)
             }
         }
         result
@@ -1218,7 +1212,7 @@ private fun DownloadedCollectionsList(
     emptyTitle: String,
     emptySubtitle: String,
     onGroupClick: (Playlist, List<Track>) -> Unit,
-    onDeleteDownloadedCollection: (List<Track>) -> Unit
+    onDeleteDownloadedCollection: (List<Track>, String?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
@@ -1247,7 +1241,7 @@ private fun DownloadedCollectionsList(
                 TextButton(
                     onClick = {
                         pendingDeleteGroup = null
-                        onDeleteDownloadedCollection(offlineTracks)
+                        onDeleteDownloadedCollection(offlineTracks, collection.playlistId)
                     }
                 ) {
                     Text(

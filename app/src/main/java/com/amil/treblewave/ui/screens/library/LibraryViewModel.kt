@@ -105,6 +105,7 @@ class LibraryViewModel(
 
     val playlistLastListened: StateFlow<Map<String, Long>> = musicRepository.playlistLastListened
     val recentVideoIds: StateFlow<List<String>> = musicRepository.recentVideoIds
+    val downloadedCollectionIds: StateFlow<Set<String>> = musicRepository.downloadedCollectionIds
 
     private var hasAutoSyncedSession = false
     private var detailJob: Job? = null
@@ -643,7 +644,12 @@ class LibraryViewModel(
         downloadRepository.downloadTracks(tracks)
     }
 
-    fun deleteDownloadedCollection(tracks: List<Track>) {
+    fun deleteDownloadedCollection(tracks: List<Track>, collectionId: String? = null) {
+        val targetId = collectionId
+            ?: (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.albumItem?.playlistId
+        if (!targetId.isNullOrBlank()) {
+            musicRepository.unmarkCollectionDownloaded(targetId)
+        }
         downloadRepository.deleteDownloadsForTracks(tracks)
     }
 

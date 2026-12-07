@@ -1127,7 +1127,49 @@ class MusicRepository(
                 root = response,
                 fallbackAlbum = fallbackAlbum
             )
-            val mergedTracks = mergeWithLocalState(parsedPage.tracks)
+            val allRemoteTracks = parsedPage.tracks.toMutableList()
+            val seenTrackIds = allRemoteTracks.mapTo(mutableSetOf()) { it.videoId }
+            val shouldPaginateTracks = parsedPage.isPlaylist ||
+                albumId.startsWith("VL") ||
+                albumId.startsWith("PL") ||
+                albumId.startsWith("RDCLAK5uy_") ||
+                albumId.startsWith("RDTMAK5uy_") ||
+                albumId.startsWith("RDEM")
+            if (shouldPaginateTracks) {
+                var nextToken = InnerTubeParser.extractPlaylistTrackContinuationToken(response)
+                val visitedTokens = mutableSetOf<String>()
+                var contPage = 0
+                while (!nextToken.isNullOrBlank() &&
+                    visitedTokens.add(nextToken) &&
+                    contPage < MAX_PLAYLIST_CONTINUATION_PAGES
+                ) {
+                    contPage++
+                    val nextRoot = runCatchingCancellable {
+                        innerTubeClient.browseContinuation(
+                            continuation = nextToken,
+                            includeAuth = !isPublicAlbum
+                        )
+                    }.getOrNull() ?: break
+
+                    val pageTracks = InnerTubeParser.parseBrowseTracks(
+                        root = nextRoot,
+                        fallbackArtist = null,
+                        fallbackAlbum = null,
+                        fallbackAlbumId = null,
+                        fallbackThumbnailUrl = parsedPage.thumbnailUrl
+                    )
+                    var addedAny = false
+                    for (t in pageTracks) {
+                        if (seenTrackIds.add(t.videoId)) {
+                            allRemoteTracks.add(t)
+                            addedAny = true
+                        }
+                    }
+                    if (!addedAny) break
+                    nextToken = InnerTubeParser.extractPlaylistTrackContinuationToken(nextRoot)
+                }
+            }
+            val mergedTracks = mergeWithLocalState(allRemoteTracks)
             if (mergedTracks.isNotEmpty()) {
                 upsertTracksPreservingTimestamps(mergedTracks)
                 val crossRefs = mergedTracks.mapIndexed { index, track ->
@@ -1246,7 +1288,7 @@ class MusicRepository(
                 for (browseId in candidates) {
                     val (succeeded, fetched) = fetchMultiPageBrowseEntitiesChecked(
                         browseId = browseId,
-                        maxContinuationPages = 2
+                        maxContinuationPages = 15
                     )
                     if (succeeded) {
                         fetchedAnyResponse = true
@@ -1634,6 +1676,12 @@ class MusicRepository(
         maxContinuationPages = maxContinuationPages
     ).second
 
+    val downloadedCollectionIds: StateFlow<Set<String>> = appPreferences.downloadedCollectionIds
+
+    fun unmarkCollectionDownloaded(playlistId: String) {
+        appPreferences.unmarkCollectionDownloaded(playlistId)
+    }
+
     /**
      * Ensures a downloaded playlist or album and its track memberships are persisted in Room
      * so they always remain visible under Downloads -> Playlists / Albums when completely offline.
@@ -1643,6 +1691,7 @@ class MusicRepository(
         tracks: List<Track>
     ) = withContext(Dispatchers.IO) {
         if (playlist.playlistId.isBlank() || tracks.isEmpty()) return@withContext
+        appPreferences.markCollectionDownloaded(playlist.playlistId)
         val existing = playlistDao.getPlaylistById(playlist.playlistId)
         val mergedPlaylist = playlist.copy(
             title = playlist.title.ifBlank { existing?.title ?: "Playlist" },
@@ -1664,8 +1713,8 @@ class MusicRepository(
     }
 
     /**
-     * Fetches tracks belonging to a [Playlist] or Album from YouTube Music, caches them in Room,
-     * and falls back to locally cached playlist tracks if offline.
+     * Fetches tracks belonging to a [Playlist] or Album from YouTube Music (paginating past 100 songs),
+     * caches them in Room, and falls back to locally cached playlist tracks if offline.
      */
     suspend fun fetchPlaylistTracks(playlist: Playlist): Result<List<Track>> {
         if (playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
@@ -1676,12 +1725,41 @@ class MusicRepository(
         val browseId = normalizeBrowseId(playlist.playlistId)
         val networkAttempt = runCatching {
             val response = innerTubeClient.browse(browseId)
-            val remoteTracks = InnerTubeParser.parseBrowseTracks(
+            val allRemoteTracks = InnerTubeParser.parseBrowseTracks(
                 root = response,
                 fallbackAlbum = if (playlist.isAlbum) playlist.title else null,
                 fallbackThumbnailUrl = playlist.highResThumbnailUrl
-            )
-            val merged = mergeWithLocalState(remoteTracks)
+            ).toMutableList()
+            val seenIds = allRemoteTracks.mapTo(mutableSetOf()) { it.videoId }
+            if (!playlist.isAlbum) {
+                var nextToken = InnerTubeParser.extractPlaylistTrackContinuationToken(response)
+                val visitedTokens = mutableSetOf<String>()
+                var contPage = 0
+                while (!nextToken.isNullOrBlank() &&
+                    visitedTokens.add(nextToken) &&
+                    contPage < MAX_PLAYLIST_CONTINUATION_PAGES
+                ) {
+                    contPage++
+                    val nextRoot = runCatchingCancellable {
+                        innerTubeClient.browseContinuation(nextToken, includeAuth = true)
+                    }.getOrNull() ?: break
+                    val pageTracks = InnerTubeParser.parseBrowseTracks(
+                        root = nextRoot,
+                        fallbackAlbum = null,
+                        fallbackThumbnailUrl = playlist.highResThumbnailUrl
+                    )
+                    var addedAny = false
+                    for (t in pageTracks) {
+                        if (seenIds.add(t.videoId)) {
+                            allRemoteTracks.add(t)
+                            addedAny = true
+                        }
+                    }
+                    if (!addedAny) break
+                    nextToken = InnerTubeParser.extractPlaylistTrackContinuationToken(nextRoot)
+                }
+            }
+            val merged = mergeWithLocalState(allRemoteTracks)
             if (merged.isNotEmpty()) {
                 upsertTracksPreservingTimestamps(merged)
                 val crossRefs = merged.mapIndexed { index, track ->
@@ -2707,6 +2785,7 @@ class MusicRepository(
         private const val KEY_PLAYLIST_LAST_LISTENED = "playlist_last_listened_ms"
         private const val MAX_RECENT_TRACKS = 32
         private const val MAX_RECENT_SEARCHES = 20
+        private const val MAX_PLAYLIST_CONTINUATION_PAGES = 25
         private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
     }
 }

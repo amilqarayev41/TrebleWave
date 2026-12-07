@@ -76,16 +76,37 @@ object InnerTubeParser {
             ?.contentOrNull
     }
 
+    private fun extractContinuationTokenFromObject(node: JsonObject): String? {
+        node["nextContinuationData"]
+            ?.jsonObject?.get("continuation")
+            ?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        node["continuationItemRenderer"]
+            ?.jsonObject?.get("continuationEndpoint")
+            ?.jsonObject?.get("continuationCommand")
+            ?.jsonObject?.get("token")
+            ?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        node["continuationCommand"]
+            ?.jsonObject?.get("token")
+            ?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        return null
+    }
+
     fun extractContinuationToken(root: JsonObject): String? {
         var token: String? = null
         fun visit(node: JsonElement?) {
             if (token != null) return
             when (node) {
                 is JsonObject -> {
-                    val candidate = node["nextContinuationData"]
-                        ?.jsonObject?.get("continuation")
-                        ?.jsonPrimitive?.contentOrNull
-                        ?.takeIf { it.isNotBlank() }
+                    val candidate = extractContinuationTokenFromObject(node)
                     if (candidate != null) {
                         token = candidate
                         return
@@ -98,6 +119,73 @@ object InnerTubeParser {
         }
         visit(root["contents"])
         visit(root["continuationContents"])
+        visit(root["onResponseReceivedActions"])
+        return token
+    }
+
+    /**
+     * Extracts the next track-list continuation token specifically from playlist/shelf track containers
+     * (`musicPlaylistShelfRenderer`, `musicShelfRenderer`, `musicPlaylistShelfContinuation`,
+     * `musicShelfContinuation`, and `onResponseReceivedActions` -> `appendContinuationItemsAction`)
+     * so playlists with >100 songs load all remaining tracks without following unrelated "Suggestions" shelves.
+     */
+    fun extractPlaylistTrackContinuationToken(root: JsonObject): String? {
+        var token: String? = null
+
+        fun searchInsideContainer(node: JsonElement?) {
+            if (token != null) return
+            when (node) {
+                is JsonObject -> {
+                    extractContinuationTokenFromObject(node)?.let {
+                        token = it
+                        return
+                    }
+                    node.values.forEach(::searchInsideContainer)
+                }
+                is JsonArray -> node.forEach(::searchInsideContainer)
+                else -> Unit
+            }
+        }
+
+        fun findTrackShelves(node: JsonElement?) {
+            if (token != null) return
+            when (node) {
+                is JsonObject -> {
+                    node["musicPlaylistShelfRenderer"]?.let { shelf ->
+                        searchInsideContainer(shelf)
+                        if (token != null) return
+                    }
+                    node["musicPlaylistShelfContinuation"]?.let { cont ->
+                        searchInsideContainer(cont)
+                        if (token != null) return
+                    }
+                    node["musicShelfContinuation"]?.let { cont ->
+                        searchInsideContainer(cont)
+                        if (token != null) return
+                    }
+                    node["appendContinuationItemsAction"]?.let { action ->
+                        searchInsideContainer(action)
+                        if (token != null) return
+                    }
+                    node["musicShelfRenderer"]?.let { shelf ->
+                        // Only inspect musicShelfRenderer if it actually contains playable tracks
+                        // (avoids unrelated suggestion carousels/shelves)
+                        val shelfObj = shelf as? JsonObject
+                        if (shelfObj != null && shelfObj["contents"] != null) {
+                            searchInsideContainer(shelfObj)
+                            if (token != null) return
+                        }
+                    }
+                    node.values.forEach(::findTrackShelves)
+                }
+                is JsonArray -> node.forEach(::findTrackShelves)
+                else -> Unit
+            }
+        }
+
+        findTrackShelves(root["contents"])
+        if (token == null) findTrackShelves(root["continuationContents"])
+        if (token == null) findTrackShelves(root["onResponseReceivedActions"])
         return token
     }
 
@@ -1524,6 +1612,15 @@ object InnerTubeParser {
         )) {
             if (seenIds.add(item.videoId)) tracks.add(item)
         }
+        for (item in extractAllResponsiveTrackItems(
+            element = root["onResponseReceivedActions"],
+            fallbackArtist = headerArtist,
+            fallbackAlbum = headerAlbum,
+            fallbackAlbumId = fallbackAlbumId,
+            fallbackThumbnailUrl = headerThumb
+        )) {
+            if (seenIds.add(item.videoId)) tracks.add(item)
+        }
         return tracks
     }
 
@@ -2005,10 +2102,7 @@ object InnerTubeParser {
             when (node) {
                 is JsonObject -> {
                     if (continuationToken == null) {
-                        continuationToken = node["nextContinuationData"]
-                            ?.jsonObject?.get("continuation")
-                            ?.jsonPrimitive?.contentOrNull
-                            ?.takeIf { it.isNotBlank() }
+                        continuationToken = extractContinuationTokenFromObject(node)
                     }
 
                     val carouselObj = node["musicCarouselShelfRenderer"]?.jsonObject
@@ -2141,6 +2235,7 @@ object InnerTubeParser {
 
         visit(root["contents"])
         visit(root["continuationContents"])
+        visit(root["onResponseReceivedActions"])
 
         return BrowseEntities(
             tracks = tracks,
