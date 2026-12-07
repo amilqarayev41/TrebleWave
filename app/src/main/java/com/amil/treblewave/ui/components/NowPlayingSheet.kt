@@ -118,6 +118,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -696,7 +697,7 @@ fun NowPlayingSheet(
                         val img = remember(bmp) { bmp?.asImageBitmap() }
                         if (img != null) {
                             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(32.dp)
+                                Modifier.blur(10.dp)
                             } else {
                                 Modifier
                             }
@@ -708,8 +709,8 @@ fun NowPlayingSheet(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        scaleX = 1.24f
-                                        scaleY = 1.24f
+                                        scaleX = 1.12f
+                                        scaleY = 1.12f
                                     }
                                     .then(blurMod)
                             )
@@ -1150,11 +1151,11 @@ private fun FullPlayerMainContent(
     ) {
         // Full-bleed edge-to-edge hero artwork height (scales gracefully across tall & compact screens)
         val artworkHeight = minOf(
-            maxWidth * 1.12f,
-            (maxHeight - 252.dp).coerceAtLeast(248.dp)
+            maxWidth * 1.10f,
+            (maxHeight - 260.dp).coerceAtLeast(240.dp)
         )
-        // Lower controls gently nestle into the bottom edge of the alpha dissolve (BitChord / Apple Music proportions)
-        val overlapIntoDissolve = (artworkHeight * 0.14f).coerceIn(28.dp, 56.dp)
+        // Position metadata, action buttons, lyrics preview & progress bar comfortably lower below the cover art
+        val controlsTopPadding = (artworkHeight - 8.dp).coerceAtLeast(200.dp)
 
         // 1. Edge-to-Edge Full-Bleed Album Art with Silky Alpha-Mask Dissolve Straight Into the Blurred Background
         Box(
@@ -1237,10 +1238,10 @@ private fun FullPlayerMainContent(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.00f to Color.Black,
-                                0.56f to Color.Black,
-                                0.72f to Color.Black.copy(alpha = 0.78f),
-                                0.85f to Color.Black.copy(alpha = 0.34f),
-                                0.94f to Color.Black.copy(alpha = 0.08f),
+                                0.58f to Color.Black,
+                                0.74f to Color.Black.copy(alpha = 0.78f),
+                                0.87f to Color.Black.copy(alpha = 0.32f),
+                                0.95f to Color.Black.copy(alpha = 0.08f),
                                 1.00f to Color.Transparent
                             ),
                             blendMode = BlendMode.DstIn
@@ -1275,11 +1276,11 @@ private fun FullPlayerMainContent(
             )
         }
 
-        // 2. Lower Controls Column (nestled right into the dreamy artwork dissolve)
+        // 2. Lower Controls Column
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = (artworkHeight - overlapIntoDissolve).coerceAtLeast(180.dp))
+                .padding(top = controlsTopPadding)
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1288,29 +1289,57 @@ private fun FullPlayerMainContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val textMeasurer = rememberTextMeasurer()
+                val titleStyle = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    shadow = subtleTextShadow
+                )
+                val artistStyle = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    shadow = subtleTextShadow
+                )
+                val measuredTitleWidthPx = remember(track.title, titleStyle) {
+                    textMeasurer.measure(
+                        text = track.title,
+                        style = titleStyle,
+                        maxLines = 1,
+                        softWrap = false
+                    ).size.width.toFloat()
+                }
+                val measuredArtistWidthPx = remember(track.cleanArtist, artistStyle) {
+                    textMeasurer.measure(
+                        text = track.cleanArtist,
+                        style = artistStyle,
+                        maxLines = 1,
+                        softWrap = false
+                    ).size.width.toFloat()
+                }
+
+                // Only fade the trailing RIGHT edge when text overflows; NEVER fade the left edge!
+                fun rightEdgeOnlyFade(textWidthPx: Float): Modifier = Modifier
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        if (textWidthPx > size.width + 2f && size.width > 0f) {
+                            val fadePx = 18.dp.toPx().coerceAtMost(size.width * 0.18f)
+                            val edgeFrac = (fadePx / size.width).coerceIn(0.02f, 0.18f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Black,
+                                    (1f - edgeFrac) to Color.Black,
+                                    1.0f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
+
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.Start
                 ) {
-                    val horizontalFadeModifier = Modifier
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            val fadePx = 14.dp.toPx().coerceAtMost(size.width * 0.14f)
-                            if (size.width > fadePx * 2f) {
-                                val edgeFrac = (fadePx / size.width).coerceIn(0.01f, 0.15f)
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        0.0f to Color.Transparent,
-                                        edgeFrac to Color.Black,
-                                        (1f - edgeFrac) to Color.Black,
-                                        1.0f to Color.Transparent
-                                    ),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                        }
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -1320,17 +1349,13 @@ private fun FullPlayerMainContent(
                         }
                         Text(
                             text = track.title,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Bold,
-                                shadow = subtleTextShadow
-                            ),
+                            style = titleStyle,
                             color = palette.onBackdrop,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
                                 .weight(1f)
-                                .then(horizontalFadeModifier)
+                                .then(rightEdgeOnlyFade(measuredTitleWidthPx))
                                 .basicMarquee(
                                     iterations = Int.MAX_VALUE,
                                     initialDelayMillis = 1500,
@@ -1344,11 +1369,7 @@ private fun FullPlayerMainContent(
 
                     Text(
                         text = track.cleanArtist,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = subtleTextShadow
-                        ),
+                        style = artistStyle,
                         color = palette.onBackdropVariant,
                         maxLines = 1,
                         softWrap = false,
@@ -1361,7 +1382,7 @@ private fun FullPlayerMainContent(
                                     Modifier
                                 }
                             )
-                            .then(horizontalFadeModifier)
+                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 initialDelayMillis = 1500,
@@ -1442,7 +1463,7 @@ private fun FullPlayerMainContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // 3. Clean Borderless Live Synced Lyrics Preview Line (tap to open full Lyrics)
             Row(
@@ -1489,7 +1510,7 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 4. Sleek Pill Progress Bar + Timestamps
+            // 4. Sleek 1.25x Pill Progress Bar + Timestamps
             PillSeekBar(
                 positionMs = displayPositionMs,
                 durationMs = durationMs,
@@ -1517,17 +1538,17 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // 5. Sculptural Floating White Transport Controls (BitChord / Apple Music style)
+            // 5. Sculptural 1.25x Floating White Transport Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val prevInteractionSource = remember { MutableInteractionSource() }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = prevInteractionSource,
@@ -1543,7 +1564,7 @@ private fun FullPlayerMainContent(
                         imageVector = MaterialSymbolsRounded.FastRewind,
                         contentDescription = "Previous",
                         tint = palette.onBackdrop,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(52.dp)
                     )
                 }
 
@@ -1551,7 +1572,7 @@ private fun FullPlayerMainContent(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(84.dp)
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = playInteractionSource,
@@ -1565,10 +1586,10 @@ private fun FullPlayerMainContent(
                 ) {
                     if (playerState.isBuffering) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(42.dp),
                             color = palette.onBackdrop,
                             trackColor = palette.onBackdrop.copy(alpha = 0.22f),
-                            strokeWidth = 3.dp
+                            strokeWidth = 3.5.dp
                         )
                     } else {
                         AnimatedContent(
@@ -1590,7 +1611,7 @@ private fun FullPlayerMainContent(
                                 },
                                 contentDescription = if (playing) "Pause" else "Play",
                                 tint = palette.onBackdrop,
-                                modifier = Modifier.size(56.dp)
+                                modifier = Modifier.size(70.dp)
                             )
                         }
                     }
@@ -1600,7 +1621,7 @@ private fun FullPlayerMainContent(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
                         .clickable(
                             enabled = playerState.hasNext,
@@ -1622,12 +1643,12 @@ private fun FullPlayerMainContent(
                         } else {
                             palette.onBackdropMuted
                         },
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(52.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.85f))
+            Spacer(modifier = Modifier.weight(0.7f))
         }
     }
 }
@@ -1651,7 +1672,7 @@ private fun PillSeekBar(
 
     var isScrubbing by remember { mutableStateOf(false) }
     val barHeight by animateDpAsState(
-        targetValue = if (isScrubbing) 10.dp else 6.dp,
+        targetValue = if (isScrubbing) 12.5.dp else 7.5.dp,
         animationSpec = tween(durationMillis = 120),
         label = "pill_seekbar_height"
     )
@@ -1664,7 +1685,7 @@ private fun PillSeekBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(30.dp)
             .pointerInput(safeDuration) {
                 detectTapGestures { offset ->
                     val dur = latestDurationMs
@@ -1748,7 +1769,7 @@ private fun NowPlayingBottomActionBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top
     ) {
@@ -1761,44 +1782,51 @@ private fun NowPlayingBottomActionBar(
                     indication = null,
                     onClick = onToggleLyrics
                 )
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
+                    .height(34.dp)
                     .clip(RoundedCornerShape(50))
                     .background(if (isLyricsActive) palette.chipSelectedContainer else Color.Transparent)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.LyricsFilled,
                     contentDescription = "Lyrics",
                     tint = if (isLyricsActive) palette.onBackdrop else palette.onBackdropVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }
 
-        // Center: Active Audio Output Device (icon + device name underneath)
+        // Center: Active Audio Output Device (aligned on exact same 34.dp icon row as Lyrics & Queue)
         Column(
             modifier = Modifier
-                .weight(1.3f)
+                .weight(1f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onOpenAudioOutput
                 )
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = audioOutputState.activeIcon,
-                contentDescription = audioOutputState.activeLabel,
-                tint = palette.onBackdrop.copy(alpha = 0.90f),
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.height(3.dp))
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = audioOutputState.activeIcon,
+                    contentDescription = audioOutputState.activeLabel,
+                    tint = palette.onBackdrop.copy(alpha = 0.90f),
+                    modifier = Modifier.size(23.dp)
+                )
+            }
             Text(
                 text = audioOutputState.activeLabel,
                 style = MaterialTheme.typography.labelSmall,
@@ -1818,21 +1846,22 @@ private fun NowPlayingBottomActionBar(
                     indication = null,
                     onClick = onToggleQueue
                 )
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
+                    .height(34.dp)
                     .clip(RoundedCornerShape(50))
                     .background(if (isQueueActive) palette.chipSelectedContainer else Color.Transparent)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.FormatListBulleted,
                     contentDescription = "Up Next queue",
                     tint = if (isQueueActive) palette.onBackdrop else palette.onBackdropVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }

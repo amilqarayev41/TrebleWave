@@ -178,7 +178,7 @@ class ArtworkLoader(
             ?: loadBitmapForTrack(videoId, remoteUrl, 256)
             ?: return null
         val blurred = withContext(Dispatchers.Default) {
-            createFastBlurredBitmap(source, targetDim = 112, radius = 14)
+            createFastBlurredBitmap(source, targetDim = 144, radius = 7)
         }
         blurredBgCache.put(key, blurred)
         return blurred
