@@ -82,7 +82,7 @@ class AppUpdateManager(
 ) {
     companion object {
         private const val GITHUB_LATEST_RELEASE_URL =
-            "https://api.github.com/repos/amilqarayev41/sono-music/releases/latest"
+            "https://api.github.com/repos/amilqarayev41/TrebleWave/releases/latest"
         private const val PREFS_NAME = "treblewave_updater"
         private const val KEY_LAST_NOTIFIED_TAG = "last_notified_tag"
         private const val NOTIFICATION_CHANNEL_ID = "treblewave_app_updates"
@@ -473,7 +473,7 @@ class AppUpdateManager(
             ?.takeIf { it.isNotEmpty() } ?: "TrebleWave $tagName"
         val changelog = root["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val releasePageUrl = root["html_url"]?.jsonPrimitive?.contentOrNull?.trim()
-            ?: "https://github.com/amilqarayev41/sono-music/releases/latest"
+            ?: "https://github.com/amilqarayev41/TrebleWave/releases/latest"
 
         val assets = root["assets"]?.jsonArray ?: JsonArray(emptyList())
         var apkUrl: String? = null
