@@ -39,10 +39,11 @@ enum class LibraryTab(val title: String) {
 }
 
 enum class DownloadsSubView(val label: String) {
-    ALL_SONGS("All Songs"),
     PLAYLISTS("Playlists"),
+    ALL_SONGS("Songs"),
     ALBUMS("Albums"),
-    CACHED_SONGS("Cached Songs")
+    ARTISTS("Artists"),
+    CACHED_SONGS("Cached files")
 }
 
 enum class LibrarySortOrder(val label: String) {
@@ -54,9 +55,15 @@ enum class LibrarySortOrder(val label: String) {
 }
 
 data class LibraryUiState(
-    val selectedTab: LibraryTab = LibraryTab.DOWNLOADS,
-    val selectedDownloadsSubView: DownloadsSubView = DownloadsSubView.ALL_SONGS,
+    val selectedTab: LibraryTab? = null,
+    val selectedDownloadsSubView: DownloadsSubView? = null,
     val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
+    val isGridView: Boolean = true,
+    val isLibrarySearchOpen: Boolean = false,
+    val librarySearchQuery: String = "",
+    val showHistoryScreen: Boolean = false,
+    val historyEntries: List<com.amil.treblewave.data.repository.ListeningHistoryEntry> = emptyList(),
+    val isLoadingHistory: Boolean = false,
     val isSyncing: Boolean = false,
     val syncMessage: String? = null,
     val detailStack: List<SearchDetailDestination> = emptyList(),
@@ -109,6 +116,7 @@ class LibraryViewModel(
 
     private var hasAutoSyncedSession = false
     private var detailJob: Job? = null
+    private var historyJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -127,7 +135,7 @@ class LibraryViewModel(
             allPlaylists.collect { items ->
                 if (items.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = items.take(30).map { null to it.thumbnailUrl },
+                        items = items.take(30).map { ArtworkLoader.playlistCoverKey(it.playlistId) to it.thumbnailUrl },
                         size = 320,
                         fetchMissingFromNetwork = true
                     )
@@ -158,16 +166,64 @@ class LibraryViewModel(
         }
     }
 
-    fun selectTab(tab: LibraryTab) {
-        if (tab == LibraryTab.DOWNLOADS) {
+    fun selectTab(tab: LibraryTab?) {
+        val nextTab = if (_uiState.value.selectedTab == tab) null else tab
+        if (nextTab == LibraryTab.DOWNLOADS) {
             downloadRepository.refreshCacheSize()
         }
         detailJob?.cancel()
         _uiState.update {
             it.copy(
-                selectedTab = tab,
+                selectedTab = nextTab,
+                selectedDownloadsSubView = if (nextTab == LibraryTab.DOWNLOADS) it.selectedDownloadsSubView else null,
                 detailStack = emptyList()
             )
+        }
+    }
+
+    fun ensureDownloadsSelectedWhenOffline(isOnline: Boolean) {
+        if (!isOnline && _uiState.value.selectedTab == null) {
+            downloadRepository.refreshCacheSize()
+            _uiState.update { it.copy(selectedTab = LibraryTab.DOWNLOADS) }
+        }
+    }
+
+    fun toggleViewMode() {
+        _uiState.update { it.copy(isGridView = !it.isGridView) }
+    }
+
+    fun openLibrarySearch() {
+        _uiState.update { it.copy(isLibrarySearchOpen = true) }
+    }
+
+    fun closeLibrarySearch() {
+        _uiState.update { it.copy(isLibrarySearchOpen = false, librarySearchQuery = "") }
+    }
+
+    fun updateLibrarySearchQuery(query: String) {
+        _uiState.update { it.copy(librarySearchQuery = query) }
+    }
+
+    fun openHistory() {
+        _uiState.update { it.copy(showHistoryScreen = true) }
+        refreshHistory()
+    }
+
+    fun closeHistory() {
+        _uiState.update { it.copy(showHistoryScreen = false) }
+    }
+
+    fun refreshHistory() {
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingHistory = true) }
+            val loaded = runCatching { musicRepository.fetchListeningHistory() }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    historyEntries = loaded,
+                    isLoadingHistory = false
+                )
+            }
         }
     }
 
@@ -189,11 +245,12 @@ class LibraryViewModel(
         }
     }
 
-    fun selectDownloadsSubView(subView: DownloadsSubView) {
-        if (subView == DownloadsSubView.CACHED_SONGS) {
+    fun selectDownloadsSubView(subView: DownloadsSubView?) {
+        val next = if (_uiState.value.selectedDownloadsSubView == subView) null else subView
+        if (next == DownloadsSubView.CACHED_SONGS) {
             downloadRepository.refreshCacheSize()
         }
-        _uiState.update { it.copy(selectedDownloadsSubView = subView) }
+        _uiState.update { it.copy(selectedDownloadsSubView = next) }
     }
 
     fun syncLibrary() {
@@ -618,7 +675,8 @@ class LibraryViewModel(
     fun clearDetailStack() {
         detailJob?.cancel()
         _uiState.update { state ->
-            if (state.detailStack.isEmpty()) state else state.copy(detailStack = emptyList())
+            if (state.detailStack.isEmpty() && !state.showHistoryScreen) state
+            else state.copy(detailStack = emptyList(), showHistoryScreen = false)
         }
     }
 

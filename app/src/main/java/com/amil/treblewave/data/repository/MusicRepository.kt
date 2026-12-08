@@ -4,6 +4,7 @@ import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.HomeFeedCache
+import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.dao.ArtistDao
 import com.amil.treblewave.data.local.dao.PlaylistDao
 import com.amil.treblewave.data.local.dao.TrackDao
@@ -31,6 +32,7 @@ import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
+import com.amil.treblewave.media.ArtworkLoader
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -51,6 +53,12 @@ data class LibrarySyncSummary(
     val artistsCount: Int = 0
 )
 
+data class ListeningHistoryEntry(
+    val track: Track,
+    val playedAtEpochMs: Long,
+    val remoteBucketLabel: String? = null
+)
+
 class MusicRepository(
     context: Context,
     private val innerTubeClient: InnerTubeClient,
@@ -60,7 +68,9 @@ class MusicRepository(
     private val artistDao: ArtistDao,
     private val appPreferences: AppPreferences,
     private val lyricsFetcher: LyricsFetcher,
-    private val streamResolver: StreamResolver? = null
+    private val streamResolver: StreamResolver? = null,
+    private val artworkLoader: ArtworkLoader? = null,
+    private val offlineLyricsStore: OfflineLyricsStore? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -76,6 +86,9 @@ class MusicRepository(
 
     private val _playlistLastListened = MutableStateFlow(loadPlaylistLastListened())
     val playlistLastListened: StateFlow<Map<String, Long>> = _playlistLastListened.asStateFlow()
+
+    private val _playHistoryRecords = MutableStateFlow(loadPlayHistoryRecords())
+    val playHistoryRecords: StateFlow<List<Pair<String, Long>>> = _playHistoryRecords.asStateFlow()
 
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
@@ -170,14 +183,42 @@ class MusicRepository(
         InnerTubeParser.parseSearchSuggestions(root)
     }
 
+    private fun loadPlayHistoryRecords(): List<Pair<String, Long>> {
+        val raw = recentPrefs.getString(KEY_PLAY_HISTORY_LOG, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull { token ->
+            val parts = token.split("|")
+            val vid = parts.getOrNull(0)?.trim().orEmpty()
+            val ts = parts.getOrNull(1)?.trim()?.toLongOrNull() ?: return@mapNotNull null
+            if (vid.isNotEmpty() && ts > 0L) vid to ts else null
+        }.take(MAX_HISTORY_RECORDS)
+    }
+
     suspend fun recordRecentTrack(track: Track) {
         if (track.isLocalFile) return
         saveTrack(track)
+        val now = System.currentTimeMillis()
         val updated = (listOf(track.videoId) + _recentVideoIds.value)
             .distinct()
             .take(MAX_RECENT_TRACKS)
         _recentVideoIds.value = updated
-        recentPrefs.edit().putString(KEY_RECENT_VIDEO_IDS, updated.joinToString(",")).apply()
+
+        val currentHistory = _playHistoryRecords.value
+        val latest = currentHistory.firstOrNull()
+        val updatedHistory = if (latest != null && latest.first == track.videoId && (now - latest.second) < 5 * 60_000L) {
+            listOf(track.videoId to now) + currentHistory.drop(1)
+        } else {
+            (listOf(track.videoId to now) + currentHistory).take(MAX_HISTORY_RECORDS)
+        }
+        _playHistoryRecords.value = updatedHistory
+
+        recentPrefs.edit()
+            .putString(KEY_RECENT_VIDEO_IDS, updated.joinToString(","))
+            .putString(
+                KEY_PLAY_HISTORY_LOG,
+                updatedHistory.joinToString(",") { "${it.first}|${it.second}" }
+            )
+            .apply()
     }
 
     suspend fun getLocalRecentTracks(): List<Track> {
@@ -185,6 +226,61 @@ class MusicRepository(
         if (ids.isEmpty()) return emptyList()
         val byId = trackDao.getTracksByIds(ids).associateBy { it.videoId }
         return ids.mapNotNull { byId[it]?.toDomain() }
+    }
+
+    /**
+     * Loads full listening history combining timestamped local plays (always available offline)
+     * with remote YouTube Music `FEmusic_history` when signed in and online.
+     */
+    suspend fun fetchListeningHistory(): List<ListeningHistoryEntry> = withContext(Dispatchers.IO) {
+        val localRecords = _playHistoryRecords.value
+        val fallbackRecentIds = if (localRecords.isEmpty()) _recentVideoIds.value else emptyList()
+        val allLocalIds = (localRecords.map { it.first } + fallbackRecentIds).distinct()
+        val byId = if (allLocalIds.isNotEmpty()) {
+            trackDao.getTracksByIds(allLocalIds).associateBy { it.videoId }
+        } else {
+            emptyMap()
+        }
+
+        val entries = mutableListOf<ListeningHistoryEntry>()
+        val now = System.currentTimeMillis()
+        if (localRecords.isNotEmpty()) {
+            for ((vid, ts) in localRecords) {
+                val track = byId[vid]?.toDomain() ?: continue
+                entries.add(ListeningHistoryEntry(track = track, playedAtEpochMs = ts))
+            }
+        } else if (fallbackRecentIds.isNotEmpty()) {
+            fallbackRecentIds.forEachIndexed { index, vid ->
+                val track = byId[vid]?.toDomain() ?: return@forEachIndexed
+                entries.add(ListeningHistoryEntry(track = track, playedAtEpochMs = now - index * 60_000L))
+            }
+        }
+
+        if (authManager.isSignedIn) {
+            runCatchingCancellable {
+                val root = innerTubeClient.browse("FEmusic_history", includeAuth = true)
+                val remoteTracks = mergeWithLocalState(InnerTubeParser.parseBrowseTracks(root))
+                if (remoteTracks.isNotEmpty()) {
+                    val existingLocalTodayIds = entries
+                        .filter { now - it.playedAtEpochMs < 24 * 60 * 60 * 1000L }
+                        .mapTo(mutableSetOf()) { it.track.videoId }
+                    remoteTracks.forEachIndexed { idx, track ->
+                        if (track.videoId !in existingLocalTodayIds) {
+                            // Spread remote history smoothly below local plays if timestamps aren't local
+                            val syntheticTs = (entries.lastOrNull()?.playedAtEpochMs ?: now) - (idx + 1) * 180_000L
+                            entries.add(
+                                ListeningHistoryEntry(
+                                    track = track,
+                                    playedAtEpochMs = syntheticTs.coerceAtLeast(1L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        entries.sortedByDescending { it.playedAtEpochMs }
     }
 
     /**
@@ -1693,13 +1789,24 @@ class MusicRepository(
         if (playlist.playlistId.isBlank() || tracks.isEmpty()) return@withContext
         appPreferences.markCollectionDownloaded(playlist.playlistId)
         val existing = playlistDao.getPlaylistById(playlist.playlistId)
+        val truePlaylistCoverUrl = playlist.highResThumbnailUrl ?: existing?.thumbnailUrl
         val mergedPlaylist = playlist.copy(
             title = playlist.title.ifBlank { existing?.title ?: "Playlist" },
             subtitle = playlist.subtitle ?: existing?.subtitle,
-            thumbnailUrl = playlist.highResThumbnailUrl ?: existing?.thumbnailUrl ?: tracks.firstOrNull()?.highResThumbnailUrl,
+            thumbnailUrl = truePlaylistCoverUrl ?: tracks.firstOrNull()?.highResThumbnailUrl,
             trackCount = maxOf(playlist.trackCount ?: 0, tracks.size)
         )
         playlistDao.upsertPlaylist(mergedPlaylist.toEntity())
+        // Save the collection's own cover offline under its dedicated `pl_` key so it is never
+        // overwritten by the first track's album art when viewed offline.
+        if (!truePlaylistCoverUrl.isNullOrBlank()) {
+            runCatching {
+                artworkLoader?.downloadAndSaveOfflineArtwork(
+                    videoId = ArtworkLoader.playlistCoverKey(playlist.playlistId),
+                    remoteUrl = truePlaylistCoverUrl
+                )
+            }
+        }
         upsertTracksPreservingTimestamps(tracks)
         val crossRefs = tracks.mapIndexed { index, track ->
             PlaylistTrackCrossRef(
@@ -2405,15 +2512,53 @@ class MusicRepository(
         val cacheKey = "${provider.name}:${allowFallback}:${track.videoId}"
         lyricsCache[cacheKey]?.let { return@runCatchingCancellable it }
 
-        lyricsFetcher.fetchLyrics(
-            track = track,
-            preferredProvider = provider,
-            allowFallback = allowFallback
-        ).also { resolved ->
-            if (!resolved.isEmpty) {
-                lyricsCache[cacheKey] = resolved
-            }
+        // If the device has no active network connection, serve locally cached offline lyrics immediately.
+        val offlineSaved = withContext(Dispatchers.IO) { offlineLyricsStore?.load(track.videoId) }
+        if (!isNetworkAvailable() && offlineSaved != null && !offlineSaved.isEmpty) {
+            lyricsCache[cacheKey] = offlineSaved
+            return@runCatchingCancellable offlineSaved
         }
+
+        val remoteResult = runCatchingCancellable {
+            lyricsFetcher.fetchLyrics(
+                track = track,
+                preferredProvider = provider,
+                allowFallback = allowFallback
+            )
+        }.getOrNull()
+
+        if (remoteResult != null && !remoteResult.isEmpty) {
+            lyricsCache[cacheKey] = remoteResult
+            // Persist lyrics locally for downloaded tracks (or refresh outdated offline cache)
+            val isDownloaded = track.downloadState == DownloadState.DOWNLOADED ||
+                withContext(Dispatchers.IO) {
+                    trackDao.getTrackById(track.videoId)?.downloadState == DownloadState.DOWNLOADED.name
+                }
+            if (isDownloaded || offlineSaved != null) {
+                withContext(Dispatchers.IO) {
+                    offlineLyricsStore?.save(track.videoId, remoteResult)
+                }
+            }
+            return@runCatchingCancellable remoteResult
+        }
+
+        // Fall back to offline cached lyrics when network fails or provider returns empty
+        if (offlineSaved != null && !offlineSaved.isEmpty && (providerOverride == null || allowFallback)) {
+            lyricsCache[cacheKey] = offlineSaved
+            return@runCatchingCancellable offlineSaved
+        }
+
+        remoteResult ?: TrackLyrics(videoId = track.videoId)
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     /**
@@ -2781,9 +2926,11 @@ class MusicRepository(
         const val LOCAL_PLAYLIST_PREFIX = "LOCAL_PL_"
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
+        private const val KEY_PLAY_HISTORY_LOG = "play_history_timestamp_log"
         private const val KEY_RECENT_SEARCHES = "recent_search_queries"
         private const val KEY_PLAYLIST_LAST_LISTENED = "playlist_last_listened_ms"
         private const val MAX_RECENT_TRACKS = 32
+        private const val MAX_HISTORY_RECORDS = 300
         private const val MAX_RECENT_SEARCHES = 20
         private const val MAX_PLAYLIST_CONTINUATION_PAGES = 25
         private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")

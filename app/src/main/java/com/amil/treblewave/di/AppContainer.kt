@@ -2,6 +2,7 @@ package com.amil.treblewave.di
 
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.InnerTubeClient
@@ -64,6 +65,10 @@ class AppContainer(context: Context) {
         )
     }
 
+    val offlineLyricsStore: OfflineLyricsStore by lazy {
+        OfflineLyricsStore(appContext)
+    }
+
     val artworkLoader: ArtworkLoader by lazy {
         ArtworkLoader(
             context = appContext,
@@ -82,7 +87,9 @@ class AppContainer(context: Context) {
             artistDao = database.artistDao(),
             appPreferences = appPreferences,
             lyricsFetcher = lyricsFetcher,
-            streamResolver = streamResolver
+            streamResolver = streamResolver,
+            artworkLoader = artworkLoader,
+            offlineLyricsStore = offlineLyricsStore
         )
     }
 
@@ -101,7 +108,10 @@ class AppContainer(context: Context) {
             downloadUtil = downloadUtil,
             artworkLoader = artworkLoader,
             streamResolver = streamResolver,
-            trackDao = database.trackDao()
+            trackDao = database.trackDao(),
+            lyricsFetcher = lyricsFetcher,
+            offlineLyricsStore = offlineLyricsStore,
+            appPreferences = appPreferences
         )
     }
 

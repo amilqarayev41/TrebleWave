@@ -142,17 +142,12 @@ fun MiniPlayerBar(
         if (currentTrack != null) {
             val pillInteractionSource = remember { MutableInteractionSource() }
             val playInteractionSource = remember { MutableInteractionSource() }
-            val pillShape = RoundedCornerShape(30.dp)
-            val progressFraction = if (playerState.durationMs > 0L) {
-                (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            val pillShape = RoundedCornerShape(16.dp)
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(51.dp)
                     .pressScale(
                         interactionSource = pillInteractionSource,
                         pressedScale = 0.98f
@@ -232,121 +227,95 @@ fun MiniPlayerBar(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 )
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtworkImage(
+                        videoId = currentTrack.videoId,
+                        thumbnailUrl = currentTrack.thumbnailUrl,
+                        contentDescription = currentTrack.title,
+                        cornerRadius = 8.dp,
+                        targetSizePx = 256,
+                        modifier = Modifier.size(36.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f)
+                            .clipToBounds()
                     ) {
-                        ArtworkImage(
-                            videoId = currentTrack.videoId,
-                            thumbnailUrl = currentTrack.thumbnailUrl,
-                            contentDescription = currentTrack.title,
-                            cornerRadius = 22.dp,
-                            targetSizePx = 256,
-                            modifier = Modifier.size(44.dp)
-                        )
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .clipToBounds()
+                                .fillMaxWidth()
+                                .graphicsLayer { translationX = animatedTextOffsetX },
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = animatedTextOffsetX },
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = currentTrack.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (currentTrack.isExplicit) {
-                                        ExplicitBadge(modifier = Modifier.padding(end = 4.dp))
-                                    }
-                                    Text(
-                                        text = currentTrack.cleanArtist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Material 3 FilledTonalIconButton for Play / Pause
-                        FilledTonalIconButton(
-                            onClick = onTogglePlayPause,
-                            interactionSource = playInteractionSource,
-                            shape = CircleShape,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .pressScale(
-                                    interactionSource = playInteractionSource,
-                                    pressedScale = 0.90f
-                                )
-                        ) {
-                            if (playerState.isBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            } else {
-                                AnimatedContent(
-                                    targetState = playerState.isPlaying,
-                                    transitionSpec = {
-                                        val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
-                                        (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
-                                            .togetherWith(
-                                                fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
-                                            )
-                                    },
-                                    label = "mini_play_pause_morph"
-                                ) { playing ->
-                                    Icon(
-                                        imageVector = if (playing) {
-                                            MaterialSymbolsRounded.Pause
-                                        } else {
-                                            MaterialSymbolsRounded.PlayArrow
-                                        },
-                                        contentDescription = if (playing) "Pause" else "Play",
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = currentTrack.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = currentTrack.cleanArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
-                    // Subtle M3 playback progress indicator tucked cleanly inside the pill bottom edge
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    // Clean borderless Play / Pause icon (no circle container)
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        interactionSource = playInteractionSource,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .height(2.5.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
-                        strokeCap = StrokeCap.Round,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {}
-                    )
+                            .size(40.dp)
+                            .pressScale(
+                                interactionSource = playInteractionSource,
+                                pressedScale = 0.88f
+                            )
+                    ) {
+                        if (playerState.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = playerState.isPlaying,
+                                transitionSpec = {
+                                    val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
+                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
+                                        .togetherWith(
+                                            fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+                                        )
+                                },
+                                label = "mini_play_pause_morph"
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) {
+                                        MaterialSymbolsRounded.Pause
+                                    } else {
+                                        MaterialSymbolsRounded.PlayArrow
+                                    },
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

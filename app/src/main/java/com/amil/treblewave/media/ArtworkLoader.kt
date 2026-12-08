@@ -367,14 +367,15 @@ class ArtworkLoader(
             return@withContext decoded
         }
 
+        val effectiveVideoIdForUrl = videoId?.takeUnless { it.startsWith(PLAYLIST_COVER_PREFIX) }
         val candidateUrls = ThumbnailUtils.buildCandidateUrls(
             rawUrl = remoteUrl,
-            videoId = videoId,
+            videoId = effectiveVideoIdForUrl,
             requestedSize = targetSize
         )
         if (candidateUrls.isEmpty()) return@withContext null
 
-        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId)
+        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, effectiveVideoIdForUrl)
             ?: ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
             ?: candidateUrls.first()
         val diskFilePrimary = getDiskCacheFileForKey(stableId)
@@ -430,14 +431,16 @@ class ArtworkLoader(
                 return@withContext targetFile
             }
 
+            val isPlaylistCover = videoId.startsWith(PLAYLIST_COVER_PREFIX)
             val candidateUrls = ThumbnailUtils.buildCandidateUrls(
                 rawUrl = remoteUrl,
-                videoId = videoId,
+                videoId = if (isPlaylistCover) null else videoId,
                 requestedSize = 1080
             )
             if (candidateUrls.isEmpty()) return@withContext null
 
-            val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId) ?: candidateUrls.first()
+            val stableId = ThumbnailUtils.stableCacheId(remoteUrl, if (isPlaylistCover) null else videoId)
+                ?: candidateUrls.first()
             val diskCachedFile = getDiskCacheFileForKey(stableId)
             val pair: Pair<ByteArray, Bitmap>? = if (diskCachedFile.exists() && diskCachedFile.length() > 0L) {
                 val diskBytes = runCatching { diskCachedFile.readBytes() }.getOrNull()
@@ -632,7 +635,7 @@ class ArtworkLoader(
                 ?.filter { file ->
                     file.isFile &&
                         !file.name.endsWith(".tmp") &&
-                        file.nameWithoutExtension in validVideoIds
+                        (file.nameWithoutExtension in validVideoIds || file.nameWithoutExtension.startsWith(PLAYLIST_COVER_PREFIX))
                 }
                 ?.sumOf { it.length() }
                 ?: 0L
@@ -645,7 +648,7 @@ class ArtworkLoader(
             offlineArtworkDir.listFiles()?.forEach { file ->
                 val isTracked = file.isFile &&
                     !file.name.endsWith(".tmp") &&
-                    file.nameWithoutExtension in validVideoIds
+                    (file.nameWithoutExtension in validVideoIds || file.nameWithoutExtension.startsWith(PLAYLIST_COVER_PREFIX))
                 if (!isTracked) {
                     if (file.delete()) removed++
                 }
@@ -832,6 +835,13 @@ class ArtworkLoader(
     }
 
     companion object {
+        const val PLAYLIST_COVER_PREFIX = "pl_"
         private const val MAX_DISK_CACHE_BYTES = 160L * 1024L * 1024L // 160 MB persistent cover cache
+
+        fun playlistCoverKey(playlistId: String): String {
+            val canonical = playlistId.removePrefix("VL").trim()
+            val safe = canonical.replace(Regex("""[^A-Za-z0-9_\-]"""), "_")
+            return "$PLAYLIST_COVER_PREFIX$safe"
+        }
     }
 }

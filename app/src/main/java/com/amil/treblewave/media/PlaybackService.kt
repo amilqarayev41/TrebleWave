@@ -257,6 +257,7 @@ class PlaybackService : MediaSessionService() {
                         .add(COMMAND_TOGGLE_LIKE)
                         .add(COMMAND_TOGGLE_SHUFFLE)
                         .add(COMMAND_CYCLE_REPEAT)
+                        .add(COMMAND_SET_PREFERRED_AUDIO_DEVICE)
                         .build()
                     val state = playerConnection.uiState.value
                     val currentButtons = buildNotificationCustomButtons(
@@ -298,6 +299,12 @@ class PlaybackService : MediaSessionService() {
                         ACTION_CYCLE_REPEAT -> {
                             playerConnection.cycleRepeatMode()
                             updateNotificationCustomButtons()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SET_PREFERRED_AUDIO_DEVICE -> {
+                            val deviceId = args.getInt(EXTRA_AUDIO_DEVICE_ID, -1)
+                            applyPreferredAudioDevice(deviceId)
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -823,11 +830,39 @@ class PlaybackService : MediaSessionService() {
         attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 
+    private fun applyPreferredAudioDevice(deviceId: Int) {
+        if (!::player.isInitialized) return
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also {
+            audioManager = it
+        }
+        val targetDevice: AudioDeviceInfo? = if (deviceId >= 0 && am != null) {
+            runCatching {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.isSink && it.id == deviceId }
+            }.getOrNull()
+        } else {
+            null
+        }
+        runCatching {
+            player.setPreferredAudioDevice(targetDevice)
+        }
+        playerConnection.onPreferredAudioDeviceUpdated(targetDevice?.id)
+    }
+
     private fun registerBluetoothAutoResumeCallback() {
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             audioManager = am
             val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    if (removedDevices.isNullOrEmpty()) return
+                    val currentPreferredId = playerConnection.preferredAudioDeviceId.value
+                    if (currentPreferredId != null && removedDevices.any { it.id == currentPreferredId }) {
+                        serviceScope.launch {
+                            applyPreferredAudioDevice(-1)
+                        }
+                    }
+                }
+
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                     if (addedDevices.isNullOrEmpty()) return
                     if (!appPreferences.settings.value.autoResumeBluetooth) return
@@ -909,6 +944,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE_LIKE = "com.amil.treblewave.action.TOGGLE_LIKE"
         const val ACTION_TOGGLE_SHUFFLE = "com.amil.treblewave.action.TOGGLE_SHUFFLE"
         const val ACTION_CYCLE_REPEAT = "com.amil.treblewave.action.CYCLE_REPEAT"
+        const val ACTION_SET_PREFERRED_AUDIO_DEVICE = "com.amil.treblewave.action.SET_PREFERRED_AUDIO_DEVICE"
+        const val EXTRA_AUDIO_DEVICE_ID = "extra_audio_device_id"
 
         const val ACTION_WIDGET_PLAY_PAUSE = "com.amil.treblewave.action.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.amil.treblewave.action.WIDGET_NEXT"
@@ -919,5 +956,6 @@ class PlaybackService : MediaSessionService() {
         private val COMMAND_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
+        private val COMMAND_SET_PREFERRED_AUDIO_DEVICE = SessionCommand(ACTION_SET_PREFERRED_AUDIO_DEVICE, Bundle.EMPTY)
     }
 }

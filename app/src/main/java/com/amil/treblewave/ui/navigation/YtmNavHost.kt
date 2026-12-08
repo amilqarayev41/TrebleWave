@@ -92,17 +92,22 @@ import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import com.amil.treblewave.ui.components.ArtistOptionsBottomSheet
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalArtworkLoader
+import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import com.amil.treblewave.ui.components.MiniPlayerBar
 import com.amil.treblewave.ui.components.NowPlayingSheet
+import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
+import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.i18n.stringsForLanguage
 import com.amil.treblewave.ui.motion.LocalIsPlaying
@@ -196,10 +201,12 @@ fun YtmNavHost(
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
 
-    // Global long-press context menu targets
+    // Global long-press & 3-dot context menu targets
     var contextMenuTrack by remember { mutableStateOf<Track?>(null) }
     var contextMenuCollection by remember { mutableStateOf<Pair<Playlist, List<Track>?>?>(null) }
     var contextMenuArtist by remember { mutableStateOf<ArtistItem?>(null) }
+    var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
+    var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
@@ -499,6 +506,7 @@ fun YtmNavHost(
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalArtworkLoader provides appContainer.artworkLoader,
+            LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
             LocalTrackActionHandler provides trackActionHandler,
             LocalItemContextMenuHandler provides itemContextMenuHandler,
             LocalFloatingBottomInset provides floatingBottomInsetDp,
@@ -563,13 +571,18 @@ fun YtmNavHost(
                 )
             }
 
-            // Global long-press context menu for Albums & Playlists
+            // Global unified 3-dot & long-press context menu for Albums & Playlists
             contextMenuCollection?.let { (collection, knownTracks) ->
                 val isSaved = allPlaylists.any {
                     it.playlistId == collection.playlistId ||
                         it.playlistId == "VL${collection.playlistId}" ||
                         "VL${it.playlistId}" == collection.playlistId
                 }
+                val isEditableUserPlaylist = !collection.isAlbum &&
+                    collection.playlistId.removePrefix("VL") != "LM" &&
+                    !collection.playlistId.startsWith("RD") &&
+                    !collection.playlistId.startsWith("VLRD") &&
+                    isSaved
                 val hasDownloaded = knownTracks?.any { t ->
                     val s = downloadProgressMap[t.videoId]?.state ?: t.downloadState
                     s == DownloadState.DOWNLOADED || s == DownloadState.DOWNLOADING
@@ -621,6 +634,7 @@ fun YtmNavHost(
                     onDeleteDownloadedCollection = if (hasDownloaded && !knownTracks.isNullOrEmpty()) {
                         {
                             contextMenuCollection = null
+                            appContainer.musicRepository.unmarkCollectionDownloaded(collection.playlistId)
                             appContainer.downloadRepository.deleteDownloadsForTracks(knownTracks)
                             Toast.makeText(context, "Deleted downloaded songs", Toast.LENGTH_SHORT).show()
                         }
@@ -631,6 +645,12 @@ fun YtmNavHost(
                             scope.launch {
                                 appContainer.musicRepository.toggleSaveAlbum(collection)
                             }
+                        }
+                    } else null,
+                    onRename = if (isEditableUserPlaylist) {
+                        {
+                            contextMenuCollection = null
+                            renameCollectionTarget = collection
                         }
                     } else null,
                     onShare = {
@@ -647,6 +667,87 @@ fun YtmNavHost(
                             putExtra(Intent.EXTRA_TEXT, "${collection.title}\n$shareUrl")
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share"))
+                    },
+                    onDeletePlaylist = if (isEditableUserPlaylist) {
+                        {
+                            contextMenuCollection = null
+                            deleteCollectionTarget = collection
+                        }
+                    } else null
+                )
+            }
+
+            renameCollectionTarget?.let { target ->
+                var newTitle by remember(target.playlistId) { mutableStateOf(target.title) }
+                OpaqueModalDialog(
+                    title = appStrings.actionRename,
+                    onDismissRequest = { renameCollectionTarget = null },
+                    content = {
+                        OutlinedTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            singleLine = true,
+                            label = { Text(appStrings.labelPlaylist) },
+                            colors = opaqueDialogTextFieldColors(),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    actions = {
+                        TextButton(onClick = { renameCollectionTarget = null }) {
+                            Text(appStrings.actionCancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(
+                            enabled = newTitle.trim().isNotEmpty(),
+                            onClick = {
+                                val trimmed = newTitle.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    renameCollectionTarget = null
+                                    scope.launch {
+                                        appContainer.musicRepository.renamePlaylist(target, trimmed)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                appStrings.actionSave,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                )
+            }
+
+            deleteCollectionTarget?.let { target ->
+                OpaqueModalDialog(
+                    title = "${appStrings.actionDelete}?",
+                    onDismissRequest = { deleteCollectionTarget = null },
+                    content = {
+                        Text(
+                            text = "\"${target.title}\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    actions = {
+                        TextButton(onClick = { deleteCollectionTarget = null }) {
+                            Text(appStrings.actionCancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(
+                            onClick = {
+                                deleteCollectionTarget = null
+                                scope.launch {
+                                    appContainer.musicRepository.deletePlaylist(target)
+                                }
+                            }
+                        ) {
+                            Text(
+                                appStrings.actionDelete,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 )
             }
@@ -1006,6 +1107,7 @@ private fun NowPlayingOverlaySlot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
+    val preferredAudioDeviceId by appContainer.playerConnection.preferredAudioDeviceId.collectAsStateWithLifecycle()
     val currentTrack = playerState.currentTrack ?: return
     val activeVideoId = currentTrack.videoId
     val isCurrentTrackLiked = activeVideoId in likedTrackIds
@@ -1079,6 +1181,9 @@ private fun NowPlayingOverlaySlot(
             backgroundStyle = userSettings.nowPlayingBackgroundStyle,
             lyricsProvider = userSettings.lyricsProvider,
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
+            edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
+            preferredAudioDeviceId = preferredAudioDeviceId,
+            onSelectAudioOutputDevice = appContainer.playerConnection::setPreferredAudioDevice,
             onVerticalDragDelta = onVerticalDragDelta,
             onVerticalDragEnd = onVerticalDragEnd
         )

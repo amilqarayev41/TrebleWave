@@ -693,6 +693,24 @@ fun ProfileSettingsScreen(
                 valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
                 onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
             )
+            SettingsRowDivider()
+
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.Album,
+                title = strings.edgeToEdgeNowPlayingTitle,
+                subtitle = strings.edgeToEdgeNowPlayingSubtitle,
+                checked = settings.edgeToEdgeNowPlayingArt,
+                onCheckedChange = appPreferences::setEdgeToEdgeNowPlayingArt
+            )
+            SettingsRowDivider()
+
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.QueueMusic,
+                title = strings.edgeToEdgePlaylistTitle,
+                subtitle = strings.edgeToEdgePlaylistSubtitle,
+                checked = settings.edgeToEdgePlaylistCover,
+                onCheckedChange = appPreferences::setEdgeToEdgePlaylistCover
+            )
         }
 
         // System Integration (Android Default Links)

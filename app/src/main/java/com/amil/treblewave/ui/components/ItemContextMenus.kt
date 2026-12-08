@@ -93,7 +93,9 @@ fun CollectionOptionsBottomSheet(
     onDownloadAll: (() -> Unit)? = null,
     onDeleteDownloadedCollection: (() -> Unit)? = null,
     onToggleSave: (() -> Unit)? = null,
-    onShare: (() -> Unit)? = null
+    onRename: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onDeletePlaylist: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
@@ -123,7 +125,7 @@ fun CollectionOptionsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
-                    videoId = null,
+                    videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(collection.playlistId),
                     thumbnailUrl = collection.thumbnailUrl,
                     contentDescription = collection.title,
                     cornerRadius = 12.dp,
@@ -197,11 +199,26 @@ fun CollectionOptionsBottomSheet(
                     onClick = onToggleSave
                 )
             }
+            if (onRename != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Edit,
+                    label = strings.actionRename,
+                    onClick = onRename
+                )
+            }
             if (onShare != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Share,
                     label = strings.menuShare,
                     onClick = onShare
+                )
+            }
+            if (onDeletePlaylist != null) {
+                ContextMenuActionRow(
+                    icon = MaterialSymbolsRounded.Delete,
+                    label = strings.actionDelete,
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onDeletePlaylist
                 )
             }
         }

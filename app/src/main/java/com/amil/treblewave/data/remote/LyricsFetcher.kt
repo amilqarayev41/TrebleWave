@@ -566,23 +566,64 @@ class LyricsFetcher(
                 ?.get("macro_calls")?.jsonObject
                 ?: return null
 
-            val subtitleBody = macroCalls["track.subtitles.get"]?.jsonObject
+            // 1. Verify matcher.track.get metadata (reject restricted, instrumental, or mismatched songs)
+            val matchedTrack = macroCalls["matcher.track.get"]?.jsonObject
                 ?.get("message")?.jsonObject
                 ?.get("body")?.jsonObject
-                ?.get("subtitle_list")?.jsonArray
-                ?.firstOrNull()?.jsonObject
-                ?.get("subtitle")?.jsonObject
-                ?.get("subtitle_body")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() }
+                ?.get("track")?.jsonObject
+            if (matchedTrack != null) {
+                val trackRestricted = matchedTrack["restricted"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+                val trackInstrumental = matchedTrack["instrumental"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+                if (trackRestricted || trackInstrumental) return null
 
-            val plainBody = macroCalls["track.lyrics.get"]?.jsonObject
-                ?.get("message")?.jsonObject
-                ?.get("body")?.jsonObject
-                ?.get("lyrics")?.jsonObject
-                ?.get("lyrics_body")?.jsonPrimitive?.contentOrNull
-                ?.substringBefore("******* This Lyrics is NOT for Commercial use")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
+                val matchedName = matchedTrack["track_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (matchedName.isNotBlank()) {
+                    val reqTokens = normalizeMatchToken(title).split(' ').filter { it.length >= 2 }.toSet()
+                    val gotTokens = normalizeMatchToken(matchedName).split(' ').filter { it.length >= 2 }.toSet()
+                    if (reqTokens.isNotEmpty() && gotTokens.isNotEmpty() && reqTokens.intersect(gotTokens).isEmpty()) {
+                        return null
+                    }
+                }
+            }
+
+            // 2. Verify track.subtitles.get status and restricted flag
+            val subtitlesMsg = macroCalls["track.subtitles.get"]?.jsonObject?.get("message")?.jsonObject
+            val subtitlesStatus = subtitlesMsg?.get("header")?.jsonObject
+                ?.get("status_code")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 200
+            val subtitleObj = if (subtitlesStatus == 200) {
+                subtitlesMsg?.get("body")?.jsonObject
+                    ?.get("subtitle_list")?.jsonArray
+                    ?.firstOrNull()?.jsonObject
+                    ?.get("subtitle")?.jsonObject
+            } else {
+                null
+            }
+            val subtitleRestricted = subtitleObj?.get("restricted")?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+            val subtitleBody = if (!subtitleRestricted) {
+                subtitleObj?.get("subtitle_body")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+
+            // 3. Verify track.lyrics.get status, restricted, and instrumental flags
+            val lyricsMsg = macroCalls["track.lyrics.get"]?.jsonObject?.get("message")?.jsonObject
+            val lyricsStatus = lyricsMsg?.get("header")?.jsonObject
+                ?.get("status_code")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 200
+            val lyricsObj = if (lyricsStatus == 200) {
+                lyricsMsg?.get("body")?.jsonObject?.get("lyrics")?.jsonObject
+            } else {
+                null
+            }
+            val lyricsRestricted = lyricsObj?.get("restricted")?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+            val lyricsInstrumental = lyricsObj?.get("instrumental")?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+            val plainBody = if (!lyricsRestricted && !lyricsInstrumental) {
+                lyricsObj?.get("lyrics_body")?.jsonPrimitive?.contentOrNull
+                    ?.substringBefore("******* This Lyrics is NOT for Commercial use")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
 
             val synced = InnerTubeParser.parseLrcSyncedLyrics(subtitleBody)
             val effectivePlain = plainBody
@@ -799,6 +840,65 @@ class LyricsFetcher(
         val alnumRatio = letterOrDigitCount.toFloat() / nonWhitespaceCount.toFloat()
         if (alnumRatio < 0.50f) return false
 
+        if (isSyntheticAlternatingSyllableGibberish(trimmed)) return false
+
+        return true
+    }
+
+    /**
+     * Detects anti-scraping pseudo-word payloads (notably Musixmatch's restricted obfuscation like
+     * `"Wob gopini den / Tefe woxica fero / Gogoh vudob wiya / Vuqew qazaqo kimi"`) where nearly
+     * every token is a unique, 3–7 character pure ASCII word strictly alternating single consonants
+     * and single vowels with almost zero short function words or chorus repetition.
+     */
+    private fun isSyntheticAlternatingSyllableGibberish(text: String): Boolean {
+        val rawTokens = text
+            .split(Regex("""\s+"""))
+            .map { it.trim { ch -> !ch.isLetter() } }
+            .filter { it.isNotEmpty() }
+        if (rawTokens.size < 10) return false
+
+        var asciiWordCount = 0
+        var strictCvWordCount = 0
+        var shortWordCount = 0
+        val uniqueWords = HashSet<String>(rawTokens.size)
+
+        for (token in rawTokens) {
+            val lower = token.lowercase()
+            if (lower.all { it in 'a'..'z' }) {
+                asciiWordCount++
+                uniqueWords.add(lower)
+                if (lower.length <= 2) {
+                    shortWordCount++
+                } else if (isStrictlyAlternatingConsonantVowel(lower)) {
+                    strictCvWordCount++
+                }
+            }
+        }
+
+        // Only applies to pure ASCII Latin pseudo-word streams
+        val asciiRatio = asciiWordCount.toFloat() / rawTokens.size.toFloat()
+        if (asciiWordCount < 10 || asciiRatio < 0.90f) return false
+
+        val strictCvRatio = strictCvWordCount.toFloat() / asciiWordCount.toFloat()
+        val uniqueRatio = uniqueWords.size.toFloat() / asciiWordCount.toFloat()
+        val shortRatio = shortWordCount.toFloat() / asciiWordCount.toFloat()
+
+        // Musixmatch obfuscation scores ~0.95-1.00 strictCvRatio, ~0.90-1.00 uniqueRatio, ~0.00 shortRatio
+        if (strictCvRatio >= 0.78f && uniqueRatio >= 0.80f && shortRatio <= 0.08f) {
+            return true
+        }
+        return false
+    }
+
+    private fun isStrictlyAlternatingConsonantVowel(word: String): Boolean {
+        if (word.length < 3) return false
+        var prevIsVowel = word[0] in "aeiouy"
+        for (i in 1 until word.length) {
+            val isVowel = word[i] in "aeiouy"
+            if (isVowel == prevIsVowel) return false
+            prevIsVowel = isVowel
+        }
         return true
     }
 

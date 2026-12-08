@@ -8,9 +8,13 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.dao.TrackDao
 import com.amil.treblewave.data.local.entity.TrackEntity
 import com.amil.treblewave.data.local.entity.toEntity
+import com.amil.treblewave.data.preferences.AppPreferences
+import com.amil.treblewave.data.preferences.LyricsProvider
+import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
@@ -56,7 +60,10 @@ class DownloadRepository(
     private val downloadUtil: DownloadUtil,
     private val artworkLoader: ArtworkLoader,
     private val streamResolver: StreamResolver,
-    private val trackDao: TrackDao
+    private val trackDao: TrackDao,
+    private val lyricsFetcher: LyricsFetcher? = null,
+    private val offlineLyricsStore: OfflineLyricsStore? = null,
+    private val appPreferences: AppPreferences? = null
 ) {
     private val appContext = context.applicationContext
     private val cachedOrderPrefs = appContext.getSharedPreferences(CACHED_ORDER_PREFS_NAME, Context.MODE_PRIVATE)
@@ -259,6 +266,26 @@ class DownloadRepository(
                 artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, rawThumb)
             }
 
+            // Automatically fetch and cache lyrics for offline playback alongside the track
+            if (lyricsFetcher != null && offlineLyricsStore != null) {
+                val trackForLyrics = entity.toDomain()
+                launch(Dispatchers.IO) {
+                    if (!offlineLyricsStore.hasLyrics(trackForLyrics.videoId)) {
+                        val preferred = appPreferences?.settings?.value?.lyricsProvider ?: LyricsProvider.AUTO
+                        val fetched = runCatching {
+                            lyricsFetcher.fetchLyrics(
+                                track = trackForLyrics,
+                                preferredProvider = preferred,
+                                allowFallback = true
+                            )
+                        }.getOrNull()
+                        if (fetched != null && !fetched.isEmpty) {
+                            offlineLyricsStore.save(trackForLyrics.videoId, fetched)
+                        }
+                    }
+                }
+            }
+
             _downloadProgress.update { current ->
                 current + (
                     track.videoId to TrackDownloadProgress(
@@ -319,13 +346,14 @@ class DownloadRepository(
 
     /**
      * Cancels/removes a single track's offline download, evicts its cached audio from [SimpleCache],
-     * and deletes its locally saved cover artwork.
+     * and deletes its locally saved cover artwork and offline lyrics.
      */
     fun removeDownload(videoId: String) {
         scope.launch {
             _downloadProgress.update { it - videoId }
             trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
             artworkLoader.removeOfflineArtwork(videoId)
+            offlineLyricsStore?.delete(videoId)
 
             runCatching {
                 DownloadService.sendRemoveDownload(
@@ -362,6 +390,7 @@ class DownloadRepository(
             targetIds.forEach { videoId ->
                 trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
                 artworkLoader.removeOfflineArtwork(videoId)
+                offlineLyricsStore?.delete(videoId)
                 runCatching {
                     DownloadService.sendRemoveDownload(
                         appContext,

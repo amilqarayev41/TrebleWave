@@ -43,6 +43,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -161,6 +162,7 @@ private enum class ArtworkDragAxis {
 }
 
 private data class AudioOutputDeviceUi(
+    val deviceId: Int?,
     val label: String,
     val subtitle: String,
     val icon: ImageVector,
@@ -228,6 +230,9 @@ fun NowPlayingSheet(
     backgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
     dynamicColorsEnabled: Boolean = true,
+    edgeToEdgeArtwork: Boolean = true,
+    preferredAudioDeviceId: Int? = null,
+    onSelectAudioOutputDevice: (Int?) -> Unit = {},
     onVerticalDragDelta: ((Float) -> Unit)? = null,
     onVerticalDragEnd: ((Float) -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
@@ -255,7 +260,7 @@ fun NowPlayingSheet(
     var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
     var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
 
-    val audioOutputState = rememberAudioOutputState(context)
+    val audioOutputState = rememberAudioOutputState(context, preferredAudioDeviceId)
 
     // Blurred full-screen artwork bitmap for Default background mode (low-RAM cached ~112x112)
     var blurredBgBitmap by remember(track.videoId, backgroundStyle) {
@@ -389,6 +394,10 @@ fun NowPlayingSheet(
         AudioOutputBottomSheet(
             outputState = audioOutputState,
             onDismiss = { showAudioOutputSheet = false },
+            onSelectDevice = { deviceId ->
+                onSelectAudioOutputDevice(deviceId)
+                showAudioOutputSheet = false
+            },
             onOpenSystemAudioSettings = {
                 showAudioOutputSheet = false
                 val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
@@ -801,6 +810,7 @@ fun NowPlayingSheet(
                                         durationMs = durationMs,
                                         lyricsPreviewText = lyricsPreviewText,
                                         palette = npPalette,
+                                        edgeToEdgeArtwork = edgeToEdgeArtwork,
                                         animatedVisibilityScope = animatedVisibilityScope,
                                         onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
                                         onOpenTrackMenu = { showTrackOptionsSheet = true },
@@ -982,7 +992,15 @@ private fun CompactPlayingHeader(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.onBackdrop,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1200,
+                            repeatDelayMillis = 2000,
+                            velocity = 36.dp
+                        )
                 )
                 Text(
                     text = track.cleanArtist,
@@ -1077,6 +1095,7 @@ private fun FullPlayerMainContent(
     durationMs: Long,
     lyricsPreviewText: String,
     palette: NowPlayingPalette,
+    edgeToEdgeArtwork: Boolean,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     onOpenLyrics: () -> Unit,
     onOpenTrackMenu: () -> Unit,
@@ -1125,6 +1144,66 @@ private fun FullPlayerMainContent(
         }
     }
 
+    val artworkGestureModifier = Modifier.pointerInput(track.videoId) {
+        val velocityTracker = VelocityTracker()
+        detectDragGestures(
+            onDragStart = {
+                artworkDragAxis = ArtworkDragAxis.NONE
+                artworkSwipeOffsetPx = 0f
+                velocityTracker.resetTracking()
+            },
+            onDragCancel = {
+                if (artworkDragAxis == ArtworkDragAxis.VERTICAL) {
+                    onSheetDragDownRelease(0f)
+                }
+                artworkDragAxis = ArtworkDragAxis.NONE
+                artworkSwipeOffsetPx = 0f
+                velocityTracker.resetTracking()
+            },
+            onDragEnd = {
+                when (artworkDragAxis) {
+                    ArtworkDragAxis.HORIZONTAL -> {
+                        when {
+                            artworkSwipeOffsetPx < -110f -> onSkipNext()
+                            artworkSwipeOffsetPx > 110f -> onSkipPrevious()
+                        }
+                    }
+                    ArtworkDragAxis.VERTICAL -> {
+                        val vy = velocityTracker.calculateVelocity().y
+                        onSheetDragDownRelease(vy)
+                    }
+                    ArtworkDragAxis.NONE -> Unit
+                }
+                artworkDragAxis = ArtworkDragAxis.NONE
+                artworkSwipeOffsetPx = 0f
+                velocityTracker.resetTracking()
+            },
+            onDrag = { change, dragAmount ->
+                if (artworkDragAxis == ArtworkDragAxis.NONE) {
+                    if (abs(dragAmount.x) > 5f || abs(dragAmount.y) > 5f) {
+                        artworkDragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
+                            ArtworkDragAxis.HORIZONTAL
+                        } else {
+                            ArtworkDragAxis.VERTICAL
+                        }
+                    }
+                }
+                when (artworkDragAxis) {
+                    ArtworkDragAxis.HORIZONTAL -> {
+                        change.consume()
+                        artworkSwipeOffsetPx += dragAmount.x
+                    }
+                    ArtworkDragAxis.VERTICAL -> {
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        onSheetDragDownDelta(dragAmount.y)
+                    }
+                    ArtworkDragAxis.NONE -> Unit
+                }
+            }
+        )
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1149,131 +1228,99 @@ private fun FullPlayerMainContent(
                 )
             }
     ) {
-        // Full-bleed edge-to-edge hero artwork height (scales gracefully across tall & compact screens)
+        // Exact 1:1 edge-to-edge artwork height (prevents left/right crop overflow on square album art)
         val artworkHeight = minOf(
-            maxWidth * 1.10f,
-            (maxHeight - 260.dp).coerceAtLeast(240.dp)
+            maxWidth,
+            (maxHeight - 268.dp).coerceAtLeast(240.dp)
         )
-        // Position metadata, action buttons, lyrics preview & progress bar comfortably lower below the cover art
-        val controlsTopPadding = (artworkHeight - 8.dp).coerceAtLeast(200.dp)
+        val classicArtSize = minOf(
+            (maxWidth - 56.dp).coerceAtLeast(200.dp),
+            (maxHeight - 340.dp).coerceAtLeast(210.dp)
+        )
+        val controlsTopPadding = if (edgeToEdgeArtwork) {
+            (artworkHeight - 2.dp).coerceAtLeast(200.dp)
+        } else {
+            (classicArtSize + 86.dp).coerceAtLeast(250.dp)
+        }
 
-        // 1. Edge-to-Edge Full-Bleed Album Art with Silky Alpha-Mask Dissolve Straight Into the Blurred Background
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(artworkHeight)
-                .align(Alignment.TopCenter)
-                .pointerInput(track.videoId) {
-                    val velocityTracker = VelocityTracker()
-                    detectDragGestures(
-                        onDragStart = {
-                            artworkDragAxis = ArtworkDragAxis.NONE
-                            artworkSwipeOffsetPx = 0f
-                            velocityTracker.resetTracking()
-                        },
-                        onDragCancel = {
-                            if (artworkDragAxis == ArtworkDragAxis.VERTICAL) {
-                                onSheetDragDownRelease(0f)
-                            }
-                            artworkDragAxis = ArtworkDragAxis.NONE
-                            artworkSwipeOffsetPx = 0f
-                            velocityTracker.resetTracking()
-                        },
-                        onDragEnd = {
-                            when (artworkDragAxis) {
-                                ArtworkDragAxis.HORIZONTAL -> {
-                                    when {
-                                        artworkSwipeOffsetPx < -110f -> onSkipNext()
-                                        artworkSwipeOffsetPx > 110f -> onSkipPrevious()
-                                    }
-                                }
-                                ArtworkDragAxis.VERTICAL -> {
-                                    val vy = velocityTracker.calculateVelocity().y
-                                    onSheetDragDownRelease(vy)
-                                }
-                                ArtworkDragAxis.NONE -> Unit
-                            }
-                            artworkDragAxis = ArtworkDragAxis.NONE
-                            artworkSwipeOffsetPx = 0f
-                            velocityTracker.resetTracking()
-                        },
-                        onDrag = { change, dragAmount ->
-                            if (artworkDragAxis == ArtworkDragAxis.NONE) {
-                                if (abs(dragAmount.x) > 5f || abs(dragAmount.y) > 5f) {
-                                    artworkDragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                                        ArtworkDragAxis.HORIZONTAL
-                                    } else {
-                                        ArtworkDragAxis.VERTICAL
-                                    }
-                                }
-                            }
-                            when (artworkDragAxis) {
-                                ArtworkDragAxis.HORIZONTAL -> {
-                                    change.consume()
-                                    artworkSwipeOffsetPx += dragAmount.x
-                                }
-                                ArtworkDragAxis.VERTICAL -> {
-                                    change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    onSheetDragDownDelta(dragAmount.y)
-                                }
-                                ArtworkDragAxis.NONE -> Unit
-                            }
-                        }
-                    )
-                }
-        ) {
-            ArtworkImage(
-                videoId = track.videoId,
-                thumbnailUrl = track.thumbnailUrl,
-                contentDescription = track.title,
-                cornerRadius = 0.dp,
-                targetSizePx = 1080,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.00f to Color.Black,
-                                0.58f to Color.Black,
-                                0.74f to Color.Black.copy(alpha = 0.78f),
-                                0.87f to Color.Black.copy(alpha = 0.32f),
-                                0.95f to Color.Black.copy(alpha = 0.08f),
-                                1.00f to Color.Transparent
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-            )
-
-            // Subtle top status-bar protection gradient so clock/battery & drag pill stay crisp on bright covers
+        if (edgeToEdgeArtwork) {
+            // 1A. Edge-to-Edge 1:1 Full-Bleed Album Art with Smooth Alpha-Mask Dissolve (no drag handle)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(84.dp)
+                    .height(artworkHeight)
                     .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.30f),
-                            1.0f to Color.Transparent
-                        )
-                    )
-            )
+                    .then(artworkGestureModifier)
+            ) {
+                ArtworkImage(
+                    videoId = track.videoId,
+                    thumbnailUrl = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    cornerRadius = 0.dp,
+                    targetSizePx = 1080,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Black,
+                                    0.60f to Color.Black,
+                                    0.76f to Color.Black.copy(alpha = 0.78f),
+                                    0.89f to Color.Black.copy(alpha = 0.30f),
+                                    0.96f to Color.Black.copy(alpha = 0.08f),
+                                    1.00f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                )
 
-            // Sleek translucent top drag handle over the status bar inset
+                // Subtle top status-bar protection gradient so system clock/battery stay crisp on bright covers
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(76.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.28f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
+            }
+        } else {
+            // 1B. Optional Classic Centered Rounded-Square Album Art
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(top = 8.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.62f))
-            )
+                    .padding(top = 28.dp)
+                    .align(Alignment.TopCenter)
+                    .then(artworkGestureModifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 14.dp,
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .size(classicArtSize)
+                        .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
+                ) {
+                    ArtworkImage(
+                        videoId = track.videoId,
+                        thumbnailUrl = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        cornerRadius = 18.dp,
+                        targetSizePx = 1080,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
         }
 
         // 2. Lower Controls Column
@@ -1297,7 +1344,7 @@ private fun FullPlayerMainContent(
                 )
                 val artistStyle = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Normal,
                     shadow = subtleTextShadow
                 )
                 val measuredTitleWidthPx = remember(track.title, titleStyle) {
@@ -1344,9 +1391,6 @@ private fun FullPlayerMainContent(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (track.isExplicit) {
-                            ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
-                        }
                         Text(
                             text = track.title,
                             style = titleStyle,
@@ -1463,9 +1507,9 @@ private fun FullPlayerMainContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // 3. Clean Borderless Live Synced Lyrics Preview Line (tap to open full Lyrics)
+            // 3. Clean Borderless Live Synced Lyrics Preview Line (Regular weight, tap to open full Lyrics)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1491,7 +1535,7 @@ private fun FullPlayerMainContent(
                         text = line,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             shadow = subtleTextShadow
                         ),
                         color = palette.onBackdrop.copy(alpha = 0.88f),
@@ -1508,7 +1552,7 @@ private fun FullPlayerMainContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // 4. Sleek 1.25x Pill Progress Bar + Timestamps
             PillSeekBar(
@@ -1858,7 +1902,7 @@ private fun NowPlayingBottomActionBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MaterialSymbolsRounded.FormatListBulleted,
+                    imageVector = MaterialSymbolsRounded.List,
                     contentDescription = "Up Next queue",
                     tint = if (isQueueActive) palette.onBackdrop else palette.onBackdropVariant,
                     modifier = Modifier.size(23.dp)
@@ -1869,29 +1913,32 @@ private fun NowPlayingBottomActionBar(
 }
 
 @Composable
-private fun rememberAudioOutputState(context: Context): AudioOutputState {
+private fun rememberAudioOutputState(
+    context: Context,
+    preferredAudioDeviceId: Int? = null
+): AudioOutputState {
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
-    var state by remember(audioManager) {
-        mutableStateOf(queryAudioOutputState(audioManager))
+    var state by remember(audioManager, preferredAudioDeviceId) {
+        mutableStateOf(queryAudioOutputState(audioManager, preferredAudioDeviceId))
     }
 
-    DisposableEffect(audioManager) {
+    DisposableEffect(audioManager, preferredAudioDeviceId) {
         if (audioManager == null) {
             onDispose { }
         } else {
             val callback = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                    state = queryAudioOutputState(audioManager)
+                    state = queryAudioOutputState(audioManager, preferredAudioDeviceId)
                 }
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    state = queryAudioOutputState(audioManager)
+                    state = queryAudioOutputState(audioManager, preferredAudioDeviceId)
                 }
             }
             audioManager.registerAudioDeviceCallback(callback, null)
-            state = queryAudioOutputState(audioManager)
+            state = queryAudioOutputState(audioManager, preferredAudioDeviceId)
             onDispose {
                 audioManager.unregisterAudioDeviceCallback(callback)
             }
@@ -1901,13 +1948,17 @@ private fun rememberAudioOutputState(context: Context): AudioOutputState {
     return state
 }
 
-private fun queryAudioOutputState(audioManager: AudioManager?): AudioOutputState {
+private fun queryAudioOutputState(
+    audioManager: AudioManager?,
+    preferredAudioDeviceId: Int? = null
+): AudioOutputState {
     if (audioManager == null) {
         return AudioOutputState(
             activeLabel = "Phone speaker",
             activeIcon = MaterialSymbolsRounded.Speaker,
             devices = listOf(
                 AudioOutputDeviceUi(
+                    deviceId = null,
                     label = "Phone speaker",
                     subtitle = "Built-in speaker",
                     icon = MaterialSymbolsRounded.Speaker,
@@ -1942,27 +1993,42 @@ private fun queryAudioOutputState(audioManager: AudioManager?): AudioOutputState
 
     val btDevice = outputs.firstOrNull { it.type in bluetoothTypes }
     val wiredDevice = outputs.firstOrNull { it.type in wiredHeadsetTypes }
+    val speakerDevice = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+
+    val btLabel = btDevice?.let { dev ->
+        val name = dev.productName?.toString()?.trim().orEmpty()
+        if (name.isNotBlank() && !name.equals(Build.MODEL, ignoreCase = true)) name else "Your earbuds"
+    }
+    val wiredLabel = wiredDevice?.let { dev ->
+        val name = dev.productName?.toString()?.trim().orEmpty()
+        if (name.isNotBlank() && !name.equals(Build.MODEL, ignoreCase = true)) name else "Headphones"
+    }
+
+    // Determine which output is currently active (honoring explicit user override when connected)
+    val preferredMatch = preferredAudioDeviceId?.let { id ->
+        when {
+            btDevice != null && btDevice.id == id -> "bt"
+            wiredDevice != null && wiredDevice.id == id -> "wired"
+            speakerDevice != null && speakerDevice.id == id -> "speaker"
+            else -> null
+        }
+    }
+    val activeKey = preferredMatch ?: when {
+        btDevice != null -> "bt"
+        wiredDevice != null -> "wired"
+        else -> "speaker"
+    }
 
     val activeIcon: ImageVector
     val activeLabel: String
-    when {
-        btDevice != null -> {
+    when (activeKey) {
+        "bt" -> {
             activeIcon = MaterialSymbolsRounded.Earbuds
-            val name = btDevice.productName?.toString()?.trim().orEmpty()
-            activeLabel = if (name.isNotBlank() && !name.equals(Build.MODEL, ignoreCase = true)) {
-                name
-            } else {
-                "Your earbuds"
-            }
+            activeLabel = btLabel ?: "Your earbuds"
         }
-        wiredDevice != null -> {
+        "wired" -> {
             activeIcon = MaterialSymbolsRounded.Headphones
-            val name = wiredDevice.productName?.toString()?.trim().orEmpty()
-            activeLabel = if (name.isNotBlank() && !name.equals(Build.MODEL, ignoreCase = true)) {
-                name
-            } else {
-                "Headphones"
-            }
+            activeLabel = wiredLabel ?: "Headphones"
         }
         else -> {
             activeIcon = MaterialSymbolsRounded.Speaker
@@ -1974,32 +2040,32 @@ private fun queryAudioOutputState(audioManager: AudioManager?): AudioOutputState
         if (btDevice != null) {
             add(
                 AudioOutputDeviceUi(
-                    label = activeLabel,
+                    deviceId = btDevice.id,
+                    label = btLabel ?: "Your earbuds",
                     subtitle = "Bluetooth audio",
                     icon = MaterialSymbolsRounded.Earbuds,
-                    isActive = true
+                    isActive = activeKey == "bt"
                 )
             )
         }
         if (wiredDevice != null) {
-            val wiredName = wiredDevice.productName?.toString()?.trim()
-                ?.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
-                ?: "Headphones"
             add(
                 AudioOutputDeviceUi(
-                    label = wiredName,
+                    deviceId = wiredDevice.id,
+                    label = wiredLabel ?: "Headphones",
                     subtitle = "Wired audio",
                     icon = MaterialSymbolsRounded.Headphones,
-                    isActive = btDevice == null
+                    isActive = activeKey == "wired"
                 )
             )
         }
         add(
             AudioOutputDeviceUi(
+                deviceId = speakerDevice?.id,
                 label = "Phone speaker",
                 subtitle = "Built-in speaker",
                 icon = MaterialSymbolsRounded.Speaker,
-                isActive = btDevice == null && wiredDevice == null
+                isActive = activeKey == "speaker"
             )
         )
     }
@@ -2016,6 +2082,7 @@ private fun queryAudioOutputState(audioManager: AudioManager?): AudioOutputState
 private fun AudioOutputBottomSheet(
     outputState: AudioOutputState,
     onDismiss: () -> Unit,
+    onSelectDevice: (Int?) -> Unit,
     onOpenSystemAudioSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -2047,6 +2114,7 @@ private fun AudioOutputBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { onSelectDevice(device.deviceId) }
                         .padding(horizontal = 24.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2142,7 +2210,9 @@ private fun UpNextQueuePanel(
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val listState = rememberLazyListState()
-    val rowHeightPx = with(LocalDensity.current) { 62.dp.toPx() }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 62.dp.toPx() }
+    val edgeHotzonePx = with(density) { 78.dp.toPx() }
 
     // Build stable keys per occurrence of a videoId so swapping two rows mid-drag
     // never changes a row's composable key or cancels its active pointerInput gesture.
@@ -2160,6 +2230,61 @@ private fun UpNextQueuePanel(
 
     var draggedStableKey by remember { mutableStateOf<String?>(null) }
     var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
+    val latestQueueEntries by rememberUpdatedState(queueEntries)
+    val latestOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+
+    // Continuous smooth auto-scroll when dragging a track near the top or bottom viewport edge
+    LaunchedEffect(draggedStableKey) {
+        val activeKey = draggedStableKey ?: return@LaunchedEffect
+        while (draggedStableKey == activeKey) {
+            val layoutInfo = listState.layoutInfo
+            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
+            if (draggedInfo != null) {
+                val viewportStart = layoutInfo.viewportStartOffset.toFloat()
+                val viewportEnd = layoutInfo.viewportEndOffset.toFloat()
+                val visualTop = draggedInfo.offset.toFloat() + dragVisualOffsetY
+                val visualBottom = visualTop + draggedInfo.size.toFloat()
+
+                val scrollDelta = when {
+                    visualTop < viewportStart + edgeHotzonePx && listState.canScrollBackward -> {
+                        val intensity = ((viewportStart + edgeHotzonePx - visualTop) / edgeHotzonePx)
+                            .coerceIn(0.15f, 1.5f)
+                        -(intensity * 20f)
+                    }
+                    visualBottom > viewportEnd - edgeHotzonePx && listState.canScrollForward -> {
+                        val intensity = ((visualBottom - (viewportEnd - edgeHotzonePx)) / edgeHotzonePx)
+                            .coerceIn(0.15f, 1.5f)
+                        +(intensity * 20f)
+                    }
+                    else -> 0f
+                }
+
+                if (scrollDelta != 0f) {
+                    val consumed = listState.scrollBy(scrollDelta)
+                    if (consumed != 0f) {
+                        dragVisualOffsetY += consumed
+                        val entriesSnapshot = latestQueueEntries
+                        var curIdx = entriesSnapshot.indexOfFirst { it.stableKey == activeKey }
+                        val swapThreshold = rowHeightPx * 0.72f
+                        while (curIdx in entriesSnapshot.indices) {
+                            if (dragVisualOffsetY >= swapThreshold && curIdx < entriesSnapshot.lastIndex) {
+                                latestOnMoveQueueItem(curIdx, curIdx + 1)
+                                curIdx++
+                                dragVisualOffsetY -= rowHeightPx
+                            } else if (dragVisualOffsetY <= -swapThreshold && curIdx > 0) {
+                                latestOnMoveQueueItem(curIdx, curIdx - 1)
+                                curIdx--
+                                dragVisualOffsetY += rowHeightPx
+                            } else {
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     LaunchedEffect(currentQueueIndex) {
         if (draggedStableKey == null && currentQueueIndex in queue.indices) {
@@ -2457,27 +2582,41 @@ private fun UpNextQueuePanel(
                                         modifier = Modifier.padding(end = 6.dp)
                                     )
                                 }
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = palette.onBackdrop,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (item.isExplicit) {
-                                    ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
+                                if (isCurrent) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.onBackdrop,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .basicMarquee(
+                                                iterations = Int.MAX_VALUE,
+                                                initialDelayMillis = 1200,
+                                                repeatDelayMillis = 2000,
+                                                velocity = 36.dp
+                                            )
+                                    )
+                                } else {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.onBackdrop,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = item.cleanArtist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.onBackdropVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
+                            Text(
+                                text = item.cleanArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onBackdropVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         IconButton(

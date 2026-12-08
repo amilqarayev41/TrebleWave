@@ -2,12 +2,14 @@ package com.amil.treblewave.media
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
@@ -108,9 +110,34 @@ class PlayerConnection(
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
 
+    private val _preferredAudioDeviceId = MutableStateFlow<Int?>(null)
+    val preferredAudioDeviceId: StateFlow<Int?> = _preferredAudioDeviceId.asStateFlow()
+
     fun updateAudioSessionId(sessionId: Int) {
         if (sessionId > 0) {
             _audioSessionId.value = sessionId
+        }
+    }
+
+    fun onPreferredAudioDeviceUpdated(deviceId: Int?) {
+        _preferredAudioDeviceId.value = deviceId
+    }
+
+    /**
+     * Routes live ExoPlayer audio output directly to the chosen [android.media.AudioDeviceInfo.getId]
+     * (e.g. switching between Phone speaker and Bluetooth earbuds), or `null` for system default.
+     */
+    fun setPreferredAudioDevice(deviceId: Int?) {
+        _preferredAudioDeviceId.value = deviceId
+        val mediaController = controller ?: return
+        val args = Bundle().apply {
+            putInt(PlaybackService.EXTRA_AUDIO_DEVICE_ID, deviceId ?: -1)
+        }
+        runCatching {
+            mediaController.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_SET_PREFERRED_AUDIO_DEVICE, Bundle.EMPTY),
+                args
+            )
         }
     }
 

@@ -130,6 +130,8 @@ private fun formatPlaylistDuration(totalSeconds: Long, strings: AppStrings): Str
     }
 }
 
+val LocalEdgeToEdgePlaylistCover = androidx.compose.runtime.staticCompositionLocalOf { true }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumDetailPage(
@@ -158,6 +160,7 @@ fun AlbumDetailPage(
     onAddTrackToPlaylist: ((Track) -> Unit)? = null,
     onSearchSongsToAdd: (suspend (String) -> List<Track>)? = null,
     suggestedSongsToAdd: List<Track> = emptyList(),
+    edgeToEdgeCover: Boolean = LocalEdgeToEdgePlaylistCover.current,
     sharedArtworkKey: String? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
@@ -521,81 +524,141 @@ fun AlbumDetailPage(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
-                    // 1. Edge-to-edge full-bleed hero cover art + title + metadata + actions
+                    // 1. Hero cover art (edge-to-edge full-bleed or optional classic rounded square) + title + metadata + actions
                     item(key = "collection_hero_header", contentType = "collection_hero") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(388.dp)
-                                    .background(cs.surfaceContainerHigh)
-                            ) {
-                                ArtworkImage(
-                                    videoId = tracks.firstOrNull()?.videoId,
-                                    thumbnailUrl = coverUrl,
-                                    contentDescription = albumPage.title,
-                                    cornerRadius = 0.dp,
-                                    targetSizePx = 1080,
-                                    placeholderIcon = if (isPlaylist) {
-                                        MaterialSymbolsRounded.QueueMusic
-                                    } else {
-                                        MaterialSymbolsRounded.Album
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .sharedArtworkElement(
-                                            key = sharedArtworkKey,
-                                            animatedVisibilityScope = animatedVisibilityScope
-                                        )
-                                )
+                        val artworkLoader = LocalArtworkLoader.current
+                        val playlistCoverId = remember(albumPage.albumId) {
+                            albumPage.albumId.takeIf { it.isNotBlank() }
+                                ?.let { com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(it) }
+                        }
+                        val hasDedicatedCover = !albumPage.thumbnailUrl.isNullOrBlank() ||
+                            (playlistCoverId != null && artworkLoader?.hasLocalArtwork(playlistCoverId) == true)
+                        val coverVideoIdKey = if (hasDedicatedCover && playlistCoverId != null) {
+                            playlistCoverId
+                        } else {
+                            tracks.firstOrNull()?.videoId
+                        }
 
-                                // Top subtle scrim for status bar & floating circular buttons
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (edgeToEdgeCover) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(112.dp)
-                                        .align(Alignment.TopCenter)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colorStops = arrayOf(
-                                                    0.0f to Color.Black.copy(alpha = 0.34f),
-                                                    1.0f to Color.Transparent
+                                        .height(388.dp)
+                                        .background(cs.surfaceContainerHigh)
+                                ) {
+                                    ArtworkImage(
+                                        videoId = coverVideoIdKey,
+                                        thumbnailUrl = coverUrl,
+                                        contentDescription = albumPage.title,
+                                        cornerRadius = 0.dp,
+                                        targetSizePx = 1080,
+                                        placeholderIcon = if (isPlaylist) {
+                                            MaterialSymbolsRounded.QueueMusic
+                                        } else {
+                                            MaterialSymbolsRounded.Album
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .sharedArtworkElement(
+                                                key = sharedArtworkKey,
+                                                animatedVisibilityScope = animatedVisibilityScope
+                                            )
+                                    )
+
+                                    // Top subtle scrim for status bar & floating circular buttons
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(112.dp)
+                                            .align(Alignment.TopCenter)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.0f to Color.Black.copy(alpha = 0.34f),
+                                                        1.0f to Color.Transparent
+                                                    )
                                                 )
                                             )
-                                        )
-                                )
+                                    )
 
-                                // Bottom smooth gradient dissolving seamlessly into cs.background
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colorStops = arrayOf(
-                                                    0.0f to Color.Transparent,
-                                                    0.46f to Color.Transparent,
-                                                    0.72f to cs.background.copy(alpha = 0.68f),
-                                                    0.89f to cs.background.copy(alpha = 0.96f),
-                                                    1.0f to cs.background
+                                    // Bottom smooth gradient dissolving seamlessly into cs.background
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.0f to Color.Transparent,
+                                                        0.46f to Color.Transparent,
+                                                        0.72f to cs.background.copy(alpha = 0.68f),
+                                                        0.89f to cs.background.copy(alpha = 0.96f),
+                                                        1.0f to cs.background
+                                                    )
                                                 )
                                             )
-                                        )
-                                )
+                                    )
 
-                                Text(
-                                    text = albumPage.title,
-                                    style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = 31.sp,
-                                        lineHeight = 35.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = cs.onBackground,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    Text(
+                                        text = albumPage.title,
+                                        style = MaterialTheme.typography.displaySmall.copy(
+                                            fontSize = 31.sp,
+                                            lineHeight = 35.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = cs.onBackground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                                    )
+                                }
+                            } else {
+                                Column(
                                     modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
-                                )
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .padding(top = 60.dp, start = 16.dp, end = 16.dp, bottom = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        shadowElevation = 8.dp,
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier.size(216.dp)
+                                    ) {
+                                        ArtworkImage(
+                                            videoId = coverVideoIdKey,
+                                            thumbnailUrl = coverUrl,
+                                            contentDescription = albumPage.title,
+                                            cornerRadius = 16.dp,
+                                            targetSizePx = 1080,
+                                            placeholderIcon = if (isPlaylist) {
+                                                MaterialSymbolsRounded.QueueMusic
+                                            } else {
+                                                MaterialSymbolsRounded.Album
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .sharedArtworkElement(
+                                                    key = sharedArtworkKey,
+                                                    animatedVisibilityScope = animatedVisibilityScope
+                                                )
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Text(
+                                        text = albumPage.title,
+                                        style = MaterialTheme.typography.headlineMedium.copy(
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = cs.onBackground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
 
                             // Clickable artist subtitle line on Album screens
