@@ -477,6 +477,7 @@ fun LibraryScreen(
                             onToggleLike = viewModel::toggleLike,
                             onToggleDownload = viewModel::toggleDownload,
                             onAlbumClick = viewModel::openPlaylist,
+                            onArtistClick = viewModel::openArtist,
                             onStartArtistRadio = viewModel::startRadio,
                             isSubscribed = isSubscribed,
                             onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
@@ -1828,17 +1829,37 @@ private fun SquareLibraryGridCard(
                 onClick = onClick
             )
     ) {
-        ArtworkImage(
-            videoId = artworkVideoId,
-            thumbnailUrl = artworkUrl,
-            contentDescription = title,
-            cornerRadius = 14.dp,
-            targetSizePx = 512,
-            placeholderIcon = placeholderIcon,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-        )
+                .clip(RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            ArtworkImage(
+                videoId = artworkVideoId,
+                thumbnailUrl = artworkUrl,
+                contentDescription = title,
+                cornerRadius = 14.dp,
+                targetSizePx = 512,
+                placeholderIcon = placeholderIcon,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isHighlighted) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.46f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.amil.treblewave.ui.motion.AnimatedEqualizerBars(
+                        color = Color.White,
+                        barWidth = 4.5.dp,
+                        maxHeight = 24.dp
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = title,

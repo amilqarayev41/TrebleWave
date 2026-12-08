@@ -98,6 +98,7 @@ import com.amil.treblewave.ui.components.ArtistOptionsBottomSheet
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
+import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
@@ -507,6 +508,13 @@ fun YtmNavHost(
         CompositionLocalProvider(
             LocalArtworkLoader provides appContainer.artworkLoader,
             LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
+            LocalArtistDiscographyFetcher provides { browseId, params, artistName ->
+                appContainer.musicRepository.fetchArtistDiscography(
+                    browseId = browseId,
+                    params = params,
+                    fallbackArtist = artistName
+                ).getOrDefault(emptyList())
+            },
             LocalTrackActionHandler provides trackActionHandler,
             LocalItemContextMenuHandler provides itemContextMenuHandler,
             LocalFloatingBottomInset provides floatingBottomInsetDp,

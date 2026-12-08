@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.components
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,16 +39,19 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.data.repository.TrackDownloadProgress
+import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.Track
@@ -69,6 +78,20 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import kotlinx.coroutines.CancellationException
+
+/**
+ * Fetches the full discography (all Albums or all Singles & EPs) for an artist when tapping
+ * "Show all" on an artist's discography carousel.
+ */
+val LocalArtistDiscographyFetcher =
+    staticCompositionLocalOf<(suspend (browseId: String, params: String?, artistName: String?) -> List<Playlist>)? > { null }
+
+private data class FullDiscographyRequest(
+    val title: String,
+    val initialItems: List<Playlist>,
+    val browseId: String?,
+    val params: String?
+)
 
 @Composable
 fun ArtistDetailPage(
@@ -84,6 +107,7 @@ fun ArtistDetailPage(
     onAlbumClick: (Playlist) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    onArtistClick: ((ArtistItem) -> Unit)? = null,
     isSubscribed: Boolean = false,
     onToggleSubscribe: (() -> Unit)? = null,
     onShuffleTopSongs: ((List<Track>) -> Unit)? = null,
@@ -97,8 +121,11 @@ fun ArtistDetailPage(
     val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var fullDiscographyRequest by remember(artistPage?.artistId) {
+        mutableStateOf<FullDiscographyRequest?>(null)
+    }
 
-    PredictiveBackHandler { backEvents ->
+    PredictiveBackHandler(enabled = fullDiscographyRequest == null) { backEvents ->
         try {
             backEvents.collect { event ->
                 predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
@@ -513,7 +540,15 @@ fun ArtistDetailPage(
                             DiscographyCarouselSection(
                                 title = strings.tabAlbums,
                                 items = albums,
-                                onAlbumClick = onAlbumClick
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    fullDiscographyRequest = FullDiscographyRequest(
+                                        title = strings.tabAlbums,
+                                        initialItems = albums,
+                                        browseId = artistPage.albumsBrowseId,
+                                        params = artistPage.albumsParams
+                                    )
+                                }
                             )
                         }
                     }
@@ -523,7 +558,25 @@ fun ArtistDetailPage(
                             DiscographyCarouselSection(
                                 title = strings.artistSingles,
                                 items = singlesAndEps,
-                                onAlbumClick = onAlbumClick
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    fullDiscographyRequest = FullDiscographyRequest(
+                                        title = strings.artistSingles,
+                                        initialItems = singlesAndEps,
+                                        browseId = artistPage.singlesBrowseId,
+                                        params = artistPage.singlesParams
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (artistPage.similarArtists.isNotEmpty()) {
+                        item(key = "artist_fans_also_like_section", contentType = "carousel") {
+                            SimilarArtistsCarouselSection(
+                                title = strings.artistFansAlsoLike,
+                                artists = artistPage.similarArtists,
+                                onArtistClick = { similar -> onArtistClick?.invoke(similar) }
                             )
                         }
                     }
@@ -594,6 +647,16 @@ fun ArtistDetailPage(
                 }
             }
         }
+
+        // Full Discography ("Show all") overlay screen
+        fullDiscographyRequest?.let { req ->
+            FullDiscographyView(
+                artistName = artistPage?.name.orEmpty(),
+                request = req,
+                onClose = { fullDiscographyRequest = null },
+                onAlbumClick = onAlbumClick
+            )
+        }
     }
 }
 
@@ -601,79 +664,310 @@ fun ArtistDetailPage(
 private fun DiscographyCarouselSection(
     title: String,
     items: List<Playlist>,
-    onAlbumClick: (Playlist) -> Unit
+    onAlbumClick: (Playlist) -> Unit,
+    onShowAllClick: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 20.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = cs.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = cs.onSurface
+            )
+
+            if (onShowAllClick != null) {
+                Text(
+                    text = strings.historyShowAll,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.primary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onShowAllClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         val itemMenuHandler = LocalItemContextMenuHandler.current
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(
                 items = items,
                 key = { it.playlistId }
             ) { album ->
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = cs.surfaceContainerLow,
+                Column(
                     modifier = Modifier
-                        .width(156.dp)
+                        .width(146.dp)
                         .pressableLongClickable(
                             onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
-                        ArtworkImage(
-                            videoId = null,
-                            thumbnailUrl = album.highResThumbnailUrl,
-                            contentDescription = album.title,
-                            cornerRadius = 12.dp,
-                            targetSizePx = 320,
-                            placeholderIcon = MaterialSymbolsRounded.Album,
-                            modifier = Modifier.size(140.dp)
-                        )
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = album.highResThumbnailUrl,
+                        contentDescription = album.title,
+                        cornerRadius = 14.dp,
+                        targetSizePx = 320,
+                        placeholderIcon = MaterialSymbolsRounded.Album,
+                        modifier = Modifier.size(146.dp)
+                    )
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
+                    Text(
+                        text = album.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = album.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
+                            text = sub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+        }
+    }
+}
 
+@Composable
+private fun SimilarArtistsCarouselSection(
+    title: String,
+    artists: List<ArtistItem>,
+    onArtistClick: (ArtistItem) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val itemMenuHandler = LocalItemContextMenuHandler.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 24.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = cs.onSurface,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(
+                items = artists,
+                key = { "similar_artist_${it.artistId}" }
+            ) { similar ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(108.dp)
+                        .pressableLongClickable(
+                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(similar) } },
+                            onClick = { onArtistClick(similar) }
+                        )
+                ) {
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = similar.highResThumbnailUrl ?: similar.thumbnailUrl,
+                        contentDescription = similar.name,
+                        cornerRadius = 54.dp,
+                        targetSizePx = 320,
+                        placeholderIcon = MaterialSymbolsRounded.Person,
+                        modifier = Modifier.size(108.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = similar.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullDiscographyView(
+    artistName: String,
+    request: FullDiscographyRequest,
+    onClose: () -> Unit,
+    onAlbumClick: (Playlist) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val fetcher = LocalArtistDiscographyFetcher.current
+    val itemMenuHandler = LocalItemContextMenuHandler.current
+    val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
+
+    BackHandler(onBack = onClose)
+
+    var items by remember(request) { mutableStateOf(request.initialItems) }
+    var isLoadingMore by remember(request) { mutableStateOf(request.browseId != null && fetcher != null) }
+
+    LaunchedEffect(request, fetcher) {
+        val browseId = request.browseId
+        if (browseId != null && fetcher != null) {
+            isLoadingMore = true
+            val fetched = runCatching {
+                fetcher(browseId, request.params, artistName.ifBlank { null })
+            }.getOrDefault(emptyList())
+            if (fetched.isNotEmpty()) {
+                val merged = (fetched + request.initialItems).distinctBy { it.playlistId }
+                items = merged
+            }
+            isLoadingMore = false
+        } else {
+            isLoadingMore = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(cs.background)
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+            ) {
+                Icon(
+                    imageVector = MaterialSymbolsRounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = cs.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = request.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (artistName.isNotBlank()) {
+                    Text(
+                        text = artistName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (isLoadingMore) {
+            LinearProgressIndicator(
+                color = cs.primary,
+                trackColor = cs.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = floatingBottomInset + 24.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            gridItems(
+                items = items,
+                key = { "full_disco_${it.playlistId}" }
+            ) { album ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressableLongClickable(
+                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                            onClick = { onAlbumClick(album) }
+                        )
+                ) {
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = album.highResThumbnailUrl,
+                        contentDescription = album.title,
+                        cornerRadius = 14.dp,
+                        targetSizePx = 512,
+                        placeholderIcon = MaterialSymbolsRounded.Album,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = album.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                         Spacer(modifier = Modifier.height(2.dp))
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (album.isExplicit) {
-                                ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
-                            }
-                            album.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

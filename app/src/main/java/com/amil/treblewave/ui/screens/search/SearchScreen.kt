@@ -177,6 +177,7 @@ fun SearchScreen(
                     isSubscribed = isSubscribed,
                     onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                     onAlbumClick = viewModel::openAlbum,
+                    onArtistClick = viewModel::openArtist,
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
                     sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
@@ -1162,6 +1163,7 @@ private fun VideoSearchResultRow(
             modifier = Modifier
                 .width(92.dp)
                 .height(52.dp)
+                .clip(RoundedCornerShape(10.dp))
         ) {
             ArtworkImage(
                 videoId = track.videoId,
@@ -1172,6 +1174,20 @@ private fun VideoSearchResultRow(
                 placeholderIcon = MaterialSymbolsRounded.OndemandVideo,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isCurrentTrack) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.amil.treblewave.ui.motion.AnimatedEqualizerBars(
+                        color = Color.White,
+                        barWidth = 3.2.dp,
+                        maxHeight = 18.dp
+                    )
+                }
+            }
             track.formattedDuration?.let { duration ->
                 Box(
                     modifier = Modifier

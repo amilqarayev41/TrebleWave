@@ -2466,11 +2466,7 @@ private fun UpNextQueuePanel(
                     val reducedMotion = LocalReducedMotion.current
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = when {
-                            isBeingDragged -> palette.draggedRowBg
-                            isCurrent -> palette.activeRowBg
-                            else -> Color.Transparent
-                        },
+                        color = if (isBeingDragged) palette.draggedRowBg else Color.Transparent,
                         shadowElevation = if (isBeingDragged) 8.dp else 0.dp,
                         tonalElevation = if (isBeingDragged) 4.dp else 0.dp,
                         modifier = Modifier
@@ -2563,52 +2559,65 @@ private fun UpNextQueuePanel(
 
                         Spacer(modifier = Modifier.width(6.dp))
 
-                        ArtworkImage(
-                            videoId = item.videoId,
-                            thumbnailUrl = item.thumbnailUrl,
-                            contentDescription = item.title,
-                            cornerRadius = 10.dp,
-                            targetSizePx = 512,
-                            modifier = Modifier.size(44.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ArtworkImage(
+                                videoId = item.videoId,
+                                thumbnailUrl = item.thumbnailUrl,
+                                contentDescription = item.title,
+                                cornerRadius = 10.dp,
+                                targetSizePx = 512,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            if (isCurrent) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .background(Color.Black.copy(alpha = 0.48f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AnimatedEqualizerBars(
+                                        color = Color.White,
+                                        barWidth = 3.dp,
+                                        maxHeight = 16.dp
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.width(12.dp))
 
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isCurrent) {
-                                    AnimatedEqualizerBars(
-                                        color = palette.onBackdrop,
-                                        modifier = Modifier.padding(end = 6.dp)
-                                    )
-                                }
-                                if (isCurrent) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.onBackdrop,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .basicMarquee(
-                                                iterations = Int.MAX_VALUE,
-                                                initialDelayMillis = 1200,
-                                                repeatDelayMillis = 2000,
-                                                velocity = 36.dp
-                                            )
-                                    )
-                                } else {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.onBackdrop,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            if (isCurrent) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.onBackdrop,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1200,
+                                            repeatDelayMillis = 2000,
+                                            velocity = 36.dp
+                                        )
+                                )
+                            } else {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.onBackdrop,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Text(
                                 text = item.cleanArtist,

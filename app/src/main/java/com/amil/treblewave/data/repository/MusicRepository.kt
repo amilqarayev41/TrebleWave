@@ -1340,6 +1340,55 @@ class MusicRepository(
     }
 
     /**
+     * Fetches the complete discography (all Albums or all Singles & EPs) for an artist
+     * via the browse endpoint returned by YouTube Music's artist carousel header, paginating
+     * continuation tokens so every release is returned.
+     */
+    suspend fun fetchArtistDiscography(
+        browseId: String,
+        params: String?,
+        fallbackArtist: String? = null
+    ): Result<List<Playlist>> {
+        return runCatchingCancellable {
+            val response = runCatchingCancellable {
+                innerTubeClient.browse(browseId = browseId, params = params, includeAuth = false)
+            }.getOrElse {
+                innerTubeClient.browse(browseId = browseId, params = params, includeAuth = true)
+            }
+            val (firstPage, firstToken) = InnerTubeParser.parseArtistDiscographyBrowse(
+                root = response,
+                fallbackArtist = fallbackArtist
+            )
+            val releases = firstPage.toMutableList()
+            val seenIds = releases.mapTo(mutableSetOf()) { it.playlistId }
+
+            var nextToken = firstToken
+            val visitedTokens = mutableSetOf<String>()
+            var page = 0
+            while (!nextToken.isNullOrBlank() && visitedTokens.add(nextToken) && page < 8) {
+                page++
+                val nextRoot = runCatchingCancellable {
+                    innerTubeClient.browseContinuation(continuation = nextToken, includeAuth = false)
+                }.getOrNull() ?: break
+                val (more, followingToken) = InnerTubeParser.parseArtistDiscographyBrowse(
+                    root = nextRoot,
+                    fallbackArtist = fallbackArtist
+                )
+                var addedAny = false
+                for (item in more) {
+                    if (seenIds.add(item.playlistId)) {
+                        releases.add(item)
+                        addedAny = true
+                    }
+                }
+                if (!addedAny) break
+                nextToken = followingToken
+            }
+            releases
+        }
+    }
+
+    /**
      * Fetches the authenticated user's Google/YTM display name, handle, and avatar URL and updates [AuthManager].
      */
     suspend fun fetchAccountProfile(): Result<String> {

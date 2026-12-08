@@ -142,7 +142,7 @@ fun MiniPlayerBar(
         if (currentTrack != null) {
             val pillInteractionSource = remember { MutableInteractionSource() }
             val playInteractionSource = remember { MutableInteractionSource() }
-            val pillShape = RoundedCornerShape(16.dp)
+            val pillShape = CircleShape
 
             Surface(
                 modifier = Modifier
@@ -230,7 +230,7 @@ fun MiniPlayerBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, end = 6.dp),
+                        .padding(start = 12.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ArtworkImage(
@@ -239,7 +239,7 @@ fun MiniPlayerBar(
                         contentDescription = currentTrack.title,
                         cornerRadius = 8.dp,
                         targetSizePx = 256,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     )
 
                     Spacer(modifier = Modifier.width(10.dp))

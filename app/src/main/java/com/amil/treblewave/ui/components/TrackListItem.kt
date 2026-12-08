@@ -161,14 +161,10 @@ fun TrackListItem(
     }
 
     val cs = MaterialTheme.colorScheme
-    val rowBg = if (isCurrentTrack) cs.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isCurrentTrack) 8.dp else 0.dp, vertical = 1.dp)
-            .clip(if (isCurrentTrack) MaterialTheme.shapes.large else RoundedCornerShape(0.dp))
-            .background(rowBg)
             .combinedClickable(
                 onClick = { onTrackClick(track) },
                 onLongClick = {
@@ -180,10 +176,7 @@ fun TrackListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = if (isCurrentTrack) 10.dp else 16.dp,
-                    vertical = 8.dp
-                ),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trackNumber != null) {
@@ -199,14 +192,35 @@ fun TrackListItem(
             }
 
             if (showThumbnail) {
-                ArtworkImage(
-                    videoId = track.videoId,
-                    thumbnailUrl = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    cornerRadius = 12.dp,
-                    targetSizePx = 256,
-                    modifier = Modifier.size(52.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ArtworkImage(
+                        videoId = track.videoId,
+                        thumbnailUrl = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        cornerRadius = 12.dp,
+                        targetSizePx = 256,
+                        modifier = Modifier.size(52.dp)
+                    )
+                    if (isCurrentTrack) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .background(Color.Black.copy(alpha = 0.48f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedEqualizerBars(
+                                color = Color.White,
+                                barWidth = 3.2.dp,
+                                maxHeight = 18.dp
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.width(14.dp))
             }
@@ -217,21 +231,13 @@ fun TrackListItem(
                     .padding(end = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isCurrentTrack) {
-                        AnimatedEqualizerBars(
-                            color = cs.primary,
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
-                    }
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isCurrentTrack) cs.primary else cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isCurrentTrack) cs.primary else cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
 
                 val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
                 val subtitle = buildList {

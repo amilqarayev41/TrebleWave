@@ -171,6 +171,7 @@ fun HomeScreen(
                     isSubscribed = isSubscribed,
                     onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                     onAlbumClick = viewModel::openAlbumOrPlaylist,
+                    onArtistClick = viewModel::openArtist,
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
                     sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
@@ -441,6 +442,7 @@ fun HomeScreen(
                                             ) { track ->
                                                 TopPickSongCard(
                                                     track = track,
+                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
                                                     onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
                                                 )
                                             }
@@ -492,29 +494,7 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // 6. Trendings for you
-                                if (feed.trendingsForYou.isNotEmpty()) {
-                                    item(key = "section_trendings_for_you", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionTrendingsForYou)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.trendingsForYou,
-                                                key = { "trending_${it.videoId}" },
-                                                contentType = { "song_card" }
-                                            ) { track ->
-                                                TopPickSongCard(
-                                                    track = track,
-                                                    onClick = { viewModel.onTrackSelected(track, feed.trendingsForYou) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 7. From your library
+                                // 6. From your library
                                 if (feed.fromYourLibrary.isNotEmpty()) {
                                     item(key = "section_from_your_library", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionFromYourLibrary)
@@ -543,7 +523,7 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // 8. From the community
+                                // 7. From the community
                                 if (feed.fromTheCommunity.isNotEmpty()) {
                                     item(key = "section_from_the_community", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionFromTheCommunity)
@@ -565,7 +545,7 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // 9. Forgotten favorites
+                                // 8. Forgotten favorites
                                 if (feed.forgottenFavorites.isNotEmpty()) {
                                     item(key = "section_forgotten_favorites", contentType = "media_shelf") {
                                         HomeSectionTitle(title = strings.sectionForgottenFavorites)
@@ -580,6 +560,7 @@ fun HomeScreen(
                                             ) { track ->
                                                 TopPickSongCard(
                                                     track = track,
+                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
                                                     onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
                                                 )
                                             }
@@ -1004,53 +985,65 @@ private fun HomeSectionTitle(title: String) {
 @Composable
 private fun TopPickSongCard(
     track: Track,
+    isCurrentTrack: Boolean = false,
     onClick: () -> Unit
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(cs.surfaceContainerLow)
+            .width(132.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
                 onClick = onClick
             )
-            .padding(8.dp)
     ) {
-        ArtworkImage(
-            videoId = track.videoId,
-            thumbnailUrl = track.thumbnailUrl,
-            contentDescription = track.title,
-            cornerRadius = 12.dp,
-            targetSizePx = 256,
-            modifier = Modifier.size(120.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(132.dp)
+                .clip(RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            ArtworkImage(
+                videoId = track.videoId,
+                thumbnailUrl = track.thumbnailUrl,
+                contentDescription = track.title,
+                cornerRadius = 14.dp,
+                targetSizePx = 320,
+                modifier = Modifier.size(132.dp)
+            )
+            if (isCurrentTrack) {
+                Box(
+                    modifier = Modifier
+                        .size(132.dp)
+                        .background(Color.Black.copy(alpha = 0.46f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.amil.treblewave.ui.motion.AnimatedEqualizerBars(
+                        color = Color.White,
+                        barWidth = 4.dp,
+                        maxHeight = 22.dp
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = track.title,
             style = MaterialTheme.typography.titleSmall,
-            color = cs.onSurface,
+            color = if (isCurrentTrack) cs.primary else cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (track.isExplicit) {
-                com.amil.treblewave.ui.components.ExplicitBadge(
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-            }
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = track.cleanArtist,
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1101,24 +1094,21 @@ private fun HomeAlbumCard(
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(cs.surfaceContainerLow)
+            .width(132.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
                 onClick = onClick
             )
-            .padding(8.dp)
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
-            cornerRadius = 12.dp,
-            targetSizePx = 256,
+            cornerRadius = 14.dp,
+            targetSizePx = 320,
             placeholderIcon = MaterialSymbolsRounded.Album,
-            modifier = Modifier.size(120.dp)
+            modifier = Modifier.size(132.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -1129,20 +1119,13 @@ private fun HomeAlbumCard(
             overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (album.isExplicit) {
-                com.amil.treblewave.ui.components.ExplicitBadge(
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-            }
-            Text(
-                text = album.cleanArtistSubtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = album.cleanArtistSubtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1155,24 +1138,21 @@ private fun HomePlaylistCard(
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(cs.surfaceContainerLow)
+            .width(132.dp)
             .pressableLongClickable(
                 pressedScale = 0.96f,
                 onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
                 onClick = onClick
             )
-            .padding(8.dp)
     ) {
         ArtworkImage(
             videoId = null,
             thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
-            cornerRadius = 12.dp,
-            targetSizePx = 256,
+            cornerRadius = 14.dp,
+            targetSizePx = 320,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-            modifier = Modifier.size(120.dp)
+            modifier = Modifier.size(132.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(

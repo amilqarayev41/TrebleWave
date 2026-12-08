@@ -605,17 +605,33 @@ class PlaybackService : MediaSessionService() {
         val likeButton = CommandButton.Builder(
             if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
         )
+            .setCustomIconResId(
+                if (isLiked) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite
+            )
             .setSessionCommand(COMMAND_TOGGLE_LIKE)
             .setDisplayName(if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs")
             .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build()
 
-        val (repeatIcon, repeatLabel) = when (repeatMode) {
-            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE to "Repeat one"
-            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL to "Repeat all"
-            else -> CommandButton.ICON_REPEAT_OFF to "Repeat off"
+        val (repeatIcon, repeatResId, repeatLabel) = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> Triple(
+                CommandButton.ICON_REPEAT_ONE,
+                R.drawable.ic_notif_repeat_one,
+                "Repeat one"
+            )
+            Player.REPEAT_MODE_ALL -> Triple(
+                CommandButton.ICON_REPEAT_ALL,
+                R.drawable.ic_notif_repeat,
+                "Repeat all"
+            )
+            else -> Triple(
+                CommandButton.ICON_REPEAT_OFF,
+                R.drawable.ic_notif_repeat_off,
+                "Repeat off"
+            )
         }
         val repeatButton = CommandButton.Builder(repeatIcon)
+            .setCustomIconResId(repeatResId)
             .setSessionCommand(COMMAND_CYCLE_REPEAT)
             .setDisplayName(repeatLabel)
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
@@ -624,6 +640,9 @@ class PlaybackService : MediaSessionService() {
         val shuffleButton = CommandButton.Builder(
             if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
         )
+            .setCustomIconResId(
+                if (shuffleEnabled) R.drawable.ic_notif_shuffle else R.drawable.ic_notif_shuffle_off
+            )
             .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
             .setDisplayName(if (shuffleEnabled) "Shuffle on" else "Shuffle off")
             .setSlots(CommandButton.SLOT_OVERFLOW)

@@ -1707,47 +1707,37 @@ private fun OtherVersionsCarouselSection(
                 items = versions,
                 key = { "other_ver_${it.playlistId}" }
             ) { edition ->
-                Surface(
-                    onClick = { onAlbumClick(edition) },
-                    shape = MaterialTheme.shapes.large,
-                    color = cs.surfaceContainerLow,
-                    modifier = Modifier.width(152.dp)
+                Column(
+                    modifier = Modifier
+                        .width(140.dp)
+                        .clickable { onAlbumClick(edition) }
                 ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp)
-                    ) {
-                        ArtworkImage(
-                            videoId = null,
-                            thumbnailUrl = edition.highResThumbnailUrl,
-                            contentDescription = edition.title,
-                            cornerRadius = 12.dp,
-                            targetSizePx = 512,
-                            placeholderIcon = MaterialSymbolsRounded.Album,
-                            modifier = Modifier.size(136.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = edition.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (edition.isExplicit) {
-                                ExplicitBadge(modifier = Modifier.padding(end = 5.dp))
-                            }
-                            val sub = edition.subtitle?.takeIf { it.isNotBlank() } ?: edition.cleanArtistSubtitle
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    ArtworkImage(
+                        videoId = null,
+                        thumbnailUrl = edition.highResThumbnailUrl,
+                        contentDescription = edition.title,
+                        cornerRadius = 14.dp,
+                        targetSizePx = 512,
+                        placeholderIcon = MaterialSymbolsRounded.Album,
+                        modifier = Modifier.size(140.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = edition.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val sub = edition.subtitle?.takeIf { it.isNotBlank() } ?: edition.cleanArtistSubtitle
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

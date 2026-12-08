@@ -35,7 +35,12 @@ data class ArtistPage(
     val bannerUrl: String? = null,
     val topSongs: List<Track> = emptyList(),
     val albums: List<Playlist> = emptyList(),
-    val singlesAndEps: List<Playlist> = emptyList()
+    val singlesAndEps: List<Playlist> = emptyList(),
+    val albumsBrowseId: String? = null,
+    val albumsParams: String? = null,
+    val singlesBrowseId: String? = null,
+    val singlesParams: String? = null,
+    val similarArtists: List<ArtistItem> = emptyList()
 ) {
     val highResBannerUrl: String?
         get() = ThumbnailUtils.toHighResUrl(bannerUrl, size = 1080)

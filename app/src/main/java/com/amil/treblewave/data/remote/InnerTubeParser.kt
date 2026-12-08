@@ -1492,6 +1492,13 @@ object InnerTubeParser {
         val albums = mutableListOf<Playlist>()
         val singlesAndEps = mutableListOf<Playlist>()
         val seenAlbumIds = mutableSetOf<String>()
+        var albumsBrowseId: String? = null
+        var albumsParams: String? = null
+        var singlesBrowseId: String? = null
+        var singlesParams: String? = null
+        val similarArtists = mutableListOf<ArtistItem>()
+        val seenSimilarArtistIds = mutableSetOf<String>()
+        val normalizedSelfId = artistId.removePrefix("MPLA")
 
         fun visitSection(node: JsonElement?) {
             when (node) {
@@ -1509,15 +1516,42 @@ object InnerTubeParser {
                     }
 
                     node["musicCarouselShelfRenderer"]?.jsonObject?.let { carousel ->
-                        val sectionTitle = carousel["header"]?.jsonObject
+                        val headerRenderer = carousel["header"]?.jsonObject
                             ?.get("musicCarouselShelfBasicHeaderRenderer")?.jsonObject
+                        val sectionTitle = headerRenderer
                             ?.get("title")?.jsonObject
                             ?.get("runs")?.jsonArray
                             ?.let(::joinRunsText)
                             .orEmpty()
 
+                        val moreBrowseEndpoint = headerRenderer
+                            ?.get("moreContentButton")?.jsonObject
+                            ?.get("buttonRenderer")?.jsonObject
+                            ?.get("navigationEndpoint")?.jsonObject
+                            ?.get("browseEndpoint")?.jsonObject
+                            ?: headerRenderer?.get("title")?.jsonObject
+                                ?.get("runs")?.jsonArray
+                                ?.firstOrNull()?.jsonObject
+                                ?.get("navigationEndpoint")?.jsonObject
+                                ?.get("browseEndpoint")?.jsonObject
+                            ?: carousel["bottomEndpoint"]?.jsonObject
+                                ?.get("browseEndpoint")?.jsonObject
+                        val moreBrowseId = moreBrowseEndpoint
+                            ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                        val moreParams = moreBrowseEndpoint
+                            ?.get("params")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+
                         val isSinglesSection = sectionTitle.contains("Single", ignoreCase = true) ||
                             sectionTitle.contains("EP", ignoreCase = true)
+                        val isAlbumsSection = sectionTitle.contains("Album", ignoreCase = true) && !isSinglesSection
+                        val isSimilarArtistsSection = sectionTitle.contains("Fans", ignoreCase = true) ||
+                            sectionTitle.contains("Similar", ignoreCase = true) ||
+                            sectionTitle.contains("Related", ignoreCase = true)
+
+                        var addedAlbumsCount = 0
+                        var addedSinglesCount = 0
 
                         val contents = carousel["contents"]?.jsonArray ?: JsonArray(emptyList())
                         for (item in contents) {
@@ -1545,10 +1579,36 @@ object InnerTubeParser {
                                             rawSub.contains("EP", ignoreCase = true)
                                         if (isSingleOrEp) {
                                             singlesAndEps.add(parsed)
+                                            addedSinglesCount++
                                         } else {
                                             albums.add(parsed)
+                                            addedAlbumsCount++
                                         }
                                     }
+                                } else if (isArtistBrowse(browseId, pageType) || isSimilarArtistsSection) {
+                                    val parsedArtist = parseTwoRowArtistItem(twoRow)
+                                    val canonicalId = parsedArtist?.artistId?.removePrefix("MPLA")
+                                    if (parsedArtist != null &&
+                                        !canonicalId.isNullOrBlank() &&
+                                        canonicalId != normalizedSelfId &&
+                                        seenSimilarArtistIds.add(canonicalId)
+                                    ) {
+                                        similarArtists.add(parsedArtist)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (moreBrowseId != null) {
+                            if (isSinglesSection || (addedSinglesCount > 0 && addedAlbumsCount == 0)) {
+                                if (singlesBrowseId == null) {
+                                    singlesBrowseId = moreBrowseId
+                                    singlesParams = moreParams
+                                }
+                            } else if (isAlbumsSection || (addedAlbumsCount > 0 && addedSinglesCount == 0)) {
+                                if (albumsBrowseId == null) {
+                                    albumsBrowseId = moreBrowseId
+                                    albumsParams = moreParams
                                 }
                             }
                         }
@@ -1571,8 +1631,79 @@ object InnerTubeParser {
             bannerUrl = bannerUrl,
             topSongs = topSongs,
             albums = albums,
-            singlesAndEps = singlesAndEps
+            singlesAndEps = singlesAndEps,
+            albumsBrowseId = albumsBrowseId,
+            albumsParams = albumsParams,
+            singlesBrowseId = singlesBrowseId,
+            singlesParams = singlesParams,
+            similarArtists = similarArtists
         )
+    }
+
+    /**
+     * Parses a full artist discography browse page (or continuation page) returned when tapping
+     * "Show all" on an artist's Albums or Singles & EPs section, returning `(releases, nextContinuationToken)`.
+     */
+    fun parseArtistDiscographyBrowse(
+        root: JsonObject,
+        fallbackArtist: String? = null
+    ): Pair<List<Playlist>, String?> {
+        val releases = mutableListOf<Playlist>()
+        val seenIds = mutableSetOf<String>()
+        var nextContinuation: String? = null
+
+        fun visit(element: JsonElement?) {
+            when (element) {
+                is JsonObject -> {
+                    element["musicTwoRowItemRenderer"]?.jsonObject?.let { twoRow ->
+                        val browseEndpoint = extractBrowseEndpoint(twoRow)
+                        val browseId = browseEndpoint?.get("browseId")?.jsonPrimitive?.contentOrNull
+                        val pageType = extractPageType(browseEndpoint)
+                        if (isAlbumBrowse(browseId, pageType)) {
+                            parseTwoRowPlaylistItem(
+                                renderer = twoRow,
+                                isAlbum = true,
+                                fallbackArtist = fallbackArtist
+                            )?.let { item ->
+                                if (seenIds.add(item.playlistId)) {
+                                    releases.add(item)
+                                }
+                            }
+                        }
+                    }
+                    element["musicResponsiveListItemRenderer"]?.jsonObject?.let { row ->
+                        val browseEndpoint = extractBrowseEndpoint(row)
+                        val browseId = browseEndpoint?.get("browseId")?.jsonPrimitive?.contentOrNull
+                        val pageType = extractPageType(browseEndpoint)
+                        if (isAlbumBrowse(browseId, pageType)) {
+                            parseResponsivePlaylistItem(row, isAlbum = true)?.let { item ->
+                                if (seenIds.add(item.playlistId)) {
+                                    releases.add(item)
+                                }
+                            }
+                        }
+                    }
+                    if (nextContinuation == null) {
+                        nextContinuation = element["nextContinuationData"]?.jsonObject
+                            ?.get("continuation")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                            ?: element["continuationItemRenderer"]?.jsonObject
+                                ?.get("continuationEndpoint")?.jsonObject
+                                ?.get("continuationCommand")?.jsonObject
+                                ?.get("token")?.jsonPrimitive?.contentOrNull
+                                ?.takeIf { it.isNotBlank() }
+                    }
+                    element.values.forEach(::visit)
+                }
+                is JsonArray -> element.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root["contents"])
+        visit(root["continuationContents"])
+        visit(root["onResponseReceivedActions"])
+        return releases to nextContinuation
     }
 
     /**

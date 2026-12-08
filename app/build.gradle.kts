@@ -15,8 +15,8 @@ android {
         minSdk = 26
         targetSdk = 35
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 100
-        versionName = if (ciRunNumber != null) "0.2.$ciRunNumber" else "0.2.0"
+        versionCode = if (ciRunNumber != null) 1000 + ciRunNumber else 1000
+        versionName = "1.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
