@@ -87,6 +87,7 @@ import com.amil.treblewave.IncomingAppAction
 import com.amil.treblewave.IncomingIntentParser
 import com.amil.treblewave.PendingAppIntentEvent
 import com.amil.treblewave.data.preferences.LyricsProvider
+import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.DownloadState
@@ -108,6 +109,7 @@ import com.amil.treblewave.ui.components.NowPlayingSheet
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
+import com.amil.treblewave.ui.components.UpdateAvailableDialog
 import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.i18n.stringsForLanguage
@@ -212,6 +214,13 @@ fun YtmNavHost(
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
         appContainer.playerConnection.syncLikedTrackIds(likedTrackIds)
+    }
+
+    // Automatically check GitHub Releases for newer public versions on app startup
+    val appUpdateState by appContainer.appUpdateManager.state.collectAsStateWithLifecycle()
+    val showUpdateCard by appContainer.appUpdateManager.showUpdateCard.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        appContainer.appUpdateManager.checkForUpdates(manual = false)
     }
 
     LaunchedEffect(hasCurrentTrack) {
@@ -862,6 +871,27 @@ fun YtmNavHost(
                                 }
                             )
                         }
+                    }
+                )
+            }
+
+            val availableUpdate = appUpdateState as? AppUpdateUiState.UpdateAvailable
+            if (showUpdateCard && availableUpdate != null) {
+                UpdateAvailableDialog(
+                    state = availableUpdate,
+                    onDownloadClick = {
+                        scope.launch {
+                            appContainer.appUpdateManager.downloadAndInstallUpdate(availableUpdate.release)
+                        }
+                    },
+                    onInstallClick = { apkFile ->
+                        appContainer.appUpdateManager.triggerApkInstall(apkFile)
+                    },
+                    onCancelDownload = {
+                        appContainer.appUpdateManager.cancelDownload()
+                    },
+                    onDismiss = {
+                        appContainer.appUpdateManager.dismissUpdateCard()
                     }
                 )
             }

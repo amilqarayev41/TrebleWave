@@ -256,7 +256,16 @@ data class AppStrings(
     val edgeToEdgeNowPlayingSubtitle: String = "Full-width album art with smooth fade on Now Playing",
     val edgeToEdgePlaylistTitle: String = "Edge-to-edge playlist cover",
     val edgeToEdgePlaylistSubtitle: String = "Full-width cover header on playlist and album screens",
-    val labelSong: String = "Song"
+    val labelSong: String = "Song",
+    val updateAvailableTitle: String = "Update available",
+    val updateWhatsNewTitle: String = "What's new",
+    val updateActionDownload: String = "Update",
+    val updateActionInstall: String = "Install",
+    val updateActionLater: String = "Later",
+    val updateInstallPermissionHint: String = "Enable \"Allow from this source\" for TrebleWave, then tap Install.",
+    val checkForUpdatesTitle: String = "Check for updates",
+    val checkForUpdatesUpToDate: String = "You're up to date",
+    val checkForUpdatesChecking: String = "Checking for updates..."
 )
 
 val LocalAppStrings = staticCompositionLocalOf { stringsForLanguage(AppLanguage.ENGLISH) }

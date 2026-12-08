@@ -10,6 +10,7 @@ import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
+import com.amil.treblewave.data.update.AppUpdateManager
 import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.media.DownloadUtil
 import com.amil.treblewave.media.PlayerConnection
@@ -126,6 +127,13 @@ class AppContainer(context: Context) {
             onFetchRadioTracks = { seedTrack, excludeIds ->
                 musicRepository.fetchRadioTracks(seedTrack, excludeIds).getOrDefault(emptyList())
             }
+        )
+    }
+
+    val appUpdateManager: AppUpdateManager by lazy {
+        AppUpdateManager(
+            context = appContext,
+            okHttpClient = okHttpClient
         )
     }
 }

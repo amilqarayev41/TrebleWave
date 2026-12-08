@@ -72,6 +72,7 @@ import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
+import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
@@ -740,6 +741,49 @@ fun ProfileSettingsScreen(
                                 "Open Android Settings → Apps → TrebleWave → Open by default",
                                 Toast.LENGTH_LONG
                             ).show()
+                        }
+                    }
+                }
+            )
+            SettingsRowDivider()
+            val updateState by appContainer.appUpdateManager.state.collectAsStateWithLifecycle()
+            val installedVersion = appContainer.appUpdateManager.currentVersionName
+            val updateSubtitle = when (val st = updateState) {
+                is AppUpdateUiState.Checking -> strings.checkForUpdatesChecking
+                is AppUpdateUiState.UpdateAvailable ->
+                    "${strings.updateAvailableTitle}: v${st.release.versionName}"
+                is AppUpdateUiState.UpToDate ->
+                    "${strings.checkForUpdatesUpToDate} (v$installedVersion)"
+                is AppUpdateUiState.CheckFailed -> st.message
+                AppUpdateUiState.Idle -> "TrebleWave v$installedVersion"
+            }
+            val updateBadge = when (val st = updateState) {
+                is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
+                else -> "v$installedVersion"
+            }
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Download,
+                title = strings.checkForUpdatesTitle,
+                subtitle = updateSubtitle,
+                valueLabel = updateBadge,
+                onClick = {
+                    if (updateState is AppUpdateUiState.UpdateAvailable) {
+                        appContainer.appUpdateManager.reopenUpdateCard()
+                    } else {
+                        scope.launch {
+                            when (val res = appContainer.appUpdateManager.checkForUpdates(manual = true)) {
+                                is AppUpdateUiState.UpToDate -> {
+                                    Toast.makeText(
+                                        context,
+                                        "${strings.checkForUpdatesUpToDate} (v${res.currentVersion})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                is AppUpdateUiState.CheckFailed -> {
+                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                }
+                                else -> Unit
+                            }
                         }
                     }
                 }
