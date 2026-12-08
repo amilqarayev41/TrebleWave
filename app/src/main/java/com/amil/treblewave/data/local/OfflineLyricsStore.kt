@@ -1,7 +1,7 @@
 package com.amil.treblewave.data.local
 
 import android.content.Context
-import com.amil.treblewave.domain.model.LyricLine
+import com.amil.treblewave.domain.model.SyncedLyricLine
 import com.amil.treblewave.domain.model.TrackLyrics
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,7 +53,7 @@ class OfflineLyricsStore(context: Context) {
                 putJsonArray("syncedLines") {
                     for (line in lyrics.syncedLines) {
                         addJsonObject {
-                            put("startTimeMs", line.startTimeMs)
+                            put("timeMs", line.timeMs)
                             put("text", line.text)
                         }
                     }
@@ -81,9 +81,11 @@ class OfflineLyricsStore(context: Context) {
             val source = obj["source"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val synced = (obj["syncedLines"] as? JsonArray)?.mapNotNull { elem ->
                 val lineObj = elem as? JsonObject ?: return@mapNotNull null
-                val startMs = lineObj["startTimeMs"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val timeMs = lineObj["timeMs"]?.jsonPrimitive?.longOrNull
+                    ?: lineObj["startTimeMs"]?.jsonPrimitive?.longOrNull
+                    ?: return@mapNotNull null
                 val text = lineObj["text"]?.jsonPrimitive?.contentOrNull ?: ""
-                LyricLine(startTimeMs = startMs, text = text)
+                SyncedLyricLine(timeMs = timeMs, text = text)
             }.orEmpty()
             TrackLyrics(
                 videoId = videoId,

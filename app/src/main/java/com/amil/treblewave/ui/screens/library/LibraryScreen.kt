@@ -477,7 +477,7 @@ fun LibraryScreen(
                             onToggleLike = viewModel::toggleLike,
                             onToggleDownload = viewModel::toggleDownload,
                             onAlbumClick = viewModel::openPlaylist,
-                            onArtistClick = viewModel::openArtist,
+                            onStartArtistRadio = viewModel::startRadio,
                             isSubscribed = isSubscribed,
                             onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                             sharedArtworkKey = "artwork_${selectedArtist.artistId}",
