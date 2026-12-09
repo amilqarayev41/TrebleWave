@@ -1,41 +1,94 @@
 <div align="center">
-  <img src="assets/logo.svg" width="110" height="110" alt="TrebleWave Logo" />
+  <img src="assets/logo.svg" width="116" height="116" alt="TrebleWave Logo" />
   <h1>TrebleWave</h1>
-  <p>A lightweight, native Android YouTube Music client built with <b>Kotlin</b>, <b>Jetpack Compose (Material 3)</b>, <b>AndroidX Media3</b>, and <b>Room</b>.</p>
+  <p>A fast, lightweight, native Android YouTube Music client built with <b>Kotlin</b>, <b>Jetpack Compose (Material 3)</b>, <b>AndroidX Media3</b>, and <b>Room</b>.</p>
+
+  <p>
+    <a href="https://github.com/amilqarayev41/TrebleWave/releases/latest">
+      <img src="https://img.shields.io/github/v/release/amilqarayev41/TrebleWave?style=for-the-badge&logo=github&label=Release&color=1f6feb" alt="Latest Release" />
+    </a>
+    <a href="https://github.com/amilqarayev41/TrebleWave/releases/latest">
+      <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
+    </a>
+    <img src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 2.0" />
+    <img src="https://img.shields.io/badge/Material%203-Expressive-6750A4?style=for-the-badge&logo=materialdesign&logoColor=white" alt="Material 3" />
+  </p>
+
+  <p>
+    <a href="https://github.com/amilqarayev41/TrebleWave/releases/latest"><b>Download Latest APK</b></a>
+    &nbsp;•&nbsp;
+    <a href="#features">Features</a>
+    &nbsp;•&nbsp;
+    <a href="#project-architecture">Architecture</a>
+    &nbsp;•&nbsp;
+    <a href="#building-from-source">Build from Source</a>
+  </p>
 </div>
 
 ---
 
-## Features (v0.1.0-mvp)
+## Download & Updates
 
-- **Ad-Free Audio Streaming & Background Playback**:
-  - Resolves high-bitrate adaptive audio-only streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`.
-  - Full background & lockscreen playback powered by a foreground `MediaSessionService` with system media notification controls and `1080x1080` high-resolution artwork.
-- **Dedicated Artist & Album Pages**:
-  - Multi-entity search parser supporting **Artists**, **Albums**, and **Songs** with filter chips (`All`, `Artists`, `Albums`, `Songs`).
-  - Dedicated **Artist Page** displaying the artist's high-resolution banner, subscriber count, bio, **Top Songs**, and **Discography** (**Albums**, **Singles & EPs**).
-  - Dedicated **Album Page** displaying the `1080x1080` cover art, artist link, release metadata, **Play Album** / **Download All**, and ordered numbered tracklist.
-- **Google Account & YouTube Music Library Sync**:
-  - Built-in WebView Google Sign-In with automatic `SAPISIDHASH` request authentication.
-  - Syncs **Liked Songs**, **Saved Playlists**, and **Saved Albums**, plus inline playlist/album track browsing and remote like/unlike sync.
-- **Offline Downloads & Local Cover Art**:
-  - One-tap per-track and batch **Download All** offline caching powered by Media3 `DownloadManager` and `SimpleCache` (`NoOpCacheEvictor`) + Room metadata persistence, saving `1080x1080` cover art locally alongside every downloaded track.
-  - Dedicated **Downloads** tab that plays cached tracks 100% offline with zero network requests.
-- **Lightweight Utilitarian UI**:
-  - Fast, minimal Material 3 interface with bottom navigation (`Search`, `Library`, `Downloads`, `Account`), expandable `NowPlayingSheet`, and a persistent `MiniPlayerBar`.
+1. Download the latest APK from the [**Releases**](https://github.com/amilqarayev41/TrebleWave/releases/latest) page and install it on your Android device (Android 8.0 / API 26 or higher).
+2. **Automatic In-App Updates**: Once installed, TrebleWave automatically checks GitHub Releases on startup and notifies you whenever a newer public version is available — complete with a changelog and one-tap in-app download & install.
+
+---
+
+## Features
+
+### Streaming, Podcasts & Audio Engine
+- **Ad-Free Audio Streaming & Background Playback**: Resolves high-bitrate adaptive audio streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`, with separate quality preferences for **Wi-Fi**, **Mobile Data**, and **Offline Downloads**.
+- **Podcasts Support**: Browse podcasts on Home and Search, open full podcast show episode lists, and enjoy automatic **-10s Replay** and **+30s Forward** controls on Now Playing.
+- **Automatic Content-Gate Confirmation**: Seamlessly resolves age-restricted and sensitive-content tracks without interrupting playback.
+- **Distortion-Free 10-Band Equalizer**: Built-in 10-band ISO equalizer with curated presets and automatic dynamic anti-clipping headroom protection.
+- **Audio Controls & Routing**: Gapless playback, volume normalization, skip silence, Bluetooth auto-resume, live audio output device switcher, sleep timer, and optional **Stop playback on app close** toggle.
+
+### YouTube Music Account & Library Sync
+- **Google Sign-In & Two-Way Sync**: Built-in WebView Google Sign-In with automatic `SAPISIDHASH` authentication.
+- **Listening History Sync**: Tracks played in TrebleWave sync directly to your YouTube Music listening history.
+- **Full Library Management**: Syncs **Liked Songs**, **Playlists**, **Saved Albums**, and **Subscribed Artists** — including remote like/unlike sync, playlist creation, track adding/removing, and **Pinning up to 5 playlists** in both Playlists and Downloads.
+- **Full Playlist Editor**: Edit playlist **name**, **description**, and set a custom **cover image** directly from your gallery.
+- **Offline Downloads & Lyrics**: Download individual tracks, full albums, or playlists (with **Download over Wi-Fi only** enabled by default), saving **1080p HD cover art** and **synced/plain lyrics** offline.
+- **Local Audio Files**: Scan and play music stored locally on your device alongside your YouTube Music library.
+
+### Now Playing, Search & Discovery
+- **Expressive Now Playing Sheet**:
+  - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
+  - **Horizontal swipe artwork peek** to preview and switch between previous/next songs in the queue.
+  - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
+  - **Synced & Plain Lyrics** powered by 9 selectable providers (YouTube Music, LRCLIB, SimpMusic, NetEase, KuGou, Musixmatch, Genius, LyricFind, Auto).
+  - Drag-to-reorder **Up Next** queue with remembered Shuffle, smart Repeat, Autoplay radio, and **Related** tracks.
+- **Deep Search & Discovery**:
+  - Dedicated filters for **Songs**, **Videos**, **Albums**, **Artists**, **Community playlists**, **Featured playlists**, and **Podcasts**, with deep pagination and alternate album editions (Deluxe, Refill, etc.) surfaced directly in results.
+  - Dedicated **Artist Pages** with Top Songs, expandable full Discography (**Albums**, **Singles & EPs**), and **Fans also like**.
+  - Personalized **Home** feed with mood filters, snap-scrollable **Recents**, **New releases**, **Top picks**, **Favourite artists**, **Podcasts**, and **Mixes**.
+
+### Home Screen Widgets & Material 3 Design
+- **3 Native Home Screen Widgets**:
+  - **4×1** full-pill controller with rounded-square HD artwork and Material Symbols Rounded controls.
+  - **2×2** full-cover square card with subtle bottom scrim and play/pause control.
+  - **4×2** wide full-cover card with metadata and full transport controls.
+- **Material Design 3 & Personalization**:
+  - **Material You** wallpaper dynamic colors plus **8 curated themes** (including **Pure Black OLED**) across System, Dark, and Light modes.
+  - Official **Material Symbols Rounded** icons, transparent edge-to-edge status bar, and **9 languages** supported.
+  - Unified **Cache Size Limit** slider (`256 MB` to `10 GB` & `Unlimited`) and JSON settings/playlist backup export & restore.
+  - Android system integration for opening `music.youtube.com` / `youtube.com` / `youtu.be` links and local audio files directly in TrebleWave.
 
 ---
 
 ## Project Architecture
 
 - **[`app/`](app/README.md)**: Single-module Android application (`com.amil.treblewave`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
-  - `data/auth/` — Session cookie storage and `SAPISIDHASH` header generation (`AuthManager`).
-  - `data/remote/` — InnerTube client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), and multi-profile audio stream resolver (`StreamResolver`).
-  - `data/local/` — Room database (`YtmDatabase`), entities, and DAOs (`TrackDao`, `PlaylistDao`).
+  - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
+  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and 9-provider `LyricsFetcher`.
+  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore`, and `LocalAudioScanner`.
+  - `data/preferences/` — `AppPreferences` persisting user settings, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.
-  - `media/` — `PlaybackService`, `OfflineDownloadService`, `DownloadUtil`, and `PlayerConnection`.
-  - `ui/` — Jetpack Compose screens (`SearchScreen`, `LibraryScreen`, `DownloadsScreen`, `AuthScreen`) and components (`MiniPlayerBar`, `TrackListItem`).
-- **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow that builds `app-debug.apk` with JDK 17 and Gradle 8.9.
+  - `data/update/` — Automatic GitHub Releases updater (`AppUpdateManager`).
+  - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
+  - `widget/` — Native Android Home Screen Widgets (`4×1`, `2×2`, `4×2`).
+  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `EqualizerScreen`, `AuthScreen`), shared components (`NowPlayingSheet`, `MiniPlayerBar`, `AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
+- **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow building the APK with JDK 17 and Gradle 8.9.
 
 ---
 
@@ -45,4 +98,4 @@
 ./gradlew assembleDebug
 ```
 
-The debug APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
+The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
