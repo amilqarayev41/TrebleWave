@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -195,12 +196,14 @@ fun SearchScreen(
                     !activeDetail.albumItem.isAlbum ||
                         albumId.startsWith("VL") ||
                         albumId.startsWith("PL") ||
+                        albumId.startsWith("MPSP") ||
                         albumId.startsWith("RDCLAK5uy_") ||
                         albumId.startsWith("RDTMAK5uy_") ||
                         albumId.startsWith("RDEM") ||
                         albumId.startsWith("LOCAL_PL_")
                     )
                 val isEditableUserPlaylist = isPlaylist && isSaved &&
+                    !albumId.startsWith("MPSP") &&
                     !albumId.startsWith("RDCLAK5uy_") &&
                     !albumId.startsWith("RDTMAK5uy_") &&
                     !albumId.startsWith("RDEM") &&
@@ -351,8 +354,10 @@ fun SearchScreen(
                     SearchFilter.SONGS -> strings.filterSongs
                     SearchFilter.ARTISTS -> strings.filterArtists
                     SearchFilter.ALBUMS -> strings.filterAlbums
-                    SearchFilter.PLAYLISTS -> strings.filterPlaylists
+                    SearchFilter.COMMUNITY_PLAYLISTS -> strings.filterCommunityPlaylists
+                    SearchFilter.FEATURED_PLAYLISTS -> strings.filterFeaturedPlaylists
                     SearchFilter.VIDEOS -> strings.filterVideos
+                    SearchFilter.PODCASTS -> strings.filterPodcasts
                 }
                 FilterChip(
                     selected = isSelected,
@@ -368,22 +373,12 @@ fun SearchScreen(
                             softWrap = false
                         )
                     },
-                    leadingIcon = if (isSelected) {
-                        {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(FilterChipDefaults.IconSize)
-                            )
-                        }
-                    } else null,
-                    shape = MaterialTheme.shapes.small,
+                    shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = cs.surfaceContainerLow,
                         labelColor = cs.onSurfaceVariant,
-                        selectedContainerColor = cs.secondaryContainer,
-                        selectedLabelColor = cs.onSecondaryContainer,
-                        selectedLeadingIconColor = cs.onSecondaryContainer
+                        selectedContainerColor = cs.primaryContainer,
+                        selectedLabelColor = cs.onPrimaryContainer
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
@@ -689,12 +684,47 @@ fun SearchScreen(
                         }
                     }
 
-                    // Section 4: Playlists
+                    // Section 4A: Featured playlists (curated by YouTube Music)
+                    if (results.featuredPlaylists.isNotEmpty() &&
+                        (isAllMode || uiState.selectedFilter == SearchFilter.FEATURED_PLAYLISTS)
+                    ) {
+                        item(key = "section_header_featured_playlists", contentType = "section_header") {
+                            SearchSectionHeader(title = strings.filterFeaturedPlaylists)
+                        }
+                        val displayedFeatured = if (isAllMode && !uiState.expandedFeaturedPlaylists) {
+                            results.featuredPlaylists.take(INITIAL_SECTION_LIMIT)
+                        } else {
+                            results.featuredPlaylists
+                        }
+                        items(
+                            items = displayedFeatured,
+                            key = { "featured_playlist_${it.playlistId}" },
+                            contentType = { "playlist_row" }
+                        ) { playlist ->
+                            PlaylistSearchResultRow(
+                                playlist = playlist,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    viewModel.openAlbum(playlist)
+                                }
+                            )
+                        }
+                        if (isAllMode && results.featuredPlaylists.size > INITIAL_SECTION_LIMIT) {
+                            item(key = "more_featured_playlists_button", contentType = "more_button") {
+                                SectionMoreButton(
+                                    expanded = uiState.expandedFeaturedPlaylists,
+                                    onClick = viewModel::toggleExpandFeaturedPlaylists
+                                )
+                            }
+                        }
+                    }
+
+                    // Section 4B: Community playlists
                     if (results.playlists.isNotEmpty() &&
-                        (isAllMode || uiState.selectedFilter == SearchFilter.PLAYLISTS)
+                        (isAllMode || uiState.selectedFilter == SearchFilter.COMMUNITY_PLAYLISTS)
                     ) {
                         item(key = "section_header_playlists", contentType = "section_header") {
-                            SearchSectionHeader(title = strings.filterPlaylists)
+                            SearchSectionHeader(title = strings.filterCommunityPlaylists)
                         }
                         val displayedPlaylists = if (isAllMode && !uiState.expandedPlaylists) {
                             results.playlists.take(INITIAL_SECTION_LIMIT)
@@ -724,7 +754,80 @@ fun SearchScreen(
                         }
                     }
 
-                    // Section 5: Videos (16:9 widescreen thumbnail framing)
+                    // Section 5: Podcasts (Shows + Episodes)
+                    if (results.podcasts.isNotEmpty() &&
+                        (isAllMode || uiState.selectedFilter == SearchFilter.PODCASTS)
+                    ) {
+                        item(key = "section_header_podcasts", contentType = "section_header") {
+                            SearchSectionHeader(title = strings.filterPodcasts)
+                        }
+                        val displayedPodcasts = if (isAllMode && !uiState.expandedPodcasts) {
+                            results.podcasts.take(INITIAL_SECTION_LIMIT)
+                        } else {
+                            results.podcasts
+                        }
+                        items(
+                            items = displayedPodcasts,
+                            key = { "podcast_${it.playlistId}" },
+                            contentType = { "playlist_row" }
+                        ) { podcast ->
+                            PlaylistSearchResultRow(
+                                playlist = podcast,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    viewModel.openAlbum(podcast)
+                                }
+                            )
+                        }
+                        if (isAllMode && results.podcasts.size > INITIAL_SECTION_LIMIT) {
+                            item(key = "more_podcasts_button", contentType = "more_button") {
+                                SectionMoreButton(
+                                    expanded = uiState.expandedPodcasts,
+                                    onClick = viewModel::toggleExpandPodcasts
+                                )
+                            }
+                        }
+                    }
+
+                    if (results.podcastEpisodes.isNotEmpty() &&
+                        (isAllMode || uiState.selectedFilter == SearchFilter.PODCASTS)
+                    ) {
+                        item(key = "section_header_podcast_episodes", contentType = "section_header") {
+                            SearchSectionHeader(title = strings.labelEpisodes)
+                        }
+                        val displayedEpisodes = if (isAllMode && !uiState.expandedPodcastEpisodes) {
+                            results.podcastEpisodes.take(INITIAL_SECTION_LIMIT)
+                        } else {
+                            results.podcastEpisodes
+                        }
+                        items(
+                            items = displayedEpisodes,
+                            key = { "episode_${it.videoId}" },
+                            contentType = { "track_row" }
+                        ) { episode ->
+                            TrackListItem(
+                                track = episode,
+                                isCurrentTrack = currentPlayingVideoId == episode.videoId,
+                                onTrackClick = { clicked ->
+                                    keyboardController?.hide()
+                                    viewModel.onTrackSelected(clicked, results.podcastEpisodes)
+                                },
+                                onToggleLike = viewModel::onToggleLike,
+                                onToggleDownload = viewModel::onToggleDownload,
+                                downloadProgress = downloadProgressMap[episode.videoId]
+                            )
+                        }
+                        if (isAllMode && results.podcastEpisodes.size > INITIAL_SECTION_LIMIT) {
+                            item(key = "more_episodes_button", contentType = "more_button") {
+                                SectionMoreButton(
+                                    expanded = uiState.expandedPodcastEpisodes,
+                                    onClick = viewModel::toggleExpandPodcastEpisodes
+                                )
+                            }
+                        }
+                    }
+
+                    // Section 6: Videos (16:9 widescreen thumbnail framing)
                     if (results.videos.isNotEmpty() &&
                         (isAllMode || uiState.selectedFilter == SearchFilter.VIDEOS)
                     ) {

@@ -52,7 +52,10 @@ data class SearchUiState(
     val expandedArtists: Boolean = false,
     val expandedAlbums: Boolean = false,
     val expandedPlaylists: Boolean = false,
+    val expandedFeaturedPlaylists: Boolean = false,
     val expandedVideos: Boolean = false,
+    val expandedPodcasts: Boolean = false,
+    val expandedPodcastEpisodes: Boolean = false,
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
     val detailStack: List<SearchDetailDestination> = emptyList()
@@ -223,7 +226,10 @@ class SearchViewModel(
                     expandedArtists = false,
                     expandedAlbums = false,
                     expandedPlaylists = false,
+                    expandedFeaturedPlaylists = false,
                     expandedVideos = false,
+                    expandedPodcasts = false,
+                    expandedPodcastEpisodes = false,
                     detailStack = emptyList()
                 )
             }
@@ -258,8 +264,20 @@ class SearchViewModel(
         _uiState.update { it.copy(expandedPlaylists = !it.expandedPlaylists) }
     }
 
+    fun toggleExpandFeaturedPlaylists() {
+        _uiState.update { it.copy(expandedFeaturedPlaylists = !it.expandedFeaturedPlaylists) }
+    }
+
     fun toggleExpandVideos() {
         _uiState.update { it.copy(expandedVideos = !it.expandedVideos) }
+    }
+
+    fun toggleExpandPodcasts() {
+        _uiState.update { it.copy(expandedPodcasts = !it.expandedPodcasts) }
+    }
+
+    fun toggleExpandPodcastEpisodes() {
+        _uiState.update { it.copy(expandedPodcastEpisodes = !it.expandedPodcastEpisodes) }
     }
 
     fun clearQuery() {
@@ -279,7 +297,10 @@ class SearchViewModel(
                 expandedArtists = false,
                 expandedAlbums = false,
                 expandedPlaylists = false,
+                expandedFeaturedPlaylists = false,
                 expandedVideos = false,
+                expandedPodcasts = false,
+                expandedPodcastEpisodes = false,
                 isLoading = false,
                 errorMessage = null,
                 hasSearched = false,
@@ -349,7 +370,10 @@ class SearchViewModel(
                     expandedArtists = false,
                     expandedAlbums = false,
                     expandedPlaylists = false,
+                    expandedFeaturedPlaylists = false,
                     expandedVideos = false,
+                    expandedPodcasts = false,
+                    expandedPodcastEpisodes = false,
                     detailStack = emptyList()
                 )
             }

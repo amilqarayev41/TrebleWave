@@ -547,6 +547,96 @@ object InnerTubeParser {
      * containing official [ArtistItem]s, Album [Playlist]s, community/featured [Playlist]s,
      * playable Song [Track]s (excluding podcasts/episodes), and Video [Track]s.
      */
+    fun isPodcastShowBrowse(browseId: String?, pageType: String?): Boolean {
+        if (browseId.isNullOrBlank()) return false
+        return pageType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" ||
+            browseId.startsWith("MPSPP") ||
+            browseId.startsWith("MPSP")
+    }
+
+    /**
+     * Parses a YouTube Music `musicMultiRowListItemRenderer` (used for Podcast Episodes on
+     * podcast show detail pages and podcast search shelves) into a playable [Track] tagged
+     * with [Track.MUSIC_VIDEO_TYPE_PODCAST_EPISODE].
+     */
+    private fun parsePodcastEpisodeMultiRow(
+        renderer: JsonObject,
+        fallbackPodcastName: String? = null,
+        fallbackPodcastId: String? = null,
+        fallbackThumbnailUrl: String? = null
+    ): Track? {
+        val videoId = renderer["onTap"]?.jsonObject
+            ?.get("watchEndpoint")?.jsonObject
+            ?.get("videoId")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: extractVideoId(renderer)
+            ?: return null
+
+        val title = renderer["title"]?.jsonObject
+            ?.get("runs")?.jsonArray
+            ?.let(::joinRunsText)
+            ?: return null
+
+        val subtitleRuns = renderer["subtitle"]?.jsonObject?.get("runs")?.jsonArray
+        var durationSeconds: Int? = null
+        var podcastName: String? = null
+        var podcastId: String? = fallbackPodcastId
+
+        if (subtitleRuns != null) {
+            for (run in subtitleRuns) {
+                val runObj = run.jsonObject
+                val text = runObj["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val browse = runObj["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                val bId = browse?.get("browseId")?.jsonPrimitive?.contentOrNull
+                val pType = extractPageType(browse)
+                if (isPodcastShowBrowse(bId, pType)) {
+                    if (podcastName == null && text.isNotBlank()) podcastName = text
+                    if (podcastId == null && !bId.isNullOrBlank()) podcastId = bId
+                }
+                if (durationSeconds == null) {
+                    durationSeconds = parseFlexibleDurationSeconds(text)
+                }
+            }
+        }
+
+        val resolvedShow = podcastName
+            ?: fallbackPodcastName?.takeIf { it.isNotBlank() }
+            ?: "Podcast"
+
+        return Track(
+            videoId = videoId,
+            title = title,
+            artist = resolvedShow,
+            album = resolvedShow,
+            artistId = podcastId,
+            albumId = podcastId,
+            durationSeconds = durationSeconds,
+            thumbnailUrl = extractBestThumbnailUrl(renderer) ?: fallbackThumbnailUrl,
+            isExplicit = false,
+            musicVideoType = Track.MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
+            preserveOriginalVideo = true
+        )
+    }
+
+    private fun parseFlexibleDurationSeconds(raw: String): Int? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (DURATION_REGEX.matches(trimmed)) {
+            return parseDurationSeconds(trimmed)
+        }
+        val hrMatch = Regex("""(\d+)\s*(?:hr|hour|h)\b""", RegexOption.IGNORE_CASE).find(trimmed)
+        val minMatch = Regex("""(\d+)\s*(?:min|minute|m)\b""", RegexOption.IGNORE_CASE).find(trimmed)
+        val secMatch = Regex("""(\d+)\s*(?:sec|second|s)\b""", RegexOption.IGNORE_CASE).find(trimmed)
+        if (hrMatch != null || minMatch != null || secMatch != null) {
+            val h = hrMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val m = minMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val s = secMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val total = h * 3600 + m * 60 + s
+            return total.takeIf { it > 0 }
+        }
+        return null
+    }
+
     fun parseSearchResults(
         root: JsonObject,
         filterHint: SearchFilter? = null
@@ -555,14 +645,20 @@ object InnerTubeParser {
         val artists = mutableListOf<ArtistItem>()
         val albums = mutableListOf<Playlist>()
         val playlists = mutableListOf<Playlist>()
+        val featuredPlaylists = mutableListOf<Playlist>()
         val songs = mutableListOf<Track>()
         val videos = mutableListOf<Track>()
+        val podcasts = mutableListOf<Playlist>()
+        val podcastEpisodes = mutableListOf<Track>()
 
         val seenArtistIds = mutableSetOf<String>()
         val albumIndexById = mutableMapOf<String, Int>()
         val seenPlaylistIds = mutableSetOf<String>()
+        val seenFeaturedPlaylistIds = mutableSetOf<String>()
         val songIndexById = mutableMapOf<String, Int>()
         val seenVideoIds = mutableSetOf<String>()
+        val seenPodcastIds = mutableSetOf<String>()
+        val seenEpisodeIds = mutableSetOf<String>()
 
         fun addOrUpgradeSong(track: Track) {
             val existingIdx = songIndexById[track.videoId]
@@ -584,6 +680,24 @@ object InnerTubeParser {
             }
         }
 
+        fun addPlaylistByCategory(pl: Playlist, shelfTitle: String?) {
+            val isFeatured = filterHint == SearchFilter.FEATURED_PLAYLISTS ||
+                shelfTitle?.contains("Featured", ignoreCase = true) == true ||
+                (filterHint != SearchFilter.COMMUNITY_PLAYLISTS &&
+                    (pl.subtitle?.contains("YouTube Music", ignoreCase = true) == true ||
+                        pl.playlistId.startsWith("RDCLAK5uy_") ||
+                        pl.playlistId.startsWith("VLRDCLAK5uy_")))
+            if (isFeatured) {
+                if (seenFeaturedPlaylistIds.add(pl.playlistId)) {
+                    featuredPlaylists.add(pl)
+                }
+            } else {
+                if (seenPlaylistIds.add(pl.playlistId)) {
+                    playlists.add(pl)
+                }
+            }
+        }
+
         fun visit(node: JsonElement?, currentShelfTitle: String? = null) {
             when (node) {
                 is JsonObject -> {
@@ -594,11 +708,7 @@ object InnerTubeParser {
                         ?.let(::joinRunsText)
                         ?: currentShelfTitle
 
-                    if (effectiveShelfTitle != null &&
-                        (effectiveShelfTitle.contains("Episode", ignoreCase = true) ||
-                            effectiveShelfTitle.contains("Podcast", ignoreCase = true) ||
-                            effectiveShelfTitle.equals("Profiles", ignoreCase = true))
-                    ) {
+                    if (effectiveShelfTitle?.equals("Profiles", ignoreCase = true) == true) {
                         return
                     }
 
@@ -617,7 +727,7 @@ object InnerTubeParser {
                             },
                             onAlbum = ::addOrUpgradeAlbum,
                             onPlaylist = { playlist ->
-                                if (seenPlaylistIds.add(playlist.playlistId)) playlists.add(playlist)
+                                addPlaylistByCategory(playlist, effectiveShelfTitle)
                             },
                             onSong = ::addOrUpgradeSong,
                             onVideo = { video ->
@@ -635,19 +745,56 @@ object InnerTubeParser {
                         return
                     }
 
-                    node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
-                        if (isPodcastOrEpisodeRenderer(renderer, effectiveShelfTitle)) {
-                            return@let
+                    node["musicMultiRowListItemRenderer"]?.jsonObject?.let { multiRow ->
+                        parsePodcastEpisodeMultiRow(multiRow)?.let { ep ->
+                            if (seenEpisodeIds.add(ep.videoId)) {
+                                podcastEpisodes.add(ep)
+                            }
                         }
+                    }
+
+                    node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
                         val topBrowseEndpoint = extractBrowseEndpoint(renderer)
                         val browseId = topBrowseEndpoint
                             ?.get("browseId")?.jsonPrimitive?.contentOrNull
                         val pageType = extractPageType(topBrowseEndpoint)
 
-                        if (pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
-                            pageType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" ||
-                            pageType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
+                        if (pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
+                            return@let
+                        }
+
+                        if (isPodcastShowBrowse(browseId, pageType)) {
+                            parseResponsivePlaylistItem(renderer, isAlbum = false)?.let { show ->
+                                if (seenPodcastIds.add(show.playlistId)) {
+                                    podcasts.add(show.copy(isAlbum = false))
+                                }
+                            }
+                            return@let
+                        }
+
+                        if (isPodcastOrEpisodeRenderer(renderer, effectiveShelfTitle) ||
+                            filterHint == SearchFilter.PODCASTS
                         ) {
+                            if (browseId != null && (browseId.startsWith("PL") || browseId.startsWith("VL"))) {
+                                parseResponsivePlaylistItem(renderer, isAlbum = false)?.let { show ->
+                                    if (seenPodcastIds.add(show.playlistId)) {
+                                        podcasts.add(show.copy(isAlbum = false))
+                                    }
+                                }
+                            } else {
+                                parseResponsiveListItem(
+                                    renderer = renderer,
+                                    allowPodcastEpisodes = true
+                                )?.let { ep ->
+                                    val podcastEp = ep.copy(
+                                        musicVideoType = Track.MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
+                                        preserveOriginalVideo = true
+                                    )
+                                    if (seenEpisodeIds.add(podcastEp.videoId)) {
+                                        podcastEpisodes.add(podcastEp)
+                                    }
+                                }
+                            }
                             return@let
                         }
 
@@ -664,9 +811,7 @@ object InnerTubeParser {
                             }
                             isPlaylistBrowse(browseId, pageType) -> {
                                 parseResponsivePlaylistItem(renderer, isAlbum = false)?.let { pl ->
-                                    if (seenPlaylistIds.add(pl.playlistId)) {
-                                        playlists.add(pl)
-                                    }
+                                    addPlaylistByCategory(pl, effectiveShelfTitle)
                                 }
                             }
                             else -> {
@@ -683,8 +828,6 @@ object InnerTubeParser {
                                         if (seenVideoIds.add(track.videoId)) {
                                             videos.add(track.copy(preserveOriginalVideo = true))
                                         }
-                                        // If an unfiltered search returns an official artist OMV or "(Official Audio)" track,
-                                        // also surface it in songs so exact official songs (like Drake - Hotline Bling) are never dropped.
                                         val isOfficialArtistOrAudio = !track.artistId.isNullOrBlank() ||
                                             track.title.contains("Official Audio", ignoreCase = true)
                                         if (filterHint != SearchFilter.VIDEOS && isOfficialArtistOrAudio) {
@@ -699,15 +842,25 @@ object InnerTubeParser {
                     }
 
                     node["musicTwoRowItemRenderer"]?.jsonObject?.let { renderer ->
-                        if (isPodcastOrEpisodeRenderer(renderer, effectiveShelfTitle)) {
-                            return@let
-                        }
                         val browseEndpoint = extractBrowseEndpoint(renderer)
                         val browseId = browseEndpoint
                             ?.get("browseId")?.jsonPrimitive?.contentOrNull
                         val pageType = extractPageType(browseEndpoint)
 
                         if (pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
+                            return@let
+                        }
+
+                        if (isPodcastShowBrowse(browseId, pageType) ||
+                            isPodcastOrEpisodeRenderer(renderer, effectiveShelfTitle)
+                        ) {
+                            if (!browseId.isNullOrBlank()) {
+                                parseTwoRowPlaylistItem(renderer, isAlbum = false)?.let { show ->
+                                    if (seenPodcastIds.add(show.playlistId)) {
+                                        podcasts.add(show.copy(isAlbum = false))
+                                    }
+                                }
+                            }
                             return@let
                         }
 
@@ -724,9 +877,7 @@ object InnerTubeParser {
                             }
                             isPlaylistBrowse(browseId, pageType) -> {
                                 parseTwoRowPlaylistItem(renderer, isAlbum = false)?.let { pl ->
-                                    if (seenPlaylistIds.add(pl.playlistId)) {
-                                        playlists.add(pl)
-                                    }
+                                    addPlaylistByCategory(pl, effectiveShelfTitle)
                                 }
                             }
                         }
@@ -746,7 +897,10 @@ object InnerTubeParser {
             artists = deduplicateOfficialArtists(artists),
             albums = albums,
             playlists = playlists,
-            videos = videos
+            featuredPlaylists = featuredPlaylists,
+            videos = videos,
+            podcasts = podcasts,
+            podcastEpisodes = podcastEpisodes
         )
     }
 
@@ -1183,8 +1337,10 @@ object InnerTubeParser {
         root: JsonObject,
         fallbackAlbum: Playlist? = null
     ): AlbumPage {
+        val isPodcastShow = isPodcastShowBrowse(albumId, null)
         val isPlaylist = (fallbackAlbum != null && !fallbackAlbum.isAlbum) ||
-            isPlaylistBrowse(albumId, null)
+            isPlaylistBrowse(albumId, null) ||
+            isPodcastShow
 
         var headerObj: JsonObject? = null
         fun findHeader(node: JsonElement?) {
@@ -1208,7 +1364,11 @@ object InnerTubeParser {
         val title = headerObj?.get("title")?.jsonObject?.get("runs")?.jsonArray
             ?.let(::joinRunsText)
             ?: fallbackAlbum?.title
-            ?: if (isPlaylist) "Playlist" else "Album"
+            ?: when {
+                isPodcastShow -> "Podcast"
+                isPlaylist -> "Playlist"
+                else -> "Album"
+            }
 
         val straplineRuns = headerObj?.get("straplineTextOne")?.jsonObject?.get("runs")?.jsonArray
         val subtitleRuns = headerObj?.get("subtitle")?.jsonObject?.get("runs")?.jsonArray
@@ -1270,13 +1430,41 @@ object InnerTubeParser {
                 ?.takeIf { it.isNotBlank() && !isIgnoredMetadataToken(it) && !COUNT_SUFFIX_REGEX.matches(it.trim()) }
             ?: if (isPlaylist) "" else "Unknown Artist"
 
-        val orderedTracks = parseBrowseTracks(
+        val parsedTracks = parseBrowseTracks(
             root = root,
-            fallbackArtist = if (isPlaylist) null else resolvedArtist,
-            fallbackAlbum = if (isPlaylist) null else title,
-            fallbackAlbumId = if (!isPlaylist && albumId.startsWith("MPREb_")) albumId else null,
-            fallbackThumbnailUrl = headerThumb
+            fallbackArtist = when {
+                isPodcastShow -> resolvedArtist.ifBlank { title }
+                isPlaylist -> null
+                else -> resolvedArtist
+            },
+            fallbackAlbum = when {
+                isPodcastShow -> title
+                isPlaylist -> null
+                else -> title
+            },
+            fallbackAlbumId = when {
+                isPodcastShow -> albumId
+                !isPlaylist && albumId.startsWith("MPREb_") -> albumId
+                else -> null
+            },
+            fallbackThumbnailUrl = headerThumb,
+            allowPodcastEpisodes = isPodcastShow
         )
+
+        val orderedTracks = if (isPodcastShow) {
+            parsedTracks.map { ep ->
+                ep.copy(
+                    artist = ep.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+                        ?: resolvedArtist.ifBlank { title },
+                    album = ep.album ?: title,
+                    albumId = ep.albumId ?: albumId,
+                    musicVideoType = Track.MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
+                    preserveOriginalVideo = true
+                )
+            }
+        } else {
+            parsedTracks
+        }
 
         val isAlbumExplicit = if (isPlaylist) {
             false
@@ -1716,7 +1904,8 @@ object InnerTubeParser {
         fallbackArtist: String? = null,
         fallbackAlbum: String? = null,
         fallbackAlbumId: String? = null,
-        fallbackThumbnailUrl: String? = null
+        fallbackThumbnailUrl: String? = null,
+        allowPodcastEpisodes: Boolean = false
     ): List<Track> {
         val headerArtist = fallbackArtist ?: extractHeaderSubtitleArtist(root)
         val headerAlbum = fallbackAlbum ?: extractHeaderTitle(root)
@@ -1730,7 +1919,8 @@ object InnerTubeParser {
             fallbackArtist = headerArtist,
             fallbackAlbum = headerAlbum,
             fallbackAlbumId = fallbackAlbumId,
-            fallbackThumbnailUrl = headerThumb
+            fallbackThumbnailUrl = headerThumb,
+            allowPodcastEpisodes = allowPodcastEpisodes
         )) {
             if (seenIds.add(item.videoId)) tracks.add(item)
         }
@@ -1739,7 +1929,8 @@ object InnerTubeParser {
             fallbackArtist = headerArtist,
             fallbackAlbum = headerAlbum,
             fallbackAlbumId = fallbackAlbumId,
-            fallbackThumbnailUrl = headerThumb
+            fallbackThumbnailUrl = headerThumb,
+            allowPodcastEpisodes = allowPodcastEpisodes
         )) {
             if (seenIds.add(item.videoId)) tracks.add(item)
         }
@@ -1748,7 +1939,8 @@ object InnerTubeParser {
             fallbackArtist = headerArtist,
             fallbackAlbum = headerAlbum,
             fallbackAlbumId = fallbackAlbumId,
-            fallbackThumbnailUrl = headerThumb
+            fallbackThumbnailUrl = headerThumb,
+            allowPodcastEpisodes = allowPodcastEpisodes
         )) {
             if (seenIds.add(item.videoId)) tracks.add(item)
         }
@@ -2010,8 +2202,11 @@ object InnerTubeParser {
             ?: return null
 
         val pageType = extractPageType(browseEndpoint)
-        val actualIsAlbum = isAlbumBrowse(browseId, pageType) ||
-            (isAlbum && !isPlaylistBrowse(browseId, pageType))
+        val isPodcast = isPodcastShowBrowse(browseId, pageType)
+        val actualIsAlbum = !isPodcast && (
+            isAlbumBrowse(browseId, pageType) ||
+                (isAlbum && !isPlaylistBrowse(browseId, pageType))
+            )
 
         val title = renderer["title"]
             ?.jsonObject?.get("runs")
@@ -2060,12 +2255,15 @@ object InnerTubeParser {
             ?: return null
 
         val pageType = extractPageType(browseEndpoint)
-        if (!isAlbumBrowse(browseId, pageType) && !isPlaylistBrowse(browseId, pageType) && extractVideoId(renderer) != null) {
+        val isPodcast = isPodcastShowBrowse(browseId, pageType)
+        if (!isPodcast && !isAlbumBrowse(browseId, pageType) && !isPlaylistBrowse(browseId, pageType) && extractVideoId(renderer) != null) {
             return null
         }
 
-        val actualIsAlbum = isAlbumBrowse(browseId, pageType) ||
-            (isAlbum && !isPlaylistBrowse(browseId, pageType))
+        val actualIsAlbum = !isPodcast && (
+            isAlbumBrowse(browseId, pageType) ||
+                (isAlbum && !isPlaylistBrowse(browseId, pageType))
+            )
 
         val flexColumns = renderer["flexColumns"]?.jsonArray ?: return null
         val title = flexColumns.getOrNull(0)
@@ -2105,7 +2303,8 @@ object InnerTubeParser {
         val tracks: List<Track> = emptyList(),
         val artists: List<ArtistItem> = emptyList(),
         val albums: List<Playlist> = emptyList(),
-        val playlists: List<Playlist> = emptyList()
+        val playlists: List<Playlist> = emptyList(),
+        val podcasts: List<Playlist> = emptyList()
     )
 
     data class BrowseEntities(
@@ -2113,6 +2312,7 @@ object InnerTubeParser {
         val artists: List<ArtistItem> = emptyList(),
         val albums: List<Playlist> = emptyList(),
         val playlists: List<Playlist> = emptyList(),
+        val podcasts: List<Playlist> = emptyList(),
         val referencedAlbums: List<Playlist> = emptyList(),
         val moodChips: List<HomeMoodChip> = emptyList(),
         val shelves: List<ParsedHomeShelf> = emptyList(),
@@ -2152,13 +2352,14 @@ object InnerTubeParser {
     /**
      * Parses a mixed `/youtubei/v1/browse` response (such as `FEmusic_home`, `FEmusic_explore`,
      * or `FEmusic_history`, including continuation responses) into tracks, artists, albums,
-     * playlists, mood chips, titled shelves, and continuation token.
+     * playlists, podcasts, mood chips, titled shelves, and continuation token.
      */
     fun parseBrowseMixedEntities(root: JsonObject): BrowseEntities {
         val tracks = mutableListOf<Track>()
         val artists = mutableListOf<ArtistItem>()
         val albums = mutableListOf<Playlist>()
         val playlists = mutableListOf<Playlist>()
+        val podcasts = mutableListOf<Playlist>()
         val referencedAlbums = mutableListOf<Playlist>()
         val moodChips = parseHomeMoodChips(root)
         val shelves = mutableListOf<ParsedHomeShelf>()
@@ -2168,6 +2369,7 @@ object InnerTubeParser {
         val seenArtistIds = mutableSetOf<String>()
         val seenAlbumIds = mutableSetOf<String>()
         val seenPlaylistIds = mutableSetOf<String>()
+        val seenPodcastIds = mutableSetOf<String>()
         val seenReferencedAlbumIds = mutableSetOf<String>()
 
         class ShelfAccumulator(val title: String, val strapline: String?) {
@@ -2175,25 +2377,29 @@ object InnerTubeParser {
             val artists = mutableListOf<ArtistItem>()
             val albums = mutableListOf<Playlist>()
             val playlists = mutableListOf<Playlist>()
+            val podcasts = mutableListOf<Playlist>()
             private val sTracks = mutableSetOf<String>()
             private val sArtists = mutableSetOf<String>()
             private val sAlbums = mutableSetOf<String>()
             private val sPlaylists = mutableSetOf<String>()
+            private val sPodcasts = mutableSetOf<String>()
 
             fun addTrack(t: Track) { if (sTracks.add(t.videoId)) tracks.add(t) }
             fun addArtist(a: ArtistItem) { if (sArtists.add(a.artistId)) artists.add(a) }
             fun addAlbum(a: Playlist) { if (sAlbums.add(a.playlistId)) albums.add(a) }
             fun addPlaylist(p: Playlist) { if (sPlaylists.add(p.playlistId)) playlists.add(p) }
+            fun addPodcast(p: Playlist) { if (sPodcasts.add(p.playlistId)) podcasts.add(p) }
 
             fun toParsed(): ParsedHomeShelf? {
-                if (tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()) return null
+                if (tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && podcasts.isEmpty()) return null
                 return ParsedHomeShelf(
                     title = title,
                     strapline = strapline,
                     tracks = tracks,
                     artists = artists,
                     albums = albums,
-                    playlists = playlists
+                    playlists = playlists,
+                    podcasts = podcasts
                 )
             }
         }
@@ -2270,13 +2476,21 @@ object InnerTubeParser {
                     }
 
                     node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
-                        if (isPodcastOrEpisodeRenderer(renderer)) return@let
                         val topBrowseEndpoint = extractBrowseEndpoint(renderer)
                         val browseId = topBrowseEndpoint
                             ?.get("browseId")?.jsonPrimitive?.contentOrNull
                         val pageType = extractPageType(topBrowseEndpoint)
 
                         if (pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") return@let
+
+                        if (isPodcastShowBrowse(browseId, pageType)) {
+                            parseResponsivePlaylistItem(renderer, isAlbum = false)?.let { show ->
+                                activeShelf?.addPodcast(show)
+                                if (seenPodcastIds.add(show.playlistId)) podcasts.add(show)
+                            }
+                            return@let
+                        }
+                        if (isPodcastOrEpisodeRenderer(renderer)) return@let
 
                         when {
                             isArtistBrowse(browseId, pageType) -> {
@@ -2317,13 +2531,21 @@ object InnerTubeParser {
                     }
 
                     node["musicTwoRowItemRenderer"]?.jsonObject?.let { renderer ->
-                        if (isPodcastOrEpisodeRenderer(renderer)) return@let
                         val browseEndpoint = extractBrowseEndpoint(renderer)
                         val browseId = browseEndpoint
                             ?.get("browseId")?.jsonPrimitive?.contentOrNull
                         val pageType = extractPageType(browseEndpoint)
 
                         if (pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") return@let
+
+                        if (isPodcastShowBrowse(browseId, pageType)) {
+                            parseTwoRowPlaylistItem(renderer, isAlbum = false)?.let { show ->
+                                activeShelf?.addPodcast(show)
+                                if (seenPodcastIds.add(show.playlistId)) podcasts.add(show)
+                            }
+                            return@let
+                        }
+                        if (isPodcastOrEpisodeRenderer(renderer)) return@let
 
                         when {
                             isArtistBrowse(browseId, pageType) -> {
@@ -2373,6 +2595,7 @@ object InnerTubeParser {
             artists = deduplicateOfficialArtists(artists),
             albums = albums,
             playlists = playlists,
+            podcasts = podcasts,
             referencedAlbums = referencedAlbums,
             moodChips = moodChips,
             shelves = shelves,
@@ -2564,7 +2787,8 @@ object InnerTubeParser {
         fallbackArtist: String? = null,
         fallbackAlbum: String? = null,
         fallbackAlbumId: String? = null,
-        fallbackThumbnailUrl: String? = null
+        fallbackThumbnailUrl: String? = null,
+        allowPodcastEpisodes: Boolean = false
     ): List<Track> {
         val tracks = mutableListOf<Track>()
         val seenIds = mutableSetOf<String>()
@@ -2572,14 +2796,29 @@ object InnerTubeParser {
         fun visit(node: JsonElement?) {
             when (node) {
                 is JsonObject -> {
+                    if (allowPodcastEpisodes) {
+                        node["musicMultiRowListItemRenderer"]?.jsonObject?.let { multiRow ->
+                            parsePodcastEpisodeMultiRow(
+                                renderer = multiRow,
+                                fallbackPodcastName = fallbackAlbum ?: fallbackArtist,
+                                fallbackPodcastId = fallbackAlbumId,
+                                fallbackThumbnailUrl = fallbackThumbnailUrl
+                            )?.let { ep ->
+                                if (seenIds.add(ep.videoId)) {
+                                    tracks.add(ep)
+                                }
+                            }
+                        }
+                    }
                     node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
-                        if (isPodcastOrEpisodeRenderer(renderer)) return@let
+                        if (!allowPodcastEpisodes && isPodcastOrEpisodeRenderer(renderer)) return@let
                         parseResponsiveListItem(
                             renderer = renderer,
                             fallbackArtist = fallbackArtist,
                             fallbackAlbum = fallbackAlbum,
                             fallbackAlbumId = fallbackAlbumId,
-                            fallbackThumbnailUrl = fallbackThumbnailUrl
+                            fallbackThumbnailUrl = fallbackThumbnailUrl,
+                            allowPodcastEpisodes = allowPodcastEpisodes
                         )?.let { track ->
                             if (seenIds.add(track.videoId)) {
                                 tracks.add(track)
@@ -2676,9 +2915,10 @@ object InnerTubeParser {
         fallbackAlbum: String? = null,
         fallbackAlbumId: String? = null,
         fallbackThumbnailUrl: String? = null,
-        preserveViewsInAlbumForVideo: Boolean = false
+        preserveViewsInAlbumForVideo: Boolean = false,
+        allowPodcastEpisodes: Boolean = false
     ): Track? {
-        if (isPodcastOrEpisodeRenderer(renderer)) return null
+        if (!allowPodcastEpisodes && isPodcastOrEpisodeRenderer(renderer)) return null
 
         val topBrowseEndpoint = renderer["navigationEndpoint"]
             ?.jsonObject?.get("browseEndpoint")?.jsonObject
@@ -2687,6 +2927,7 @@ object InnerTubeParser {
         if (isArtistBrowse(topBrowseId, topPageType) ||
             isAlbumBrowse(topBrowseId, topPageType) ||
             isPlaylistBrowse(topBrowseId, topPageType) ||
+            isPodcastShowBrowse(topBrowseId, topPageType) ||
             topPageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
         ) {
             return null
@@ -3722,15 +3963,19 @@ object InnerTubeParser {
     ): Result<StreamInfo> {
         val playabilityObj = root["playabilityStatus"]?.jsonObject
         val status = playabilityObj?.get("status")?.jsonPrimitive?.contentOrNull
-        if (status != "OK") {
+        val streamingData = root["streamingData"]?.jsonObject
+        val isAutoConfirmableWarning = (status == "CONTENT_CHECK_REQUIRED" || status == "AGE_CHECK_REQUIRED") &&
+            streamingData != null
+        if (status != "OK" && !isAutoConfirmableWarning) {
             val reason = playabilityObj?.get("reason")?.jsonPrimitive?.contentOrNull
                 ?: status
                 ?: "Unknown playability status"
             return Result.failure(IllegalStateException("Playability $status: $reason"))
         }
 
-        val streamingData = root["streamingData"]?.jsonObject
-            ?: return Result.failure(IllegalStateException("Missing streamingData for $videoId"))
+        if (streamingData == null) {
+            return Result.failure(IllegalStateException("Missing streamingData for $videoId"))
+        }
 
         val adaptiveFormats = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
         val formats = streamingData["formats"]?.jsonArray ?: JsonArray(emptyList())

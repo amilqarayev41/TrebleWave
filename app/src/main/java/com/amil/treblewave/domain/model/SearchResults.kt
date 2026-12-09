@@ -5,14 +5,16 @@ enum class SearchFilter(val label: String) {
     SONGS("Songs"),
     ARTISTS("Artists"),
     ALBUMS("Albums"),
-    PLAYLISTS("Playlists"),
-    VIDEOS("Videos")
+    COMMUNITY_PLAYLISTS("Community playlists"),
+    FEATURED_PLAYLISTS("Featured playlists"),
+    VIDEOS("Videos"),
+    PODCASTS("Podcasts")
 }
 
 sealed interface SearchTopResult {
     data class TrackResult(
         val track: Track,
-        val typeLabel: String = if (track.isVideoType) "Video" else "Song"
+        val typeLabel: String = if (track.isPodcastEpisode) "Episode" else if (track.isVideoType) "Video" else "Song"
     ) : SearchTopResult
 
     data class ArtistResult(val artist: ArtistItem) : SearchTopResult
@@ -26,7 +28,10 @@ data class SearchResults(
     val artists: List<ArtistItem> = emptyList(),
     val albums: List<Playlist> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
-    val videos: List<Track> = emptyList()
+    val featuredPlaylists: List<Playlist> = emptyList(),
+    val videos: List<Track> = emptyList(),
+    val podcasts: List<Playlist> = emptyList(),
+    val podcastEpisodes: List<Track> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = topResult == null &&
@@ -34,5 +39,8 @@ data class SearchResults(
             artists.isEmpty() &&
             albums.isEmpty() &&
             playlists.isEmpty() &&
-            videos.isEmpty()
+            featuredPlaylists.isEmpty() &&
+            videos.isEmpty() &&
+            podcasts.isEmpty() &&
+            podcastEpisodes.isEmpty()
 }

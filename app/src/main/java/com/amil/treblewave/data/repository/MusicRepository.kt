@@ -608,8 +608,35 @@ class MusicRepository(
                             params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
                             includeAuth = false
                         )
-                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.COMMUNITY_PLAYLISTS).playlists
                     }.getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
+            val initialPodcasts = (
+                shelvesMatching("podcast", "show").flatMap { it.podcasts } +
+                    home.podcasts +
+                    explore.podcasts
+                ).distinctBy { it.playlistId }
+            val wave2PodcastsDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? = if (initialPodcasts.size < 6) {
+                async {
+                    val browsePodcasts = runCatching {
+                        val root = innerTubeClient.browse(InnerTubeClient.BROWSE_PODCASTS, includeAuth = false)
+                        InnerTubeParser.parseBrowseMixedEntities(root).podcasts
+                    }.getOrDefault(emptyList())
+                    if (browsePodcasts.isNotEmpty()) {
+                        browsePodcasts
+                    } else {
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                query = "podcast",
+                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS,
+                                includeAuth = false
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PODCASTS).podcasts
+                        }.getOrDefault(emptyList())
+                    }
                 }
             } else {
                 null
@@ -697,6 +724,12 @@ class MusicRepository(
                 }
                 .take(16)
 
+            // 12. Podcasts
+            val extraPodcasts = wave2PodcastsDeferred?.await().orEmpty()
+            val homePodcasts = (initialPodcasts + extraPodcasts)
+                .distinctBy { it.playlistId }
+                .take(16)
+
             val resultFeed = HomeFeed(
                 recents = recents,
                 newReleases = newReleases,
@@ -709,6 +742,7 @@ class MusicRepository(
                 forgottenFavorites = forgottenFavorites,
                 featuredPlaylists = featuredPlaylists,
                 mixesForYou = mixesForYou,
+                podcasts = homePodcasts,
                 moodChips = home.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
             )
             HomeFeedCache.save(appContext, accountCacheKey(), resultFeed)
@@ -751,7 +785,7 @@ class MusicRepository(
                     params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
                     includeAuth = false
                 )
-                InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.COMMUNITY_PLAYLISTS).playlists
             }.getOrDefault(emptyList())
         }
 
@@ -815,6 +849,7 @@ class MusicRepository(
             forgottenFavorites = emptyList(),
             featuredPlaylists = moodFeatured,
             mixesForYou = moodMixes.take(16),
+            podcasts = moodBrowse.podcasts.distinctBy { it.playlistId }.take(16),
             moodChips = moodBrowse.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
         )
     }
@@ -828,6 +863,7 @@ class MusicRepository(
         val allArtists = mutableListOf<ArtistItem>()
         val allAlbums = mutableListOf<Playlist>()
         val allPlaylists = mutableListOf<Playlist>()
+        val allPodcasts = mutableListOf<Playlist>()
         val allReferencedAlbums = mutableListOf<Playlist>()
         val allShelves = mutableListOf<InnerTubeParser.ParsedHomeShelf>()
 
@@ -840,6 +876,7 @@ class MusicRepository(
         allArtists.addAll(firstPage.artists)
         allAlbums.addAll(firstPage.albums)
         allPlaylists.addAll(firstPage.playlists)
+        allPodcasts.addAll(firstPage.podcasts)
         allReferencedAlbums.addAll(firstPage.referencedAlbums)
         allShelves.addAll(firstPage.shelves)
 
@@ -857,6 +894,7 @@ class MusicRepository(
             allArtists.addAll(nextPage.artists)
             allAlbums.addAll(nextPage.albums)
             allPlaylists.addAll(nextPage.playlists)
+            allPodcasts.addAll(nextPage.podcasts)
             allReferencedAlbums.addAll(nextPage.referencedAlbums)
             allShelves.addAll(nextPage.shelves)
             nextToken = nextPage.nextContinuationToken
@@ -867,6 +905,7 @@ class MusicRepository(
             artists = InnerTubeParser.deduplicateOfficialArtists(allArtists.distinctBy { it.artistId }),
             albums = mergeAlbumLists(allAlbums, emptyList()),
             playlists = allPlaylists.distinctBy { it.playlistId },
+            podcasts = allPodcasts.distinctBy { it.playlistId },
             referencedAlbums = mergeAlbumLists(allReferencedAlbums, emptyList()),
             moodChips = firstPage.moodChips,
             shelves = allShelves,
@@ -979,13 +1018,28 @@ class MusicRepository(
                             InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums
                         }.getOrDefault(emptyList())
                     }
-                    val playlistsDeferred = async {
+                    val communityPlaylistsDeferred = async {
                         runCatchingCancellable {
                             val root = innerTubeClient.search(
                                 trimmed,
-                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
+                                params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
                             )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                            InnerTubeParser.parseSearchResults(
+                                root,
+                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS
+                            ).playlists
+                        }.getOrDefault(emptyList())
+                    }
+                    val featuredPlaylistsDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(
+                                root,
+                                filterHint = SearchFilter.FEATURED_PLAYLISTS
+                            ).featuredPlaylists
                         }.getOrDefault(emptyList())
                     }
                     val videosDeferred = async {
@@ -997,13 +1051,24 @@ class MusicRepository(
                             InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.VIDEOS).videos
                         }.getOrDefault(emptyList())
                     }
+                    val podcastsDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PODCASTS)
+                        }.getOrDefault(SearchResults())
+                    }
 
                     val unfiltered = unfilteredDeferred.await()
                     val extraSongs = songsDeferred.await()
                     val extraArtists = artistsDeferred.await()
                     val extraAlbums = albumsDeferred.await()
-                    val extraPlaylists = playlistsDeferred.await()
+                    val extraCommunityPlaylists = communityPlaylistsDeferred.await()
+                    val extraFeaturedPlaylists = featuredPlaylistsDeferred.await()
                     val extraVideos = videosDeferred.await()
+                    val extraPodcastResults = podcastsDeferred.await()
 
                     val combinedSongs = InnerTubeParser.deduplicateSongsPreferringOfficialAudio(
                         mergeTrackLists(extraSongs, unfiltered.songs)
@@ -1013,11 +1078,23 @@ class MusicRepository(
                     ).take(15)
                     val combinedAlbums = mergeAlbumLists(unfiltered.albums, extraAlbums)
                         .take(15)
-                    val combinedPlaylists = (unfiltered.playlists + extraPlaylists)
+                    val combinedFeaturedPlaylists = (unfiltered.featuredPlaylists + extraFeaturedPlaylists)
+                        .distinctBy { it.playlistId }
+                        .take(15)
+                    val featuredIds = combinedFeaturedPlaylists.mapTo(mutableSetOf()) { it.playlistId }
+                    val combinedCommunityPlaylists = (unfiltered.playlists + extraCommunityPlaylists)
+                        .filter { it.playlistId !in featuredIds }
                         .distinctBy { it.playlistId }
                         .take(15)
                     val combinedVideos = mergeTrackLists(unfiltered.videos, extraVideos)
                         .take(15)
+                    val combinedPodcasts = (unfiltered.podcasts + extraPodcastResults.podcasts)
+                        .distinctBy { it.playlistId }
+                        .take(15)
+                    val combinedPodcastEpisodes = mergeTrackLists(
+                        unfiltered.podcastEpisodes,
+                        extraPodcastResults.podcastEpisodes
+                    ).take(15)
 
                     // Ensure Search All "Top result" song cards resolve consistently to official ATV audio
                     val upgradedTopResult = when (val top = unfiltered.topResult) {
@@ -1048,8 +1125,11 @@ class MusicRepository(
                         songs = combinedSongs,
                         artists = combinedArtists,
                         albums = combinedAlbums,
-                        playlists = combinedPlaylists,
-                        videos = combinedVideos
+                        playlists = combinedCommunityPlaylists,
+                        featuredPlaylists = combinedFeaturedPlaylists,
+                        videos = combinedVideos,
+                        podcasts = combinedPodcasts,
+                        podcastEpisodes = combinedPodcastEpisodes
                     )
                 }
 
@@ -1107,30 +1187,44 @@ class MusicRepository(
                     )
                 }
 
-                SearchFilter.PLAYLISTS -> {
+                SearchFilter.COMMUNITY_PLAYLISTS -> {
                     val primaryRoot = innerTubeClient.search(
                         trimmed,
-                        params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
+                        params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
                     )
                     val primaryPlaylists = InnerTubeParser.parseSearchResults(
                         root = primaryRoot,
-                        filterHint = SearchFilter.PLAYLISTS
+                        filterHint = SearchFilter.COMMUNITY_PLAYLISTS
                     ).playlists
                     val effectivePlaylists = if (primaryPlaylists.isNotEmpty()) {
                         primaryPlaylists
                     } else {
-                        runCatching {
+                        runCatchingCancellable {
                             val fallbackRoot = innerTubeClient.search(
                                 trimmed,
-                                params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
+                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
                             )
                             InnerTubeParser.parseSearchResults(
                                 root = fallbackRoot,
-                                filterHint = SearchFilter.PLAYLISTS
+                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS
                             ).playlists
                         }.getOrDefault(emptyList())
                     }
                     SearchResults(playlists = effectivePlaylists)
+                }
+
+                SearchFilter.FEATURED_PLAYLISTS -> {
+                    val root = innerTubeClient.search(
+                        trimmed,
+                        params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS
+                    )
+                    val parsed = InnerTubeParser.parseSearchResults(
+                        root = root,
+                        filterHint = SearchFilter.FEATURED_PLAYLISTS
+                    )
+                    SearchResults(
+                        featuredPlaylists = parsed.featuredPlaylists.ifEmpty { parsed.playlists }
+                    )
                 }
 
                 SearchFilter.VIDEOS -> {
@@ -1143,6 +1237,43 @@ class MusicRepository(
                             root = root,
                             filterHint = SearchFilter.VIDEOS
                         ).videos
+                    )
+                }
+
+                SearchFilter.PODCASTS -> coroutineScope {
+                    val showsDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(
+                                root = root,
+                                filterHint = SearchFilter.PODCASTS
+                            )
+                        }.getOrDefault(SearchResults())
+                    }
+                    val episodesDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.search(
+                                trimmed,
+                                params = InnerTubeClient.PODCAST_EPISODES_SEARCH_PARAMS
+                            )
+                            InnerTubeParser.parseSearchResults(
+                                root = root,
+                                filterHint = SearchFilter.PODCASTS
+                            )
+                        }.getOrDefault(SearchResults())
+                    }
+                    val showsResult = showsDeferred.await()
+                    val episodesResult = episodesDeferred.await()
+                    SearchResults(
+                        podcasts = (showsResult.podcasts + episodesResult.podcasts)
+                            .distinctBy { it.playlistId },
+                        podcastEpisodes = mergeTrackLists(
+                            showsResult.podcastEpisodes,
+                            episodesResult.podcastEpisodes
+                        )
                     )
                 }
             }
@@ -1159,6 +1290,13 @@ class MusicRepository(
             } else {
                 mergeWithLocalState(rawResults.videos)
             }
+            val mergedPodcastEpisodes = if (rawResults.podcastEpisodes.isEmpty()) {
+                emptyList()
+            } else {
+                mergeWithLocalState(rawResults.podcastEpisodes).also { list ->
+                    upsertTracksPreservingTimestamps(list)
+                }
+            }
             val mergedTopResult = when (val top = rawResults.topResult) {
                 is SearchTopResult.TrackResult -> {
                     val mergedTrack = mergeWithLocalState(listOf(top.track)).firstOrNull() ?: top.track
@@ -1169,7 +1307,8 @@ class MusicRepository(
             rawResults.copy(
                 topResult = mergedTopResult,
                 songs = mergedSongs,
-                videos = mergedVideos
+                videos = mergedVideos,
+                podcastEpisodes = mergedPodcastEpisodes
             )
         }
     }
@@ -1206,7 +1345,10 @@ class MusicRepository(
             )
         }
 
-        val isPublicAlbum = albumId.startsWith("MPREb_") || albumId.startsWith("OLAK5uy_")
+        val isPodcastShow = albumId.startsWith("MPSP")
+        val isPublicAlbum = albumId.startsWith("MPREb_") ||
+            albumId.startsWith("OLAK5uy_") ||
+            isPodcastShow
         val browseId = normalizeBrowseId(albumId)
         val networkAttempt = runCatchingCancellable {
             val response = if (isPublicAlbum) {
@@ -1226,6 +1368,7 @@ class MusicRepository(
             val allRemoteTracks = parsedPage.tracks.toMutableList()
             val seenTrackIds = allRemoteTracks.mapTo(mutableSetOf()) { it.videoId }
             val shouldPaginateTracks = parsedPage.isPlaylist ||
+                isPodcastShow ||
                 albumId.startsWith("VL") ||
                 albumId.startsWith("PL") ||
                 albumId.startsWith("RDCLAK5uy_") ||
@@ -1249,11 +1392,23 @@ class MusicRepository(
 
                     val pageTracks = InnerTubeParser.parseBrowseTracks(
                         root = nextRoot,
-                        fallbackArtist = null,
-                        fallbackAlbum = null,
-                        fallbackAlbumId = null,
-                        fallbackThumbnailUrl = parsedPage.thumbnailUrl
-                    )
+                        fallbackArtist = if (isPodcastShow) parsedPage.artistName.ifBlank { parsedPage.title } else null,
+                        fallbackAlbum = if (isPodcastShow) parsedPage.title else null,
+                        fallbackAlbumId = if (isPodcastShow) albumId else null,
+                        fallbackThumbnailUrl = parsedPage.thumbnailUrl,
+                        allowPodcastEpisodes = isPodcastShow
+                    ).let { list ->
+                        if (isPodcastShow) {
+                            list.map { ep ->
+                                ep.copy(
+                                    musicVideoType = Track.MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
+                                    preserveOriginalVideo = true
+                                )
+                            }
+                        } else {
+                            list
+                        }
+                    }
                     var addedAny = false
                     for (t in pageTracks) {
                         if (seenTrackIds.add(t.videoId)) {
@@ -1287,6 +1442,7 @@ class MusicRepository(
 
         val cachedTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
         val isPlaylist = (fallbackAlbum != null && !fallbackAlbum.isAlbum) ||
+            isPodcastShow ||
             albumId.startsWith("VL") ||
             albumId.startsWith("PL") ||
             albumId.startsWith("RDCLAK5uy_")
@@ -1296,7 +1452,7 @@ class MusicRepository(
                     albumId = albumId,
                     title = fallbackAlbum?.title ?: cachedTracks.firstOrNull()?.album ?: if (isPlaylist) "Playlist" else "Album",
                     artistName = if (isPlaylist) {
-                        fallbackAlbum?.cleanArtistSubtitle ?: "Playlist"
+                        fallbackAlbum?.cleanArtistSubtitle ?: if (isPodcastShow) "Podcast" else "Playlist"
                     } else {
                         cachedTracks.firstOrNull()?.artist ?: fallbackAlbum?.cleanArtistSubtitle ?: "Unknown Artist"
                     },

@@ -774,12 +774,14 @@ class PlaybackService : MediaSessionService() {
         val metaBuilder = item.mediaMetadata.buildUpon()
             .setArtworkUri(effectiveArtworkUri)
 
-        // Attach cached JPEG artworkData bytes synchronously when available for instant KWGT/lock-screen rendering
-        val cachedBmp = artworkLoader.getMemoryCached(videoId, remoteThumb, 512)
+        // Attach cached HD JPEG artworkData bytes synchronously when available for instant KWGT/lock-screen rendering;
+        // if only a small list thumbnail (<640px) is cached, let Media3 BitmapLoader fetch full 1080x1080 HD artwork.
+        val cachedBmp = artworkLoader.getMemoryCached(videoId, remoteThumb, 1080)
+            ?.takeIf { maxOf(it.width, it.height) >= 640 }
         if (cachedBmp != null && item.mediaMetadata.artworkData == null) {
             runCatching {
                 val out = ByteArrayOutputStream()
-                cachedBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                cachedBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 val bytes = out.toByteArray()
                 if (bytes.isNotEmpty()) {
                     metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)

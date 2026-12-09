@@ -77,7 +77,7 @@ object ThumbnailUtils {
         }
 
         if (normalized.contains("ytimg.com/vi/") && !normalized.contains("?")) {
-            return normalized.replace(YTIMG_LOW_RES_REGEX, "/hqdefault.jpg")
+            return normalized.replace(YTIMG_LOW_RES_REGEX, if (size >= 720) "/maxresdefault.jpg" else "/hqdefault.jpg")
         }
 
         return normalized
@@ -85,10 +85,10 @@ object ThumbnailUtils {
 
     /**
      * Builds an ordered list of candidate thumbnail URLs to attempt:
-     * 1. Upscaled URL at [requestedSize]
-     * 2. Original unmodified normalized URL (guaranteed valid if upscaling is rejected)
-     * 3. Standard 544px Google URL fallback
-     * 4. Direct `i.ytimg.com/vi/<videoId>/hqdefault.jpg` fallback when [videoId] is available
+     * 1. Upscaled URL at [requestedSize] (1080px for Google CDN, maxresdefault/sddefault for ytimg)
+     * 2. Standard high-res fallback (544px Google URL or sddefault/hqdefault ytimg)
+     * 3. Original unmodified normalized URL (guaranteed valid if upscaling is rejected)
+     * 4. Direct `i.ytimg.com/vi/<videoId>/...` fallback when [videoId] is available
      */
     fun buildCandidateUrls(
         rawUrl: String?,
@@ -103,17 +103,28 @@ object ThumbnailUtils {
 
         if (normalized != null) {
             toHighResUrl(normalized, size = requestedSize)?.let { candidates.add(it) }
-            candidates.add(normalized)
             if (normalized.contains("googleusercontent.com") || normalized.contains("ggpht.com")) {
+                if (requestedSize >= 720) {
+                    toHighResUrl(normalized, size = 1200)?.let { candidates.add(0, it) }
+                }
                 toHighResUrl(normalized, size = 544)?.let { candidates.add(it) }
             }
             if (normalized.contains("ytimg.com/vi/")) {
                 val basePath = normalized.substringBefore("?").substringBeforeLast("/")
+                if (requestedSize >= 512) {
+                    candidates.add("$basePath/maxresdefault.jpg")
+                    candidates.add("$basePath/sddefault.jpg")
+                }
                 candidates.add("$basePath/hqdefault.jpg")
             }
+            candidates.add(normalized)
         }
 
         if (!videoId.isNullOrBlank() && !videoId.startsWith("local_")) {
+            if (requestedSize >= 512) {
+                candidates.add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg")
+                candidates.add("https://i.ytimg.com/vi/$videoId/sddefault.jpg")
+            }
             candidates.add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
             candidates.add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
         }

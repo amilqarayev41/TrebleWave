@@ -195,6 +195,7 @@ fun AlbumDetailPage(
     val isPlaylist = albumPage?.isPlaylist == true ||
         albumIdRaw.startsWith("VL") ||
         albumIdRaw.startsWith("PL") ||
+        albumIdRaw.startsWith("MPSP") ||
         albumIdRaw.startsWith("RDCLAK5uy_") ||
         albumIdRaw.startsWith("RDTMAK5uy_") ||
         albumIdRaw.startsWith("RDEM") ||

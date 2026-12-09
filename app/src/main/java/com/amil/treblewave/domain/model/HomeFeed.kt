@@ -63,6 +63,7 @@ data class HomeFeed(
     val forgottenFavorites: List<Track> = emptyList(),
     val featuredPlaylists: List<Playlist> = emptyList(),
     val mixesForYou: List<Playlist> = emptyList(),
+    val podcasts: List<Playlist> = emptyList(),
     val moodChips: List<HomeMoodChip> = HomeMoodChip.DEFAULT_MOOD_CHIPS
 ) {
     val isEmpty: Boolean
@@ -76,5 +77,6 @@ data class HomeFeed(
             fromTheCommunity.isEmpty() &&
             forgottenFavorites.isEmpty() &&
             featuredPlaylists.isEmpty() &&
-            mixesForYou.isEmpty()
+            mixesForYou.isEmpty() &&
+            podcasts.isEmpty()
 }

@@ -51,6 +51,7 @@ object HomeFeedCache {
                 forgottenFavorites = root["forgottenFavorites"]?.jsonArray?.mapNotNull(::decodeTrack).orEmpty(),
                 featuredPlaylists = root["featuredPlaylists"]?.jsonArray?.mapNotNull(::decodePlaylist).orEmpty(),
                 mixesForYou = root["mixesForYou"]?.jsonArray?.mapNotNull(::decodePlaylist).orEmpty(),
+                podcasts = root["podcasts"]?.jsonArray?.mapNotNull(::decodePlaylist).orEmpty(),
                 moodChips = root["moodChips"]?.jsonArray?.mapNotNull(::decodeMoodChip)
                     ?.takeIf { it.isNotEmpty() }
                     ?: HomeMoodChip.DEFAULT_MOOD_CHIPS
@@ -76,6 +77,7 @@ object HomeFeedCache {
                 put("forgottenFavorites", encodeTracks(feed.forgottenFavorites))
                 put("featuredPlaylists", encodePlaylists(feed.featuredPlaylists))
                 put("mixesForYou", encodePlaylists(feed.mixesForYou))
+                put("podcasts", encodePlaylists(feed.podcasts))
                 put("moodChips", encodeMoodChips(feed.moodChips))
             }
             val dir = context.applicationContext.filesDir

@@ -46,7 +46,9 @@ class InnerTubeClient(
         val osVersion: String? = null,
         val deviceMake: String? = null,
         val deviceModel: String? = null,
-        val loginSupported: Boolean = false
+        val loginSupported: Boolean = false,
+        val embedUrl: String? = null,
+        val useYtmBaseUrl: Boolean = false
     ) {
         VISIONOS_1_02(
             clientName = "VISIONOS",
@@ -81,6 +83,18 @@ class InnerTubeClient(
             deviceModel = "RealityDevice17,1",
             loginSupported = false
         ),
+        ANDROID_VR(
+            clientName = "ANDROID_VR",
+            clientVersion = "1.60.19",
+            clientIdHeader = "28",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            androidSdkVersion = 32,
+            osName = "Android",
+            osVersion = "12L",
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            loginSupported = false
+        ),
         ANDROID_20_10(
             clientName = "ANDROID",
             clientVersion = "20.10.38",
@@ -101,6 +115,25 @@ class InnerTubeClient(
             deviceMake = "Apple",
             deviceModel = "iPhone16,2",
             loginSupported = false
+        ),
+        TVHTML5_SIMPLY_EMBEDDED(
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            clientIdHeader = "85",
+            userAgent = "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
+            loginSupported = true,
+            embedUrl = "https://www.youtube.com"
+        ),
+        ANDROID_MUSIC_AUTH(
+            clientName = "ANDROID_MUSIC",
+            clientVersion = "7.29.52",
+            clientIdHeader = "21",
+            userAgent = "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14) gzip",
+            androidSdkVersion = 34,
+            osName = "Android",
+            osVersion = "14",
+            loginSupported = true,
+            useYtmBaseUrl = true
         )
     }
 
@@ -805,14 +838,26 @@ class InnerTubeClient(
         )
     }
 
+    val isSignedIn: Boolean
+        get() = authManager.isSignedIn
+
     /**
      * Calls the InnerTube `/player` endpoint for a given videoId and client profile to extract adaptive audio streams.
+     * Always passes `contentCheckOk = true`, `racyCheckOk = true`, and `user.lockedSafetyMode = false`
+     * to automatically confirm inappropriate/sensitive content warnings without prompting the user.
      */
     suspend fun player(
         videoId: String,
-        profile: PlayerClientProfile
+        profile: PlayerClientProfile,
+        includeAuthOverride: Boolean? = null
     ): JsonObject = withContext(Dispatchers.IO) {
-        val visitorData = ensureVisitorData()
+        val useAuth = (includeAuthOverride ?: profile.loginSupported) && authManager.isSignedIn
+        val visitorData = if (useAuth) {
+            authManager.currentVisitorData ?: ensureVisitorData()
+        } else {
+            ensureVisitorData()
+        }
+        val delegatedSessionId = if (useAuth) authManager.currentDelegatedSessionId else null
         val payload = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -827,19 +872,31 @@ class InnerTubeClient(
                     profile.deviceModel?.let { put("deviceModel", it) }
                     visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
                 }
+                putJsonObject("user") {
+                    put("lockedSafetyMode", false)
+                    if (!delegatedSessionId.isNullOrBlank()) {
+                        put("onBehalfOfUser", delegatedSessionId)
+                    }
+                }
+                profile.embedUrl?.let { embed ->
+                    putJsonObject("thirdParty") {
+                        put("embedUrl", embed)
+                    }
+                }
             }
             put("videoId", videoId)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
         }
 
+        val baseUrl = if (profile.useYtmBaseUrl) YTM_BASE_URL else YT_BASE_URL
         postJson(
-            url = "$YT_BASE_URL/player?prettyPrint=false",
+            url = "$baseUrl/player?prettyPrint=false",
             body = payload,
             userAgent = profile.userAgent,
             clientNameId = profile.clientIdHeader,
             clientVersion = profile.clientVersion,
-            includeAuth = profile.loginSupported && authManager.isSignedIn,
+            includeAuth = useAuth,
             visitorDataOverride = visitorData
         )
     }
@@ -1148,11 +1205,15 @@ class InnerTubeClient(
         const val ALBUMS_SEARCH_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         const val ARTISTS_SEARCH_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
         const val PLAYLISTS_SEARCH_PARAMS = "EgWKAQIoAWoKEAkQBRAKEAMQBA=="
-        const val COMMUNITY_PLAYLISTS_SEARCH_PARAMS = "EgeKAQQoAEABahAQBRAJEAMQBBAKEBAQFRAR"
+        const val COMMUNITY_PLAYLISTS_SEARCH_PARAMS = "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU="
+        const val FEATURED_PLAYLISTS_SEARCH_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU="
+        const val PODCASTS_SEARCH_PARAMS = "EgWKAQJQAWoMEA4QChADEAQQCRAF"
+        const val PODCAST_EPISODES_SEARCH_PARAMS = "EgWKAQJIAWoMEA4QChADEAQQCRAF"
 
         // Standard YouTube Music Home, Explore & Library browse IDs
         const val BROWSE_HOME = "FEmusic_home"
         const val BROWSE_EXPLORE = "FEmusic_explore"
+        const val BROWSE_PODCASTS = "FEmusic_podcasts"
         const val BROWSE_NEW_RELEASES_ALBUMS = "FEmusic_new_releases_albums"
         const val BROWSE_CHARTS = "FEmusic_charts"
         const val BROWSE_HISTORY = "FEmusic_history"

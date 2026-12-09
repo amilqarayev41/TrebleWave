@@ -28,6 +28,12 @@ data class Track(
         get() = musicVideoType == MUSIC_VIDEO_TYPE_OMV ||
             musicVideoType == MUSIC_VIDEO_TYPE_UGC
 
+    val isPodcastEpisode: Boolean
+        get() = musicVideoType == MUSIC_VIDEO_TYPE_PODCAST_EPISODE ||
+            musicVideoType == MUSIC_VIDEO_TYPE_NON_MUSIC_AUDIO ||
+            albumId?.startsWith("MPSPP") == true ||
+            albumId?.startsWith("MPSP") == true
+
     /**
      * Sanitized artist string with any trailing/leading dangling connectors (`&`, `,`, `•`) removed.
      */

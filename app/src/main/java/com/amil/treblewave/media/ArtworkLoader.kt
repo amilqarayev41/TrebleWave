@@ -123,15 +123,18 @@ class ArtworkLoader(
 
     /**
      * Returns true if the in-memory [LruCache] already holds a bitmap decoded at the exact [size]
-     * (or at full `1080` resolution).
+     * (or at full `1080` resolution) AND whose actual pixel dimensions satisfy [size].
      */
     fun hasExactMemoryCached(videoId: String?, remoteUrl: String?, size: Int = 1080): Boolean {
-        buildCacheKey(videoId, remoteUrl, size)?.let { key ->
-            if (memoryCache.get(key) != null) return true
+        val requiredSize = effectiveRequestedSize(size)
+        buildCacheKey(videoId, remoteUrl, requiredSize)?.let { key ->
+            val bmp = memoryCache.get(key)
+            if (bmp != null && isSufficientResolution(bmp.width, bmp.height, requiredSize)) return true
         }
-        if (size < 1080) {
+        if (requiredSize < 1080) {
             buildCacheKey(videoId, remoteUrl, 1080)?.let { fullKey ->
-                if (memoryCache.get(fullKey) != null) return true
+                val bmp = memoryCache.get(fullKey)
+                if (bmp != null && isSufficientResolution(bmp.width, bmp.height, requiredSize)) return true
             }
         }
         return false
@@ -140,7 +143,8 @@ class ArtworkLoader(
     /**
      * Synchronously checks the in-memory [LruCache] for an already-decoded [Bitmap].
      * Checks the requested [size], full `1080` size, `512`, `320`, and `256` list-thumbnail sizes so
-     * detail headers and players can render an already-loaded cover immediately on initial composition.
+     * detail headers and players can render an already-loaded cover immediately on initial composition
+     * while asynchronously upgrading to true HD when needed.
      */
     fun getMemoryCached(videoId: String?, remoteUrl: String?, size: Int = 1080): Bitmap? {
         buildCacheKey(videoId, remoteUrl, size)?.let { key ->
@@ -154,9 +158,37 @@ class ArtworkLoader(
             }
         }
         if (!videoId.isNullOrBlank()) {
+            memoryCache.get("local:$videoId@1080")?.let { return it }
             memoryCache.get("local:$videoId")?.let { return it }
         }
         return null
+    }
+
+    private fun isSufficientResolution(width: Int, height: Int, requestedSize: Int): Boolean {
+        val maxDim = maxOf(width, height)
+        return when {
+            requestedSize >= 720 -> maxDim >= 640
+            requestedSize >= 480 -> maxDim >= 420
+            else -> maxDim > 0
+        }
+    }
+
+    private fun readFileMaxDimension(file: File): Int {
+        if (!file.exists() || file.length() <= 0L) return 0
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            maxOf(opts.outWidth, opts.outHeight).coerceAtLeast(0)
+        }.getOrDefault(0)
+    }
+
+    private fun readBytesMaxDimension(bytes: ByteArray): Int {
+        if (bytes.isEmpty()) return 0
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            maxOf(opts.outWidth, opts.outHeight).coerceAtLeast(0)
+        }.getOrDefault(0)
     }
 
     /**
@@ -333,7 +365,10 @@ class ArtworkLoader(
     ): Bitmap? = withContext(Dispatchers.IO) {
         val targetSize = effectiveRequestedSize(size)
         buildCacheKey(videoId, remoteUrl, targetSize)?.let { key ->
-            memoryCache.get(key)?.let { return@withContext it }
+            val cached = memoryCache.get(key)
+            if (cached != null && isSufficientResolution(cached.width, cached.height, targetSize)) {
+                return@withContext cached
+            }
         }
         if (targetSize < 1080) {
             buildCacheKey(videoId, remoteUrl, 1080)?.let { fullKey ->
@@ -344,13 +379,22 @@ class ArtworkLoader(
         val cacheKey = buildCacheKey(videoId, remoteUrl, targetSize) ?: return@withContext null
 
         // 1. Check permanent offline file for downloaded tracks
+        var fallbackLowResBitmap: Bitmap? = null
         if (!videoId.isNullOrBlank() && hasLocalArtwork(videoId)) {
             val localFile = getLocalArtworkFile(videoId)
             val localBitmap = decodeSampledFile(localFile, targetSize)
             if (localBitmap != null) {
-                memoryCache.put(cacheKey, localBitmap)
-                memoryCache.put("local:$videoId", localBitmap)
-                return@withContext localBitmap
+                if (isSufficientResolution(localBitmap.width, localBitmap.height, targetSize)) {
+                    memoryCache.put(cacheKey, localBitmap)
+                    if (targetSize >= 720) {
+                        memoryCache.put("local:$videoId@1080", localBitmap)
+                    } else {
+                        memoryCache.put("local:$videoId", localBitmap)
+                    }
+                    return@withContext localBitmap
+                } else {
+                    fallbackLowResBitmap = localBitmap
+                }
             }
         }
 
@@ -364,7 +408,7 @@ class ArtworkLoader(
             if (decoded != null) {
                 memoryCache.put(cacheKey, decoded)
             }
-            return@withContext decoded
+            return@withContext decoded ?: fallbackLowResBitmap
         }
 
         val effectiveVideoIdForUrl = videoId?.takeUnless { it.startsWith(PLAYLIST_COVER_PREFIX) }
@@ -373,20 +417,25 @@ class ArtworkLoader(
             videoId = effectiveVideoIdForUrl,
             requestedSize = targetSize
         )
-        if (candidateUrls.isEmpty()) return@withContext null
+        if (candidateUrls.isEmpty()) return@withContext fallbackLowResBitmap
 
         val stableId = ThumbnailUtils.stableCacheId(remoteUrl, effectiveVideoIdForUrl)
             ?: ThumbnailUtils.toHighResUrl(remoteUrl, size = 1080)
             ?: candidateUrls.first()
         val diskFilePrimary = getDiskCacheFileForKey(stableId)
 
-        // 2. Check persistent disk cache (stable key first, then legacy cacheDir fallback)
+        // 2. Check persistent disk cache (only accept if its dimensions satisfy targetSize!)
         if (diskFilePrimary.exists() && diskFilePrimary.length() > 0L) {
+            val diskMaxDim = readFileMaxDimension(diskFilePrimary)
             val diskBitmap = decodeSampledFile(diskFilePrimary, targetSize)
             if (diskBitmap != null) {
-                diskFilePrimary.setLastModified(System.currentTimeMillis())
-                memoryCache.put(cacheKey, diskBitmap)
-                return@withContext diskBitmap
+                if (isSufficientResolution(diskMaxDim, diskMaxDim, targetSize)) {
+                    diskFilePrimary.setLastModified(System.currentTimeMillis())
+                    memoryCache.put(cacheKey, diskBitmap)
+                    return@withContext diskBitmap
+                } else if (fallbackLowResBitmap == null) {
+                    fallbackLowResBitmap = diskBitmap
+                }
             } else {
                 runCatching { diskFilePrimary.delete() }
             }
@@ -399,22 +448,45 @@ class ArtworkLoader(
             .firstOrNull { it.exists() && it.length() > 0L }
 
         if (legacyFile != null) {
+            val legacyMaxDim = readFileMaxDimension(legacyFile)
             val legacyBytes = runCatching { legacyFile.readBytes() }.getOrNull()
             val legacyBitmap = legacyBytes?.let { decodeSampledBytes(it, targetSize) }
             if (legacyBytes != null && legacyBitmap != null) {
-                persistToDiskCache(diskFilePrimary, legacyBytes)
-                memoryCache.put(cacheKey, legacyBitmap)
-                return@withContext legacyBitmap
+                if (isSufficientResolution(legacyMaxDim, legacyMaxDim, targetSize)) {
+                    persistToDiskCache(diskFilePrimary, legacyBytes)
+                    memoryCache.put(cacheKey, legacyBitmap)
+                    return@withContext legacyBitmap
+                } else if (fallbackLowResBitmap == null) {
+                    fallbackLowResBitmap = legacyBitmap
+                }
             }
         }
 
         // 3. Fetch from network across candidate fallback URLs, verifying each response decodes cleanly
-        val (bytes, decoded) = fetchAndDecodeWithFallback(
+        val fetched = fetchAndDecodeWithFallback(
             candidateUrls = candidateUrls,
             targetSizePx = targetSize
-        ) ?: return@withContext null
+        )
+        if (fetched == null) {
+            return@withContext fallbackLowResBitmap
+        }
+        val (bytes, decoded) = fetched
 
         persistToDiskCache(diskFilePrimary, bytes)
+        // If this track already had a low-res offline cover, upgrade it to HD in-place!
+        if (!videoId.isNullOrBlank() && hasLocalArtwork(videoId) && targetSize >= 720) {
+            val localFile = getLocalArtworkFile(videoId)
+            val existingMax = readFileMaxDimension(localFile)
+            val newMax = readBytesMaxDimension(bytes)
+            if (newMax > existingMax) {
+                runCatching {
+                    val tmp = File(offlineArtworkDir, "$videoId.jpg.tmp")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(localFile)
+                }
+                memoryCache.put("local:$videoId@1080", decoded)
+            }
+        }
         memoryCache.put(cacheKey, decoded)
         decoded
     }
@@ -427,7 +499,7 @@ class ArtworkLoader(
         withContext(Dispatchers.IO) {
             if (videoId.isBlank()) return@withContext null
             val targetFile = getLocalArtworkFile(videoId)
-            if (targetFile.exists() && targetFile.length() > 0L) {
+            if (targetFile.exists() && targetFile.length() > 0L && readFileMaxDimension(targetFile) >= 640) {
                 return@withContext targetFile
             }
 
@@ -437,12 +509,16 @@ class ArtworkLoader(
                 videoId = if (isPlaylistCover) null else videoId,
                 requestedSize = 1080
             )
-            if (candidateUrls.isEmpty()) return@withContext null
+            if (candidateUrls.isEmpty()) return@withContext targetFile.takeIf { it.exists() && it.length() > 0L }
 
             val stableId = ThumbnailUtils.stableCacheId(remoteUrl, if (isPlaylistCover) null else videoId)
                 ?: candidateUrls.first()
             val diskCachedFile = getDiskCacheFileForKey(stableId)
-            val pair: Pair<ByteArray, Bitmap>? = if (diskCachedFile.exists() && diskCachedFile.length() > 0L) {
+            val pair: Pair<ByteArray, Bitmap>? = if (
+                diskCachedFile.exists() &&
+                diskCachedFile.length() > 0L &&
+                readFileMaxDimension(diskCachedFile) >= 640
+            ) {
                 val diskBytes = runCatching { diskCachedFile.readBytes() }.getOrNull()
                 val diskBmp = diskBytes?.let { decodeSampledBytes(it, 1080) }
                 if (diskBytes != null && diskBmp != null) {
@@ -453,7 +529,7 @@ class ArtworkLoader(
             } else {
                 fetchAndDecodeWithFallback(candidateUrls, 1080)
             }
-            val (bytes, bitmap) = pair ?: return@withContext null
+            val (bytes, bitmap) = pair ?: return@withContext targetFile.takeIf { it.exists() && it.length() > 0L }
 
             runCatching {
                 val tempFile = File(offlineArtworkDir, "$videoId.jpg.tmp")
@@ -463,7 +539,7 @@ class ArtworkLoader(
                 buildCacheKey(videoId, remoteUrl, 1080)?.let { key ->
                     memoryCache.put(key, bitmap)
                 }
-                memoryCache.put("local:$videoId", bitmap)
+                memoryCache.put("local:$videoId@1080", bitmap)
                 targetFile
             }.getOrNull()
         }
@@ -500,7 +576,7 @@ class ArtworkLoader(
                 val path = uri.path ?: throw IOException("Missing file path in URI: $uri")
                 val file = File(path)
                 val videoId = file.nameWithoutExtension
-                val key = "local:$videoId"
+                val key = "local:$videoId@1080"
                 memoryCache.get(key)?.let { return@future it }
 
                 val decoded = decodeSampledFile(file, 1080)
@@ -528,20 +604,33 @@ class ArtworkLoader(
             )
             val primaryUrl = candidateUrls.firstOrNull() ?: rawUrl
             val cacheKey = buildCacheKey(null, rawUrl, 1080) ?: primaryUrl
-            memoryCache.get(cacheKey)?.let { return@future it }
+            memoryCache.get(cacheKey)
+                ?.takeIf { maxOf(it.width, it.height) >= 640 }
+                ?.let { return@future it }
 
             val stableId = ThumbnailUtils.stableCacheId(rawUrl, null) ?: primaryUrl
             val diskFile = getDiskCacheFileForKey(stableId)
+            var fallbackDiskBmp: Bitmap? = null
             if (diskFile.exists() && diskFile.length() > 0L) {
-                decodeSampledFile(diskFile, 1080)?.let { diskBmp ->
-                    diskFile.setLastModified(System.currentTimeMillis())
-                    memoryCache.put(cacheKey, diskBmp)
-                    return@future diskBmp
+                val diskMax = readFileMaxDimension(diskFile)
+                val diskBmp = decodeSampledFile(diskFile, 1080)
+                if (diskBmp != null) {
+                    if (diskMax >= 640) {
+                        diskFile.setLastModified(System.currentTimeMillis())
+                        memoryCache.put(cacheKey, diskBmp)
+                        return@future diskBmp
+                    } else {
+                        fallbackDiskBmp = diskBmp
+                    }
                 }
             }
 
-            val (bytes, decoded) = fetchAndDecodeWithFallback(candidateUrls, 1080)
-                ?: throw IOException("Failed to load notification artwork: $primaryUrl")
+            val fetched = fetchAndDecodeWithFallback(candidateUrls, 1080)
+            if (fetched == null) {
+                return@future fallbackDiskBmp
+                    ?: throw IOException("Failed to load notification artwork: $primaryUrl")
+            }
+            val (bytes, decoded) = fetched
             persistToDiskCache(diskFile, bytes)
             memoryCache.put(cacheKey, decoded)
             decoded
@@ -664,7 +753,7 @@ class ArtworkLoader(
     suspend fun loadArtworkJpegBytes(
         videoId: String?,
         remoteUrl: String?,
-        targetSizePx: Int = 512
+        targetSizePx: Int = 1080
     ): ByteArray? = withContext(Dispatchers.IO) {
         val bitmap = loadBitmapForTrack(
             videoId = videoId,
@@ -673,7 +762,7 @@ class ArtworkLoader(
         ) ?: return@withContext null
         runCatching {
             val out = java.io.ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
             out.toByteArray().takeIf { it.isNotEmpty() }
         }.getOrNull()
     }
@@ -711,9 +800,17 @@ class ArtworkLoader(
     private fun persistToDiskCache(targetFile: File, bytes: ByteArray) {
         if (bytes.isEmpty()) return
         runCatching {
-            if (!targetFile.exists() || targetFile.length() == 0L) {
+            val existingMax = if (targetFile.exists() && targetFile.length() > 0L) {
+                readFileMaxDimension(targetFile)
+            } else {
+                0
+            }
+            val newMax = readBytesMaxDimension(bytes)
+            // Write if missing/empty OR if the newly fetched image is higher resolution than what was cached
+            if (existingMax == 0 || newMax > existingMax) {
                 val tmp = File(diskCacheDir, "${targetFile.name}.${System.nanoTime()}.tmp")
                 tmp.writeBytes(bytes)
+                if (targetFile.exists()) targetFile.delete()
                 tmp.renameTo(targetFile)
                 writesSinceLastPrune++
                 if (writesSinceLastPrune >= 30) {

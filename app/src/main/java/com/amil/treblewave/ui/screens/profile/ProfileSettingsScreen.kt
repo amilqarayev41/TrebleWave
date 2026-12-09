@@ -586,6 +586,14 @@ fun ProfileSettingsScreen(
                 onClick = { activePickerDialog = SettingsPickerDialog.DOWNLOAD_QUALITY }
             )
             SettingsRowDivider()
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.Wifi,
+                title = strings.downloadWifiOnlyTitle,
+                subtitle = strings.downloadWifiOnlySubtitle,
+                checked = settings.downloadOverWifiOnly,
+                onCheckedChange = appPreferences::setDownloadOverWifiOnly
+            )
+            SettingsRowDivider()
             SettingsChoiceRow(
                 icon = MaterialSymbolsRounded.Storage,
                 title = strings.audioCacheLimitTitle,

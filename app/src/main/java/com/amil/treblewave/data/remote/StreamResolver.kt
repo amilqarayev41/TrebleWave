@@ -44,6 +44,7 @@ class StreamResolver(
         InnerTubeClient.PlayerClientProfile.VISIONOS_1_02,
         InnerTubeClient.PlayerClientProfile.VISIONOS_1_03,
         InnerTubeClient.PlayerClientProfile.VISIONOS_1_01,
+        InnerTubeClient.PlayerClientProfile.ANDROID_VR,
         InnerTubeClient.PlayerClientProfile.ANDROID_20_10,
         InnerTubeClient.PlayerClientProfile.IOS_20_10
     )
@@ -490,7 +491,9 @@ class StreamResolver(
         val quality = resolvePreferredQuality(isDownload)
         val registeredTrack = trackRegistry[videoId]
         val effectiveVideoId = when {
-            !allowAtvReplacement || registeredTrack?.preserveOriginalVideo == true -> videoId
+            !allowAtvReplacement ||
+                registeredTrack?.preserveOriginalVideo == true ||
+                registeredTrack?.isPodcastEpisode == true -> videoId
             resolvedAtvIdCache[videoId] != null -> resolvedAtvIdCache[videoId]!!
             registeredTrack != null && shouldAttemptAtvReplacement(registeredTrack) -> {
                 resolveOfficialAudioVideoId(registeredTrack)
@@ -536,11 +539,16 @@ class StreamResolver(
         val orderedProfiles = List(clientProfiles.size) { idx ->
             clientProfiles[(startOffset + idx) % clientProfiles.size]
         }
-        for (profile in orderedProfiles) {
+
+        suspend fun tryProfile(
+            profile: InnerTubeClient.PlayerClientProfile,
+            includeAuth: Boolean = false
+        ): Result<StreamInfo> {
             val attempt = runCatching {
                 val response = innerTubeClient.player(
                     videoId = videoId,
-                    profile = profile
+                    profile = profile,
+                    includeAuthOverride = includeAuth
                 )
                 capturedDetailsOut?.add(InnerTubeParser.extractPlayerVideoDetails(response))
                 InnerTubeParser.parsePlayerStreamInfo(
@@ -550,29 +558,43 @@ class StreamResolver(
                     quality = quality
                 ).getOrThrow()
             }
-
-            if (attempt.isSuccess) {
-                return attempt
-            } else {
+            if (attempt.isFailure) {
                 val msg = attempt.exceptionOrNull()?.message ?: "unknown error"
-                errorsOut?.add("${profile.clientName}(${profile.clientVersion}): $msg")
+                val authSuffix = if (includeAuth) "+auth" else ""
+                errorsOut?.add("${profile.clientName}(${profile.clientVersion}$authSuffix): $msg")
+            }
+            return attempt
+        }
+
+        for (profile in orderedProfiles) {
+            val attempt = tryProfile(profile, includeAuth = false)
+            if (attempt.isSuccess) return attempt
+        }
+
+        // Automatically confirm inappropriate/sensitive/age-gated content warnings
+        // ("This video may be inappropriate for some users", CONTENT_CHECK_REQUIRED,
+        // AGE_CHECK_REQUIRED, LOGIN_REQUIRED) using embedded + authenticated clients
+        // with contentCheckOk=true, racyCheckOk=true, and lockedSafetyMode=false.
+        val contentGateFallbackSteps: List<Pair<InnerTubeClient.PlayerClientProfile, Boolean>> = buildList {
+            // TVHTML5_SIMPLY_EMBEDDED_PLAYER bypasses inappropriate-content & age gates cleanly
+            add(InnerTubeClient.PlayerClientProfile.TVHTML5_SIMPLY_EMBEDDED to false)
+            if (innerTubeClient.isSignedIn) {
+                add(InnerTubeClient.PlayerClientProfile.ANDROID_MUSIC_AUTH to true)
+                add(InnerTubeClient.PlayerClientProfile.ANDROID_20_10 to true)
+                add(InnerTubeClient.PlayerClientProfile.IOS_20_10 to true)
+                add(InnerTubeClient.PlayerClientProfile.ANDROID_VR to true)
+                add(InnerTubeClient.PlayerClientProfile.TVHTML5_SIMPLY_EMBEDDED to true)
             }
         }
-
-        // Refresh visitorData once and retry next fallback profile if all profiles failed
-        innerTubeClient.ensureVisitorData(forceRefresh = true)
-        val retryAttempt = runCatching {
-            val profile = orderedProfiles.firstOrNull() ?: InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
-            val response = innerTubeClient.player(videoId = videoId, profile = profile)
-            capturedDetailsOut?.add(InnerTubeParser.extractPlayerVideoDetails(response))
-            InnerTubeParser.parsePlayerStreamInfo(
-                videoId = videoId,
-                root = response,
-                userAgent = profile.userAgent,
-                quality = quality
-            ).getOrThrow()
+        for ((fallbackProfile, useAuth) in contentGateFallbackSteps) {
+            val attempt = tryProfile(fallbackProfile, includeAuth = useAuth)
+            if (attempt.isSuccess) return attempt
         }
-        return retryAttempt
+
+        // Refresh visitorData once and retry primary profile if all profiles failed
+        innerTubeClient.ensureVisitorData(forceRefresh = true)
+        val retryProfile = orderedProfiles.firstOrNull() ?: InnerTubeClient.PlayerClientProfile.VISIONOS_1_02
+        return tryProfile(retryProfile, includeAuth = false)
     }
 
     private suspend fun performResolution(
@@ -595,16 +617,28 @@ class StreamResolver(
             return Result.success(info)
         }
 
-        // If all InnerTube /player profiles failed specifically because the "- Topic" Art Track is
-        // geo-gated behind Music Premium (e.g. "Summers Over Interlude" ShwYOEHFMAk / "Views" eZMX5YjnorQ),
-        // locate an exact-duration (+/-5s), exact-artist/title playable YouTube audio upload.
-        val isMusicPremiumRestricted = capturedDetails.any {
-            it.reason?.contains("Music Premium", ignoreCase = true) == true
-        } || errors.any {
-            it.contains("Music Premium", ignoreCase = true)
+        // If all InnerTube /player profiles failed because the "- Topic" Art Track is gated behind
+        // Music Premium OR an unauthenticated content/age check ("This video may be inappropriate
+        // for some users" / "Sign in to confirm your age"), locate an exact-duration (+/-5s),
+        // exact-artist/title playable YouTube audio upload.
+        val isRestrictedGate = capturedDetails.any { details ->
+            val r = details.reason.orEmpty()
+            r.contains("Music Premium", ignoreCase = true) ||
+                r.contains("inappropriate", ignoreCase = true) ||
+                r.contains("confirm your age", ignoreCase = true) ||
+                r.contains("sensitive", ignoreCase = true) ||
+                r.contains("offensive", ignoreCase = true) ||
+                r.contains("viewer discretion", ignoreCase = true)
+        } || errors.any { err ->
+            err.contains("Music Premium", ignoreCase = true) ||
+                err.contains("CONTENT_CHECK_REQUIRED", ignoreCase = true) ||
+                err.contains("AGE_CHECK_REQUIRED", ignoreCase = true) ||
+                err.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                err.contains("inappropriate", ignoreCase = true) ||
+                err.contains("confirm your age", ignoreCase = true)
         }
 
-        if (isMusicPremiumRestricted) {
+        if (isRestrictedGate) {
             val bestDetails = capturedDetails.firstOrNull { !it.title.isNullOrBlank() }
             val rescued = resolveStrictPlayableStreamForPremiumRestrictedTrack(
                 originalVideoId = videoId,

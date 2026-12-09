@@ -1,6 +1,8 @@
 package com.amil.treblewave.media
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -21,6 +23,7 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
@@ -326,7 +329,34 @@ class DownloadUtil(
             Executors.newFixedThreadPool(3)
         ).apply {
             maxParallelDownloads = 3
+            requirements = Requirements(
+                if (appPreferences.settings.value.downloadOverWifiOnly) {
+                    Requirements.NETWORK_UNMETERED
+                } else {
+                    Requirements.NETWORK
+                }
+            )
         }
+    }
+
+    fun applyDownloadWifiOnly(wifiOnly: Boolean) {
+        runCatching {
+            downloadManager.requirements = Requirements(
+                if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
+            )
+        }
+    }
+
+    fun isOnUnmeteredNetwork(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(true)
     }
 
     private fun isExplicitVideoRequest(dataSpec: DataSpec): Boolean {

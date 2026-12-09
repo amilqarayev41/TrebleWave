@@ -189,12 +189,14 @@ fun HomeScreen(
                     !activeDetail.albumItem.isAlbum ||
                         albumId.startsWith("VL") ||
                         albumId.startsWith("PL") ||
+                        albumId.startsWith("MPSP") ||
                         albumId.startsWith("RDCLAK5uy_") ||
                         albumId.startsWith("RDTMAK5uy_") ||
                         albumId.startsWith("RDEM") ||
                         albumId.startsWith("LOCAL_PL_")
                     )
                 val isEditableUserPlaylist = isPlaylist && isSaved &&
+                    !albumId.startsWith("MPSP") &&
                     !albumId.startsWith("RDCLAK5uy_") &&
                     !albumId.startsWith("RDTMAK5uy_") &&
                     !albumId.startsWith("RDEM") &&
@@ -612,6 +614,28 @@ fun HomeScreen(
                                     }
                                 }
 
+                                // 12. Podcasts
+                                if (feed.podcasts.isNotEmpty()) {
+                                    item(key = "section_podcasts", contentType = "media_shelf") {
+                                        HomeSectionTitle(title = strings.sectionPodcasts)
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = feed.podcasts,
+                                                key = { "podcast_${it.playlistId}" },
+                                                contentType = { "playlist_card" }
+                                            ) { podcast ->
+                                                HomePlaylistCard(
+                                                    playlist = podcast,
+                                                    onClick = { viewModel.openAlbumOrPlaylist(podcast) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Show pulsing gray loading placeholders for remote sections while
                                 // initial YouTube Music feed is still loading (e.g. when local Recents loaded first)
                                 if (uiState.isLoading && !uiState.hasLoadedRemoteFeed) {
@@ -877,27 +901,17 @@ private fun HomeMoodChipsRow(
                         style = MaterialTheme.typography.labelLarge
                     )
                 },
-                leadingIcon = if (isAllSelected) {
-                    {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(FilterChipDefaults.IconSize)
-                        )
-                    }
-                } else null,
-                shape = MaterialTheme.shapes.small,
+                shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
                     containerColor = cs.surfaceContainerLow,
                     labelColor = cs.onSurfaceVariant,
-                    selectedContainerColor = cs.secondaryContainer,
-                    selectedLabelColor = cs.onSecondaryContainer,
-                    selectedLeadingIconColor = cs.onSecondaryContainer
+                    selectedContainerColor = cs.primaryContainer,
+                    selectedLabelColor = cs.onPrimaryContainer
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = isAllSelected,
-                    borderColor = cs.outlineVariant,
+                    borderColor = cs.outlineVariant.copy(alpha = 0.5f),
                     selectedBorderColor = Color.Transparent
                 )
             )
@@ -918,27 +932,17 @@ private fun HomeMoodChipsRow(
                         style = MaterialTheme.typography.labelLarge
                     )
                 },
-                leadingIcon = if (isSelected) {
-                    {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(FilterChipDefaults.IconSize)
-                        )
-                    }
-                } else null,
-                shape = MaterialTheme.shapes.small,
+                shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
                     containerColor = cs.surfaceContainerLow,
                     labelColor = cs.onSurfaceVariant,
-                    selectedContainerColor = cs.secondaryContainer,
-                    selectedLabelColor = cs.onSecondaryContainer,
-                    selectedLeadingIconColor = cs.onSecondaryContainer
+                    selectedContainerColor = cs.primaryContainer,
+                    selectedLabelColor = cs.onPrimaryContainer
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = isSelected,
-                    borderColor = cs.outlineVariant,
+                    borderColor = cs.outlineVariant.copy(alpha = 0.5f),
                     selectedBorderColor = Color.Transparent
                 )
             )

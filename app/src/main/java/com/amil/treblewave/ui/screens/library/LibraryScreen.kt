@@ -1126,17 +1126,17 @@ private fun LibraryMainContent(
                             softWrap = false
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = cs.surfaceContainerHigh,
-                        labelColor = cs.onSurface,
-                        selectedContainerColor = cs.secondaryContainer,
-                        selectedLabelColor = cs.onSecondaryContainer
+                        containerColor = cs.surfaceContainerLow,
+                        labelColor = cs.onSurfaceVariant,
+                        selectedContainerColor = cs.primaryContainer,
+                        selectedLabelColor = cs.onPrimaryContainer
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = Color.Transparent,
+                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
                         selectedBorderColor = Color.Transparent
                     )
                 )
@@ -1177,7 +1177,7 @@ private fun LibraryMainContent(
                                 softWrap = false
                             )
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = cs.surfaceContainerLow,
                             labelColor = cs.onSurfaceVariant,
@@ -1187,7 +1187,7 @@ private fun LibraryMainContent(
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSelected,
-                            borderColor = cs.outlineVariant.copy(alpha = 0.45f),
+                            borderColor = cs.outlineVariant.copy(alpha = 0.5f),
                             selectedBorderColor = Color.Transparent
                         )
                     )
@@ -1195,7 +1195,10 @@ private fun LibraryMainContent(
             }
         }
 
-        // 4. Subheader Utility Row: Sort dropdown on left + List/Grid view toggle on right
+        val isPlaylistsFilterActive = uiState.selectedTab == LibraryTab.PLAYLISTS ||
+            (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS)
+
+        // 4. Subheader Utility Row: Sort dropdown on left + List/Grid view toggle on right (Playlists only)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1206,7 +1209,7 @@ private fun LibraryMainContent(
             Box {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .clickable { showSortMenu = true }
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1265,14 +1268,14 @@ private fun LibraryMainContent(
                 }
             }
 
-            if (uiState.selectedTab != LibraryTab.LOCAL_FILES) {
+            if (isPlaylistsFilterActive) {
                 IconButton(
                     onClick = onToggleViewMode,
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
                         imageVector = if (uiState.isGridView) {
-                            MaterialSymbolsRounded.FormatListBulleted
+                            MaterialSymbolsRounded.List
                         } else {
                             MaterialSymbolsRounded.GridView
                         },
@@ -1372,7 +1375,7 @@ private fun LibraryMainContent(
 
                 LibraryContentView(
                     entries = displayedEntries,
-                    isGridView = uiState.isGridView,
+                    isGridView = isPlaylistsFilterActive && uiState.isGridView,
                     trackShuffleQueue = trackActionQueue,
                     currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,

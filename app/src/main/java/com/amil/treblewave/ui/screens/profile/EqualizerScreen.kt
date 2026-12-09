@@ -346,22 +346,12 @@ private fun PresetFilterChip(
                 softWrap = false
             )
         },
-        leadingIcon = if (selected) {
-            {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize)
-                )
-            }
-        } else null,
-        shape = MaterialTheme.shapes.small,
+        shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = cs.surfaceContainerLow,
             labelColor = cs.onSurfaceVariant,
-            selectedContainerColor = cs.secondaryContainer,
-            selectedLabelColor = cs.onSecondaryContainer,
-            selectedLeadingIconColor = cs.onSecondaryContainer
+            selectedContainerColor = cs.primaryContainer,
+            selectedLabelColor = cs.onPrimaryContainer
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,

@@ -273,6 +273,14 @@ open class AppStrings {
     open val checkForUpdatesTitle: String = "Check for updates"
     open val checkForUpdatesUpToDate: String = "You're up to date"
     open val checkForUpdatesChecking: String = "Checking for updates..."
+    open val filterCommunityPlaylists: String = "Community playlists"
+    open val filterFeaturedPlaylists: String = "Featured playlists"
+    open val filterPodcasts: String = "Podcasts"
+    open val sectionPodcasts: String = "Podcasts"
+    open val labelPodcast: String = "Podcast"
+    open val labelEpisodes: String = "Episodes"
+    open val downloadWifiOnlyTitle: String = "Download over Wi-Fi only"
+    open val downloadWifiOnlySubtitle: String = "Only download songs and playlists when connected to Wi-Fi"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { stringsForLanguage(AppLanguage.ENGLISH) }

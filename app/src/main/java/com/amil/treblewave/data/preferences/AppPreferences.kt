@@ -187,6 +187,7 @@ data class UserSettings(
     val wifiQuality: AudioQuality = AudioQuality.HIGH,
     val mobileQuality: AudioQuality = AudioQuality.MEDIUM,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
+    val downloadOverWifiOnly: Boolean = false,
     val gaplessPlayback: Boolean = true,
     val volumeNormalization: Boolean = false,
     val skipSilence: Boolean = false,
@@ -309,6 +310,7 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_DOWNLOAD_QUALITY, null),
                 AudioQuality.HIGH
             ),
+            downloadOverWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, false),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
             volumeNormalization = prefs.getBoolean(KEY_VOLUME_NORMALIZATION, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
@@ -353,6 +355,7 @@ class AppPreferences(context: Context) {
             .putString(KEY_WIFI_QUALITY, enforced.wifiQuality.name)
             .putString(KEY_MOBILE_QUALITY, enforced.mobileQuality.name)
             .putString(KEY_DOWNLOAD_QUALITY, enforced.downloadQuality.name)
+            .putBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, enforced.downloadOverWifiOnly)
             .putBoolean(KEY_GAPLESS_PLAYBACK, enforced.gaplessPlayback)
             .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
@@ -383,6 +386,7 @@ class AppPreferences(context: Context) {
     fun setWifiQuality(quality: AudioQuality) = updateSettings { it.copy(wifiQuality = quality) }
     fun setMobileQuality(quality: AudioQuality) = updateSettings { it.copy(mobileQuality = quality) }
     fun setDownloadQuality(quality: AudioQuality) = updateSettings { it.copy(downloadQuality = quality) }
+    fun setDownloadOverWifiOnly(enabled: Boolean) = updateSettings { it.copy(downloadOverWifiOnly = enabled) }
     fun setGaplessPlayback(enabled: Boolean) = updateSettings { it.copy(gaplessPlayback = enabled) }
     fun setVolumeNormalization(enabled: Boolean) = updateSettings { it.copy(volumeNormalization = enabled) }
     fun setSkipSilence(enabled: Boolean) = updateSettings { it.copy(skipSilence = enabled) }
@@ -470,6 +474,7 @@ class AppPreferences(context: Context) {
                 put("wifiQuality", s.wifiQuality.name)
                 put("mobileQuality", s.mobileQuality.name)
                 put("downloadQuality", s.downloadQuality.name)
+                put("downloadOverWifiOnly", s.downloadOverWifiOnly)
                 put("gaplessPlayback", s.gaplessPlayback)
                 put("volumeNormalization", s.volumeNormalization)
                 put("skipSilence", s.skipSilence)
@@ -533,6 +538,8 @@ class AppPreferences(context: Context) {
                 settingsObj["downloadQuality"]?.jsonPrimitive?.contentOrNull,
                 current.downloadQuality
             ),
+            downloadOverWifiOnly = settingsObj["downloadOverWifiOnly"]?.jsonPrimitive?.booleanOrNull
+                ?: current.downloadOverWifiOnly,
             gaplessPlayback = settingsObj["gaplessPlayback"]?.jsonPrimitive?.booleanOrNull
                 ?: current.gaplessPlayback,
             volumeNormalization = settingsObj["volumeNormalization"]?.jsonPrimitive?.booleanOrNull
@@ -603,6 +610,7 @@ class AppPreferences(context: Context) {
         private const val KEY_WIFI_QUALITY = "wifi_quality"
         private const val KEY_MOBILE_QUALITY = "mobile_quality"
         private const val KEY_DOWNLOAD_QUALITY = "download_quality"
+        private const val KEY_DOWNLOAD_OVER_WIFI_ONLY = "download_over_wifi_only"
         private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
         private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
         private const val KEY_SKIP_SILENCE = "skip_silence"

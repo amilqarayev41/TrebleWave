@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
 
 data class TrackDownloadProgress(
@@ -69,6 +71,7 @@ class DownloadRepository(
     private val cachedOrderPrefs = appContext.getSharedPreferences(CACHED_ORDER_PREFS_NAME, Context.MODE_PRIVATE)
     private val firstCachedAtMap = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lyricsPrefetchSemaphore = Semaphore(permits = 3)
 
     private val _downloadProgress = MutableStateFlow<Map<String, TrackDownloadProgress>>(emptyMap())
     val downloadProgress: StateFlow<Map<String, TrackDownloadProgress>> = _downloadProgress.asStateFlow()
@@ -83,6 +86,30 @@ class DownloadRepository(
     val cachedVideoIds: StateFlow<Set<String>> = _cachedVideoIds.asStateFlow()
 
     private var progressTickerJob: Job? = null
+
+    private fun prefetchOfflineLyrics(track: Track) {
+        if (lyricsFetcher == null || offlineLyricsStore == null) return
+        if (track.isLocalFile || track.isPodcastEpisode) return
+        val wifiOnly = appPreferences?.settings?.value?.downloadOverWifiOnly == true
+        if (wifiOnly && !downloadUtil.isOnUnmeteredNetwork()) return
+        scope.launch(Dispatchers.IO) {
+            if (offlineLyricsStore.hasLyrics(track.videoId)) return@launch
+            lyricsPrefetchSemaphore.withPermit {
+                if (offlineLyricsStore.hasLyrics(track.videoId)) return@withPermit
+                val preferred = appPreferences?.settings?.value?.lyricsProvider ?: LyricsProvider.AUTO
+                val fetched = runCatching {
+                    lyricsFetcher.fetchLyrics(
+                        track = track,
+                        preferredProvider = preferred,
+                        allowFallback = true
+                    )
+                }.getOrNull()
+                if (fetched != null && !fetched.isEmpty) {
+                    offlineLyricsStore.save(track.videoId, fetched)
+                }
+            }
+        }
+    }
 
     private val downloadListener = object : DownloadManager.Listener {
         override fun onInitialized(downloadManager: DownloadManager) {
@@ -119,9 +146,12 @@ class DownloadRepository(
                     // Evict any redundant entry from the streaming cache so storage is never duplicated
                     downloadUtil.evictFromStreamCache(videoId)
                     clearCachedOrderEntry(videoId)
+                    val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
                     if (!artworkLoader.hasLocalArtwork(videoId)) {
-                        val savedTrack = trackDao.getTrackById(videoId)?.toDomain()
                         artworkLoader.downloadAndSaveOfflineArtwork(videoId, savedTrack?.thumbnailUrl)
+                    }
+                    if (savedTrack != null && offlineLyricsStore?.hasLyrics(videoId) != true) {
+                        prefetchOfflineLyrics(savedTrack)
                     }
                 }
                 refreshCacheSize()
@@ -139,6 +169,7 @@ class DownloadRepository(
                 trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
                 runCatching { downloadUtil.downloadCache.removeResource(videoId) }
                 artworkLoader.removeOfflineArtwork(videoId)
+                offlineLyricsStore?.delete(videoId)
                 refreshCacheSize()
             }
         }
@@ -158,6 +189,16 @@ class DownloadRepository(
             }
         }
         downloadUtil.downloadManager.addListener(downloadListener)
+        appPreferences?.let { prefs ->
+            scope.launch {
+                prefs.settings
+                    .map { it.downloadOverWifiOnly }
+                    .distinctUntilChanged()
+                    .collect { wifiOnly ->
+                        downloadUtil.applyDownloadWifiOnly(wifiOnly)
+                    }
+            }
+        }
         downloadUtil.onStreamAccessedCallback = {
             scope.launch {
                 delay(3_000L)
@@ -261,30 +302,16 @@ class DownloadRepository(
             )
             trackDao.upsertTrack(entity)
 
-            // Download and save the 1080x1080 cover image locally alongside the track
-            launch {
-                artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, rawThumb)
+            // Download and save the 1080x1080 cover image locally alongside the track (respecting Wi-Fi-only)
+            val wifiOnly = appPreferences?.settings?.value?.downloadOverWifiOnly == true
+            if (!wifiOnly || downloadUtil.isOnUnmeteredNetwork()) {
+                launch {
+                    artworkLoader.downloadAndSaveOfflineArtwork(track.videoId, rawThumb)
+                }
             }
 
             // Automatically fetch and cache lyrics for offline playback alongside the track
-            if (lyricsFetcher != null && offlineLyricsStore != null) {
-                val trackForLyrics = entity.toDomain()
-                launch(Dispatchers.IO) {
-                    if (!offlineLyricsStore.hasLyrics(trackForLyrics.videoId)) {
-                        val preferred = appPreferences?.settings?.value?.lyricsProvider ?: LyricsProvider.AUTO
-                        val fetched = runCatching {
-                            lyricsFetcher.fetchLyrics(
-                                track = trackForLyrics,
-                                preferredProvider = preferred,
-                                allowFallback = true
-                            )
-                        }.getOrNull()
-                        if (fetched != null && !fetched.isEmpty) {
-                            offlineLyricsStore.save(trackForLyrics.videoId, fetched)
-                        }
-                    }
-                }
-            }
+            prefetchOfflineLyrics(entity.toDomain())
 
             _downloadProgress.update { current ->
                 current + (

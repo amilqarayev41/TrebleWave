@@ -1582,7 +1582,8 @@ private fun FullPlayerMainContent(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // 5. Sculptural 1.25x Floating White Transport Controls
+            // 5. Sculptural 1.25x Floating White Transport Controls (Podcast mode uses Replay10 / Forward30)
+            val isPodcastEpisode = track.isPodcastEpisode
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
@@ -1597,7 +1598,13 @@ private fun FullPlayerMainContent(
                         .clickable(
                             interactionSource = prevInteractionSource,
                             indication = null,
-                            onClick = onSkipPrevious
+                            onClick = {
+                                if (isPodcastEpisode) {
+                                    onSeekDirect((displayPositionMs - 10_000L).coerceAtLeast(0L))
+                                } else {
+                                    onSkipPrevious()
+                                }
+                            }
                         )
                         .pressScale(
                             interactionSource = prevInteractionSource,
@@ -1605,10 +1612,14 @@ private fun FullPlayerMainContent(
                         )
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.FastRewind,
-                        contentDescription = "Previous",
+                        imageVector = if (isPodcastEpisode) {
+                            MaterialSymbolsRounded.Replay10
+                        } else {
+                            MaterialSymbolsRounded.FastRewind
+                        },
+                        contentDescription = if (isPodcastEpisode) "Replay 10 seconds" else "Previous",
                         tint = palette.onBackdrop,
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
                     )
                 }
 
@@ -1662,32 +1673,44 @@ private fun FullPlayerMainContent(
                 }
 
                 val nextInteractionSource = remember { MutableInteractionSource() }
+                val rightButtonEnabled = if (isPodcastEpisode) durationMs > 0L else playerState.hasNext
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(66.dp)
                         .clip(CircleShape)
                         .clickable(
-                            enabled = playerState.hasNext,
+                            enabled = rightButtonEnabled,
                             interactionSource = nextInteractionSource,
                             indication = null,
-                            onClick = onSkipNext
+                            onClick = {
+                                if (isPodcastEpisode) {
+                                    val target = (displayPositionMs + 30_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                    onSeekDirect(target)
+                                } else {
+                                    onSkipNext()
+                                }
+                            }
                         )
                         .pressScale(
                             interactionSource = nextInteractionSource,
                             pressedScale = 0.86f,
-                            enabled = playerState.hasNext
+                            enabled = rightButtonEnabled
                         )
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.FastForward,
-                        contentDescription = "Next",
-                        tint = if (playerState.hasNext) {
+                        imageVector = if (isPodcastEpisode) {
+                            MaterialSymbolsRounded.Forward30
+                        } else {
+                            MaterialSymbolsRounded.FastForward
+                        },
+                        contentDescription = if (isPodcastEpisode) "Forward 30 seconds" else "Next",
+                        tint = if (rightButtonEnabled) {
                             palette.onBackdrop
                         } else {
                             palette.onBackdropMuted
                         },
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
                     )
                 }
             }
