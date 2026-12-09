@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class LibrarySyncSummary(
@@ -2872,7 +2873,7 @@ class MusicRepository(
         newTitle: String,
         newDescription: String? = null,
         customCoverUri: android.net.Uri? = null
-    ): Result<Unit> = runCatchingCancellable {
+    ): Result<Playlist> = runCatchingCancellable {
         val trimmed = newTitle.trim()
         require(trimmed.isNotEmpty()) { "Playlist name cannot be empty" }
         val savedCoverUrl = if (customCoverUri != null) {
@@ -2897,6 +2898,11 @@ class MusicRepository(
                 )
             }
         }
+        playlist.copy(
+            title = trimmed,
+            subtitle = cleanDescription?.takeIf { it.isNotEmpty() } ?: playlist.subtitle,
+            thumbnailUrl = savedCoverUrl ?: playlist.thumbnailUrl
+        )
     }
 
     /**
