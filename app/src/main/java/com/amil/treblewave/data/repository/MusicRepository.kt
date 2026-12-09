@@ -2862,7 +2862,7 @@ class MusicRepository(
         newTitle = newTitle,
         newDescription = null,
         customCoverUri = null
-    )
+    ).map { Unit }
 
     /**
      * Updates a playlist's title, optional description, and optional custom cover image
