@@ -598,6 +598,16 @@ object InnerTubeParser {
                 }
             }
         }
+        if (durationSeconds == null) {
+            val progressObj = renderer["playbackProgress"]?.jsonObject
+                ?.get("musicPlaybackProgressRenderer")?.jsonObject
+            val progressRuns = progressObj?.get("durationText")?.jsonObject?.get("runs")?.jsonArray
+                ?: progressObj?.get("playbackProgressText")?.jsonObject?.get("runs")?.jsonArray
+            val progressText = joinRunsText(progressRuns).orEmpty()
+            if (progressText.isNotBlank()) {
+                durationSeconds = parseFlexibleDurationSeconds(progressText)
+            }
+        }
 
         val resolvedShow = podcastName
             ?: fallbackPodcastName?.takeIf { it.isNotBlank() }
@@ -891,6 +901,8 @@ object InnerTubeParser {
         }
 
         visit(root["contents"])
+        visit(root["continuationContents"])
+        visit(root["onResponseReceivedActions"])
         return SearchResults(
             topResult = topResult,
             songs = songs,
@@ -3554,7 +3566,8 @@ object InnerTubeParser {
 
     /**
      * Extracts exact `likeEndpoint` (`status == "INDIFFERENT"`), `removeLikeParams`, counterpart
-     * `videoId`, and library-remove feedback tokens from an authenticated `/next` response.
+     * `videoId`, and library-remove feedback tokens strictly for [targetVideoId] (or its direct
+     * ATV/OMV counterpart) from an authenticated `/next` response.
      */
     fun extractTrackUnlikeMetaFromNext(root: JsonObject, targetVideoId: String): TrackUnlikeMeta {
         val candidateIds = linkedSetOf(targetVideoId)
@@ -3565,20 +3578,21 @@ object InnerTubeParser {
             candidateIds.add(it)
         }
 
-        fun visit(node: JsonElement?) {
+        fun inspectTargetNode(node: JsonElement?) {
             when (node) {
                 is JsonObject -> {
                     node["likeEndpoint"]?.jsonObject?.let { ep ->
                         val status = ep["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val vid = ep["target"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                        val matches = vid == null || vid in candidateIds
                         val params = ep["removeLikeParams"]?.jsonPrimitive?.contentOrNull
                             ?: ep["params"]?.jsonPrimitive?.contentOrNull
-                        if (status.equals("INDIFFERENT", ignoreCase = true)) {
+                        if (matches && status.equals("INDIFFERENT", ignoreCase = true)) {
                             if (!vid.isNullOrBlank()) candidateIds.add(vid)
                             if (removeParams == null && !params.isNullOrBlank()) {
                                 removeParams = params
                             }
-                        } else if (!params.isNullOrBlank() && removeParams == null && ep["removeLikeParams"] != null) {
+                        } else if (matches && !params.isNullOrBlank() && removeParams == null && ep["removeLikeParams"] != null) {
                             removeParams = ep["removeLikeParams"]?.jsonPrimitive?.contentOrNull
                         }
                     }
@@ -3597,6 +3611,28 @@ object InnerTubeParser {
                             if (removeFeedback == null && !fb.isNullOrBlank()) removeFeedback = fb
                         }
                     }
+                    node.values.forEach(::inspectTargetNode)
+                }
+                is JsonArray -> node.forEach(::inspectTargetNode)
+                else -> Unit
+            }
+        }
+
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["playlistPanelVideoRenderer"]?.jsonObject?.let { panel ->
+                        val vid = panel["videoId"]?.jsonPrimitive?.contentOrNull
+                            ?: panel["navigationEndpoint"]?.jsonObject?.get("watchEndpoint")?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                        if (vid != null && vid in candidateIds) {
+                            inspectTargetNode(panel)
+                        }
+                        return
+                    }
+                    node["playerOverlayRenderer"]?.let { overlay ->
+                        inspectTargetNode(overlay)
+                        return
+                    }
                     node.values.forEach(::visit)
                 }
                 is JsonArray -> node.forEach(::visit)
@@ -3610,6 +3646,76 @@ object InnerTubeParser {
             removeLikeParams = removeParams,
             removeFeedbackToken = removeFeedback
         )
+    }
+
+    /**
+     * Scans a `FEmusic_liked_videos` or `VLLM` browse response to extract exact `LIBRARY_REMOVE`
+     * feedback tokens and `playlistSetVideoId` values for any track in [targetVideoIds].
+     */
+    fun extractTrackRemoveMetaFromLibraryBrowse(
+        root: JsonObject,
+        targetVideoIds: Set<String>
+    ): Pair<List<String>, Map<String, String>> {
+        val feedbackTokens = linkedSetOf<String>()
+        val setVideoIds = linkedMapOf<String, String>()
+
+        fun visit(node: JsonElement?) {
+            when (node) {
+                is JsonObject -> {
+                    node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
+                        val vid = extractVideoId(renderer)
+                        if (vid != null && vid in targetVideoIds) {
+                            renderer["playlistItemData"]?.jsonObject
+                                ?.get("playlistSetVideoId")?.jsonPrimitive?.contentOrNull
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { setVideoIds[vid] = it }
+                            val menuItems = renderer["menu"]?.jsonObject
+                                ?.get("menuRenderer")?.jsonObject
+                                ?.get("items")?.jsonArray
+                            menuItems?.forEach { item ->
+                                val toggle = (item as? JsonObject)
+                                    ?.get("toggleMenuServiceItemRenderer")?.jsonObject
+                                    ?: return@forEach
+                                val defaultIcon = toggle["defaultIcon"]?.jsonObject?.get("iconType")?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val toggledIcon = toggle["toggledIcon"]?.jsonObject?.get("iconType")?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val token = when {
+                                    defaultIcon == "LIBRARY_SAVED" || defaultIcon == "LIBRARY_REMOVE" ->
+                                        toggle["defaultServiceEndpoint"]?.jsonObject?.get("feedbackEndpoint")?.jsonObject?.get("feedbackToken")?.jsonPrimitive?.contentOrNull
+                                    toggledIcon == "LIBRARY_SAVED" || toggledIcon == "LIBRARY_REMOVE" ->
+                                        toggle["toggledServiceEndpoint"]?.jsonObject?.get("feedbackEndpoint")?.jsonObject?.get("feedbackToken")?.jsonPrimitive?.contentOrNull
+                                    else -> null
+                                }
+                                if (!token.isNullOrBlank()) {
+                                    feedbackTokens.add(token)
+                                }
+                            }
+                        }
+                    }
+                    node.values.forEach(::visit)
+                }
+                is JsonArray -> node.forEach(::visit)
+                else -> Unit
+            }
+        }
+
+        visit(root["contents"])
+        visit(root["continuationContents"])
+        return feedbackTokens.toList() to setVideoIds
+    }
+
+    /**
+     * Extracts `(videostatsPlaybackUrl, videostatsWatchtimeUrl)` from a `/youtubei/v1/player`
+     * response's `playbackTracking` object for syncing played tracks to YouTube Music History.
+     */
+    fun extractPlaybackTrackingUrls(root: JsonObject): Pair<String?, String?> {
+        val tracking = root["playbackTracking"]?.jsonObject ?: return null to null
+        val playbackUrl = tracking["videostatsPlaybackUrl"]?.jsonObject
+            ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+        val watchtimeUrl = tracking["videostatsWatchtimeUrl"]?.jsonObject
+            ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+        return playbackUrl to watchtimeUrl
     }
 
     data class ArtistSubscriptionEndpoints(

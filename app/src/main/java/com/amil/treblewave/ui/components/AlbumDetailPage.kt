@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.components
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -154,6 +155,7 @@ fun AlbumDetailPage(
     isSaved: Boolean = false,
     onToggleSaveAlbum: (() -> Unit)? = null,
     onRenamePlaylist: ((String) -> Unit)? = null,
+    onEditPlaylist: ((newTitle: String, newDescription: String, customCoverUri: Uri?) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
     onRemoveTrackFromPlaylist: ((Track) -> Unit)? = null,
     ownerDisplayName: String? = null,
@@ -207,7 +209,7 @@ fun AlbumDetailPage(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteDownloadsConfirmDialog by remember { mutableStateOf(false) }
     var showAddSongSheet by remember { mutableStateOf(false) }
-    var renameText by remember(albumPage?.title) { mutableStateOf(albumPage?.title.orEmpty()) }
+    val canEditPlaylist = isPlaylist && (onEditPlaylist != null || onRenamePlaylist != null)
 
     if (showAddSongSheet && onAddTrackToPlaylist != null) {
         AddSongToPlaylistBottomSheet(
@@ -221,37 +223,20 @@ fun AlbumDetailPage(
         )
     }
 
-    if (showRenameDialog && onRenamePlaylist != null) {
-        OpaqueModalDialog(
-            title = strings.actionRename,
-            onDismissRequest = { showRenameDialog = false },
-            content = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    label = { Text(strings.labelPlaylist) },
-                    colors = opaqueDialogTextFieldColors(),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            actions = {
-                TextButton(onClick = { showRenameDialog = false }) {
-                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
+    if (showRenameDialog && canEditPlaylist) {
+        EditPlaylistDetailsDialog(
+            playlistId = albumPage?.albumId.orEmpty(),
+            initialTitle = albumPage?.title.orEmpty(),
+            initialDescription = albumPage?.description,
+            initialCoverUrl = albumPage?.thumbnailUrl,
+            onDismiss = { showRenameDialog = false },
+            onSave = { newTitle, newDesc, customCoverUri ->
+                if (onEditPlaylist != null) {
+                    onEditPlaylist(newTitle, newDesc, customCoverUri)
+                } else {
+                    onRenamePlaylist?.invoke(newTitle)
                 }
-                TextButton(
-                    enabled = renameText.trim().isNotEmpty(),
-                    onClick = {
-                        val trimmed = renameText.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onRenamePlaylist(trimmed)
-                            showRenameDialog = false
-                        }
-                    }
-                ) {
-                    Text(strings.actionSave, color = cs.primary, fontWeight = FontWeight.SemiBold)
-                }
+                showRenameDialog = false
             }
         )
     }
@@ -717,8 +702,23 @@ fun AlbumDetailPage(
                                 }
                             }
 
-                            // Action Row: [Play] [Shuffle]  <--->  (Save on Albums) (Download)
-                            if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null)) {
+                            val descriptionText = albumPage.description?.trim()?.takeIf { it.isNotBlank() }
+                            if (descriptionText != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = descriptionText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.88f),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                )
+                            }
+
+                            // Action Row: [Play] [Shuffle]  <--->  (Edit on Playlists) (Save on Albums) (Download)
+                            if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null) || canEditPlaylist) {
                                 Spacer(modifier = Modifier.height(18.dp))
                                 Row(
                                     modifier = Modifier
@@ -800,6 +800,31 @@ fun AlbumDetailPage(
                                     }
 
                                     Spacer(modifier = Modifier.weight(1f))
+
+                                    // Circular Edit (pen) button on editable Playlists
+                                    if (canEditPlaylist) {
+                                        val editInteraction = remember { MutableInteractionSource() }
+                                        FilledTonalIconButton(
+                                            onClick = {
+                                                dismissSearchKeyboardAndFocus()
+                                                showRenameDialog = true
+                                            },
+                                            interactionSource = editInteraction,
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = cs.surfaceContainerHigh,
+                                                contentColor = cs.onSurface
+                                            ),
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .pressScale(editInteraction, pressedScale = 0.92f)
+                                        ) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Edit,
+                                                contentDescription = "Edit playlist",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
 
                                     // Circular Save-to-Library button on Album screens
                                     if (!isPlaylist && onToggleSaveAlbum != null) {
@@ -1018,7 +1043,8 @@ fun AlbumDetailPage(
                                                 DropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
-                                                    containerColor = cs.surfaceContainerHigh
+                                                    containerColor = cs.surfaceContainerHigh,
+                                                    shape = MaterialTheme.shapes.large
                                                 ) {
                                                     val sortOptions = listOf(
                                                         PlaylistTrackSortOrder.DEFAULT,
@@ -1255,7 +1281,8 @@ fun AlbumDetailPage(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
-                    containerColor = cs.surfaceContainerHigh
+                    containerColor = cs.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.large
                 ) {
                     if (isPlaylist && onAddTrackToPlaylist != null) {
                         DropdownMenuItem(
@@ -1315,9 +1342,9 @@ fun AlbumDetailPage(
                             }
                         )
                     }
-                    if (isPlaylist && onRenamePlaylist != null) {
+                    if (canEditPlaylist) {
                         DropdownMenuItem(
-                            text = { Text(strings.actionRename, color = cs.onSurface) },
+                            text = { Text("Edit playlist", color = cs.onSurface) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.Edit,
@@ -1328,7 +1355,6 @@ fun AlbumDetailPage(
                             },
                             onClick = {
                                 showOverflowMenu = false
-                                renameText = albumPage?.title.orEmpty()
                                 showRenameDialog = true
                             }
                         )

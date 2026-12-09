@@ -398,7 +398,7 @@ class ArtworkLoader(
             }
         }
 
-        // 1b. Handle Android content:// URIs (e.g. local device audio album art)
+        // 1b. Handle Android content:// and local file:// URIs (e.g. local device audio art or custom playlist covers)
         val normalizedRemote = ThumbnailUtils.normalizeUrl(remoteUrl)
         if (normalizedRemote != null && normalizedRemote.startsWith("content://")) {
             val bytes = runCatching {
@@ -409,6 +409,17 @@ class ArtworkLoader(
                 memoryCache.put(cacheKey, decoded)
             }
             return@withContext decoded ?: fallbackLowResBitmap
+        }
+        if (normalizedRemote != null && normalizedRemote.startsWith("file://")) {
+            val filePath = Uri.parse(normalizedRemote).path
+            val targetFile = filePath?.let(::File)
+            if (targetFile != null && targetFile.exists() && targetFile.length() > 0L) {
+                val decoded = decodeSampledFile(targetFile, targetSize)
+                if (decoded != null) {
+                    memoryCache.put(cacheKey, decoded)
+                    return@withContext decoded
+                }
+            }
         }
 
         val effectiveVideoIdForUrl = videoId?.takeUnless { it.startsWith(PLAYLIST_COVER_PREFIX) }
@@ -929,6 +940,39 @@ class ArtworkLoader(
         val digest = MessageDigest.getInstance("SHA-256")
         val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Reads a user-selected image [sourceUri], center-crops/scales to crisp 1080px HD JPEG,
+     * persists it as the playlist's dedicated offline cover (`pl_<id>.jpg`), evicts stale
+     * memory cache entries, and returns its `file://` URI (with cache-busting query? no, pure file URI).
+     */
+    suspend fun saveCustomPlaylistCover(playlistId: String, sourceUri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawBytes = appContext.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                ?: return@runCatching null
+            val decoded = decodeSampledBytes(rawBytes, 1080) ?: return@runCatching null
+            val minSide = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+            val square = if (decoded.width != decoded.height) {
+                val left = (decoded.width - minSide) / 2
+                val top = (decoded.height - minSide) / 2
+                Bitmap.createBitmap(decoded, left, top, minSide, minSide)
+            } else {
+                decoded
+            }
+            val coverKey = playlistCoverKey(playlistId)
+            val outFile = getLocalArtworkFile(coverKey)
+            val tmpFile = File(offlineArtworkDir, "${coverKey}_${System.currentTimeMillis()}.tmp")
+            FileOutputStream(tmpFile).use { fos ->
+                square.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            memoryCache.evictAll()
+            "file://${outFile.absolutePath}?t=${System.currentTimeMillis()}"
+        }.getOrNull()
     }
 
     companion object {

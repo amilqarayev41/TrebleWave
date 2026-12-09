@@ -92,12 +92,14 @@ import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Playlist
+import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.Track
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import com.amil.treblewave.ui.components.ArtistOptionsBottomSheet
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
+import com.amil.treblewave.ui.components.EditPlaylistDetailsDialog
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
@@ -207,9 +209,11 @@ fun YtmNavHost(
     // Global long-press & 3-dot context menu targets
     var contextMenuTrack by remember { mutableStateOf<Track?>(null) }
     var contextMenuCollection by remember { mutableStateOf<Pair<Playlist, List<Track>?>?>(null) }
+    var contextMenuCollectionPinContext by remember { mutableStateOf<Boolean?>(null) } // null = not from Library, false = Playlists, true = Downloads
     var contextMenuArtist by remember { mutableStateOf<ArtistItem?>(null) }
     var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
+    var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
@@ -273,7 +277,8 @@ fun YtmNavHost(
             downloadRepository = appContainer.downloadRepository,
             authManager = appContainer.authManager,
             playerConnection = appContainer.playerConnection,
-            artworkLoader = appContainer.artworkLoader
+            artworkLoader = appContainer.artworkLoader,
+            appPreferences = appContainer.appPreferences
         )
     )
 
@@ -343,7 +348,64 @@ fun YtmNavHost(
         }
     }
 
+    fun navigateToSpecificArtist(track: Track, artistName: String) {
+        collapseNowPlaying()
+        val trimmed = artistName.trim()
+        val parsedArtists = Track.splitArtistNames(track.cleanArtist)
+        val isPrimaryArtist = parsedArtists.firstOrNull()?.equals(trimmed, ignoreCase = true) == true
+        scope.launch {
+            if (isPrimaryArtist && !track.artistId.isNullOrBlank()) {
+                openArtistDestination(
+                    ArtistItem(
+                        artistId = track.artistId,
+                        name = trimmed,
+                        subtitle = null,
+                        thumbnailUrl = track.highResThumbnailUrl
+                    )
+                )
+                return@launch
+            }
+            val searchResult = appContainer.musicRepository.searchAll(
+                query = trimmed,
+                filter = SearchFilter.ARTISTS
+            )
+            val matchedArtist = searchResult.getOrNull()?.artists?.let { list ->
+                list.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                    ?: list.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }
+                    ?: list.firstOrNull()
+            }
+            if (matchedArtist != null) {
+                openArtistDestination(matchedArtist)
+                return@launch
+            }
+            if (isPrimaryArtist) {
+                appContainer.musicRepository.resolveArtistForTrack(track).fold(
+                    onSuccess = { openArtistDestination(it) },
+                    onFailure = { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                        Toast.makeText(
+                            context,
+                            err.localizedMessage ?: "Could not find artist $trimmed",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            } else {
+                Toast.makeText(
+                    context,
+                    "Could not find artist $trimmed",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun navigateToArtistForTrack(track: Track) {
+        val artists = Track.splitArtistNames(track.cleanArtist)
+        if (artists.size > 1) {
+            artistPickerTarget = track to artists
+            return
+        }
         collapseNowPlaying()
         scope.launch {
             val result = appContainer.musicRepository.resolveArtistForTrack(track)
@@ -505,9 +567,14 @@ fun YtmNavHost(
         ItemContextMenuHandler(
             onOpenTrackMenu = { track -> contextMenuTrack = track },
             onOpenCollectionMenu = { collection, knownTracks ->
+                contextMenuCollectionPinContext = null
                 contextMenuCollection = collection to knownTracks
             },
-            onOpenArtistMenu = { artist -> contextMenuArtist = artist }
+            onOpenArtistMenu = { artist -> contextMenuArtist = artist },
+            onOpenLibraryCollectionMenu = { collection, knownTracks, inDownloads ->
+                contextMenuCollectionPinContext = inDownloads
+                contextMenuCollection = collection to knownTracks
+            }
         )
     }
 
@@ -532,6 +599,62 @@ fun YtmNavHost(
             LocalSharedTransitionScope provides this,
             LocalAppStrings provides appStrings
         ) {
+            // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
+            artistPickerTarget?.let { (track, artists) ->
+                val cs = MaterialTheme.colorScheme
+                OpaqueModalDialog(
+                    title = "Choose artist",
+                    onDismissRequest = { artistPickerTarget = null },
+                    content = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            artists.forEach { artistName ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            artistPickerTarget = null
+                                            navigateToSpecificArtist(track, artistName)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Person,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = artistName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = { artistPickerTarget = null }) {
+                            Text(appStrings.actionCancel, color = cs.onSurfaceVariant)
+                        }
+                    }
+                )
+            }
+
             // Global long-press context menu for Track cards / videos
             contextMenuTrack?.let { rawTrack ->
                 val liveTrack = rawTrack.copy(isLiked = rawTrack.videoId in likedTrackIds)
@@ -590,6 +713,7 @@ fun YtmNavHost(
 
             // Global unified 3-dot & long-press context menu for Albums & Playlists
             contextMenuCollection?.let { (collection, knownTracks) ->
+                val pinContextInDownloads = contextMenuCollectionPinContext
                 val isSaved = allPlaylists.any {
                     it.playlistId == collection.playlistId ||
                         it.playlistId == "VL${collection.playlistId}" ||
@@ -604,28 +728,38 @@ fun YtmNavHost(
                     val s = downloadProgressMap[t.videoId]?.state ?: t.downloadState
                     s == DownloadState.DOWNLOADED || s == DownloadState.DOWNLOADING
                 } == true
+                val isCurrentlyPinned = pinContextInDownloads?.let { inDl ->
+                    appContainer.appPreferences.isPlaylistPinned(collection.playlistId, inDl)
+                } == true
                 CollectionOptionsBottomSheet(
                     collection = collection,
                     isSaved = isSaved,
                     hasDownloadedTracks = hasDownloaded,
-                    onDismiss = { contextMenuCollection = null },
+                    isPinned = isCurrentlyPinned,
+                    onDismiss = {
+                        contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
+                    },
                     onOpen = {
                         contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
                         openAlbumOrPlaylistDestination(collection)
                     },
                     onPlay = {
                         contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
                         scope.launch {
                             val tracks = knownTracks?.takeIf { it.isNotEmpty() }
                                 ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
                                     .getOrNull()?.tracks.orEmpty()
                             tracks.firstOrNull()?.let { first ->
-                                appContainer.playerConnection.playTrack(first, tracks)
+                                appContainer.playerConnection.playTrack(first, tracks, preserveShuffle = false)
                             }
                         }
                     },
                     onShuffle = {
                         contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
                         scope.launch {
                             val tracks = knownTracks?.takeIf { it.isNotEmpty() }
                                 ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
@@ -635,8 +769,25 @@ fun YtmNavHost(
                             }
                         }
                     },
+                    onTogglePin = if (pinContextInDownloads != null && !collection.isAlbum) {
+                        {
+                            contextMenuCollection = null
+                            contextMenuCollectionPinContext = null
+                            val pinResult = appContainer.appPreferences.togglePinPlaylist(
+                                playlistId = collection.playlistId,
+                                inDownloads = pinContextInDownloads
+                            )
+                            val msg = when (pinResult) {
+                                true -> "Pinned \"${collection.title}\""
+                                false -> "Unpinned \"${collection.title}\""
+                                null -> "You can pin up to 5 playlists"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    } else null,
                     onDownloadAll = {
                         contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
                         scope.launch {
                             val tracks = knownTracks?.takeIf { it.isNotEmpty() }
                                 ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
@@ -651,6 +802,7 @@ fun YtmNavHost(
                     onDeleteDownloadedCollection = if (hasDownloaded && !knownTracks.isNullOrEmpty()) {
                         {
                             contextMenuCollection = null
+                            contextMenuCollectionPinContext = null
                             appContainer.musicRepository.unmarkCollectionDownloaded(collection.playlistId)
                             appContainer.downloadRepository.deleteDownloadsForTracks(knownTracks)
                             Toast.makeText(context, "Deleted downloaded songs", Toast.LENGTH_SHORT).show()
@@ -659,6 +811,7 @@ fun YtmNavHost(
                     onToggleSave = if (collection.isAlbum) {
                         {
                             contextMenuCollection = null
+                            contextMenuCollectionPinContext = null
                             scope.launch {
                                 appContainer.musicRepository.toggleSaveAlbum(collection)
                             }
@@ -667,11 +820,13 @@ fun YtmNavHost(
                     onRename = if (isEditableUserPlaylist) {
                         {
                             contextMenuCollection = null
+                            contextMenuCollectionPinContext = null
                             renameCollectionTarget = collection
                         }
                     } else null,
                     onShare = {
                         contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
                         val cleanId = collection.playlistId.removePrefix("VL")
                         val shareUrl = if (collection.isAlbum && cleanId.startsWith("MPREb_")) {
                             "https://music.youtube.com/browse/$cleanId"
@@ -688,6 +843,7 @@ fun YtmNavHost(
                     onDeletePlaylist = if (isEditableUserPlaylist) {
                         {
                             contextMenuCollection = null
+                            contextMenuCollectionPinContext = null
                             deleteCollectionTarget = collection
                         }
                     } else null
@@ -695,41 +851,20 @@ fun YtmNavHost(
             }
 
             renameCollectionTarget?.let { target ->
-                var newTitle by remember(target.playlistId) { mutableStateOf(target.title) }
-                OpaqueModalDialog(
-                    title = appStrings.actionRename,
-                    onDismissRequest = { renameCollectionTarget = null },
-                    content = {
-                        OutlinedTextField(
-                            value = newTitle,
-                            onValueChange = { newTitle = it },
-                            singleLine = true,
-                            label = { Text(appStrings.labelPlaylist) },
-                            colors = opaqueDialogTextFieldColors(),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    actions = {
-                        TextButton(onClick = { renameCollectionTarget = null }) {
-                            Text(appStrings.actionCancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(
-                            enabled = newTitle.trim().isNotEmpty(),
-                            onClick = {
-                                val trimmed = newTitle.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    renameCollectionTarget = null
-                                    scope.launch {
-                                        appContainer.musicRepository.renamePlaylist(target, trimmed)
-                                    }
-                                }
-                            }
-                        ) {
-                            Text(
-                                appStrings.actionSave,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                EditPlaylistDetailsDialog(
+                    playlistId = target.playlistId,
+                    initialTitle = target.title,
+                    initialDescription = target.subtitle,
+                    initialCoverUrl = target.thumbnailUrl,
+                    onDismiss = { renameCollectionTarget = null },
+                    onSave = { newTitle, newDesc, customCoverUri ->
+                        renameCollectionTarget = null
+                        scope.launch {
+                            appContainer.musicRepository.editPlaylistDetails(
+                                playlist = target,
+                                newTitle = newTitle,
+                                newDescription = newDesc,
+                                customCoverUri = customCoverUri
                             )
                         }
                     }
@@ -1091,6 +1226,7 @@ fun YtmNavHost(
                         onOpenArtist = ::openArtistDestination,
                         onOpenAlbumOrPlaylist = ::openAlbumOrPlaylistDestination,
                         onGoToArtist = ::navigateToArtistForTrack,
+                        onGoToArtistByName = ::navigateToSpecificArtist,
                         onGoToAlbum = ::navigateToAlbumForTrack,
                         onVerticalDragDelta = ::onPlayerVerticalDragDelta,
                         onVerticalDragEnd = ::onPlayerVerticalDragEnd
@@ -1138,6 +1274,7 @@ private fun NowPlayingOverlaySlot(
     onOpenArtist: (ArtistItem) -> Unit,
     onOpenAlbumOrPlaylist: (Playlist) -> Unit,
     onGoToArtist: (Track) -> Unit,
+    onGoToArtistByName: (Track, String) -> Unit,
     onGoToAlbum: (Track) -> Unit,
     onVerticalDragDelta: (Float) -> Unit,
     onVerticalDragEnd: (Float) -> Unit
@@ -1205,6 +1342,7 @@ private fun NowPlayingOverlaySlot(
             onOpenArtistFromRelated = onOpenArtist,
             onOpenAlbumOrPlaylistFromRelated = onOpenAlbumOrPlaylist,
             onGoToArtist = onGoToArtist,
+            onGoToArtistByName = onGoToArtistByName,
             onGoToAlbum = onGoToAlbum,
             onToggleLike = { track ->
                 scope.launch {
@@ -1358,7 +1496,7 @@ private fun FloatingPillNavigationBar(
                             Text(
                                 text = tabLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 ),
                                 color = contentColor,
                                 maxLines = 1,

@@ -202,7 +202,7 @@ class HomeViewModel(
 
     fun playAllTracks(tracks: List<Track>) {
         val first = tracks.firstOrNull() ?: return
-        playerConnection.playTrack(track = first, queue = tracks)
+        playerConnection.playTrack(track = first, queue = tracks, preserveShuffle = false)
     }
 
     fun shuffleAllTracks(tracks: List<Track>) {
@@ -512,6 +512,43 @@ class HomeViewModel(
                             tracks = dest.page.tracks.filterNot { it.videoId == track.videoId }
                         )
                         dest.copy(page = updatedPage)
+                    } else {
+                        dest
+                    }
+                }
+            }
+        }
+    }
+
+    fun editPlaylistDetails(
+        playlist: Playlist,
+        newTitle: String,
+        newDescription: String?,
+        customCoverUri: android.net.Uri?
+    ) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        val descTrimmed = newDescription?.trim()
+        viewModelScope.launch {
+            val result = musicRepository.editPlaylistDetails(
+                playlist = playlist,
+                newTitle = trimmed,
+                newDescription = descTrimmed,
+                customCoverUri = customCoverUri
+            )
+            result.onSuccess { updated ->
+                updateTopDetail { dest ->
+                    if (dest is SearchDetailDestination.Album &&
+                        dest.albumItem.playlistId == playlist.playlistId
+                    ) {
+                        dest.copy(
+                            albumItem = updated,
+                            page = dest.page?.copy(
+                                title = updated.title,
+                                description = descTrimmed?.takeIf { it.isNotBlank() } ?: dest.page.description,
+                                thumbnailUrl = updated.thumbnailUrl ?: dest.page.thumbnailUrl
+                            )
+                        )
                     } else {
                         dest
                     }

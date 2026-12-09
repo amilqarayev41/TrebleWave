@@ -18,17 +18,22 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -237,6 +242,18 @@ fun HomeScreen(
                     onAlbumClick = viewModel::openAlbumOrPlaylist,
                     isSaved = isSaved,
                     onToggleSaveAlbum = { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) },
+                    onEditPlaylist = if (isEditableUserPlaylist) {
+                        { newTitle, newDesc, customCoverUri ->
+                            viewModel.editPlaylistDetails(
+                                playlist = currentAlbumItem,
+                                newTitle = newTitle,
+                                newDescription = newDesc,
+                                customCoverUri = customCoverUri
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     onRemoveTrackFromPlaylist = if (isEditableUserPlaylist) {
                         { track -> viewModel.removeTrackFromSelectedPlaylist(track) }
                     } else {
@@ -320,6 +337,13 @@ fun HomeScreen(
                         }
                         val pullRefreshState = rememberPullToRefreshState()
 
+                        val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                        val recentsRowState = rememberLazyListState()
+                        val recentsSnapFling = rememberSnapFlingBehavior(
+                            lazyListState = recentsRowState,
+                            snapPosition = SnapPosition.Start
+                        )
+
                         PullToRefreshBox(
                             isRefreshing = uiState.isRefreshing,
                             onRefresh = viewModel::refreshHomeFeed,
@@ -335,14 +359,15 @@ fun HomeScreen(
                                         .statusBarsPadding()
                                 )
                             },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .statusBarsPadding()
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             LazyColumn(
                                 state = homeListState,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 20.dp)
+                                contentPadding = PaddingValues(
+                                    top = statusBarTopPadding,
+                                    bottom = LocalFloatingBottomInset.current + 20.dp
+                                )
                             ) {
                                 item(key = "home_brand_header", contentType = "brand_header") {
                                     TrebleWaveBrandHeader()
@@ -376,8 +401,10 @@ fun HomeScreen(
                                     item(key = "section_recents", contentType = "recents_shelf") {
                                         HomeSectionTitle(title = strings.sectionRecents)
                                         LazyRow(
-                                            contentPadding = PaddingValues(end = 24.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            state = recentsRowState,
+                                            flingBehavior = recentsSnapFling,
+                                            contentPadding = PaddingValues(end = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                                         ) {
                                             items(
                                                 items = recentColumns,
@@ -385,7 +412,7 @@ fun HomeScreen(
                                                 contentType = { "recent_col" }
                                             ) { columnTracks ->
                                                 Column(
-                                                    modifier = Modifier.width(324.dp)
+                                                    modifier = Modifier.fillParentMaxWidth(0.89f)
                                                 ) {
                                                     columnTracks.forEach { track ->
                                                         TrackListItem(
@@ -396,7 +423,8 @@ fun HomeScreen(
                                                             },
                                                             onToggleLike = viewModel::onToggleLike,
                                                             onToggleDownload = viewModel::onToggleDownload,
-                                                            downloadProgress = downloadProgressMap[track.videoId]
+                                                            downloadProgress = downloadProgressMap[track.videoId],
+                                                            endPadding = 0.dp
                                                         )
                                                     }
                                                 }

@@ -124,6 +124,21 @@ class InnerTubeClient(
             loginSupported = true,
             embedUrl = "https://www.youtube.com"
         ),
+        WEB_CREATOR(
+            clientName = "WEB_CREATOR",
+            clientVersion = "1.20260707.01.00",
+            clientIdHeader = "62",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+            loginSupported = true
+        ),
+        WEB_REMIX_AUTH(
+            clientName = "WEB_REMIX",
+            clientVersion = "1.20260707.12.00",
+            clientIdHeader = "67",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+            loginSupported = true,
+            useYtmBaseUrl = true
+        ),
         ANDROID_MUSIC_AUTH(
             clientName = "ANDROID_MUSIC",
             clientVersion = "7.29.52",
@@ -256,6 +271,25 @@ class InnerTubeClient(
                 if (!params.isNullOrBlank()) {
                     put("params", params)
                 }
+            }
+        }
+    }
+
+    /**
+     * Fetches the next continuation page of a `/search` query (`ctoken` / `continuation`)
+     * so filtered Search tabs (Songs, Albums, Artists, Playlists, Videos, Podcasts) load 60+ items.
+     */
+    suspend fun searchContinuation(
+        continuation: String,
+        includeAuth: Boolean = false
+    ): JsonObject = withContext(Dispatchers.IO) {
+        executeWebRemixRequest(
+            url = "$YTM_BASE_URL/search?prettyPrint=false",
+            includeAuth = includeAuth
+        ) { visitorData ->
+            buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = includeAuth, visitorDataOverride = visitorData))
+                put("continuation", continuation)
             }
         }
     }
@@ -514,27 +548,40 @@ class InnerTubeClient(
             }
         }
 
-        // Removing like: try YTM like/removelike (with params if extracted), then refreshed session,
-        // then standard YouTube WEB like/removelike, then like/indifferent.
+        // Removing like: always execute clean YTM like/removelike (without stale params) AND
+        // standard YouTube WEB like/removelike, plus target-matched removeLikeParams if available.
         var lastError: Throwable? = null
-        val ytmFirst = runCatching { executeYtm("like/removelike", removeLikeParams) }
-        if (ytmFirst.isSuccess) return@withContext ytmFirst.getOrThrow()
-        lastError = ytmFirst.exceptionOrNull()
+        var successResp: JsonObject? = null
 
-        syncAuthenticatedSessionConfig(forceRefresh = true)
-        val ytmRetry = runCatching { executeYtm("like/removelike", removeLikeParams) }
-        if (ytmRetry.isSuccess) return@withContext ytmRetry.getOrThrow()
-        lastError = ytmRetry.exceptionOrNull()
-
-        if (!removeLikeParams.isNullOrBlank()) {
-            val ytmNoParams = runCatching { executeYtm("like/removelike", null) }
-            if (ytmNoParams.isSuccess) return@withContext ytmNoParams.getOrThrow()
-            lastError = ytmNoParams.exceptionOrNull()
+        val ytmClean = runCatching { executeYtm("like/removelike", null) }
+        if (ytmClean.isSuccess) {
+            successResp = ytmClean.getOrThrow()
+        } else {
+            lastError = ytmClean.exceptionOrNull()
+            syncAuthenticatedSessionConfig(forceRefresh = true)
+            val ytmCleanRetry = runCatching { executeYtm("like/removelike", null) }
+            if (ytmCleanRetry.isSuccess) {
+                successResp = ytmCleanRetry.getOrThrow()
+            } else {
+                lastError = ytmCleanRetry.exceptionOrNull()
+            }
         }
 
-        val ytWebAttempt = runCatching { executeYtWeb("like/removelike", removeLikeParams) }
-        if (ytWebAttempt.isSuccess) return@withContext ytWebAttempt.getOrThrow()
-        lastError = ytWebAttempt.exceptionOrNull()
+        if (!removeLikeParams.isNullOrBlank()) {
+            val ytmWithParams = runCatching { executeYtm("like/removelike", removeLikeParams) }
+            if (ytmWithParams.isSuccess && successResp == null) {
+                successResp = ytmWithParams.getOrThrow()
+            }
+        }
+
+        val ytWebClean = runCatching { executeYtWeb("like/removelike", null) }
+        if (ytWebClean.isSuccess && successResp == null) {
+            successResp = ytWebClean.getOrThrow()
+        } else if (ytWebClean.isFailure) {
+            lastError = ytWebClean.exceptionOrNull()
+        }
+
+        if (successResp != null) return@withContext successResp
 
         val indifferentAttempt = runCatching { executeYtm("like/indifferent", null) }
         if (indifferentAttempt.isSuccess) return@withContext indifferentAttempt.getOrThrow()
@@ -733,11 +780,13 @@ class InnerTubeClient(
     }
 
     /**
-     * Renames an existing user playlist on YouTube Music (`ACTION_SET_PLAYLIST_NAME`).
+     * Renames an existing user playlist and optionally updates its description on YouTube Music
+     * (`ACTION_SET_PLAYLIST_NAME` + `ACTION_SET_PLAYLIST_DESCRIPTION`).
      */
     suspend fun renamePlaylistRemote(
         playlistId: String,
-        newTitle: String
+        newTitle: String,
+        newDescription: String? = null
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = playlistId.removePrefix("VL")
         val payload = buildJsonObject {
@@ -747,6 +796,12 @@ class InnerTubeClient(
                 addJsonObject {
                     put("action", "ACTION_SET_PLAYLIST_NAME")
                     put("playlistName", newTitle)
+                }
+                if (newDescription != null) {
+                    addJsonObject {
+                        put("action", "ACTION_SET_PLAYLIST_DESCRIPTION")
+                        put("playlistDescription", newDescription)
+                    }
                 }
             }
         }
@@ -811,20 +866,30 @@ class InnerTubeClient(
     }
 
     /**
-     * Removes a track from a user playlist on YouTube Music (`ACTION_REMOVE_VIDEO_BY_VIDEO_ID`).
+     * Removes a track from a user playlist on YouTube Music (`ACTION_REMOVE_VIDEO_BY_VIDEO_ID`
+     * or `ACTION_REMOVE_VIDEO` when [setVideoId] is provided, e.g. for `LM`).
      */
     suspend fun removeTrackFromPlaylistRemote(
         playlistId: String,
-        videoId: String
+        videoId: String,
+        setVideoId: String? = null
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = playlistId.removePrefix("VL")
         val payload = buildJsonObject {
             put("context", buildWebRemixContext(includeAuth = true))
             put("playlistId", cleanId)
             putJsonArray("actions") {
-                addJsonObject {
-                    put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
-                    put("removedVideoId", videoId)
+                if (!setVideoId.isNullOrBlank()) {
+                    addJsonObject {
+                        put("action", "ACTION_REMOVE_VIDEO")
+                        put("removedVideoId", videoId)
+                        put("setVideoId", setVideoId)
+                    }
+                } else {
+                    addJsonObject {
+                        put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
+                        put("removedVideoId", videoId)
+                    }
                 }
             }
         }
@@ -836,6 +901,62 @@ class InnerTubeClient(
             clientVersion = WEB_REMIX_VERSION,
             includeAuth = true
         )
+    }
+
+    /**
+     * Reports playback of [videoId] to YouTube Music's official `playbackTracking`
+     * (`videostatsPlaybackUrl` + `videostatsWatchtimeUrl`) so played songs appear in
+     * YouTube Music's synced Listening History (just like the official app & BitChord).
+     */
+    suspend fun reportPlaybackHistory(
+        videoId: String,
+        durationSeconds: Int? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!authManager.isSignedIn || videoId.isBlank()) return@withContext false
+        runCatching {
+            syncAuthenticatedSessionConfig()
+            val playerResponse = player(
+                videoId = videoId,
+                profile = PlayerClientProfile.WEB_REMIX_AUTH,
+                includeAuthOverride = true
+            )
+            val (playbackBaseUrl, watchtimeBaseUrl) = InnerTubeParser.extractPlaybackTrackingUrls(playerResponse)
+            val targetPlaybackUrl = playbackBaseUrl?.takeIf { it.isNotBlank() } ?: return@runCatching false
+
+            val cpnChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            val cpn = buildString(16) {
+                val rnd = java.security.SecureRandom()
+                repeat(16) { append(cpnChars[rnd.nextInt(cpnChars.length)]) }
+            }
+            val authHeaders = authManager.buildAuthHeaders(origin = AuthManager.YTM_ORIGIN)
+
+            fun pingTrackingUrl(rawBase: String, extraQuery: String): Boolean {
+                val normalized = rawBase
+                    .replace("https://s.youtube.com/api/stats/", "https://music.youtube.com/api/stats/")
+                    .let { if (it.startsWith("//")) "https:$it" else it }
+                val sep = if (normalized.contains("?")) "&" else "?"
+                val fullUrl = "$normalized${sep}ver=2&c=WEB_REMIX&cver=$WEB_REMIX_VERSION&cpn=$cpn&$extraQuery"
+                val reqBuilder = Request.Builder()
+                    .url(fullUrl)
+                    .get()
+                    .header("User-Agent", WEB_REMIX_USER_AGENT)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                authHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    return resp.isSuccessful || resp.code == 204
+                }
+            }
+
+            val lenParam = durationSeconds?.takeIf { it > 0 }?.let { "&len=$it" }.orEmpty()
+            val playbackOk = pingTrackingUrl(targetPlaybackUrl, "el=detailpage&final=0$lenParam")
+            if (!watchtimeBaseUrl.isNullOrBlank()) {
+                pingTrackingUrl(
+                    watchtimeBaseUrl,
+                    "el=detailpage&st=0&et=12&cmt=12&rt=12&state=playing&final=0$lenParam"
+                )
+            }
+            playbackOk
+        }.getOrDefault(false)
     }
 
     val isSignedIn: Boolean

@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
 import com.google.common.util.concurrent.ListenableFuture
@@ -55,6 +56,7 @@ class PlayerConnection(
     context: Context,
     private val artworkLoader: ArtworkLoader,
     private val streamResolver: StreamResolver? = null,
+    private val appPreferences: AppPreferences? = null,
     private val onTrackPlayed: (suspend (Track) -> Unit)? = null,
     private val onFetchRadioTracks: (suspend (Track, Set<String>) -> List<Track>)? = null
 ) {
@@ -95,7 +97,11 @@ class PlayerConnection(
     @Volatile
     private var knownLikedIds: Set<String> = emptySet()
 
-    private val _uiState = MutableStateFlow(PlayerUiState())
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            shuffleEnabled = appPreferences?.rememberedShuffleEnabled?.value == true
+        )
+    )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     /**
@@ -329,13 +335,17 @@ class PlayerConnection(
     fun playTrack(
         track: Track,
         queue: List<Track> = listOf(track),
-        preserveShuffle: Boolean = false
+        preserveShuffle: Boolean = true
     ) {
         val rawQueue = if (queue.isEmpty()) listOf(track) else queue
         originalUnshuffledQueue.clear()
         originalUnshuffledQueue.addAll(rawQueue)
 
-        val effectiveQueue = if (preserveShuffle && _uiState.value.shuffleEnabled && rawQueue.size > 1) {
+        if (!preserveShuffle) {
+            appPreferences?.setRememberedShuffleEnabled(false)
+        }
+        val keepShuffle = preserveShuffle && _uiState.value.shuffleEnabled
+        val effectiveQueue = if (keepShuffle && rawQueue.size > 1) {
             val others = rawQueue.filter { it.videoId != track.videoId }.shuffled()
             listOf(track) + others
         } else {
@@ -361,6 +371,7 @@ class PlayerConnection(
         activeQueue.clear()
         activeQueue.addAll(shuffled)
         currentQueueIndex = 0
+        appPreferences?.setRememberedShuffleEnabled(true)
         _uiState.update { it.copy(shuffleEnabled = true) }
         startPlaybackAtQueueIndex(targetIndex = 0, resetShuffleIfNotPreserved = false)
     }
@@ -526,6 +537,10 @@ class PlayerConnection(
 
     fun skipToNext() {
         if (activeQueue.isEmpty()) return
+        if (_uiState.value.repeatMode == Player.REPEAT_MODE_ONE || controller?.repeatMode == Player.REPEAT_MODE_ONE) {
+            controller?.repeatMode = Player.REPEAT_MODE_ALL
+            _uiState.update { it.copy(repeatMode = Player.REPEAT_MODE_ALL) }
+        }
         val nextIndex = currentQueueIndex + 1
         if (nextIndex in activeQueue.indices) {
             startPlaybackAtQueueIndex(targetIndex = nextIndex)
@@ -588,6 +603,7 @@ class PlayerConnection(
         val mediaController = controller
         val currentTrack = _uiState.value.currentTrack ?: activeQueue.getOrNull(currentQueueIndex)
         val enableShuffle = !_uiState.value.shuffleEnabled
+        appPreferences?.setRememberedShuffleEnabled(enableShuffle)
 
         if (activeQueue.size <= 1 || currentTrack == null) {
             _uiState.update { it.copy(shuffleEnabled = enableShuffle) }

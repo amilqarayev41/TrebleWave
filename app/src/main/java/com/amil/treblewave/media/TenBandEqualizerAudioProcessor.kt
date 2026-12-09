@@ -73,13 +73,26 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
     fun updateSettings(
         enabled: Boolean,
         bandGainsDb: List<Float>,
-        preampDb: Float = 0f
+        @Suppress("UNUSED_PARAMETER") preampDb: Float = 0f
     ) {
         val normalizedBands = List(BAND_COUNT) { idx ->
             (bandGainsDb.getOrNull(idx) ?: 0f).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
-        val clampedPreamp = preampDb.coerceIn(MIN_PREAMP_DB, MAX_PREAMP_DB)
-        val preampLinear = 10.0.pow(clampedPreamp.toDouble() / 20.0)
+        // Automatically compensate headroom based on peak & adjacent boosted bands so EQ boosts
+        // never clip or distort audio, removing the need for a manual preamp slider.
+        val positiveBoosts = normalizedBands.filter { it > 0f }.sortedDescending()
+        val peakBoostDb = positiveBoosts.firstOrNull() ?: 0f
+        val overlapBoostDb = if (positiveBoosts.size > 1) {
+            positiveBoosts.drop(1).take(3).sum() * 0.16f
+        } else {
+            0f
+        }
+        val autoHeadroomDb = if (enabled && peakBoostDb > 0.05f) {
+            -(peakBoostDb + overlapBoostDb).coerceAtMost(15f)
+        } else {
+            0f
+        }
+        val preampLinear = 10.0.pow(autoHeadroomDb.toDouble() / 20.0)
         val newConfig = FilterConfig(
             enabled = enabled,
             preampLinear = preampLinear,

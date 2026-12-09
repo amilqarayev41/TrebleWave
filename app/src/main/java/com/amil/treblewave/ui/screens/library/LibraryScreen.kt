@@ -225,6 +225,8 @@ fun LibraryScreen(
     val playlistLastListened by viewModel.playlistLastListened.collectAsStateWithLifecycle()
     val recentVideoIds by viewModel.recentVideoIds.collectAsStateWithLifecycle()
     val downloadedCollectionIds by viewModel.downloadedCollectionIds.collectAsStateWithLifecycle()
+    val pinnedPlaylistIds by viewModel.pinnedPlaylistIds.collectAsStateWithLifecycle()
+    val pinnedDownloadPlaylistIds by viewModel.pinnedDownloadPlaylistIds.collectAsStateWithLifecycle()
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
@@ -395,11 +397,7 @@ fun LibraryScreen(
                             onBack = viewModel::navigateBackFromDetail,
                             onRetry = viewModel::retryActiveAlbum,
                             onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-                            onPlayAll = { tracks ->
-                                tracks.firstOrNull()?.let { first ->
-                                    viewModel.playTrack(first, tracks)
-                                }
-                            },
+                            onPlayAll = viewModel::playAllTracks,
                             onShuffleAll = viewModel::shuffleTracks,
                             onDownloadAll = viewModel::downloadAll,
                             onDeleteDownloadedCollection = { tracks ->
@@ -417,6 +415,18 @@ fun LibraryScreen(
                             },
                             onRenamePlaylist = if (isEditableUserPlaylist) {
                                 { newTitle -> viewModel.renamePlaylist(selectedPlaylist, newTitle) }
+                            } else {
+                                null
+                            },
+                            onEditPlaylist = if (isEditableUserPlaylist) {
+                                { newTitle, newDesc, customCoverUri ->
+                                    viewModel.editPlaylistDetails(
+                                        playlist = selectedPlaylist,
+                                        newTitle = newTitle,
+                                        newDescription = newDesc,
+                                        customCoverUri = customCoverUri
+                                    )
+                                }
                             } else {
                                 null
                             },
@@ -468,11 +478,7 @@ fun LibraryScreen(
                             onBack = viewModel::navigateBackFromDetail,
                             onRetry = viewModel::retryActiveArtist,
                             onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
-                            onPlayTopSongs = { tracks ->
-                                tracks.firstOrNull()?.let { first ->
-                                    viewModel.playTrack(first, tracks)
-                                }
-                            },
+                            onPlayTopSongs = viewModel::playAllTracks,
                             onShuffleTopSongs = viewModel::shuffleTracks,
                             onToggleLike = viewModel::toggleLike,
                             onToggleDownload = viewModel::toggleDownload,
@@ -504,6 +510,8 @@ fun LibraryScreen(
                     playlistLastListened = playlistLastListened,
                     recentVideoIds = recentVideoIds,
                     downloadedCollectionIds = downloadedCollectionIds,
+                    pinnedPlaylistIds = pinnedPlaylistIds,
+                    pinnedDownloadPlaylistIds = pinnedDownloadPlaylistIds,
                     mainListState = mainListState,
                     mainGridState = mainGridState,
                     localFilesListState = localFilesListState,
@@ -553,6 +561,8 @@ private fun LibraryMainContent(
     playlistLastListened: Map<String, Long>,
     recentVideoIds: List<String>,
     downloadedCollectionIds: Set<String>,
+    pinnedPlaylistIds: List<String>,
+    pinnedDownloadPlaylistIds: List<String>,
     mainListState: LazyListState,
     mainGridState: LazyGridState,
     localFilesListState: LazyListState,
@@ -831,8 +841,18 @@ private fun LibraryMainContent(
             }
     }
 
+    val activePinnedOrder = remember(uiState.selectedTab, pinnedPlaylistIds, pinnedDownloadPlaylistIds) {
+        val list = if (uiState.selectedTab == LibraryTab.DOWNLOADS) {
+            pinnedDownloadPlaylistIds
+        } else {
+            pinnedPlaylistIds
+        }
+        list.mapIndexed { idx, id -> id.removePrefix("VL") to idx }.toMap()
+    }
+    val activePinnedCanonicalIds = remember(activePinnedOrder) { activePinnedOrder.keys }
+
     fun sortEntries(entries: List<LibraryEntry>): List<LibraryEntry> {
-        return when (sortOrder) {
+        val baseSorted = when (sortOrder) {
             LibrarySortOrder.RECENTLY_ADDED -> entries
             LibrarySortOrder.LAST_LISTENED -> entries.sortedWith(
                 compareByDescending<LibraryEntry> { entry ->
@@ -859,9 +879,28 @@ private fun LibraryMainContent(
                 }
             }
         }
+        if (activePinnedOrder.isEmpty()) return baseSorted
+        val pinned = mutableListOf<Pair<Int, LibraryEntry>>()
+        val unpinned = mutableListOf<LibraryEntry>()
+        for (entry in baseSorted) {
+            val canonicalId = when (entry) {
+                is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL")
+                is LibraryEntry.DownloadedCollectionEntry -> if (!entry.isAlbum) entry.collection.playlistId.removePrefix("VL") else null
+                else -> null
+            }
+            val pinRank = canonicalId?.let { activePinnedOrder[it] }
+            if (pinRank != null) {
+                pinned.add(pinRank to entry)
+            } else {
+                unpinned.add(entry)
+            }
+        }
+        if (pinned.isEmpty()) return baseSorted
+        pinned.sortBy { it.first }
+        return pinned.map { it.second } + unpinned
     }
 
-    // Compute the exact items to display for the active filter (or EVERYTHING when selectedTab == null)
+    // Compute the exact items to display for the active filter (default unselected shows Playlists)
     val displayedEntries: List<LibraryEntry> = remember(
         uiState.selectedTab,
         uiState.selectedDownloadsSubView,
@@ -875,21 +914,11 @@ private fun LibraryMainContent(
         downloadedAlbumEntries,
         downloadedArtistEntries,
         sortOrder,
-        recentRankMap
+        recentRankMap,
+        activePinnedOrder
     ) {
         val raw: List<LibraryEntry> = when (uiState.selectedTab) {
-            null -> {
-                // Default "Everything" mixed view: Playlists + Albums + Artists + Liked Songs
-                val songEntries = filteredLikedTracks.map { t ->
-                    LibraryEntry.SongEntry(track = t, queue = filteredLikedTracks)
-                }
-                buildList {
-                    addAll(playlistEntries)
-                    addAll(albumEntries)
-                    addAll(artistEntries)
-                    addAll(songEntries)
-                }
-            }
+            null -> playlistEntries
 
             LibraryTab.DOWNLOADS -> when (uiState.selectedDownloadsSubView) {
                 null -> {
@@ -1195,7 +1224,8 @@ private fun LibraryMainContent(
             }
         }
 
-        val isPlaylistsFilterActive = uiState.selectedTab == LibraryTab.PLAYLISTS ||
+        val isPlaylistsFilterActive = uiState.selectedTab == null ||
+            uiState.selectedTab == LibraryTab.PLAYLISTS ||
             (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS)
 
         // 4. Subheader Utility Row: Sort dropdown on left + List/Grid view toggle on right (Playlists only)
@@ -1379,6 +1409,7 @@ private fun LibraryMainContent(
                     trackShuffleQueue = trackActionQueue,
                     currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
+                    pinnedCanonicalIds = activePinnedCanonicalIds,
                     listState = mainListState,
                     gridState = mainGridState,
                     isSearchActive = query.isNotEmpty(),
@@ -1405,6 +1436,7 @@ private fun LibraryContentView(
     trackShuffleQueue: List<Track>?,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
+    pinnedCanonicalIds: Set<String>,
     listState: LazyListState,
     gridState: LazyGridState,
     isSearchActive: Boolean,
@@ -1423,6 +1455,7 @@ private fun LibraryContentView(
     val strings = LocalAppStrings.current
     val contextMenu = LocalItemContextMenuHandler.current
     val floatingBottomInset = LocalFloatingBottomInset.current
+    val inDownloadsContext = selectedTab == LibraryTab.DOWNLOADS
 
     if (entries.isEmpty()) {
         val (icon, titleText) = when {
@@ -1504,8 +1537,14 @@ private fun LibraryContentView(
                 key = { it.stableKey },
                 contentType = { entry -> entry::class.simpleName }
             ) { entry ->
+                val isPinned = when (entry) {
+                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in pinnedCanonicalIds
+                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in pinnedCanonicalIds
+                    else -> false
+                }
                 LibraryGridCard(
                     entry = entry,
+                    isPinned = isPinned,
                     currentPlayingVideoId = currentPlayingVideoId,
                     animatedVisibilityScope = animatedVisibilityScope,
                     onOpenPlaylist = onOpenPlaylist,
@@ -1513,7 +1552,16 @@ private fun LibraryContentView(
                     onOpenArtist = onOpenArtist,
                     onPlayTrack = onPlayTrack,
                     onOpenTrackMenu = { track -> contextMenu?.onOpenTrackMenu?.invoke(track) },
-                    onOpenCollectionMenu = { pl, tracks -> contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks) },
+                    onOpenCollectionMenu = { pl, tracks ->
+                        val isPinEligiblePlaylist = !pl.isAlbum &&
+                            !pl.playlistId.startsWith("DL_ARTIST_") &&
+                            !pl.playlistId.startsWith("DL_ALBUM_")
+                        if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
+                            contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
+                        } else {
+                            contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks)
+                        }
+                    },
                     onOpenArtistMenu = { artist -> contextMenu?.onOpenArtistMenu?.invoke(artist) }
                 )
             }
@@ -1546,8 +1594,14 @@ private fun LibraryContentView(
                 key = { it.stableKey },
                 contentType = { entry -> entry::class.simpleName }
             ) { entry ->
+                val isPinned = when (entry) {
+                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in pinnedCanonicalIds
+                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in pinnedCanonicalIds
+                    else -> false
+                }
                 LibraryListRow(
                     entry = entry,
+                    isPinned = isPinned,
                     currentPlayingVideoId = currentPlayingVideoId,
                     downloadProgressMap = downloadProgressMap,
                     onOpenPlaylist = onOpenPlaylist,
@@ -1556,7 +1610,16 @@ private fun LibraryContentView(
                     onPlayTrack = onPlayTrack,
                     onToggleLike = onToggleLike,
                     onToggleDownload = onToggleDownload,
-                    onOpenCollectionMenu = { pl, tracks -> contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks) },
+                    onOpenCollectionMenu = { pl, tracks ->
+                        val isPinEligiblePlaylist = !pl.isAlbum &&
+                            !pl.playlistId.startsWith("DL_ARTIST_") &&
+                            !pl.playlistId.startsWith("DL_ALBUM_")
+                        if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
+                            contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
+                        } else {
+                            contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks)
+                        }
+                    },
                     onOpenArtistMenu = { artist -> contextMenu?.onOpenArtistMenu?.invoke(artist) }
                 )
             }
@@ -1609,6 +1672,7 @@ private fun CompactTrackActionHeader(
 @Composable
 private fun LibraryGridCard(
     entry: LibraryEntry,
+    isPinned: Boolean = false,
     currentPlayingVideoId: String?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -1746,6 +1810,7 @@ private fun LibraryGridCard(
                 subtitle = subtitle,
                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
                 isHighlighted = false,
+                isPinned = isPinned,
                 onClick = { onOpenPlaylist(pl) },
                 onLongClick = {
                     onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() })
@@ -1789,6 +1854,7 @@ private fun LibraryGridCard(
                 subtitle = subtitle,
                 placeholderIcon = if (entry.isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                 isHighlighted = false,
+                isPinned = isPinned,
                 onClick = { onOpenVirtualDownloadCollection(col, entry.offlineTracks) },
                 onLongClick = { onOpenCollectionMenu(col, entry.offlineTracks) }
             )
@@ -1819,6 +1885,7 @@ private fun SquareLibraryGridCard(
     subtitle: String,
     placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector,
     isHighlighted: Boolean,
+    isPinned: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1874,15 +1941,29 @@ private fun SquareLibraryGridCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (subtitle.isNotBlank()) {
+        if (subtitle.isNotBlank() || isPinned) {
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isPinned) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.KeepFilled,
+                        contentDescription = "Pinned",
+                        tint = cs.primary,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(13.dp)
+                    )
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -1890,6 +1971,7 @@ private fun SquareLibraryGridCard(
 @Composable
 private fun LibraryListRow(
     entry: LibraryEntry,
+    isPinned: Boolean = false,
     currentPlayingVideoId: String?,
     downloadProgressMap: Map<String, TrackDownloadProgress>,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -1942,6 +2024,7 @@ private fun LibraryListRow(
                 subtitle = subText,
                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
                 isCircular = false,
+                isPinned = isPinned,
                 isDownloading = entry.isDownloading,
                 downloadPercent = entry.downloadPercent,
                 hasOfflineTracks = entry.offlineCount > 0,
@@ -1996,6 +2079,7 @@ private fun LibraryListRow(
                 subtitle = subText,
                 placeholderIcon = if (entry.isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                 isCircular = false,
+                isPinned = isPinned,
                 isDownloading = false,
                 downloadPercent = 100,
                 hasOfflineTracks = true,
@@ -2065,6 +2149,7 @@ private fun CollectionListRow(
     subtitle: String,
     placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector,
     isCircular: Boolean,
+    isPinned: Boolean = false,
     isDownloading: Boolean,
     downloadPercent: Int,
     hasOfflineTracks: Boolean,
@@ -2105,14 +2190,28 @@ private fun CollectionListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (subtitle.isNotBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (subtitle.isNotBlank() || isPinned) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isPinned) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.KeepFilled,
+                            contentDescription = "Pinned",
+                            tint = cs.primary,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(14.dp)
+                        )
+                    }
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
         if (isDownloading) {

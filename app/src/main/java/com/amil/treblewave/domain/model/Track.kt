@@ -70,6 +70,51 @@ data class Track(
 
         private val DANGLING_CONNECTORS = setOf("&", ",", "+", "•", "·", "|", "-", "–", "—", "/", ":", ";", "and")
         private val EDGE_JUNK_REGEX = Regex("""^[\s•·|,&+/:;\-–—]+|[\s•·|,&+/:;\-–—]+$""")
+        private val ARTIST_DELIMITER_REGEX = Regex(
+            pattern = """(\s*,\s*&\s*|\s*,\s*|\s+&\s+|\s+[x×]\s+|\s+(?:feat\.?|ft\.?|featuring)\s+)""",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        data class ArtistTextSegment(
+            val text: String,
+            val isArtist: Boolean
+        )
+
+        /**
+         * Splits a multi-artist string (e.g. `"Eminem, Dr. Dre & 50 Cent"` or `"A feat. B"`) into
+         * alternating artist and separator segments while preserving exact display formatting.
+         */
+        fun parseArtistSegments(raw: String): List<ArtistTextSegment> {
+            val cleaned = sanitizeDisplayMetadata(raw) ?: return listOf(ArtistTextSegment("Unknown Artist", true))
+            val result = mutableListOf<ArtistTextSegment>()
+            var lastIndex = 0
+            for (match in ARTIST_DELIMITER_REGEX.findAll(cleaned)) {
+                val part = cleaned.substring(lastIndex, match.range.first).trim()
+                if (part.isNotEmpty()) {
+                    result.add(ArtistTextSegment(part, isArtist = true))
+                }
+                result.add(ArtistTextSegment(match.value, isArtist = false))
+                lastIndex = match.range.last + 1
+            }
+            if (lastIndex < cleaned.length) {
+                val tail = cleaned.substring(lastIndex).trim()
+                if (tail.isNotEmpty()) {
+                    result.add(ArtistTextSegment(tail, isArtist = true))
+                }
+            }
+            return result.ifEmpty { listOf(ArtistTextSegment(cleaned, isArtist = true)) }
+        }
+
+        /**
+         * Returns distinct individual artist names from a track's display artist string.
+         */
+        fun splitArtistNames(raw: String): List<String> {
+            return parseArtistSegments(raw)
+                .filter { it.isArtist }
+                .map { it.text.trim() }
+                .filter { it.isNotEmpty() && !it.equals("Unknown Artist", ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+        }
 
         fun sanitizeDisplayMetadata(raw: String?): String? {
             if (raw.isNullOrBlank()) return null

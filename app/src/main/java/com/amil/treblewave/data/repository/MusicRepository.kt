@@ -90,6 +90,14 @@ class MusicRepository(
     private val _playHistoryRecords = MutableStateFlow(loadPlayHistoryRecords())
     val playHistoryRecords: StateFlow<List<Pair<String, Long>>> = _playHistoryRecords.asStateFlow()
 
+    private val historySyncScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+    @Volatile
+    private var lastHistoryReportedVideoId: String? = null
+    @Volatile
+    private var lastHistoryReportedAtMs: Long = 0L
+
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
         return if (state is AuthState.SignedIn) {
@@ -219,6 +227,25 @@ class MusicRepository(
                 updatedHistory.joinToString(",") { "${it.first}|${it.second}" }
             )
             .apply()
+
+        // Sync listening history directly to YouTube Music (playbackTracking stats endpoint)
+        if (authManager.isSignedIn && track.videoId.isNotBlank()) {
+            val effectiveId = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
+            val isDuplicateWindow = lastHistoryReportedVideoId == effectiveId &&
+                (now - lastHistoryReportedAtMs) < 30_000L
+            if (!isDuplicateWindow) {
+                lastHistoryReportedVideoId = effectiveId
+                lastHistoryReportedAtMs = now
+                historySyncScope.launch {
+                    runCatching {
+                        innerTubeClient.reportPlaybackHistory(
+                            videoId = effectiveId,
+                            durationSeconds = track.durationSeconds
+                        )
+                    }
+                }
+            }
+        }
     }
 
     suspend fun getLocalRecentTracks(): List<Track> {
@@ -1072,12 +1099,13 @@ class MusicRepository(
 
                     val combinedSongs = InnerTubeParser.deduplicateSongsPreferringOfficialAudio(
                         mergeTrackLists(extraSongs, unfiltered.songs)
-                    ).take(20)
+                    ).take(25)
                     val combinedArtists = InnerTubeParser.deduplicateOfficialArtists(
                         (unfiltered.artists + extraArtists).distinctBy { it.artistId }
                     ).take(15)
-                    val combinedAlbums = mergeAlbumLists(unfiltered.albums, extraAlbums)
-                        .take(15)
+                    val baseAlbums = mergeAlbumLists(unfiltered.albums, extraAlbums)
+                    val combinedAlbums = enrichAlbumsWithOtherVersions(baseAlbums, maxInspect = 2)
+                        .take(20)
                     val combinedFeaturedPlaylists = (unfiltered.featuredPlaylists + extraFeaturedPlaylists)
                         .distinctBy { it.playlistId }
                         .take(15)
@@ -1135,13 +1163,11 @@ class MusicRepository(
 
                 SearchFilter.SONGS -> coroutineScope {
                     val filteredDeferred = async {
-                        val root = innerTubeClient.search(
-                            trimmed,
-                            params = InnerTubeClient.SONGS_SEARCH_PARAMS
-                        )
-                        InnerTubeParser.parseSearchResults(
-                            root = root,
-                            filterHint = SearchFilter.SONGS
+                        paginateFilteredSearch(
+                            query = trimmed,
+                            params = InnerTubeClient.SONGS_SEARCH_PARAMS,
+                            filterHint = SearchFilter.SONGS,
+                            maxExtraPages = 3
                         ).songs
                     }
                     val unfilteredDeferred = async {
@@ -1152,8 +1178,6 @@ class MusicRepository(
                     }
                     val filteredSongs = filteredDeferred.await()
                     val unfilteredSongs = unfilteredDeferred.await()
-                    // Prioritize official Songs-filtered ATV tracks, then append any unique official unfiltered tracks
-                    // and deduplicate OMV vs ATV copies of the same song (keeping the official ATV entry).
                     val officialUnfiltered = unfilteredSongs.filter { !it.artistId.isNullOrBlank() || it.isOfficialAudio }
                     val mergedSongs = mergeTrackLists(filteredSongs, officialUnfiltered)
                     SearchResults(
@@ -1162,51 +1186,45 @@ class MusicRepository(
                 }
 
                 SearchFilter.ARTISTS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
+                    val paginated = paginateFilteredSearch(
+                        query = trimmed,
+                        params = InnerTubeClient.ARTISTS_SEARCH_PARAMS,
+                        filterHint = SearchFilter.ARTISTS,
+                        maxExtraPages = 2
                     )
                     SearchResults(
-                        artists = InnerTubeParser.parseSearchResults(
-                            root = root,
-                            filterHint = SearchFilter.ARTISTS
-                        ).artists
+                        artists = InnerTubeParser.deduplicateOfficialArtists(paginated.artists)
                     )
                 }
 
                 SearchFilter.ALBUMS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
+                    val paginated = paginateFilteredSearch(
+                        query = trimmed,
+                        params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
+                        filterHint = SearchFilter.ALBUMS,
+                        maxExtraPages = 2
                     )
                     SearchResults(
-                        albums = InnerTubeParser.parseSearchResults(
-                            root = root,
-                            filterHint = SearchFilter.ALBUMS
-                        ).albums
+                        albums = enrichAlbumsWithOtherVersions(paginated.albums, maxInspect = 4)
                     )
                 }
 
                 SearchFilter.COMMUNITY_PLAYLISTS -> {
-                    val primaryRoot = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
-                    )
-                    val primaryPlaylists = InnerTubeParser.parseSearchResults(
-                        root = primaryRoot,
-                        filterHint = SearchFilter.COMMUNITY_PLAYLISTS
+                    val primary = paginateFilteredSearch(
+                        query = trimmed,
+                        params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
+                        filterHint = SearchFilter.COMMUNITY_PLAYLISTS,
+                        maxExtraPages = 2
                     ).playlists
-                    val effectivePlaylists = if (primaryPlaylists.isNotEmpty()) {
-                        primaryPlaylists
+                    val effectivePlaylists = if (primary.isNotEmpty()) {
+                        primary
                     } else {
                         runCatchingCancellable {
-                            val fallbackRoot = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(
-                                root = fallbackRoot,
-                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS
+                            paginateFilteredSearch(
+                                query = trimmed,
+                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS,
+                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS,
+                                maxExtraPages = 2
                             ).playlists
                         }.getOrDefault(emptyList())
                     }
@@ -1214,54 +1232,45 @@ class MusicRepository(
                 }
 
                 SearchFilter.FEATURED_PLAYLISTS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS
-                    )
-                    val parsed = InnerTubeParser.parseSearchResults(
-                        root = root,
-                        filterHint = SearchFilter.FEATURED_PLAYLISTS
+                    val paginated = paginateFilteredSearch(
+                        query = trimmed,
+                        params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS,
+                        filterHint = SearchFilter.FEATURED_PLAYLISTS,
+                        maxExtraPages = 2
                     )
                     SearchResults(
-                        featuredPlaylists = parsed.featuredPlaylists.ifEmpty { parsed.playlists }
+                        featuredPlaylists = paginated.featuredPlaylists.ifEmpty { paginated.playlists }
                     )
                 }
 
                 SearchFilter.VIDEOS -> {
-                    val root = innerTubeClient.search(
-                        trimmed,
-                        params = InnerTubeClient.VIDEOS_SEARCH_PARAMS
+                    val paginated = paginateFilteredSearch(
+                        query = trimmed,
+                        params = InnerTubeClient.VIDEOS_SEARCH_PARAMS,
+                        filterHint = SearchFilter.VIDEOS,
+                        maxExtraPages = 2
                     )
-                    SearchResults(
-                        videos = InnerTubeParser.parseSearchResults(
-                            root = root,
-                            filterHint = SearchFilter.VIDEOS
-                        ).videos
-                    )
+                    SearchResults(videos = paginated.videos)
                 }
 
                 SearchFilter.PODCASTS -> coroutineScope {
                     val showsDeferred = async {
                         runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(
-                                root = root,
-                                filterHint = SearchFilter.PODCASTS
+                            paginateFilteredSearch(
+                                query = trimmed,
+                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS,
+                                filterHint = SearchFilter.PODCASTS,
+                                maxExtraPages = 2
                             )
                         }.getOrDefault(SearchResults())
                     }
                     val episodesDeferred = async {
                         runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.PODCAST_EPISODES_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(
-                                root = root,
-                                filterHint = SearchFilter.PODCASTS
+                            paginateFilteredSearch(
+                                query = trimmed,
+                                params = InnerTubeClient.PODCAST_EPISODES_SEARCH_PARAMS,
+                                filterHint = SearchFilter.PODCASTS,
+                                maxExtraPages = 2
                             )
                         }.getOrDefault(SearchResults())
                     }
@@ -1319,6 +1328,111 @@ class MusicRepository(
      */
     suspend fun searchTracks(query: String): Result<List<Track>> {
         return searchAll(query, SearchFilter.SONGS).map { it.songs }
+    }
+
+    /**
+     * Fetches the first filtered `/search` page plus up to [maxExtraPages] continuation pages
+     * so filtered tabs (Songs, Albums, Artists, Playlists, Videos, Podcasts) show 60–80+ results.
+     */
+    private suspend fun paginateFilteredSearch(
+        query: String,
+        params: String?,
+        filterHint: SearchFilter,
+        maxExtraPages: Int
+    ): SearchResults {
+        val firstRoot = innerTubeClient.search(query, params = params)
+        val firstParsed = InnerTubeParser.parseSearchResults(root = firstRoot, filterHint = filterHint)
+
+        val songs = firstParsed.songs.toMutableList()
+        val artists = firstParsed.artists.toMutableList()
+        val albums = firstParsed.albums.toMutableList()
+        val playlists = firstParsed.playlists.toMutableList()
+        val featuredPlaylists = firstParsed.featuredPlaylists.toMutableList()
+        val videos = firstParsed.videos.toMutableList()
+        val podcasts = firstParsed.podcasts.toMutableList()
+        val podcastEpisodes = firstParsed.podcastEpisodes.toMutableList()
+
+        val seenSongs = songs.mapTo(mutableSetOf()) { it.videoId }
+        val seenArtists = artists.mapTo(mutableSetOf()) { it.artistId }
+        val seenAlbums = albums.mapTo(mutableSetOf()) { it.playlistId }
+        val seenPlaylists = playlists.mapTo(mutableSetOf()) { it.playlistId }
+        val seenFeatured = featuredPlaylists.mapTo(mutableSetOf()) { it.playlistId }
+        val seenVideos = videos.mapTo(mutableSetOf()) { it.videoId }
+        val seenPodcasts = podcasts.mapTo(mutableSetOf()) { it.playlistId }
+        val seenEpisodes = podcastEpisodes.mapTo(mutableSetOf()) { it.videoId }
+
+        var nextToken = InnerTubeParser.extractContinuationToken(firstRoot)
+        val visitedTokens = mutableSetOf<String>()
+        var page = 0
+        while (!nextToken.isNullOrBlank() && visitedTokens.add(nextToken) && page < maxExtraPages) {
+            page++
+            val nextRoot = runCatchingCancellable {
+                innerTubeClient.searchContinuation(nextToken)
+            }.getOrNull() ?: break
+            val nextParsed = InnerTubeParser.parseSearchResults(root = nextRoot, filterHint = filterHint)
+
+            var addedAny = false
+            nextParsed.songs.forEach { if (seenSongs.add(it.videoId)) { songs.add(it); addedAny = true } }
+            nextParsed.artists.forEach { if (seenArtists.add(it.artistId)) { artists.add(it); addedAny = true } }
+            nextParsed.albums.forEach { if (seenAlbums.add(it.playlistId)) { albums.add(it); addedAny = true } }
+            nextParsed.playlists.forEach { if (seenPlaylists.add(it.playlistId)) { playlists.add(it); addedAny = true } }
+            nextParsed.featuredPlaylists.forEach { if (seenFeatured.add(it.playlistId)) { featuredPlaylists.add(it); addedAny = true } }
+            nextParsed.videos.forEach { if (seenVideos.add(it.videoId)) { videos.add(it); addedAny = true } }
+            nextParsed.podcasts.forEach { if (seenPodcasts.add(it.playlistId)) { podcasts.add(it); addedAny = true } }
+            nextParsed.podcastEpisodes.forEach { if (seenEpisodes.add(it.videoId)) { podcastEpisodes.add(it); addedAny = true } }
+            if (!addedAny) break
+            nextToken = InnerTubeParser.extractContinuationToken(nextRoot)
+        }
+
+        return SearchResults(
+            topResult = firstParsed.topResult,
+            songs = songs,
+            artists = artists,
+            albums = albums,
+            playlists = playlists,
+            featuredPlaylists = featuredPlaylists,
+            videos = videos,
+            podcasts = podcasts,
+            podcastEpisodes = podcastEpisodes
+        )
+    }
+
+    /**
+     * Fetches YouTube Music's `"Other versions"` shelf (e.g., *Relapse*, *Relapse (Deluxe)*,
+     * *Relapse: Refill*) for the top [maxInspect] albums in parallel and places alternate editions
+     * directly in the Search results list so users don't have to open one edition to find another.
+     */
+    private suspend fun enrichAlbumsWithOtherVersions(
+        albums: List<Playlist>,
+        maxInspect: Int
+    ): List<Playlist> = coroutineScope {
+        if (albums.isEmpty() || maxInspect <= 0) return@coroutineScope albums
+        val toInspect = albums.filter { it.playlistId.startsWith("MPREb_") }.take(maxInspect)
+        if (toInspect.isEmpty()) return@coroutineScope albums
+
+        val versionsByParentId = toInspect.map { parent ->
+            async {
+                val others = runCatchingCancellable {
+                    val root = innerTubeClient.browse(parent.playlistId, includeAuth = false)
+                    InnerTubeParser.parseAlbumPage(parent.playlistId, root, fallbackAlbum = parent).otherVersions
+                }.getOrDefault(emptyList())
+                parent.playlistId to others
+            }
+        }.associate { it.await() }
+
+        val enriched = mutableListOf<Playlist>()
+        val seenIds = mutableSetOf<String>()
+        for (album in albums) {
+            if (seenIds.add(album.playlistId)) {
+                enriched.add(album)
+            }
+            versionsByParentId[album.playlistId].orEmpty().forEach { version ->
+                if (seenIds.add(version.playlistId)) {
+                    enriched.add(version.copy(isAlbum = true))
+                }
+            }
+        }
+        enriched
     }
 
     /**
@@ -1433,7 +1547,12 @@ class MusicRepository(
                 playlistDao.clearPlaylistTracks(albumId)
                 playlistDao.upsertPlaylistTrackCrossRefs(crossRefs)
             }
-            parsedPage.copy(tracks = mergedTracks)
+            val customCover = playlistDao.getPlaylistById(albumId)?.thumbnailUrl
+                ?.takeIf { it.startsWith("file://") }
+            parsedPage.copy(
+                thumbnailUrl = customCover ?: parsedPage.thumbnailUrl,
+                tracks = mergedTracks
+            )
         }
 
         if (networkAttempt.isSuccess) {
@@ -1735,6 +1854,9 @@ class MusicRepository(
             // playlists while offline! Always preserve playlists that contain downloaded tracks.
             if (playlistsFetchSucceeded) {
                 val existingPlaylists = playlistDao.getPlaylistsByType(isAlbum = false)
+                val customCoverById = existingPlaylists
+                    .filter { it.thumbnailUrl?.startsWith("file://") == true }
+                    .associate { it.playlistId to it.thumbnailUrl!! }
                 val remoteIds = remotePlaylists.map { it.playlistId }.toSet()
                 val preservedDownloadedPlaylists = existingPlaylists.filter { entity ->
                     entity.playlistId !in remoteIds &&
@@ -1744,7 +1866,14 @@ class MusicRepository(
                 }
                 playlistDao.clearRemotePlaylistsByType(isAlbum = false)
                 if (remotePlaylists.isNotEmpty()) {
-                    playlistDao.upsertPlaylists(remotePlaylists.map { it.toEntity() })
+                    playlistDao.upsertPlaylists(
+                        remotePlaylists.map { pl ->
+                            val custom = customCoverById[pl.playlistId]
+                                ?: customCoverById[pl.playlistId.removePrefix("VL")]
+                                ?: customCoverById["VL${pl.playlistId}"]
+                            (if (custom != null) pl.copy(thumbnailUrl = custom) else pl).toEntity()
+                        }
+                    )
                 }
                 if (preservedDownloadedPlaylists.isNotEmpty()) {
                     playlistDao.upsertPlaylists(preservedDownloadedPlaylists)
@@ -2223,6 +2352,9 @@ class MusicRepository(
                 innerTubeClient.syncAuthenticatedSessionConfig()
             }
 
+            val removeFeedbackTokens = linkedSetOf<String>()
+            val setVideoIdByTrack = linkedMapOf<String, String>()
+
             if (!newLiked) {
                 // Include resolved ATV/OMV counterpart IDs so un-liking removes whichever variant is in LM
                 streamResolver?.getEffectiveCacheKey(track.videoId)
@@ -2232,8 +2364,8 @@ class MusicRepository(
                     ?.filter { it.isNotBlank() && !it.startsWith(Track.LOCAL_TRACK_PREFIX) }
                     ?.let { remoteIds.addAll(it) }
 
-                // Query authenticated /next to extract exact server removeLikeParams, feedbackToken,
-                // and any linked OMV/ATV counterpart videoId for this user's Liked Songs state.
+                // 1. Query authenticated /next to extract exact server removeLikeParams, feedbackToken,
+                // and any linked OMV/ATV counterpart videoId for this track.
                 runCatchingCancellable {
                     val authNextRoot = innerTubeClient.next(
                         videoId = track.videoId,
@@ -2243,10 +2375,32 @@ class MusicRepository(
                     val meta = InnerTubeParser.extractTrackUnlikeMetaFromNext(authNextRoot, track.videoId)
                     remoteIds.addAll(meta.candidateVideoIds)
                     removeLikeParams = meta.removeLikeParams
-                    removeFeedbackToken = meta.removeFeedbackToken
+                    meta.removeFeedbackToken?.takeIf { it.isNotBlank() }?.let { removeFeedbackTokens.add(it) }
                     InnerTubeParser.extractCounterpartAtvVideoId(authNextRoot, track.videoId)
                         ?.takeIf { it.isNotBlank() }
                         ?.let { remoteIds.add(it) }
+                }
+
+                // 2. Scan FEmusic_liked_videos and VLLM to extract authoritative LIBRARY_REMOVE
+                // feedbackTokens and playlistSetVideoId so the song is removed from BOTH Liked Music
+                // and YouTube Music Library -> Songs.
+                coroutineScope {
+                    val likedBrowseDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS, includeAuth = true)
+                            InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(root, remoteIds)
+                        }.getOrNull()
+                    }
+                    val vllmBrowseDeferred = async {
+                        runCatchingCancellable {
+                            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK, includeAuth = true)
+                            InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(root, remoteIds)
+                        }.getOrNull()
+                    }
+                    listOfNotNull(likedBrowseDeferred.await(), vllmBrowseDeferred.await()).forEach { (tokens, setIds) ->
+                        removeFeedbackTokens.addAll(tokens)
+                        setVideoIdByTrack.putAll(setIds)
+                    }
                 }
 
                 for (id in remoteIds) {
@@ -2260,9 +2414,9 @@ class MusicRepository(
             var anySucceeded = false
             var lastError: Throwable? = null
 
-            if (!newLiked && !removeFeedbackToken.isNullOrBlank()) {
+            if (!newLiked && removeFeedbackTokens.isNotEmpty()) {
                 val fbRes = runCatchingCancellable {
-                    innerTubeClient.sendFeedback(listOf(removeFeedbackToken!!))
+                    innerTubeClient.sendFeedback(removeFeedbackTokens.toList())
                 }
                 if (fbRes.isSuccess) {
                     anySucceeded = true
@@ -2290,13 +2444,41 @@ class MusicRepository(
                     lastError = res.exceptionOrNull()
                 }
 
-                // Secondary backup: explicitly remove from Liked Music playlist ("LM") when un-liking
+                // Secondary backup: explicitly remove from Liked Music playlist ("LM") using exact setVideoId when available
                 if (!newLiked) {
+                    val setId = setVideoIdByTrack[vid]
                     val lmRes = runCatchingCancellable {
-                        innerTubeClient.removeTrackFromPlaylistRemote("LM", vid)
+                        innerTubeClient.removeTrackFromPlaylistRemote("LM", vid, setVideoId = setId)
                     }
                     if (lmRes.isSuccess) {
                         anySucceeded = true
+                    }
+                }
+            }
+
+            // When unliking a song, if NO other liked songs remain from this track's artist,
+            // also remove the artist from local & YouTube Music library so orphaned artist entries don't linger.
+            if (!newLiked) {
+                runCatchingCancellable {
+                    val remainingLiked = trackDao.getLikedTrackEntities().map(TrackEntity::toDomain)
+                    val targetArtistId = track.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotBlank() }
+                    val primaryArtistLower = track.cleanArtist
+                        .split(",", "&", "feat.", "ft.", "•")
+                        .firstOrNull()?.trim()?.lowercase().orEmpty()
+                    val stillHasLikedSongForArtist = remainingLiked.any { other ->
+                        val otherAid = other.artistId?.removePrefix("MPLA")?.trim()
+                        val matchesId = targetArtistId != null && otherAid == targetArtistId
+                        val matchesName = primaryArtistLower.isNotBlank() &&
+                            other.cleanArtist.lowercase().contains(primaryArtistLower)
+                        matchesId || matchesName
+                    }
+                    if (!stillHasLikedSongForArtist && targetArtistId != null) {
+                        val subscribed = artistDao.getArtistById(targetArtistId)
+                        if (subscribed != null) {
+                            recentlyUnsubscribedArtistAtMs[targetArtistId] = System.currentTimeMillis()
+                            artistDao.deleteArtistById(targetArtistId)
+                            unsubscribeArtistRemoteBestEffort(targetArtistId)
+                        }
                     }
                 }
             }
@@ -2674,14 +2856,45 @@ class MusicRepository(
     suspend fun renamePlaylist(
         playlist: Playlist,
         newTitle: String
+    ): Result<Unit> = editPlaylistDetails(
+        playlist = playlist,
+        newTitle = newTitle,
+        newDescription = null,
+        customCoverUri = null
+    )
+
+    /**
+     * Updates a playlist's title, optional description, and optional custom cover image
+     * in Room + local offline artwork store, and syncs title + description to YouTube Music.
+     */
+    suspend fun editPlaylistDetails(
+        playlist: Playlist,
+        newTitle: String,
+        newDescription: String? = null,
+        customCoverUri: android.net.Uri? = null
     ): Result<Unit> = runCatchingCancellable {
         val trimmed = newTitle.trim()
         require(trimmed.isNotEmpty()) { "Playlist name cannot be empty" }
-        playlistDao.updatePlaylistTitle(playlist.playlistId, trimmed)
+        val savedCoverUrl = if (customCoverUri != null) {
+            artworkLoader?.saveCustomPlaylistCover(playlist.playlistId, customCoverUri)
+        } else {
+            null
+        }
+        val cleanDescription = newDescription?.trim()
+        playlistDao.updatePlaylistDetails(
+            playlistId = playlist.playlistId,
+            newTitle = trimmed,
+            newSubtitle = cleanDescription?.takeIf { it.isNotEmpty() },
+            newThumbnailUrl = savedCoverUrl
+        )
 
         if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
             runCatchingCancellable {
-                innerTubeClient.renamePlaylistRemote(playlist.playlistId, trimmed)
+                innerTubeClient.renamePlaylistRemote(
+                    playlistId = playlist.playlistId,
+                    newTitle = trimmed,
+                    newDescription = cleanDescription
+                )
             }
         }
     }
@@ -3121,6 +3334,7 @@ class MusicRepository(
         return when {
             playlistId.startsWith("VL") ||
                 playlistId.startsWith("MPREb_") ||
+                playlistId.startsWith("MPSP") ||
                 playlistId.startsWith("UC") ||
                 playlistId.startsWith("FE") -> playlistId
             else -> "VL$playlistId"

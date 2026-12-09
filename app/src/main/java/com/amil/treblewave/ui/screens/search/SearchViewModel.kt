@@ -640,7 +640,7 @@ class SearchViewModel(
 
     fun playAllTracks(tracks: List<Track>) {
         val first = tracks.firstOrNull() ?: return
-        playerConnection.playTrack(track = first, queue = tracks)
+        playerConnection.playTrack(track = first, queue = tracks, preserveShuffle = false)
     }
 
     fun shuffleAllTracks(tracks: List<Track>) {

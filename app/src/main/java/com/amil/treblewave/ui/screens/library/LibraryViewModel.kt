@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.screens.library
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,7 @@ import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.local.entity.PlaylistTrackCrossRef
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.repository.TrackDownloadProgress
@@ -79,7 +81,8 @@ class LibraryViewModel(
     private val downloadRepository: DownloadRepository,
     private val authManager: AuthManager,
     private val playerConnection: PlayerConnection,
-    private val artworkLoader: ArtworkLoader
+    private val artworkLoader: ArtworkLoader,
+    private val appPreferences: AppPreferences
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -113,6 +116,8 @@ class LibraryViewModel(
     val playlistLastListened: StateFlow<Map<String, Long>> = musicRepository.playlistLastListened
     val recentVideoIds: StateFlow<List<String>> = musicRepository.recentVideoIds
     val downloadedCollectionIds: StateFlow<Set<String>> = musicRepository.downloadedCollectionIds
+    val pinnedPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedPlaylistIds
+    val pinnedDownloadPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedDownloadPlaylistIds
 
     private var hasAutoSyncedSession = false
     private var detailJob: Job? = null
@@ -535,6 +540,50 @@ class LibraryViewModel(
         }
     }
 
+    fun editPlaylistDetails(
+        playlist: Playlist,
+        newTitle: String,
+        newDescription: String?,
+        customCoverUri: Uri?
+    ) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        val descTrimmed = newDescription?.trim()
+        viewModelScope.launch {
+            val result = musicRepository.editPlaylistDetails(
+                playlist = playlist,
+                newTitle = trimmed,
+                newDescription = descTrimmed,
+                customCoverUri = customCoverUri
+            )
+            result.onSuccess { updated ->
+                _uiState.update { state ->
+                    val updatedStack = state.detailStack.map { dest ->
+                        if (dest is SearchDetailDestination.Album &&
+                            dest.albumItem.playlistId == playlist.playlistId
+                        ) {
+                            dest.copy(
+                                albumItem = updated,
+                                page = dest.page?.copy(
+                                    title = updated.title,
+                                    description = descTrimmed?.takeIf { it.isNotBlank() } ?: dest.page.description,
+                                    thumbnailUrl = updated.thumbnailUrl ?: dest.page.thumbnailUrl
+                                )
+                            )
+                        } else {
+                            dest
+                        }
+                    }
+                    state.copy(detailStack = updatedStack)
+                }
+            }
+        }
+    }
+
+    fun togglePinPlaylist(playlistId: String, inDownloads: Boolean): Boolean? {
+        return appPreferences.togglePinPlaylist(playlistId, inDownloads)
+    }
+
     fun deletePlaylist(playlist: Playlist) {
         viewModelScope.launch {
             val result = musicRepository.deletePlaylist(playlist)
@@ -619,11 +668,16 @@ class LibraryViewModel(
         }
     }
 
-    fun playTrack(track: Track, queue: List<Track>) {
+    fun playTrack(track: Track, queue: List<Track>, preserveShuffle: Boolean = true) {
         (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
             musicRepository.recordPlaylistListened(it.albumItem.playlistId)
         }
-        playerConnection.playTrack(track = track, queue = queue)
+        playerConnection.playTrack(track = track, queue = queue, preserveShuffle = preserveShuffle)
+    }
+
+    fun playAllTracks(tracks: List<Track>) {
+        val first = tracks.firstOrNull() ?: return
+        playTrack(track = first, queue = tracks, preserveShuffle = false)
     }
 
     fun shuffleTracks(tracks: List<Track>) {
@@ -717,7 +771,8 @@ class LibraryViewModel(
             downloadRepository: DownloadRepository,
             authManager: AuthManager,
             playerConnection: PlayerConnection,
-            artworkLoader: ArtworkLoader
+            artworkLoader: ArtworkLoader,
+            appPreferences: AppPreferences
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -726,7 +781,8 @@ class LibraryViewModel(
                     downloadRepository = downloadRepository,
                     authManager = authManager,
                     playerConnection = playerConnection,
-                    artworkLoader = artworkLoader
+                    artworkLoader = artworkLoader,
+                    appPreferences = appPreferences
                 ) as T
             }
         }

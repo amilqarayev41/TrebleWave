@@ -121,6 +121,7 @@ class AppContainer(context: Context) {
             context = appContext,
             artworkLoader = artworkLoader,
             streamResolver = streamResolver,
+            appPreferences = appPreferences,
             onTrackPlayed = { track ->
                 musicRepository.recordRecentTrack(track)
             },

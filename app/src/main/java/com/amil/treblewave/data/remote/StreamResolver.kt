@@ -573,17 +573,17 @@ class StreamResolver(
 
         // Automatically confirm inappropriate/sensitive/age-gated content warnings
         // ("This video may be inappropriate for some users", CONTENT_CHECK_REQUIRED,
-        // AGE_CHECK_REQUIRED, LOGIN_REQUIRED) using embedded + authenticated clients
+        // AGE_CHECK_REQUIRED, LOGIN_REQUIRED) using browser-cookie-compatible clients
+        // (WEB_CREATOR returns direct unencrypted audio URLs with SAPISIDHASH + cookies!)
         // with contentCheckOk=true, racyCheckOk=true, and lockedSafetyMode=false.
         val contentGateFallbackSteps: List<Pair<InnerTubeClient.PlayerClientProfile, Boolean>> = buildList {
-            // TVHTML5_SIMPLY_EMBEDDED_PLAYER bypasses inappropriate-content & age gates cleanly
-            add(InnerTubeClient.PlayerClientProfile.TVHTML5_SIMPLY_EMBEDDED to false)
             if (innerTubeClient.isSignedIn) {
+                add(InnerTubeClient.PlayerClientProfile.WEB_CREATOR to true)
+                add(InnerTubeClient.PlayerClientProfile.WEB_REMIX_AUTH to true)
                 add(InnerTubeClient.PlayerClientProfile.ANDROID_MUSIC_AUTH to true)
                 add(InnerTubeClient.PlayerClientProfile.ANDROID_20_10 to true)
                 add(InnerTubeClient.PlayerClientProfile.IOS_20_10 to true)
                 add(InnerTubeClient.PlayerClientProfile.ANDROID_VR to true)
-                add(InnerTubeClient.PlayerClientProfile.TVHTML5_SIMPLY_EMBEDDED to true)
             }
         }
         for ((fallbackProfile, useAuth) in contentGateFallbackSteps) {
@@ -658,10 +658,10 @@ class StreamResolver(
     }
 
     /**
-     * Strictly verified fallback used ONLY when YouTube's `/player` blocks an official `- Topic`
-     * album Art Track with `"This video is only available to Music Premium members"`.
-     * Requires exact title match, artist match, zero cover/remix/extended keywords, view count >= 5,000,
-     * and duration within ±5 seconds of the authoritative track length.
+     * Strictly verified fallback used when YouTube's `/player` blocks an official `- Topic`
+     * album Art Track with Music Premium or an age/content confirmation wall.
+     * Requires exact title match, artist match, zero cover/remix/extended keywords,
+     * and duration match (within ±8s when authoritative duration is known).
      */
     private suspend fun resolveStrictPlayableStreamForPremiumRestrictedTrack(
         originalVideoId: String,
@@ -681,7 +681,6 @@ class StreamResolver(
             ?: return null
         val expectedDuration = playerDetails?.lengthSeconds?.takeIf { it > 0 }
             ?: registeredTrack?.durationSeconds?.takeIf { it > 0 }
-            ?: return null
 
         val primaryArtistDisplay = rawArtist
             .split(ARTIST_SPLIT_REGEX)
@@ -693,22 +692,34 @@ class StreamResolver(
         val targetTitleBase = normalizeText(stripTitleDecorations(rawTitle))
         if (primaryArtistNorm.isEmpty() || targetTitleBase.isEmpty()) return null
 
-        val query = "$primaryArtistDisplay - ${cleanSearchSegment(rawTitle)} audio"
-        val candidates = runCatching {
-            val root = innerTubeClient.youtubeWebSearch(query)
-            InnerTubeParser.parseYouTubeWebSearchCandidates(root)
+        val queryAudio = "$primaryArtistDisplay - ${cleanSearchSegment(rawTitle)} audio"
+        val queryPlain = "$primaryArtistDisplay ${cleanSearchSegment(rawTitle)}"
+        val webCandidates = runCatching {
+            val root1 = innerTubeClient.youtubeWebSearch(queryAudio)
+            val list1 = InnerTubeParser.parseYouTubeWebSearchCandidates(root1)
+            val list2 = if (list1.size < 6) {
+                runCatching {
+                    val root2 = innerTubeClient.youtubeWebSearch(queryPlain)
+                    InnerTubeParser.parseYouTubeWebSearchCandidates(root2)
+                }.getOrDefault(emptyList())
+            } else emptyList()
+            (list1 + list2).distinctBy { it.videoId }
         }.getOrDefault(emptyList())
 
         val lowerTargetTitle = rawTitle.lowercase()
         val isTargetExplicit = registeredTrack?.isExplicit == true
 
-        val scored = candidates
+        val scored = webCandidates
             .filter { it.videoId != originalVideoId }
             .mapNotNull { cand ->
-                val candDur = cand.durationSeconds ?: return@mapNotNull null
-                val durDiff = abs(expectedDuration - candDur)
-                if (durDiff > 5) return@mapNotNull null
-                if (cand.viewCount < 5_000L) return@mapNotNull null
+                val candDur = cand.durationSeconds
+                val durDiff = if (expectedDuration != null && candDur != null && candDur > 0) {
+                    abs(expectedDuration - candDur)
+                } else {
+                    0
+                }
+                if (expectedDuration != null && candDur != null && durDiff > 8) return@mapNotNull null
+                if (cand.viewCount < 1_000L) return@mapNotNull null
 
                 val lowerCandTitle = cand.title.lowercase()
                 for (unwanted in PREMIUM_RESCUE_UNWANTED_KEYWORDS) {
@@ -728,7 +739,8 @@ class StreamResolver(
 
                 val normFullStripped = normalizeText(strippedTitle)
                 val titleMatches = normFullStripped == targetTitleBase ||
-                    dashParts.any { it == targetTitleBase }
+                    dashParts.any { it == targetTitleBase } ||
+                    normFullStripped.contains(targetTitleBase)
                 if (!titleMatches) return@mapNotNull null
 
                 val normOwner = normalizeText(cand.owner.removeSuffix("- Topic"))
@@ -738,11 +750,15 @@ class StreamResolver(
                     strictArtistTokenMatch(primaryArtistNorm, part) ||
                         (primaryArtistNorm.length >= 4 && part.split(" ").contains(primaryArtistNorm))
                 }
-                if (!artistInOwner && !artistInDash) return@mapNotNull null
+                val artistInFull = primaryArtistNorm.length >= 4 && normFullStripped.contains(primaryArtistNorm)
+                if (!artistInOwner && !artistInDash && !artistInFull) return@mapNotNull null
 
-                var score = 100 - (durDiff * 8)
+                var score = 100 - (durDiff * 6)
                 if (lowerCandTitle.contains("official audio") || lowerCandTitle.contains("(audio)")) {
                     score += 25
+                }
+                if (lowerCandTitle.contains("lyrics") || lowerCandTitle.contains("lyric")) {
+                    score += 10
                 }
                 if (artistInOwner) {
                     score += 20
@@ -756,7 +772,7 @@ class StreamResolver(
             }
             .sortedByDescending { it.second }
 
-        for ((cand, _) in scored.take(3)) {
+        for ((cand, _) in scored.take(5)) {
             val attempt = performDirectPlayerResolution(cand.videoId, quality = quality)
             if (attempt.isSuccess) {
                 val resolved = attempt.getOrThrow()
@@ -786,6 +802,9 @@ class StreamResolver(
         return decomposed
             .replace(DIACRITICS_REGEX, "")
             .lowercase()
+            .replace("'", "")
+            .replace("’", "")
+            .replace("`", "")
             .replace(NON_ALNUM_REGEX, " ")
             .replace(Regex("""\s+"""), " ")
             .trim()

@@ -42,6 +42,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.DownloadState
@@ -80,6 +81,7 @@ fun TrackListItem(
     trackNumber: Int? = null,
     showThumbnail: Boolean = true,
     showDivider: Boolean = false,
+    endPadding: Dp = 16.dp,
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
@@ -176,7 +178,7 @@ fun TrackListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = endPadding, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trackNumber != null) {

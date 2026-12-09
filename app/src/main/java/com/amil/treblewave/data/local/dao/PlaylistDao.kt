@@ -37,6 +37,15 @@ interface PlaylistDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE playlists SET title = :newTitle, subtitle = COALESCE(:newSubtitle, subtitle), thumbnailUrl = COALESCE(:newThumbnailUrl, thumbnailUrl), updatedAtEpochMs = :updatedAt WHERE playlistId = :playlistId")
+    suspend fun updatePlaylistDetails(
+        playlistId: String,
+        newTitle: String,
+        newSubtitle: String? = null,
+        newThumbnailUrl: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("UPDATE playlists SET trackCount = :trackCount, thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl), updatedAtEpochMs = :updatedAt WHERE playlistId = :playlistId")
     suspend fun updatePlaylistMeta(
         playlistId: String,

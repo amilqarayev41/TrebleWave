@@ -46,7 +46,7 @@ class DownloadsViewModel(
             state == DownloadState.DOWNLOADED
         }
         val first = playable.firstOrNull() ?: return
-        playerConnection.playTrack(track = first, queue = playable)
+        playerConnection.playTrack(track = first, queue = playable, preserveShuffle = false)
     }
 
     fun toggleLike(track: Track) {

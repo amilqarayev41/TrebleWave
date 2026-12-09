@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -67,7 +71,6 @@ import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
-import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
@@ -88,16 +91,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class SettingsPickerDialog {
     WIFI_QUALITY,
     MOBILE_QUALITY,
     DOWNLOAD_QUALITY,
-    AUDIO_CACHE_LIMIT,
-    IMAGE_CACHE_LIMIT,
     THEME_MODE,
     NOW_PLAYING_BG_STYLE,
-    LYRICS_PROVIDER,
     APP_LANGUAGE
 }
 
@@ -296,44 +297,6 @@ fun ProfileSettingsScreen(
             )
         }
 
-        SettingsPickerDialog.AUDIO_CACHE_LIMIT -> {
-            OptionPickerModal(
-                title = strings.audioCacheLimitTitle,
-                options = UserSettings.AUDIO_CACHE_OPTIONS_MB.map { mb ->
-                    val label = UserSettings.formatCacheLimitMb(mb)
-                    val sub = if (mb <= 0) "Never auto-evict streamed tracks" else "Auto-evicts oldest streams above $label"
-                    Triple(mb, label, sub)
-                },
-                selected = settings.audioCacheLimitMb,
-                closeLabel = strings.actionClose,
-                onSelect = { mb ->
-                    appPreferences.setAudioCacheLimitMb(mb)
-                    val newLimitBytes = if (mb <= 0) Long.MAX_VALUE else mb.toLong() * 1024L * 1024L
-                    downloadRepository.applyAudioCacheLimit(newLimitBytes)
-                    activePickerDialog = null
-                },
-                onDismiss = { activePickerDialog = null }
-            )
-        }
-
-        SettingsPickerDialog.IMAGE_CACHE_LIMIT -> {
-            OptionPickerModal(
-                title = strings.imageCacheLimitTitle,
-                options = UserSettings.IMAGE_CACHE_OPTIONS_MB.map { mb ->
-                    val label = UserSettings.formatCacheLimitMb(mb)
-                    Triple(mb, label, strings.imageCacheLimitSubtitle)
-                },
-                selected = settings.imageCacheLimitMb,
-                closeLabel = strings.actionClose,
-                onSelect = { mb ->
-                    appPreferences.setImageCacheLimitMb(mb)
-                    downloadRepository.applyImageCacheLimit(mb.toLong() * 1024L * 1024L)
-                    activePickerDialog = null
-                },
-                onDismiss = { activePickerDialog = null }
-            )
-        }
-
         SettingsPickerDialog.THEME_MODE -> {
             ThemePickerModal(
                 title = strings.themeModeTitle,
@@ -359,22 +322,6 @@ fun ProfileSettingsScreen(
                 closeLabel = strings.actionClose,
                 onSelect = { style ->
                     appPreferences.setNowPlayingBackgroundStyle(style)
-                    activePickerDialog = null
-                },
-                onDismiss = { activePickerDialog = null }
-            )
-        }
-
-        SettingsPickerDialog.LYRICS_PROVIDER -> {
-            OptionPickerModal(
-                title = strings.lyricsProviderTitle,
-                options = LyricsProvider.entries.map {
-                    Triple(it, it.label, it.subtitle)
-                },
-                selected = settings.lyricsProvider,
-                closeLabel = strings.actionClose,
-                onSelect = { provider ->
-                    appPreferences.setLyricsProvider(provider)
                     activePickerDialog = null
                 },
                 onDismiss = { activePickerDialog = null }
@@ -459,16 +406,16 @@ fun ProfileSettingsScreen(
     }
 
     // --- Main Scrollable Material Design 3 Profile & Settings UI ---
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(cs.background)
-            .statusBarsPadding()
             .verticalScroll(scrollState)
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = 14.dp,
+                top = statusBarTopPadding + 14.dp,
                 bottom = floatingBottomInset + 28.dp
             ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -554,8 +501,7 @@ fun ProfileSettingsScreen(
             )
             SettingsRowDivider()
             val eqSubtitle = if (settings.eqEnabled) {
-                val preampSign = if (settings.eqPreampDb >= 0f) "+" else ""
-                "${settings.eqPresetName} • ${strings.equalizerPreampLabel} $preampSign${String.format(Locale.US, "%.1f", settings.eqPreampDb)} dB"
+                settings.eqPresetName
             } else {
                 strings.equalizerSubtitleOff
             }
@@ -565,14 +511,6 @@ fun ProfileSettingsScreen(
                 subtitle = eqSubtitle,
                 valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
                 onClick = { showEqualizerScreen = true }
-            )
-            SettingsRowDivider()
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Lyrics,
-                title = strings.lyricsProviderTitle,
-                subtitle = settings.lyricsProvider.subtitle,
-                valueLabel = settings.lyricsProvider.label,
-                onClick = { activePickerDialog = SettingsPickerDialog.LYRICS_PROVIDER }
             )
         }
 
@@ -594,20 +532,14 @@ fun ProfileSettingsScreen(
                 onCheckedChange = appPreferences::setDownloadOverWifiOnly
             )
             SettingsRowDivider()
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Storage,
-                title = strings.audioCacheLimitTitle,
-                subtitle = strings.audioCacheLimitSubtitle,
-                valueLabel = settings.audioCacheLimitLabel,
-                onClick = { activePickerDialog = SettingsPickerDialog.AUDIO_CACHE_LIMIT }
-            )
-            SettingsRowDivider()
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Album,
-                title = strings.imageCacheLimitTitle,
-                subtitle = strings.imageCacheLimitSubtitle,
-                valueLabel = settings.imageCacheLimitLabel,
-                onClick = { activePickerDialog = SettingsPickerDialog.IMAGE_CACHE_LIMIT }
+            CacheSizeLimitSliderBlock(
+                currentLimitMb = settings.totalCacheLimitMb,
+                onSelectLimitMb = { selectedMb ->
+                    appPreferences.setTotalCacheLimitMb(selectedMb)
+                    val updated = appPreferences.settings.value
+                    downloadRepository.applyAudioCacheLimit(updated.audioCacheLimitBytes)
+                    downloadRepository.applyImageCacheLimit(updated.imageCacheLimitBytes)
+                }
             )
             SettingsRowDivider()
 
@@ -1124,6 +1056,113 @@ private fun SettingsChoiceRow(
                 contentDescription = null,
                 tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CacheSizeLimitSliderBlock(
+    currentLimitMb: Int,
+    onSelectLimitMb: (Int) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val options = UserSettings.CACHE_SIZE_OPTIONS_MB
+    val normalizedMb = UserSettings.nearestCacheOptionMb(currentLimitMb)
+    val initialIndex = options.indexOf(normalizedMb).coerceAtLeast(0)
+    var sliderPosition by remember(initialIndex) { mutableStateOf(initialIndex.toFloat()) }
+    val activeIndex = sliderPosition.roundToInt().coerceIn(0, options.lastIndex)
+    val activeMb = options[activeIndex]
+    val activeLabel = UserSettings.formatCacheLimitMb(activeMb)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconBadge(icon = MaterialSymbolsRounded.Storage)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Cache size limit",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (activeMb <= 0) {
+                        "Audio & image cache • Never auto-evict"
+                    } else {
+                        "Combined audio & image cache"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(cs.secondaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = activeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSecondaryContainer,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        Slider(
+            value = sliderPosition,
+            onValueChange = { newValue ->
+                sliderPosition = newValue
+                val snapped = newValue.roundToInt().coerceIn(0, options.lastIndex)
+                val targetMb = options[snapped]
+                if (targetMb != currentLimitMb) {
+                    onSelectLimitMb(targetMb)
+                }
+            },
+            valueRange = 0f..options.lastIndex.toFloat(),
+            steps = (options.size - 2).coerceAtLeast(0),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "256 MB",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = "2 GB",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = "5 GB",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = "Unlimited",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
             )
         }
     }

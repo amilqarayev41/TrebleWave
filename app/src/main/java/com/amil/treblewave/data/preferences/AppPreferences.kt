@@ -187,13 +187,14 @@ data class UserSettings(
     val wifiQuality: AudioQuality = AudioQuality.HIGH,
     val mobileQuality: AudioQuality = AudioQuality.MEDIUM,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
-    val downloadOverWifiOnly: Boolean = false,
+    val downloadOverWifiOnly: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val volumeNormalization: Boolean = false,
     val skipSilence: Boolean = false,
     val autoResumeBluetooth: Boolean = false,
-    val audioCacheLimitMb: Int = 512, // 256, 512, 1024, 2048, -1 (Unlimited)
-    val imageCacheLimitMb: Int = 250, // 100, 250, 500
+    val totalCacheLimitMb: Int = 1024, // 256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1 (Unlimited)
+    val audioCacheLimitMb: Int = 870,
+    val imageCacheLimitMb: Int = 154,
     val appearanceMode: AppAppearanceMode = AppAppearanceMode.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.DYNAMIC_YOU,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
@@ -209,25 +210,34 @@ data class UserSettings(
     val eqPreampDb: Float = 0f
 ) {
     val audioCacheLimitBytes: Long
-        get() = if (audioCacheLimitMb <= 0) Long.MAX_VALUE else audioCacheLimitMb.toLong() * 1024L * 1024L
+        get() = if (totalCacheLimitMb <= 0) Long.MAX_VALUE else ((totalCacheLimitMb * 85L) / 100L).coerceAtLeast(128L) * 1024L * 1024L
 
     val imageCacheLimitBytes: Long
-        get() = imageCacheLimitMb.coerceAtLeast(50).toLong() * 1024L * 1024L
+        get() = if (totalCacheLimitMb <= 0) Long.MAX_VALUE else ((totalCacheLimitMb * 15L) / 100L).coerceAtLeast(64L) * 1024L * 1024L
+
+    val totalCacheLimitLabel: String
+        get() = formatCacheLimitMb(totalCacheLimitMb)
 
     val audioCacheLimitLabel: String
-        get() = formatCacheLimitMb(audioCacheLimitMb)
+        get() = formatCacheLimitMb(totalCacheLimitMb)
 
     val imageCacheLimitLabel: String
-        get() = formatCacheLimitMb(imageCacheLimitMb)
+        get() = formatCacheLimitMb(totalCacheLimitMb)
 
     companion object {
-        val AUDIO_CACHE_OPTIONS_MB = listOf(256, 512, 1024, 2048, -1)
+        val CACHE_SIZE_OPTIONS_MB = listOf(256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1)
+        val AUDIO_CACHE_OPTIONS_MB = CACHE_SIZE_OPTIONS_MB
         val IMAGE_CACHE_OPTIONS_MB = listOf(100, 250, 500)
 
         fun formatCacheLimitMb(limitMb: Int): String = when {
             limitMb <= 0 -> "Unlimited"
             limitMb >= 1024 && limitMb % 1024 == 0 -> "${limitMb / 1024} GB"
             else -> "$limitMb MB"
+        }
+
+        fun nearestCacheOptionMb(rawMb: Int): Int {
+            if (rawMb <= 0) return -1
+            return CACHE_SIZE_OPTIONS_MB.filter { it > 0 }.minByOrNull { kotlin.math.abs(it - rawMb) } ?: 1024
         }
     }
 }
@@ -263,6 +273,57 @@ class AppPreferences(context: Context) {
     private val _downloadedCollectionIds = MutableStateFlow(loadDownloadedCollectionIds())
     val downloadedCollectionIds: StateFlow<Set<String>> = _downloadedCollectionIds.asStateFlow()
 
+    private val _pinnedPlaylistIds = MutableStateFlow(loadOrderedStringList(KEY_PINNED_PLAYLIST_IDS))
+    val pinnedPlaylistIds: StateFlow<List<String>> = _pinnedPlaylistIds.asStateFlow()
+
+    private val _pinnedDownloadPlaylistIds = MutableStateFlow(loadOrderedStringList(KEY_PINNED_DOWNLOAD_PLAYLIST_IDS))
+    val pinnedDownloadPlaylistIds: StateFlow<List<String>> = _pinnedDownloadPlaylistIds.asStateFlow()
+
+    private val _rememberedShuffleEnabled = MutableStateFlow(prefs.getBoolean(KEY_REMEMBERED_SHUFFLE, false))
+    val rememberedShuffleEnabled: StateFlow<Boolean> = _rememberedShuffleEnabled.asStateFlow()
+
+    fun setRememberedShuffleEnabled(enabled: Boolean) {
+        if (_rememberedShuffleEnabled.value == enabled) return
+        _rememberedShuffleEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_REMEMBERED_SHUFFLE, enabled).apply()
+    }
+
+    private fun loadOrderedStringList(key: String): List<String> {
+        val raw = prefs.getString(key, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_PINNED_PLAYLISTS)
+    }
+
+    fun isPlaylistPinned(playlistId: String, inDownloads: Boolean): Boolean {
+        val canonical = playlistId.removePrefix("VL").trim()
+        val list = if (inDownloads) _pinnedDownloadPlaylistIds.value else _pinnedPlaylistIds.value
+        return list.any { it == canonical }
+    }
+
+    /**
+     * Pins or unpins [playlistId] in either Playlists or Downloads (up to [MAX_PINNED_PLAYLISTS] = 5 each).
+     * Returns `true` if now pinned, `false` if unpinned, or `null` if the 5-pin limit is already reached.
+     */
+    fun togglePinPlaylist(playlistId: String, inDownloads: Boolean): Boolean? {
+        val canonical = playlistId.removePrefix("VL").trim()
+        if (canonical.isEmpty()) return false
+        val flow = if (inDownloads) _pinnedDownloadPlaylistIds else _pinnedPlaylistIds
+        val prefKey = if (inDownloads) KEY_PINNED_DOWNLOAD_PLAYLIST_IDS else KEY_PINNED_PLAYLIST_IDS
+        val current = flow.value
+        return if (canonical in current) {
+            val updated = current.filterNot { it == canonical }
+            flow.value = updated
+            prefs.edit().putString(prefKey, updated.joinToString(",")).apply()
+            false
+        } else {
+            if (current.size >= MAX_PINNED_PLAYLISTS) return null
+            val updated = current + canonical
+            flow.value = updated
+            prefs.edit().putString(prefKey, updated.joinToString(",")).apply()
+            true
+        }
+    }
+
     private fun loadDownloadedCollectionIds(): Set<String> {
         val raw = prefs.getStringSet(KEY_DOWNLOADED_COLLECTION_IDS, emptySet()).orEmpty()
         return raw.map { it.removePrefix("VL").trim() }.filter { it.isNotEmpty() }.toSet()
@@ -297,6 +358,15 @@ class AppPreferences(context: Context) {
     }
 
     private fun loadSettings(): UserSettings {
+        val legacyAudio = prefs.getInt(KEY_AUDIO_CACHE_LIMIT_MB, 512)
+        val legacyImage = prefs.getInt(KEY_IMAGE_CACHE_LIMIT_MB, 250)
+        val totalCache = if (prefs.contains(KEY_TOTAL_CACHE_LIMIT_MB)) {
+            prefs.getInt(KEY_TOTAL_CACHE_LIMIT_MB, 1024)
+        } else if (legacyAudio <= 0) {
+            -1
+        } else {
+            UserSettings.nearestCacheOptionMb(legacyAudio + legacyImage)
+        }
         return UserSettings(
             wifiQuality = AudioQuality.fromNameOrDefault(
                 prefs.getString(KEY_WIFI_QUALITY, null),
@@ -310,13 +380,14 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_DOWNLOAD_QUALITY, null),
                 AudioQuality.HIGH
             ),
-            downloadOverWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, false),
+            downloadOverWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, true),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
             volumeNormalization = prefs.getBoolean(KEY_VOLUME_NORMALIZATION, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
-            audioCacheLimitMb = prefs.getInt(KEY_AUDIO_CACHE_LIMIT_MB, 512),
-            imageCacheLimitMb = prefs.getInt(KEY_IMAGE_CACHE_LIMIT_MB, 250),
+            totalCacheLimitMb = totalCache,
+            audioCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 85) / 100).coerceAtLeast(128),
+            imageCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 15) / 100).coerceAtLeast(64),
             appearanceMode = AppAppearanceMode.fromNameOrDefault(
                 prefs.getString(KEY_APPEARANCE_MODE, null),
                 AppAppearanceMode.SYSTEM
@@ -342,14 +413,15 @@ class AppPreferences(context: Context) {
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
                 ?: TenBandEqPreset.FLAT.presetName,
             eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
-            eqPreampDb = prefs.getFloat(KEY_EQ_PREAMP_DB, 0f).coerceIn(-6f, 6f)
+            eqPreampDb = 0f
         )
     }
 
     private fun persistSettings(updated: UserSettings) {
         val enforced = updated.copy(
             dynamicNowPlayingColors = true,
-            highResArtwork = true
+            highResArtwork = true,
+            eqPreampDb = 0f
         )
         prefs.edit()
             .putString(KEY_WIFI_QUALITY, enforced.wifiQuality.name)
@@ -360,6 +432,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
             .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
+            .putInt(KEY_TOTAL_CACHE_LIMIT_MB, enforced.totalCacheLimitMb)
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
             .putString(KEY_APPEARANCE_MODE, enforced.appearanceMode.name)
@@ -374,7 +447,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
             .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
-            .putFloat(KEY_EQ_PREAMP_DB, enforced.eqPreampDb.coerceIn(-6f, 6f))
+            .putFloat(KEY_EQ_PREAMP_DB, 0f)
             .apply()
         _settings.value = enforced
     }
@@ -391,8 +464,16 @@ class AppPreferences(context: Context) {
     fun setVolumeNormalization(enabled: Boolean) = updateSettings { it.copy(volumeNormalization = enabled) }
     fun setSkipSilence(enabled: Boolean) = updateSettings { it.copy(skipSilence = enabled) }
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
-    fun setAudioCacheLimitMb(limitMb: Int) = updateSettings { it.copy(audioCacheLimitMb = limitMb) }
-    fun setImageCacheLimitMb(limitMb: Int) = updateSettings { it.copy(imageCacheLimitMb = limitMb) }
+    fun setTotalCacheLimitMb(limitMb: Int) = updateSettings {
+        val normalized = if (limitMb <= 0) -1 else UserSettings.nearestCacheOptionMb(limitMb)
+        it.copy(
+            totalCacheLimitMb = normalized,
+            audioCacheLimitMb = if (normalized <= 0) -1 else ((normalized * 85) / 100).coerceAtLeast(128),
+            imageCacheLimitMb = if (normalized <= 0) -1 else ((normalized * 15) / 100).coerceAtLeast(64)
+        )
+    }
+    fun setAudioCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
+    fun setImageCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
     fun setAppearanceMode(mode: AppAppearanceMode) = updateSettings { it.copy(appearanceMode = mode) }
     fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
     fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
@@ -479,6 +560,7 @@ class AppPreferences(context: Context) {
                 put("volumeNormalization", s.volumeNormalization)
                 put("skipSilence", s.skipSilence)
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
+                put("totalCacheLimitMb", s.totalCacheLimitMb)
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
                 put("appearanceMode", s.appearanceMode.name)
@@ -524,6 +606,9 @@ class AppPreferences(context: Context) {
             ?.mapNotNull { it.jsonPrimitive.floatOrNull?.coerceIn(-12f, 12f) }
             ?.takeIf { it.size == 10 }
             ?: current.eqBandGainsDb
+        val importedTotalCache = settingsObj["totalCacheLimitMb"]?.jsonPrimitive?.intOrNull
+            ?: settingsObj["audioCacheLimitMb"]?.jsonPrimitive?.intOrNull?.let { UserSettings.nearestCacheOptionMb(it) }
+            ?: current.totalCacheLimitMb
 
         val restored = UserSettings(
             wifiQuality = AudioQuality.fromNameOrDefault(
@@ -548,10 +633,9 @@ class AppPreferences(context: Context) {
                 ?: current.skipSilence,
             autoResumeBluetooth = settingsObj["autoResumeBluetooth"]?.jsonPrimitive?.booleanOrNull
                 ?: current.autoResumeBluetooth,
-            audioCacheLimitMb = settingsObj["audioCacheLimitMb"]?.jsonPrimitive?.intOrNull
-                ?: current.audioCacheLimitMb,
-            imageCacheLimitMb = settingsObj["imageCacheLimitMb"]?.jsonPrimitive?.intOrNull
-                ?: current.imageCacheLimitMb,
+            totalCacheLimitMb = importedTotalCache,
+            audioCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 85) / 100).coerceAtLeast(128),
+            imageCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 15) / 100).coerceAtLeast(64),
             appearanceMode = AppAppearanceMode.fromNameOrDefault(
                 settingsObj["appearanceMode"]?.jsonPrimitive?.contentOrNull,
                 current.appearanceMode
@@ -582,8 +666,7 @@ class AppPreferences(context: Context) {
             eqPresetName = settingsObj["eqPresetName"]?.jsonPrimitive?.contentOrNull
                 ?: current.eqPresetName,
             eqBandGainsDb = importedBands,
-            eqPreampDb = (settingsObj["eqPreampDb"]?.jsonPrimitive?.doubleOrNull?.toFloat()
-                ?: current.eqPreampDb).coerceIn(-6f, 6f)
+            eqPreampDb = 0f
         )
 
         val playlists = mutableListOf<ExportedLocalPlaylist>()
@@ -606,6 +689,7 @@ class AppPreferences(context: Context) {
     }
 
     companion object {
+        const val MAX_PINNED_PLAYLISTS = 5
         private const val PREFS_NAME = "treblewave_user_settings"
         private const val KEY_WIFI_QUALITY = "wifi_quality"
         private const val KEY_MOBILE_QUALITY = "mobile_quality"
@@ -615,6 +699,7 @@ class AppPreferences(context: Context) {
         private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
         private const val KEY_SKIP_SILENCE = "skip_silence"
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
+        private const val KEY_TOTAL_CACHE_LIMIT_MB = "total_cache_limit_mb"
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
@@ -632,6 +717,9 @@ class AppPreferences(context: Context) {
         private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"
         private const val KEY_DOWNLOADED_COLLECTION_IDS = "explicitly_downloaded_collection_ids"
+        private const val KEY_PINNED_PLAYLIST_IDS = "pinned_playlist_ids"
+        private const val KEY_PINNED_DOWNLOAD_PLAYLIST_IDS = "pinned_download_playlist_ids"
+        private const val KEY_REMEMBERED_SHUFFLE = "remembered_shuffle_enabled"
         private const val MAX_SYNC_LOGS = 25
     }
 }

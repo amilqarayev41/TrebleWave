@@ -44,6 +44,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,8 +69,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -223,6 +226,7 @@ fun NowPlayingSheet(
     onOpenArtistFromRelated: (ArtistItem) -> Unit = {},
     onOpenAlbumOrPlaylistFromRelated: (Playlist) -> Unit = {},
     onGoToArtist: ((Track) -> Unit)? = null,
+    onGoToArtistByName: ((Track, String) -> Unit)? = null,
     onGoToAlbum: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
@@ -462,7 +466,6 @@ fun NowPlayingSheet(
             onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
                 {
                     showTrackOptionsSheet = false
-                    onDismiss()
                     goToArtist(track)
                 }
             },
@@ -836,8 +839,19 @@ fun NowPlayingSheet(
                                         onToggleLike = { onToggleLike(track) },
                                         onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
                                             {
-                                                onDismiss()
                                                 goToArtist(track)
+                                            }
+                                        },
+                                        onGoToArtistByName = onGoToArtistByName?.let { goToSpecific ->
+                                            { artistName ->
+                                                onDismiss()
+                                                goToSpecific(track, artistName)
+                                            }
+                                        },
+                                        onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
+                                            {
+                                                onDismiss()
+                                                goToAlbum(track)
                                             }
                                         },
                                         onSheetDragDownDelta = ::onSheetVerticalDragDelta,
@@ -1107,12 +1121,22 @@ private fun FullPlayerMainContent(
     onSkipNext: () -> Unit,
     onToggleLike: () -> Unit,
     onGoToArtist: (() -> Unit)?,
+    onGoToArtistByName: ((String) -> Unit)?,
+    onGoToAlbum: (() -> Unit)?,
     onSheetDragDownDelta: (Float) -> Unit,
     onSheetDragDownRelease: (Float) -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
-    var artworkSwipeOffsetPx by remember(track.videoId) { mutableFloatStateOf(0f) }
+    val artSwipeScope = rememberCoroutineScope()
+    val artworkSwipeAnim = remember(track.videoId) { Animatable(0f) }
     var artworkDragAxis by remember(track.videoId) { mutableStateOf(ArtworkDragAxis.NONE) }
+
+    val prevTrack = remember(playerState.queue, playerState.currentQueueIndex) {
+        playerState.queue.getOrNull(playerState.currentQueueIndex - 1)
+    }
+    val nextTrack = remember(playerState.queue, playerState.currentQueueIndex) {
+        playerState.queue.getOrNull(playerState.currentQueueIndex + 1)
+    }
 
     // Crisp spring pop when toggling the Heart (Like) button
     val likeScale = remember { Animatable(1f) }
@@ -1144,66 +1168,6 @@ private fun FullPlayerMainContent(
         }
     }
 
-    val artworkGestureModifier = Modifier.pointerInput(track.videoId) {
-        val velocityTracker = VelocityTracker()
-        detectDragGestures(
-            onDragStart = {
-                artworkDragAxis = ArtworkDragAxis.NONE
-                artworkSwipeOffsetPx = 0f
-                velocityTracker.resetTracking()
-            },
-            onDragCancel = {
-                if (artworkDragAxis == ArtworkDragAxis.VERTICAL) {
-                    onSheetDragDownRelease(0f)
-                }
-                artworkDragAxis = ArtworkDragAxis.NONE
-                artworkSwipeOffsetPx = 0f
-                velocityTracker.resetTracking()
-            },
-            onDragEnd = {
-                when (artworkDragAxis) {
-                    ArtworkDragAxis.HORIZONTAL -> {
-                        when {
-                            artworkSwipeOffsetPx < -110f -> onSkipNext()
-                            artworkSwipeOffsetPx > 110f -> onSkipPrevious()
-                        }
-                    }
-                    ArtworkDragAxis.VERTICAL -> {
-                        val vy = velocityTracker.calculateVelocity().y
-                        onSheetDragDownRelease(vy)
-                    }
-                    ArtworkDragAxis.NONE -> Unit
-                }
-                artworkDragAxis = ArtworkDragAxis.NONE
-                artworkSwipeOffsetPx = 0f
-                velocityTracker.resetTracking()
-            },
-            onDrag = { change, dragAmount ->
-                if (artworkDragAxis == ArtworkDragAxis.NONE) {
-                    if (abs(dragAmount.x) > 5f || abs(dragAmount.y) > 5f) {
-                        artworkDragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                            ArtworkDragAxis.HORIZONTAL
-                        } else {
-                            ArtworkDragAxis.VERTICAL
-                        }
-                    }
-                }
-                when (artworkDragAxis) {
-                    ArtworkDragAxis.HORIZONTAL -> {
-                        change.consume()
-                        artworkSwipeOffsetPx += dragAmount.x
-                    }
-                    ArtworkDragAxis.VERTICAL -> {
-                        change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        onSheetDragDownDelta(dragAmount.y)
-                    }
-                    ArtworkDragAxis.NONE -> Unit
-                }
-            }
-        )
-    }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1228,6 +1192,7 @@ private fun FullPlayerMainContent(
                 )
             }
     ) {
+        val density = LocalDensity.current
         // Exact 1:1 edge-to-edge artwork height (prevents left/right crop overflow on square album art)
         val artworkHeight = minOf(
             maxWidth,
@@ -1242,16 +1207,162 @@ private fun FullPlayerMainContent(
         } else {
             (classicArtSize + 86.dp).coerceAtLeast(250.dp)
         }
+        val swipePageSpacingPx = with(density) {
+            if (edgeToEdgeArtwork) maxWidth.toPx() else (classicArtSize + 20.dp).toPx()
+        }.coerceAtLeast(240f)
+
+        val latestHasPrev by rememberUpdatedState(prevTrack != null)
+        val latestHasNext by rememberUpdatedState(nextTrack != null)
+
+        val artworkGestureModifier = Modifier.pointerInput(track.videoId, swipePageSpacingPx) {
+            val velocityTracker = VelocityTracker()
+            detectDragGestures(
+                onDragStart = {
+                    artworkDragAxis = ArtworkDragAxis.NONE
+                    artSwipeScope.launch { artworkSwipeAnim.stop() }
+                    velocityTracker.resetTracking()
+                },
+                onDragCancel = {
+                    if (artworkDragAxis == ArtworkDragAxis.VERTICAL) {
+                        onSheetDragDownRelease(0f)
+                    } else if (artworkDragAxis == ArtworkDragAxis.HORIZONTAL) {
+                        artSwipeScope.launch {
+                            artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                        }
+                    }
+                    artworkDragAxis = ArtworkDragAxis.NONE
+                    velocityTracker.resetTracking()
+                },
+                onDragEnd = {
+                    when (artworkDragAxis) {
+                        ArtworkDragAxis.HORIZONTAL -> {
+                            val vx = velocityTracker.calculateVelocity().x
+                            val offset = artworkSwipeAnim.value
+                            val triggerThreshold = swipePageSpacingPx * 0.24f
+                            val goNext = (offset < -triggerThreshold || (vx < -750f && offset < -24f)) && latestHasNext
+                            val goPrev = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && latestHasPrev
+                            val goPrevRestart = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && !latestHasPrev
+                            when {
+                                goNext -> {
+                                    artSwipeScope.launch {
+                                        artworkSwipeAnim.animateTo(
+                                            targetValue = -swipePageSpacingPx,
+                                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
+                                        )
+                                        onSkipNext()
+                                        artworkSwipeAnim.snapTo(0f)
+                                    }
+                                }
+                                goPrev -> {
+                                    artSwipeScope.launch {
+                                        artworkSwipeAnim.animateTo(
+                                            targetValue = swipePageSpacingPx,
+                                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
+                                        )
+                                        onSkipPrevious()
+                                        artworkSwipeAnim.snapTo(0f)
+                                    }
+                                }
+                                goPrevRestart -> {
+                                    onSkipPrevious()
+                                    artSwipeScope.launch {
+                                        artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                    }
+                                }
+                                else -> {
+                                    artSwipeScope.launch {
+                                        artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                    }
+                                }
+                            }
+                        }
+                        ArtworkDragAxis.VERTICAL -> {
+                            val vy = velocityTracker.calculateVelocity().y
+                            onSheetDragDownRelease(vy)
+                        }
+                        ArtworkDragAxis.NONE -> Unit
+                    }
+                    artworkDragAxis = ArtworkDragAxis.NONE
+                    velocityTracker.resetTracking()
+                },
+                onDrag = { change, dragAmount ->
+                    if (artworkDragAxis == ArtworkDragAxis.NONE) {
+                        if (abs(dragAmount.x) > 5f || abs(dragAmount.y) > 5f) {
+                            artworkDragAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) {
+                                ArtworkDragAxis.HORIZONTAL
+                            } else {
+                                ArtworkDragAxis.VERTICAL
+                            }
+                        }
+                    }
+                    when (artworkDragAxis) {
+                        ArtworkDragAxis.HORIZONTAL -> {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val cur = artworkSwipeAnim.value
+                            val resistance = when {
+                                (cur + dragAmount.x) > 0f && !latestHasPrev -> 0.25f
+                                (cur + dragAmount.x) < 0f && !latestHasNext -> 0.25f
+                                else -> 1f
+                            }
+                            val nextVal = (cur + dragAmount.x * resistance)
+                                .coerceIn(-swipePageSpacingPx, swipePageSpacingPx)
+                            artSwipeScope.launch { artworkSwipeAnim.snapTo(nextVal) }
+                        }
+                        ArtworkDragAxis.VERTICAL -> {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            onSheetDragDownDelta(dragAmount.y)
+                        }
+                        ArtworkDragAxis.NONE -> Unit
+                    }
+                }
+            )
+        }
+
+        val currentSwipePx = artworkSwipeAnim.value
 
         if (edgeToEdgeArtwork) {
-            // 1A. Edge-to-Edge 1:1 Full-Bleed Album Art with Smooth Alpha-Mask Dissolve (no drag handle)
+            val edgeDissolveModifier = Modifier
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Black,
+                            0.60f to Color.Black,
+                            0.76f to Color.Black.copy(alpha = 0.78f),
+                            0.89f to Color.Black.copy(alpha = 0.30f),
+                            0.96f to Color.Black.copy(alpha = 0.08f),
+                            1.00f to Color.Transparent
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+
+            // 1A. Edge-to-Edge 1:1 Full-Bleed Album Art with Horizontal Prev/Next Peek & Alpha Dissolve
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(artworkHeight)
                     .align(Alignment.TopCenter)
+                    .clipToBounds()
                     .then(artworkGestureModifier)
             ) {
+                if (currentSwipePx > 1f && prevTrack != null) {
+                    ArtworkImage(
+                        videoId = prevTrack.videoId,
+                        thumbnailUrl = prevTrack.thumbnailUrl,
+                        contentDescription = prevTrack.title,
+                        cornerRadius = 0.dp,
+                        targetSizePx = 1080,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .offset { IntOffset((currentSwipePx - swipePageSpacingPx).roundToInt(), 0) }
+                            .then(edgeDissolveModifier)
+                    )
+                }
+
                 ArtworkImage(
                     videoId = track.videoId,
                     thumbnailUrl = track.thumbnailUrl,
@@ -1260,23 +1371,23 @@ private fun FullPlayerMainContent(
                     targetSizePx = 1080,
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to Color.Black,
-                                    0.60f to Color.Black,
-                                    0.76f to Color.Black.copy(alpha = 0.78f),
-                                    0.89f to Color.Black.copy(alpha = 0.30f),
-                                    0.96f to Color.Black.copy(alpha = 0.08f),
-                                    1.00f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
+                        .offset { IntOffset(currentSwipePx.roundToInt(), 0) }
+                        .then(edgeDissolveModifier)
                 )
+
+                if (currentSwipePx < -1f && nextTrack != null) {
+                    ArtworkImage(
+                        videoId = nextTrack.videoId,
+                        thumbnailUrl = nextTrack.thumbnailUrl,
+                        contentDescription = nextTrack.title,
+                        cornerRadius = 0.dp,
+                        targetSizePx = 1080,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .offset { IntOffset((currentSwipePx + swipePageSpacingPx).roundToInt(), 0) }
+                            .then(edgeDissolveModifier)
+                    )
+                }
 
                 // Subtle top status-bar protection gradient so system clock/battery stay crisp on bright covers
                 Box(
@@ -1293,23 +1404,44 @@ private fun FullPlayerMainContent(
                 )
             }
         } else {
-            // 1B. Optional Classic Centered Rounded-Square Album Art
+            // 1B. Optional Classic Centered Rounded-Square Album Art with Horizontal Prev/Next Peek
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(top = 28.dp)
                     .align(Alignment.TopCenter)
+                    .clipToBounds()
                     .then(artworkGestureModifier),
                 contentAlignment = Alignment.Center
             ) {
+                if (currentSwipePx > 1f && prevTrack != null) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        shadowElevation = 14.dp,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(classicArtSize)
+                            .offset { IntOffset((currentSwipePx - swipePageSpacingPx).roundToInt(), 0) }
+                    ) {
+                        ArtworkImage(
+                            videoId = prevTrack.videoId,
+                            thumbnailUrl = prevTrack.thumbnailUrl,
+                            contentDescription = prevTrack.title,
+                            cornerRadius = 18.dp,
+                            targetSizePx = 1080,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     shadowElevation = 14.dp,
                     color = Color.Transparent,
                     modifier = Modifier
                         .size(classicArtSize)
-                        .offset { IntOffset((artworkSwipeOffsetPx * 0.35f).roundToInt(), 0) }
+                        .offset { IntOffset(currentSwipePx.roundToInt(), 0) }
                 ) {
                     ArtworkImage(
                         videoId = track.videoId,
@@ -1319,6 +1451,26 @@ private fun FullPlayerMainContent(
                         targetSizePx = 1080,
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+
+                if (currentSwipePx < -1f && nextTrack != null) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        shadowElevation = 14.dp,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(classicArtSize)
+                            .offset { IntOffset((currentSwipePx + swipePageSpacingPx).roundToInt(), 0) }
+                    ) {
+                        ArtworkImage(
+                            videoId = nextTrack.videoId,
+                            thumbnailUrl = nextTrack.thumbnailUrl,
+                            contentDescription = nextTrack.title,
+                            cornerRadius = 18.dp,
+                            targetSizePx = 1080,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -1399,6 +1551,17 @@ private fun FullPlayerMainContent(
                             softWrap = false,
                             modifier = Modifier
                                 .weight(1f)
+                                .then(
+                                    if (onGoToAlbum != null && !track.isLocalFile) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = onGoToAlbum
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .then(rightEdgeOnlyFade(measuredTitleWidthPx))
                                 .basicMarquee(
                                     iterations = Int.MAX_VALUE,
@@ -1411,29 +1574,75 @@ private fun FullPlayerMainContent(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    Text(
-                        text = track.cleanArtist,
-                        style = artistStyle,
-                        color = palette.onBackdropVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
-                                    Modifier.clickable(onClick = onGoToArtist)
+                    val artistSegments = remember(track.cleanArtist) {
+                        Track.parseArtistSegments(track.cleanArtist)
+                    }
+                    val distinctArtists = remember(track.cleanArtist) {
+                        Track.splitArtistNames(track.cleanArtist)
+                    }
+
+                    if (distinctArtists.size > 1 && onGoToArtistByName != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            artistSegments.forEach { segment ->
+                                if (segment.isArtist) {
+                                    Text(
+                                        text = segment.text,
+                                        style = artistStyle,
+                                        color = palette.onBackdropVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { onGoToArtistByName(segment.text) }
+                                        )
+                                    )
                                 } else {
-                                    Modifier
+                                    Text(
+                                        text = segment.text,
+                                        style = artistStyle,
+                                        color = palette.onBackdropVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                            )
-                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                            .basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 1500,
-                                repeatDelayMillis = 2000,
-                                velocity = 36.dp
-                            )
-                    )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = track.cleanArtist,
+                            style = artistStyle,
+                            color = palette.onBackdropVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = onGoToArtist
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
+                                .basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1500,
+                                    repeatDelayMillis = 2000,
+                                    velocity = 36.dp
+                                )
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -2335,29 +2544,22 @@ private fun UpNextQueuePanel(
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onToggleShuffle,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (shuffleEnabled) palette.chipSelectedContainer else Color.Transparent)
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Shuffle,
-                                contentDescription = strings.actionShuffle,
-                                tint = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            if (shuffleEnabled) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(3.5.dp)
-                                        .background(palette.onBackdrop, CircleShape)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Shuffle,
+                            contentDescription = strings.actionShuffle,
+                            tint = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
 
                     val isRepeatActive = repeatMode != Player.REPEAT_MODE_OFF
@@ -2368,24 +2570,17 @@ private fun UpNextQueuePanel(
                     }
                     IconButton(
                         onClick = onCycleRepeatMode,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (isRepeatActive) palette.chipSelectedContainer else Color.Transparent)
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = repeatIcon,
-                                contentDescription = "Cycle repeat mode",
-                                tint = if (isRepeatActive) palette.onBackdrop else palette.onBackdropMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            if (isRepeatActive) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(3.5.dp)
-                                        .background(palette.onBackdrop, CircleShape)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = repeatIcon,
+                            contentDescription = "Cycle repeat mode",
+                            tint = if (isRepeatActive) palette.onBackdrop else palette.onBackdropMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

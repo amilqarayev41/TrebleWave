@@ -22,6 +22,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY updatedAtEpochMs DESC")
     fun observeLikedTracks(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE isLiked = 1")
+    suspend fun getLikedTrackEntities(): List<TrackEntity>
+
     @Query(
         """
         SELECT * FROM tracks

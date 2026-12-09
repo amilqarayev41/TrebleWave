@@ -283,48 +283,6 @@ fun EqualizerScreen(
                     }
                 }
             }
-
-            // 5. Preamp Gain Slider (-6 dB to +6 dB)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (enabled) 1f else 0.55f),
-                shape = RoundedCornerShape(24.dp),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = strings.equalizerPreampLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface
-                        )
-                        val sign = if (settings.eqPreampDb > 0.05f) "+" else ""
-                        Text(
-                            text = String.format(Locale.US, "%s%.1f dB", sign, settings.eqPreampDb),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = cs.primary
-                        )
-                    }
-                    Slider(
-                        value = settings.eqPreampDb,
-                        onValueChange = { raw ->
-                            val snapped = (raw * 2f).roundToInt() / 2f
-                            appPreferences.setEqPreampDb(snapped)
-                        },
-                        valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB
-                    )
-                }
-            }
         }
     }
 }
