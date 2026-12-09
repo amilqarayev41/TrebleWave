@@ -2544,15 +2544,12 @@ private fun UpNextQueuePanel(
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onToggleShuffle,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (shuffleEnabled) palette.chipSelectedContainer else Color.Transparent)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Shuffle,
@@ -2570,10 +2567,7 @@ private fun UpNextQueuePanel(
                     }
                     IconButton(
                         onClick = onCycleRepeatMode,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (isRepeatActive) palette.chipSelectedContainer else Color.Transparent)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = repeatIcon,

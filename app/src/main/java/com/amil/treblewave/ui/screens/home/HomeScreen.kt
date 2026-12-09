@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -400,32 +401,36 @@ fun HomeScreen(
                                 if (recentColumns.isNotEmpty()) {
                                     item(key = "section_recents", contentType = "recents_shelf") {
                                         HomeSectionTitle(title = strings.sectionRecents)
-                                        LazyRow(
-                                            state = recentsRowState,
-                                            flingBehavior = recentsSnapFling,
-                                            contentPadding = PaddingValues(end = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(0.dp)
-                                        ) {
-                                            items(
-                                                items = recentColumns,
-                                                key = { col -> "recent_col_${col.firstOrNull()?.videoId}" },
-                                                contentType = { "recent_col" }
-                                            ) { columnTracks ->
-                                                Column(
-                                                    modifier = Modifier.fillParentMaxWidth(0.89f)
-                                                ) {
-                                                    columnTracks.forEach { track ->
-                                                        TrackListItem(
-                                                            track = track,
-                                                            isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                            onTrackClick = { clicked ->
-                                                                viewModel.onTrackSelected(clicked, feed.recents)
-                                                            },
-                                                            onToggleLike = viewModel::onToggleLike,
-                                                            onToggleDownload = viewModel::onToggleDownload,
-                                                            downloadProgress = downloadProgressMap[track.videoId],
-                                                            endPadding = 0.dp
-                                                        )
+                                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                            val colWidth = maxWidth * 0.89f
+                                            val trailingSnapPadding = (maxWidth - colWidth).coerceAtLeast(16.dp)
+                                            LazyRow(
+                                                state = recentsRowState,
+                                                flingBehavior = recentsSnapFling,
+                                                contentPadding = PaddingValues(end = trailingSnapPadding),
+                                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                            ) {
+                                                items(
+                                                    items = recentColumns,
+                                                    key = { col -> "recent_col_${col.firstOrNull()?.videoId}" },
+                                                    contentType = { "recent_col" }
+                                                ) { columnTracks ->
+                                                    Column(
+                                                        modifier = Modifier.width(colWidth)
+                                                    ) {
+                                                        columnTracks.forEach { track ->
+                                                            TrackListItem(
+                                                                track = track,
+                                                                isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                                onTrackClick = { clicked ->
+                                                                    viewModel.onTrackSelected(clicked, feed.recents)
+                                                                },
+                                                                onToggleLike = viewModel::onToggleLike,
+                                                                onToggleDownload = viewModel::onToggleDownload,
+                                                                downloadProgress = downloadProgressMap[track.videoId],
+                                                                endPadding = 0.dp
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

@@ -192,6 +192,7 @@ data class UserSettings(
     val volumeNormalization: Boolean = false,
     val skipSilence: Boolean = false,
     val autoResumeBluetooth: Boolean = false,
+    val stopPlaybackOnTaskRemoved: Boolean = false,
     val totalCacheLimitMb: Int = 1024, // 256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1 (Unlimited)
     val audioCacheLimitMb: Int = 870,
     val imageCacheLimitMb: Int = 154,
@@ -385,6 +386,7 @@ class AppPreferences(context: Context) {
             volumeNormalization = prefs.getBoolean(KEY_VOLUME_NORMALIZATION, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
+            stopPlaybackOnTaskRemoved = prefs.getBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, false),
             totalCacheLimitMb = totalCache,
             audioCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 15) / 100).coerceAtLeast(64),
@@ -432,6 +434,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
             .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
+            .putBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, enforced.stopPlaybackOnTaskRemoved)
             .putInt(KEY_TOTAL_CACHE_LIMIT_MB, enforced.totalCacheLimitMb)
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
@@ -464,6 +467,8 @@ class AppPreferences(context: Context) {
     fun setVolumeNormalization(enabled: Boolean) = updateSettings { it.copy(volumeNormalization = enabled) }
     fun setSkipSilence(enabled: Boolean) = updateSettings { it.copy(skipSilence = enabled) }
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
+    fun setStopPlaybackOnTaskRemoved(enabled: Boolean) =
+        updateSettings { it.copy(stopPlaybackOnTaskRemoved = enabled) }
     fun setTotalCacheLimitMb(limitMb: Int) = updateSettings {
         val normalized = if (limitMb <= 0) -1 else UserSettings.nearestCacheOptionMb(limitMb)
         it.copy(
@@ -560,6 +565,7 @@ class AppPreferences(context: Context) {
                 put("volumeNormalization", s.volumeNormalization)
                 put("skipSilence", s.skipSilence)
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
+                put("stopPlaybackOnTaskRemoved", s.stopPlaybackOnTaskRemoved)
                 put("totalCacheLimitMb", s.totalCacheLimitMb)
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
@@ -633,6 +639,8 @@ class AppPreferences(context: Context) {
                 ?: current.skipSilence,
             autoResumeBluetooth = settingsObj["autoResumeBluetooth"]?.jsonPrimitive?.booleanOrNull
                 ?: current.autoResumeBluetooth,
+            stopPlaybackOnTaskRemoved = settingsObj["stopPlaybackOnTaskRemoved"]?.jsonPrimitive?.booleanOrNull
+                ?: current.stopPlaybackOnTaskRemoved,
             totalCacheLimitMb = importedTotalCache,
             audioCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 15) / 100).coerceAtLeast(64),
@@ -699,6 +707,7 @@ class AppPreferences(context: Context) {
         private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
         private const val KEY_SKIP_SILENCE = "skip_silence"
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
+        private const val KEY_STOP_PLAYBACK_ON_TASK_REMOVED = "stop_playback_on_task_removed"
         private const val KEY_TOTAL_CACHE_LIMIT_MB = "total_cache_limit_mb"
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"

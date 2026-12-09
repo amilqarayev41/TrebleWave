@@ -811,6 +811,17 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val currentPlayer = mediaSession?.player
+        if (appPreferences.settings.value.stopPlaybackOnTaskRemoved) {
+            runCatching {
+                currentPlayer?.playWhenReady = false
+                currentPlayer?.pause()
+                currentPlayer?.stop()
+                currentPlayer?.clearMediaItems()
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         if (currentPlayer == null ||
             !currentPlayer.playWhenReady ||
             currentPlayer.mediaItemCount == 0 ||

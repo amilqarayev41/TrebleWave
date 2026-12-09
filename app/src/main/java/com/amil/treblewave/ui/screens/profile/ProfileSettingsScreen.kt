@@ -500,6 +500,14 @@ fun ProfileSettingsScreen(
                 onCheckedChange = appPreferences::setAutoResumeBluetooth
             )
             SettingsRowDivider()
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.Close,
+                title = "Stop playback on app close",
+                subtitle = "Stop playing music when TrebleWave is swiped away from recents",
+                checked = settings.stopPlaybackOnTaskRemoved,
+                onCheckedChange = appPreferences::setStopPlaybackOnTaskRemoved
+            )
+            SettingsRowDivider()
             val eqSubtitle = if (settings.eqEnabled) {
                 settings.eqPresetName
             } else {
