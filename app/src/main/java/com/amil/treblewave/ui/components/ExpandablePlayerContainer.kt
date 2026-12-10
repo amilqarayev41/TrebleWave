@@ -206,11 +206,11 @@ fun rememberExpandablePlayerState(
 ): AnchoredDraggableState<PlayerSheetAnchor> {
     val density = LocalDensity.current
     val decaySpec = rememberSplineBasedDecay<Float>()
-    val snapSpec = remember(reducedMotion) {
+    val snapSpec: androidx.compose.animation.core.AnimationSpec<Float> = remember(reducedMotion) {
         if (reducedMotion) {
-            tween(durationMillis = 0)
+            tween<Float>(durationMillis = 0)
         } else {
-            spring(
+            spring<Float>(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
             )
