@@ -233,13 +233,14 @@ class SpotifyTransferManager(
 
         val songsResults = musicRepository.searchAll(query, SearchFilter.SONGS)
             .getOrNull()
-            ?.tracks
+            ?.songs
             .orEmpty()
 
-        val candidates = if (songsResults.isNotEmpty()) {
+        val candidates: List<Track> = if (songsResults.isNotEmpty()) {
             songsResults
         } else {
-            musicRepository.searchAll(query, SearchFilter.ALL).getOrNull()?.tracks.orEmpty()
+            val fallback = musicRepository.searchAll(query, SearchFilter.ALL).getOrNull()
+            (fallback?.songs.orEmpty() + fallback?.videos.orEmpty()).distinctBy { it.videoId }
         }
         if (candidates.isEmpty()) return null
 

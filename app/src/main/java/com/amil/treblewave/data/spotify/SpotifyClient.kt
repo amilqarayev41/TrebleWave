@@ -344,9 +344,8 @@ class SpotifyClient(
                 .header("Accept", "application/json")
                 .build()
             val body = okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) break
-                resp.body?.string().orEmpty()
-            }
+                if (!resp.isSuccessful) null else resp.body?.string().orEmpty()
+            } ?: break
             val root = json.parseToJsonElement(body).jsonObject
             val (items, total, rawCount) = parsePathfinderTrackPage(root)
             out.addAll(items)
@@ -428,7 +427,10 @@ class SpotifyClient(
         return out
     }
 
-    private fun parseWebApiTrackItems(items: JsonArray, out: MutableList<SpotifyTrackItem>) {
+    private fun parseWebApiTrackItems(
+        items: List<kotlinx.serialization.json.JsonElement>,
+        out: MutableList<SpotifyTrackItem>
+    ) {
         for (elem in items) {
             val trackObj = runCatching { elem.jsonObject.obj("track") }.getOrNull() ?: continue
             val title = trackObj.str("name")?.ifBlank { null } ?: continue
