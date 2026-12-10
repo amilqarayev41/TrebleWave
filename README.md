@@ -54,11 +54,11 @@
 
 ### Now Playing, Search & Discovery
 - **Unified 1:1 Morphing Player Surface**:
-  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
+  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause, horizontal swipe **track-name peek** for prev/next songs) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
   - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
-  - **Horizontal swipe artwork peek** to preview and switch between previous/next songs in the queue.
+  - **Horizontal swipe artwork peek** on Now Playing and **track-name peek** on the mini-player to preview and switch between previous/next songs in the queue.
   - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
-  - **Apple Music-Style Native Syllable-Synced & Line-Synced Lyrics**: Automatically displays authentic provider-supplied syllable-synced lyrics (Apple Music TTML, LRCLIB Enhanced LRC, NetEase YRC, Musixmatch RichSync) rendered smoothly in the GPU draw phase with zero per-frame recompositions, and cleanly falls back to fluent line-synced lyrics (never synthesizing fake syllable timings) across 9 selectable providers.
+  - **Locked 60/120fps Native Syllable-Synced & Line-Synced Lyrics**: `Auto` automatically checks all existing supported providers (LRCLIB Enhanced LRC, SimpMusic RichSync/Enhanced LRC, NetEase YRC, Musixmatch RichSync, KuGou) for authentic syllable-synced lyrics first and falls back cleanly to line-synced lyrics (never synthesizing fake syllable timings). Active syllable lines run isolated vsync `withFrameMillis` interpolation in the draw phase with soft feathered gradient sweeps, subtle vertical lift, and zero per-frame recompositions.
   - Drag-to-reorder **Up Next** queue with remembered Shuffle, smart Repeat, Autoplay radio, and **Related** tracks.
 - **Deep Search & Discovery**:
   - Dedicated filters for **Songs**, **Videos**, **Albums**, **Artists**, **Community playlists**, **Featured playlists**, and **Podcasts**, with deep pagination and alternate album editions (Deluxe, Refill, etc.) surfaced directly in results.
@@ -83,7 +83,7 @@
 - **[`app/`](app/README.md)**: Single-module Android application (`com.amil.treblewave`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
   - `data/spotify/` — Spotify playlist transfer & WebPlayer session integration (`SpotifyAuthManager`, `SpotifyClient`, `SpotifyTransferManager` with **Transfer all**, and `TrackMatcher`).
   - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
-  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON & syllable lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and multi-provider `LyricsFetcher` (Apple Music TTML, NetEase YRC, Enhanced LRC, and 9 selectable providers).
+  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON & syllable lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and 9-provider `LyricsFetcher` (native syllable sync via LRCLIB, SimpMusic, NetEase YRC, Musixmatch RichSync, KuGou + line-synced/plain fallback).
   - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore` (with syllable timings persistence), and configurable `LocalAudioScanner`.
   - `data/preferences/` — `AppPreferences` persisting user settings, local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.

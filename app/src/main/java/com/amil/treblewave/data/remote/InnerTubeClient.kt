@@ -1110,20 +1110,28 @@ class InnerTubeClient(
                 val array = json.parseToJsonElement(rawBody) as? JsonArray ?: return@use null
                 if (array.isEmpty()) return@use null
 
+                val enhancedLrcRegex = Regex("""<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
                 val candidates = array.mapNotNull { it as? JsonObject }
                 val best = candidates.maxByOrNull { obj ->
                     val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
                     val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull
                     val candDur = obj["duration"]?.jsonPrimitive?.doubleOrNull?.toInt()
                     var score = 0
-                    if (!synced.isNullOrBlank()) score += 100
-                    else if (!plain.isNullOrBlank()) score += 30
+                    if (!synced.isNullOrBlank()) {
+                        score += 100
+                        if (enhancedLrcRegex.containsMatchIn(synced)) {
+                            // Prefer authentic syllable-synced Enhanced LRC over line-synced on LRCLIB
+                            score += 65
+                        }
+                    } else if (!plain.isNullOrBlank()) {
+                        score += 30
+                    }
                     if (durationSeconds != null && candDur != null && durationSeconds > 0) {
                         val diff = abs(durationSeconds - candDur)
                         when {
                             diff <= 3 -> score += 50
                             diff <= 10 -> score += 25
-                            diff > 25 -> score -= 40
+                            diff > 25 -> score -= 45
                         }
                     }
                     score

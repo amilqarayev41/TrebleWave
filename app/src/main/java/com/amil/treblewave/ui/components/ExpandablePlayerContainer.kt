@@ -100,6 +100,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -759,13 +760,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         )
     }
 
-    // Horizontal swipe state: mini-player text skip & expanded artwork swipe peek
-    var miniTextDragX by remember(track.videoId) { mutableFloatStateOf(0f) }
-    val animatedMiniTextOffsetX by animateFloatAsState(
-        targetValue = (miniTextDragX * 0.45f).coerceIn(-160f, 160f),
-        animationSpec = TrebleMotion.spatialFast(reducedMotion),
-        label = "unified_mini_text_swipe_x"
-    )
+    // Horizontal swipe state: 1:1 mini-player track-name peek & expanded artwork swipe peek
+    val miniTextSwipeAnim = remember(track.videoId) { Animatable(0f) }
+    var miniTextPageWidthPx by remember { mutableFloatStateOf(with(density) { 220.dp.toPx() }) }
+    val latestMiniTextPageWidthPx by rememberUpdatedState(miniTextPageWidthPx.coerceAtLeast(160f))
     val artworkSwipeAnim = remember(track.videoId) { Animatable(0f) }
     val prevTrack = remember(playerState.queue, playerState.currentQueueIndex) {
         playerState.queue.getOrNull(playerState.currentQueueIndex - 1)
@@ -900,11 +898,46 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         }
                         UnifiedDragAxis.HORIZONTAL -> {
                             if (startedCollapsed) {
+                                val vx = velocityTracker.calculateVelocity().x
+                                val pageW = latestMiniTextPageWidthPx
+                                val offset = miniTextSwipeAnim.value
+                                val triggerThreshold = pageW * 0.28f
+                                val goNext = (offset < -triggerThreshold || (vx < -650f && offset < -18f)) && latestHasNext
+                                val goPrev = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && latestHasPrev
+                                val goPrevRestart = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && !latestHasPrev
                                 when {
-                                    miniTextDragX < -85f -> actions.onSkipNext()
-                                    miniTextDragX > 85f -> actions.onSkipPrevious()
+                                    goNext -> {
+                                        scope.launch {
+                                            miniTextSwipeAnim.animateTo(
+                                                targetValue = -pageW,
+                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
+                                            )
+                                            actions.onSkipNext()
+                                            miniTextSwipeAnim.snapTo(0f)
+                                        }
+                                    }
+                                    goPrev -> {
+                                        scope.launch {
+                                            miniTextSwipeAnim.animateTo(
+                                                targetValue = pageW,
+                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
+                                            )
+                                            actions.onSkipPrevious()
+                                            miniTextSwipeAnim.snapTo(0f)
+                                        }
+                                    }
+                                    goPrevRestart -> {
+                                        actions.onSkipPrevious()
+                                        scope.launch {
+                                            miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                        }
+                                    }
+                                    else -> {
+                                        scope.launch {
+                                            miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                        }
+                                    }
                                 }
-                                miniTextDragX = 0f
                             } else {
                                 val vx = velocityTracker.calculateVelocity().x
                                 val offset = artworkSwipeAnim.value
@@ -976,7 +1009,18 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             when {
                                 abs(totalDx) > abs(totalDy) -> {
                                     axis = UnifiedDragAxis.HORIZONTAL
-                                    miniTextDragX = totalDx
+                                    val pageW = latestMiniTextPageWidthPx
+                                    val resistance = when {
+                                        totalDx > 0f && !latestHasPrev -> 0.25f
+                                        totalDx < 0f && !latestHasNext -> 0.25f
+                                        else -> 1f
+                                    }
+                                    val initialVal = (totalDx * resistance).coerceIn(-pageW, pageW)
+                                    scope.launch {
+                                        miniTextSwipeAnim.stop()
+                                        miniTextSwipeAnim.snapTo(initialVal)
+                                    }
+                                    velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
                                     change.consume()
                                 }
                                 totalDy < 0f -> {
@@ -1026,7 +1070,15 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             change.consume()
                             velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
                             if (startedCollapsed) {
-                                miniTextDragX += screenDelta.x
+                                val pageW = latestMiniTextPageWidthPx
+                                val cur = miniTextSwipeAnim.value
+                                val resistance = when {
+                                    (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
+                                    (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
+                                    else -> 1f
+                                }
+                                val nextVal = (cur + screenDelta.x * resistance).coerceIn(-pageW, pageW)
+                                scope.launch { miniTextSwipeAnim.snapTo(nextVal) }
                             } else {
                                 val cur = artworkSwipeAnim.value
                                 val resistance = when {
@@ -1429,12 +1481,51 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clipToBounds()
+                                .onSizeChanged { size ->
+                                    if (size.width > 0) {
+                                        miniTextPageWidthPx = size.width.toFloat()
+                                    }
+                                }
+                                .clipToBounds(),
+                            contentAlignment = Alignment.CenterStart
                         ) {
+                            val miniSwipePx = miniTextSwipeAnim.value
+                            val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
+
+                            if (miniSwipePx > 1f && prevTrack != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            translationX = miniSwipePx - pageW
+                                            alpha = (miniSwipePx / pageW).coerceIn(0.35f, 1f)
+                                        },
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = prevTrack.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = prevTrack.cleanArtist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer { translationX = animatedMiniTextOffsetX },
+                                    .graphicsLayer {
+                                        translationX = miniSwipePx
+                                        alpha = (1f - (abs(miniSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
+                                    },
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
@@ -1451,6 +1542,33 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            if (miniSwipePx < -1f && nextTrack != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            translationX = miniSwipePx + pageW
+                                            alpha = (-miniSwipePx / pageW).coerceIn(0.35f, 1f)
+                                        },
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = nextTrack.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = nextTrack.cleanArtist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
 
