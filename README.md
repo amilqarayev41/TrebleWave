@@ -53,11 +53,12 @@
 - **Local Audio Files**: Scan and play music stored locally on your device with customizable **multi-folder directory selection** (internal storage & SD cards) and an optional **Hide tracks under 30 seconds** toggle (off by default).
 
 ### Now Playing, Search & Discovery
-- **Expressive Now Playing Sheet**:
+- **Unified 1:1 Morphing Player Surface**:
+  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the floating mini-player and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and M3 squircle-to-circle Play/Pause morph.
   - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
   - **Horizontal swipe artwork peek** to preview and switch between previous/next songs in the queue.
   - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
-  - **Synced & Plain Lyrics** powered by 9 selectable providers (YouTube Music, LRCLIB, SimpMusic, NetEase, KuGou, Musixmatch, Genius, LyricFind, Auto).
+  - **Apple Music-Style Syllable-Synced Lyrics**: 60/120fps progressive per-syllable sweep illumination, active lift & luminance glow, zero-reflow line choreography, breathing interlude dots (`• • •`), and native TTML / NetEase YRC / Enhanced LRC syllable parsing across 9 selectable lyrics providers.
   - Drag-to-reorder **Up Next** queue with remembered Shuffle, smart Repeat, Autoplay radio, and **Related** tracks.
 - **Deep Search & Discovery**:
   - Dedicated filters for **Songs**, **Videos**, **Albums**, **Artists**, **Community playlists**, **Featured playlists**, and **Podcasts**, with deep pagination and alternate album editions (Deluxe, Refill, etc.) surfaced directly in results.
@@ -82,14 +83,14 @@
 - **[`app/`](app/README.md)**: Single-module Android application (`com.amil.treblewave`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
   - `data/spotify/` — Spotify playlist transfer & WebPlayer session integration (`SpotifyAuthManager`, `SpotifyClient`, `SpotifyTransferManager` with **Transfer all**, and `TrackMatcher`).
   - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
-  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and 9-provider `LyricsFetcher`.
-  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore`, and configurable `LocalAudioScanner`.
+  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON & syllable lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and multi-provider `LyricsFetcher` (Apple Music TTML, NetEase YRC, Enhanced LRC, and 9 selectable providers).
+  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore` (with syllable timings persistence), and configurable `LocalAudioScanner`.
   - `data/preferences/` — `AppPreferences` persisting user settings, local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.
   - `data/update/` — Automatic GitHub Releases updater (`AppUpdateManager`).
   - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
   - `widget/` — Native Android Home Screen Widgets (`4×1`, `2×2`, `4×2`).
-  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), shared components (`NowPlayingSheet`, `MiniPlayerBar`, `AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
+  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), unified morphing player (`ExpandablePlayerContainer`), Apple Music-style syllable lyrics (`SyllableLyricsView`), Now Playing sub-panels (`NowPlayingSheet`), shared components (`AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
 - **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow building the APK with JDK 17 and Gradle 8.9.
 
 ---

@@ -1,9 +1,22 @@
 package com.amil.treblewave.domain.model
 
+data class SyncedLyricWord(
+    val text: String,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val isSpaceAfter: Boolean = true
+)
+
 data class SyncedLyricLine(
     val timeMs: Long,
-    val text: String
-)
+    val text: String,
+    val endTimeMs: Long? = null,
+    val words: List<SyncedLyricWord> = emptyList(),
+    val isNativeSyllableSynced: Boolean = false
+) {
+    val hasSyllableTimings: Boolean
+        get() = words.isNotEmpty()
+}
 
 data class TrackLyrics(
     val videoId: String,
@@ -13,6 +26,9 @@ data class TrackLyrics(
 ) {
     val hasSyncedLyrics: Boolean
         get() = syncedLines.isNotEmpty()
+
+    val hasNativeSyllableSync: Boolean
+        get() = syncedLines.any { it.isNativeSyllableSynced && it.words.isNotEmpty() }
 
     val isEmpty: Boolean
         get() = syncedLines.isEmpty() && plainLyrics.isNullOrBlank()

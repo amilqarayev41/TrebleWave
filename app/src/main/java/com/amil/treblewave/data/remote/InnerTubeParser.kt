@@ -11,6 +11,7 @@ import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.StreamInfo
 import com.amil.treblewave.domain.model.SyncedLyricLine
+import com.amil.treblewave.domain.model.SyncedLyricWord
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.util.ThumbnailUtils
 import kotlinx.serialization.json.JsonArray
@@ -3537,7 +3538,16 @@ object InnerTubeParser {
                             val startMs = cue?.get("startTimeMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                                 ?: obj["startTimeMilliseconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                                 ?: continue
-                            parsed.add(SyncedLyricLine(timeMs = startMs.coerceAtLeast(0L), text = text))
+                            val endMs = (cue?.get("endTimeMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                                ?: obj["endTimeMilliseconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull())
+                                ?.takeIf { it > startMs }
+                            parsed.add(
+                                SyncedLyricLine(
+                                    timeMs = startMs.coerceAtLeast(0L),
+                                    text = text,
+                                    endTimeMs = endMs
+                                )
+                            )
                         }
                         if (parsed.isNotEmpty()) {
                             syncedLines = parsed.sortedBy { it.timeMs }
@@ -3808,39 +3818,390 @@ object InnerTubeParser {
         return found
     }
 
-    private val LRC_LINE_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)""")
+    private val LRC_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
+    private val ENHANCED_LRC_WORD_REGEX = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)""")
+    private val YRC_LINE_REGEX = Regex("""^\[(\d+),(\d+)\](.*)$""")
+    private val YRC_TOKEN_REGEX = Regex("""\((\d+),(\d+),\d+\)([^(]*)""")
+    private val TTML_P_REGEX = Regex(
+        """<p\b([^>]*)>(.*?)</p>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val TTML_SPAN_REGEX = Regex(
+        """<span\b([^>]*)>(.*?)</span>(\s*)""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val TTML_ATTR_BEGIN_REGEX = Regex("""\bbegin\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val TTML_ATTR_END_REGEX = Regex("""\bend\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val TTML_XML_TAG_REGEX = Regex("""<[^>]+>""")
+    private val VOWEL_CLUSTER_REGEX = Regex("""[aeiouyáéíóúàèìòùäëïöüâêîôûãõøåæœ]+""", RegexOption.IGNORE_CASE)
+
+    private fun parseLrcTimestampMs(minStr: String, secStr: String, fracStr: String): Long? {
+        val minutes = minStr.toLongOrNull() ?: return null
+        val seconds = secStr.toLongOrNull() ?: return null
+        val fractionMs = when (fracStr.length) {
+            1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+            2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+            3 -> fracStr.toLongOrNull() ?: 0L
+            else -> 0L
+        }
+        return (minutes * 60_000L) + (seconds * 1_000L) + fractionMs
+    }
 
     /**
-     * Parses standard LRC time-coded lyrics (`[mm:ss.xx] Lyric line`) into sorted [SyncedLyricLine] items.
+     * Parses standard LRC (`[mm:ss.xx] Lyric line`), multi-timestamp LRC, and Enhanced LRC
+     * (`[mm:ss.xx]<mm:ss.xx>word <mm:ss.xx>word`) into sorted [SyncedLyricLine] items.
      */
     fun parseLrcSyncedLyrics(lrcText: String?): List<SyncedLyricLine> {
         if (lrcText.isNullOrBlank()) return emptyList()
         val lines = mutableListOf<SyncedLyricLine>()
         for (rawLine in lrcText.lines()) {
-            val match = LRC_LINE_REGEX.find(rawLine.trim()) ?: continue
-            val minutes = match.groupValues[1].toLongOrNull() ?: continue
-            val seconds = match.groupValues[2].toLongOrNull() ?: continue
-            val fractionStr = match.groupValues[3]
-            val fractionMs = when (fractionStr.length) {
-                1 -> (fractionStr.toLongOrNull() ?: 0L) * 100L
-                2 -> (fractionStr.toLongOrNull() ?: 0L) * 10L
-                3 -> fractionStr.toLongOrNull() ?: 0L
-                else -> 0L
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            val tagMatches = LRC_TAG_REGEX.findAll(trimmed).toList()
+            if (tagMatches.isEmpty()) continue
+
+            val rawBody = trimmed.substring(tagMatches.last().range.last + 1).trim()
+            val inlineMatches = ENHANCED_LRC_WORD_REGEX.findAll(rawBody).toList()
+
+            for (tagMatch in tagMatches) {
+                val timestampMs = parseLrcTimestampMs(
+                    tagMatch.groupValues[1],
+                    tagMatch.groupValues[2],
+                    tagMatch.groupValues[3]
+                ) ?: continue
+
+                if (inlineMatches.isNotEmpty() && tagMatches.size == 1) {
+                    val rawTokens = mutableListOf<Triple<Long, String, Boolean>>()
+                    for (wm in inlineMatches) {
+                        val wStart = parseLrcTimestampMs(
+                            wm.groupValues[1],
+                            wm.groupValues[2],
+                            wm.groupValues[3]
+                        ) ?: continue
+                        val rawChunk = wm.groupValues[4]
+                        val cleanChunk = rawChunk.trim()
+                        if (cleanChunk.isNotEmpty()) {
+                            rawTokens.add(Triple(wStart, cleanChunk, rawChunk.endsWith(" ")))
+                        }
+                    }
+                    if (rawTokens.isNotEmpty()) {
+                        val words = rawTokens.mapIndexed { idx, (wStart, wText, spaceAfter) ->
+                            val nextStart = rawTokens.getOrNull(idx + 1)?.first
+                            val wEnd = if (nextStart != null && nextStart > wStart) {
+                                nextStart
+                            } else {
+                                wStart + (wText.length * 90L).coerceIn(180L, 900L)
+                            }
+                            SyncedLyricWord(
+                                text = wText,
+                                startTimeMs = wStart,
+                                endTimeMs = wEnd.coerceAtLeast(wStart + 50L),
+                                isSpaceAfter = if (idx == rawTokens.lastIndex) false else spaceAfter
+                            )
+                        }
+                        val joinedText = buildString {
+                            words.forEachIndexed { idx, w ->
+                                append(w.text)
+                                if (w.isSpaceAfter && idx < words.lastIndex) append(' ')
+                            }
+                        }.trim()
+                        lines.add(
+                            SyncedLyricLine(
+                                timeMs = timestampMs,
+                                text = joinedText,
+                                endTimeMs = words.lastOrNull()?.endTimeMs,
+                                words = words,
+                                isNativeSyllableSynced = true
+                            )
+                        )
+                        continue
+                    }
+                }
+
+                val cleanText = rawBody
+                    .replace(ENHANCED_LRC_WORD_REGEX) { it.groupValues[4] }
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                lines.add(
+                    SyncedLyricLine(
+                        timeMs = timestampMs,
+                        text = cleanText
+                    )
+                )
             }
-            val lyricText = match.groupValues[4].trim()
-            val timestampMs = (minutes * 60_000L) + (seconds * 1_000L) + fractionMs
+        }
+        val sorted = lines.sortedBy { it.timeMs }
+        return sorted.filterIndexed { index, item ->
+            item.text.isNotEmpty() || (index > 0 && sorted[index - 1].text.isNotEmpty())
+        }
+    }
+
+    /**
+     * Parses NetEase Cloud Music YRC syllable-synced lyrics:
+     * `[lineStartMs,lineDurMs](wordStartMs,wordDurMs,0)syllable...`
+     */
+    fun parseNetEaseYrcLyrics(yrcText: String?): List<SyncedLyricLine> {
+        if (yrcText.isNullOrBlank()) return emptyList()
+        val lines = mutableListOf<SyncedLyricLine>()
+        for (rawLine in yrcText.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("{")) continue
+            val lineMatch = YRC_LINE_REGEX.matchEntire(trimmed) ?: continue
+            val lineStart = lineMatch.groupValues[1].toLongOrNull() ?: continue
+            val lineDur = lineMatch.groupValues[2].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val body = lineMatch.groupValues[3]
+            val tokenMatches = YRC_TOKEN_REGEX.findAll(body).toList()
+            if (tokenMatches.isEmpty()) continue
+
+            val words = mutableListOf<SyncedLyricWord>()
+            val lineTextBuilder = StringBuilder()
+            for (tm in tokenMatches) {
+                val wStart = tm.groupValues[1].toLongOrNull() ?: continue
+                val wDur = tm.groupValues[2].toLongOrNull()?.coerceAtLeast(40L) ?: 120L
+                val rawPiece = tm.groupValues[3]
+                if (rawPiece.isEmpty()) continue
+                val spaceAfter = rawPiece.endsWith(" ")
+                val trimmedPiece = rawPiece.trim()
+                if (trimmedPiece.isEmpty()) {
+                    if (words.isNotEmpty()) {
+                        val last = words.removeAt(words.lastIndex)
+                        words.add(last.copy(isSpaceAfter = true))
+                    }
+                    continue
+                }
+                if (lineTextBuilder.isNotEmpty() && words.lastOrNull()?.isSpaceAfter == true) {
+                    lineTextBuilder.append(' ')
+                }
+                lineTextBuilder.append(trimmedPiece)
+                words.add(
+                    SyncedLyricWord(
+                        text = trimmedPiece,
+                        startTimeMs = wStart,
+                        endTimeMs = (wStart + wDur).coerceAtLeast(wStart + 50L),
+                        isSpaceAfter = spaceAfter
+                    )
+                )
+            }
+            if (words.isEmpty()) continue
+            // Ensure last syllable doesn't leave trailing space
+            val lastIdx = words.lastIndex
+            words[lastIdx] = words[lastIdx].copy(isSpaceAfter = false)
+            val lineText = lineTextBuilder.toString().trim()
+            if (lineText.isEmpty()) continue
+            val lineEnd = (lineStart + lineDur)
+                .coerceAtLeast(words.last().endTimeMs)
             lines.add(
                 SyncedLyricLine(
-                    timeMs = timestampMs,
-                    text = lyricText
+                    timeMs = lineStart,
+                    text = lineText,
+                    endTimeMs = lineEnd,
+                    words = words,
+                    isNativeSyllableSynced = true
                 )
             )
         }
-        return lines
-            .sortedBy { it.timeMs }
-            .filterIndexed { index, item ->
-                item.text.isNotEmpty() || (index > 0 && lines[index - 1].text.isNotEmpty())
+        return lines.sortedBy { it.timeMs }
+    }
+
+    private fun parseTtmlClockMs(raw: String?): Long? {
+        val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (s.endsWith("ms", ignoreCase = true)) {
+            return s.dropLast(2).toDoubleOrNull()?.toLong()
+        }
+        if (s.endsWith("s", ignoreCase = true)) {
+            return (s.dropLast(1).toDoubleOrNull()?.times(1000.0))?.toLong()
+        }
+        val parts = s.split(':')
+        return when (parts.size) {
+            1 -> parts[0].toDoubleOrNull()?.times(1000.0)?.toLong()
+            2 -> {
+                val mins = parts[0].toLongOrNull() ?: return null
+                val secs = parts[1].toDoubleOrNull() ?: return null
+                mins * 60_000L + (secs * 1000.0).toLong()
             }
+            3 -> {
+                val hrs = parts[0].toLongOrNull() ?: return null
+                val mins = parts[1].toLongOrNull() ?: return null
+                val secs = parts[2].toDoubleOrNull() ?: return null
+                hrs * 3_600_000L + mins * 60_000L + (secs * 1000.0).toLong()
+            }
+            else -> null
+        }
+    }
+
+    private fun decodeBasicXmlEntities(input: String): String {
+        if (!input.contains('&')) return input
+        return input
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+    }
+
+    /**
+     * Parses Apple Music / BetterLyrics TTML word/syllable-synced XML payloads:
+     * `<p begin="..." end="..."><span begin="..." end="...">word</span> ...</p>`.
+     */
+    fun parseTtmlSyllableLyrics(ttmlXml: String?): List<SyncedLyricLine> {
+        if (ttmlXml.isNullOrBlank() || !ttmlXml.contains("<p", ignoreCase = true)) return emptyList()
+        val lines = mutableListOf<SyncedLyricLine>()
+        for (pMatch in TTML_P_REGEX.findAll(ttmlXml)) {
+            val pAttrs = pMatch.groupValues[1]
+            val pInner = pMatch.groupValues[2]
+            val pStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
+            val pEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
+
+            val spanMatches = TTML_SPAN_REGEX.findAll(pInner).toList()
+            val words = mutableListOf<SyncedLyricWord>()
+            for (sm in spanMatches) {
+                val sAttrs = sm.groupValues[1]
+                // Skip background-vocal container spans that wrap nested spans
+                if (sm.groupValues[2].contains("<span", ignoreCase = true)) continue
+                val sStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
+                    ?: continue
+                val sEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
+                    ?: (sStart + 240L)
+                val rawText = decodeBasicXmlEntities(sm.groupValues[2].replace(TTML_XML_TAG_REGEX, ""))
+                val trailingWs = sm.groupValues[3]
+                val spaceAfter = rawText.endsWith(" ") || trailingWs.isNotEmpty()
+                val clean = rawText.trim()
+                if (clean.isEmpty()) continue
+                words.add(
+                    SyncedLyricWord(
+                        text = clean,
+                        startTimeMs = sStart.coerceAtLeast(0L),
+                        endTimeMs = sEnd.coerceAtLeast(sStart + 50L),
+                        isSpaceAfter = spaceAfter
+                    )
+                )
+            }
+
+            if (words.isNotEmpty()) {
+                val lastIdx = words.lastIndex
+                words[lastIdx] = words[lastIdx].copy(isSpaceAfter = false)
+                val joined = buildString {
+                    words.forEachIndexed { idx, w ->
+                        append(w.text)
+                        if (w.isSpaceAfter && idx < words.lastIndex) append(' ')
+                    }
+                }.trim()
+                val lineStart = pStart ?: words.first().startTimeMs
+                val lineEnd = pEnd ?: words.last().endTimeMs
+                if (joined.isNotEmpty()) {
+                    lines.add(
+                        SyncedLyricLine(
+                            timeMs = lineStart.coerceAtLeast(0L),
+                            text = joined,
+                            endTimeMs = lineEnd.coerceAtLeast(lineStart + 100L),
+                            words = words,
+                            isNativeSyllableSynced = true
+                        )
+                    )
+                }
+            } else if (pStart != null) {
+                val plainLine = decodeBasicXmlEntities(pInner.replace(TTML_XML_TAG_REGEX, " "))
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                if (plainLine.isNotEmpty()) {
+                    lines.add(
+                        SyncedLyricLine(
+                            timeMs = pStart.coerceAtLeast(0L),
+                            text = plainLine,
+                            endTimeMs = pEnd?.takeIf { it > pStart }
+                        )
+                    )
+                }
+            }
+        }
+        return lines.sortedBy { it.timeMs }
+    }
+
+    /**
+     * Ensures every non-empty [SyncedLyricLine] has accurate `endTimeMs` and per-word/syllable
+     * timings. Native word/syllable timings (TTML, NetEase YRC, Enhanced LRC) are preserved
+     * untouched; line-synced lines receive natural vowel-cluster & punctuation-weighted timings
+     * so every synced song renders smooth Apple Music-style progressive word illumination.
+     */
+    fun enrichLinesWithSyllableTimings(lines: List<SyncedLyricLine>): List<SyncedLyricLine> {
+        if (lines.isEmpty()) return emptyList()
+        return lines.mapIndexed { index, line ->
+            val nextLineStart = lines.getOrNull(index + 1)?.timeMs
+            val cleanText = line.text.trim()
+            if (cleanText.isEmpty()) {
+                val fallbackEnd = line.endTimeMs ?: nextLineStart ?: (line.timeMs + 2_000L)
+                return@mapIndexed line.copy(endTimeMs = fallbackEnd.coerceAtLeast(line.timeMs + 100L))
+            }
+
+            if (line.words.isNotEmpty()) {
+                val resolvedEnd = (line.endTimeMs ?: line.words.last().endTimeMs)
+                    .coerceAtLeast(line.words.last().endTimeMs)
+                return@mapIndexed line.copy(endTimeMs = resolvedEnd)
+            }
+
+            val tokens = cleanText.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return@mapIndexed line
+
+            // Estimate natural vocal line duration when provider didn't supply explicit endTimeMs
+            val estimatedVocalMs = (cleanText.length * 78L + tokens.size * 110L).coerceIn(900L, 6_200L)
+            val resolvedEndMs = when {
+                line.endTimeMs != null && line.endTimeMs > line.timeMs + 150L -> {
+                    if (nextLineStart != null && nextLineStart > line.timeMs + 200L) {
+                        minOf(line.endTimeMs, nextLineStart - 40L)
+                    } else {
+                        line.endTimeMs
+                    }
+                }
+                nextLineStart != null && nextLineStart > line.timeMs + 200L -> {
+                    val gap = nextLineStart - line.timeMs
+                    if (gap <= 6_500L) {
+                        (nextLineStart - 90L).coerceAtLeast(line.timeMs + 250L)
+                    } else {
+                        // Long instrumental gap after this line — don't stretch the line across silence
+                        line.timeMs + minOf(estimatedVocalMs, gap - 600L)
+                    }
+                }
+                else -> line.timeMs + estimatedVocalMs
+            }.coerceAtLeast(line.timeMs + 300L)
+
+            val totalDurationMs = (resolvedEndMs - line.timeMs).toDouble()
+            val weights = tokens.map { token ->
+                val vowels = VOWEL_CLUSTER_REGEX.findAll(token).count().coerceAtLeast(1)
+                val punctPause = when {
+                    token.endsWith(",") || token.endsWith(";") || token.endsWith("—") -> 0.55
+                    token.endsWith(".") || token.endsWith("!") || token.endsWith("?") -> 0.85
+                    else -> 0.0
+                }
+                (vowels * 1.35) + (token.length * 0.32) + punctPause
+            }
+            val weightSum = weights.sum().coerceAtLeast(1.0)
+
+            var cursor = line.timeMs.toDouble()
+            val synthesizedWords = tokens.mapIndexed { wIdx, token ->
+                val wStart = cursor.toLong()
+                val slice = (weights[wIdx] / weightSum) * totalDurationMs
+                cursor += slice
+                val wEnd = if (wIdx == tokens.lastIndex) {
+                    resolvedEndMs
+                } else {
+                    cursor.toLong().coerceAtLeast(wStart + 50L)
+                }
+                SyncedLyricWord(
+                    text = token,
+                    startTimeMs = wStart,
+                    endTimeMs = wEnd.coerceAtLeast(wStart + 50L),
+                    isSpaceAfter = wIdx < tokens.lastIndex
+                )
+            }
+
+            line.copy(
+                endTimeMs = resolvedEndMs,
+                words = synthesizedWords,
+                isNativeSyllableSynced = false
+            )
+        }
     }
 
     /**

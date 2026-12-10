@@ -106,13 +106,27 @@ import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
-import com.amil.treblewave.ui.components.MiniPlayerBar
-import com.amil.treblewave.ui.components.NowPlayingSheet
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.snapTo
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.navigationBars
+import com.amil.treblewave.ui.components.ExpandablePlayerContainer
+import com.amil.treblewave.ui.components.FLOATING_NAV_BAR_HEIGHT
+import com.amil.treblewave.ui.components.FLOATING_NAV_BOTTOM_PADDING
+import com.amil.treblewave.ui.components.MINI_PLAYER_HEIGHT
+import com.amil.treblewave.ui.components.MINI_PLAYER_HORIZONTAL_PADDING
+import com.amil.treblewave.ui.components.MINI_PLAYER_NAV_GAP
 import com.amil.treblewave.ui.components.OpaqueModalDialog
+import com.amil.treblewave.ui.components.PlayerContainerActions
+import com.amil.treblewave.ui.components.PlayerContainerConfig
+import com.amil.treblewave.ui.components.PlayerSheetAnchor
 import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
 import com.amil.treblewave.ui.components.UpdateAvailableDialog
 import com.amil.treblewave.ui.components.opaqueDialogTextFieldColors
+import com.amil.treblewave.ui.components.rememberExpandablePlayerState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.i18n.stringsForLanguage
 import com.amil.treblewave.ui.motion.LocalIsPlaying
@@ -144,7 +158,11 @@ import kotlin.math.roundToInt
  */
 val LocalFloatingBottomInset = compositionLocalOf { 0.dp }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun YtmNavHost(
     appContainer: AppContainer,
@@ -188,14 +206,16 @@ fun YtmNavHost(
     val appStrings = remember(userSettings.appLanguage) {
         stringsForLanguage(userSettings.appLanguage)
     }
-    var floatingBottomInsetPx by remember { mutableIntStateOf(0) }
-    val floatingBottomInsetDp = with(density) { floatingBottomInsetPx.toDp() }
+    val navBarInsetBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+    val floatingBottomInsetDp = if (hasActiveMiniPlayer) {
+        FLOATING_NAV_BAR_HEIGHT + FLOATING_NAV_BOTTOM_PADDING + MINI_PLAYER_NAV_GAP + MINI_PLAYER_HEIGHT + 12.dp + navBarInsetBottomDp
+    } else {
+        FLOATING_NAV_BAR_HEIGHT + FLOATING_NAV_BOTTOM_PADDING + 12.dp + navBarInsetBottomDp
+    }
     val scope = rememberCoroutineScope()
 
-    // Continuous 1:1 expand progress (0f = collapsed mini-player, 1f = full-screen Now Playing)
-    val playerExpandProgress = remember { Animatable(0f) }
-    var wasExpandedBeforeDrag by remember { mutableStateOf(false) }
-    var isDraggingPlayer by remember { mutableStateOf(false) }
+    // Unified 1:1 AnchoredDraggableState driving Collapsed (0f) <-> Expanded (1f) morph
+    val playerAnchoredState = rememberExpandablePlayerState(reducedMotion = reducedMotion)
 
     // Monotonic re-tap triggers for double-tapping bottom navigation tabs
     var homeRetapTrigger by remember { mutableIntStateOf(0) }
@@ -228,8 +248,8 @@ fun YtmNavHost(
     }
 
     LaunchedEffect(hasCurrentTrack) {
-        if (!hasCurrentTrack && playerExpandProgress.value > 0f) {
-            playerExpandProgress.snapTo(0f)
+        if (!hasCurrentTrack && playerAnchoredState.currentValue != PlayerSheetAnchor.Collapsed) {
+            playerAnchoredState.snapTo(PlayerSheetAnchor.Collapsed)
         }
     }
 
@@ -237,19 +257,13 @@ fun YtmNavHost(
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         scope.launch {
-            playerExpandProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = TrebleMotion.spatialDefault(reducedMotion)
-            )
+            playerAnchoredState.animateTo(PlayerSheetAnchor.Expanded)
         }
     }
 
     fun collapseNowPlaying() {
         scope.launch {
-            playerExpandProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = TrebleMotion.spatialDefault(reducedMotion)
-            )
+            playerAnchoredState.animateTo(PlayerSheetAnchor.Collapsed)
         }
     }
 
@@ -1032,44 +1046,26 @@ fun YtmNavHost(
             }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val screenWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                 val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-                val travelPx = (screenHeightPx - floatingBottomInsetPx.coerceAtLeast(120)).coerceAtLeast(320f)
-                val bottomNavSlidePx = with(density) { 120.dp.toPx() }
-                val isSheetVisible by remember {
-                    derivedStateOf { playerExpandProgress.value > 0.002f }
-                }
+                val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+                val miniPlayerHeightPx = with(density) { MINI_PLAYER_HEIGHT.toPx() }
+                val collapsedBottomOffsetPx = with(density) {
+                    (FLOATING_NAV_BAR_HEIGHT + FLOATING_NAV_BOTTOM_PADDING + MINI_PLAYER_NAV_GAP).toPx()
+                } + navBarInsetBottomPx
+                val travelPx = (screenHeightPx - collapsedBottomOffsetPx - miniPlayerHeightPx).coerceAtLeast(240f)
+                val bottomNavSlidePx = with(density) {
+                    (FLOATING_NAV_BAR_HEIGHT + FLOATING_NAV_BOTTOM_PADDING + 24.dp).toPx()
+                } + navBarInsetBottomPx
 
-                fun onPlayerVerticalDragDelta(deltaY: Float) {
-                    if (!isDraggingPlayer) {
-                        isDraggingPlayer = true
-                        wasExpandedBeforeDrag = playerExpandProgress.value > 0.5f
-                    }
-                    scope.launch {
-                        val next = (playerExpandProgress.value - (deltaY / travelPx)).coerceIn(0f, 1f)
-                        if (next > 0.06f && !wasExpandedBeforeDrag) {
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                        }
-                        playerExpandProgress.snapTo(next)
-                    }
-                }
-
-                fun onPlayerVerticalDragEnd(velocityY: Float) {
-                    val startedExpanded = wasExpandedBeforeDrag
-                    isDraggingPlayer = false
-                    scope.launch {
-                        val current = playerExpandProgress.value
-                        val shouldExpand = if (startedExpanded) {
-                            // Dragging down from expanded: stay expanded unless pulled past 35% or flung down
-                            !(velocityY > 850f && current < 0.96f) && current > 0.65f
+                val expansionProgress by remember(playerAnchoredState, travelPx) {
+                    derivedStateOf {
+                        val offset = playerAnchoredState.offset
+                        if (offset.isNaN() || travelPx <= 0f) {
+                            if (playerAnchoredState.currentValue == PlayerSheetAnchor.Expanded) 1f else 0f
                         } else {
-                            // Dragging up from mini-player: expand only if pulled past 36% or flung up cleanly
-                            (velocityY < -850f && current > 0.04f) || current >= 0.36f
+                            (1f - (offset / travelPx)).coerceIn(0f, 1f)
                         }
-                        playerExpandProgress.animateTo(
-                            targetValue = if (shouldExpand) 1f else 0f,
-                            animationSpec = TrebleMotion.spatialDefault(reducedMotion)
-                        )
                     }
                 }
 
@@ -1163,73 +1159,48 @@ fun YtmNavHost(
                     }
                 }
 
-                // Floating Mini-Player + Floating Bottom Navigation Pill overlay
-                Column(
+                // Coordinated Floating Pill Bottom Navigation Bar: slides downward off-screen 1:1 over 0f -> 0.40f
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .onSizeChanged { size ->
-                            if (playerExpandProgress.value < 0.05f) {
-                                floatingBottomInsetPx = size.height
-                            }
-                        }
                         .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (hasActiveMiniPlayer) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    val p = playerExpandProgress.value.coerceIn(0f, 1f)
-                                    alpha = (1f - p / 0.24f).coerceIn(0f, 1f)
-                                    translationY = -p * travelPx * 0.14f
-                                }
-                        ) {
-                            MiniPlayerOverlaySlot(
-                                appContainer = appContainer,
-                                onOpenNowPlaying = ::expandNowPlaying,
-                                onCollapseNowPlaying = ::collapseNowPlaying,
-                                onVerticalDragDelta = ::onPlayerVerticalDragDelta,
-                                onVerticalDragEnd = ::onPlayerVerticalDragEnd
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                val p = playerExpandProgress.value.coerceIn(0f, 1f)
-                                translationY = (p / 0.36f).coerceIn(0f, 1f) * bottomNavSlidePx
-                                alpha = (1f - p / 0.28f).coerceIn(0f, 1f)
-                            }
-                    ) {
-                        FloatingPillNavigationBar(
-                            currentRoute = currentRoute,
-                            onNavigateToTab = ::navigateToTab
+                        .padding(
+                            start = MINI_PLAYER_HORIZONTAL_PADDING,
+                            end = MINI_PLAYER_HORIZONTAL_PADDING,
+                            bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
-                    }
+                        .graphicsLayer {
+                            val slideFrac = (expansionProgress / 0.40f).coerceIn(0f, 1f)
+                            translationY = slideFrac * bottomNavSlidePx
+                            alpha = (1f - slideFrac).coerceIn(0f, 1f)
+                        }
+                ) {
+                    FloatingPillNavigationBar(
+                        currentRoute = currentRoute,
+                        onNavigateToTab = { screen ->
+                            if (expansionProgress <= 0.10f) {
+                                navigateToTab(screen)
+                            }
+                        }
+                    )
                 }
 
-                // Full-Screen Now Playing Sheet driven 1:1 continuously by playerExpandProgress (0f..1f)
-                if (hasCurrentTrack && isSheetVisible) {
-                    NowPlayingOverlaySlot(
+                // Single Unified 1:1 Morphing Player Surface (Mini-Player <-> Full-Screen Now Playing)
+                if (hasActiveMiniPlayer) {
+                    UnifiedPlayerOverlaySlot(
                         appContainer = appContainer,
+                        anchoredState = playerAnchoredState,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
                         likedTrackIds = likedTrackIds,
                         downloadProgressMap = downloadProgressMap,
                         userSettings = userSettings,
-                        travelPx = travelPx,
-                        expandProgressProvider = { playerExpandProgress.value.coerceIn(0f, 1f) },
-                        onDismiss = ::collapseNowPlaying,
                         onOpenArtist = ::openArtistDestination,
                         onOpenAlbumOrPlaylist = ::openAlbumOrPlaylistDestination,
                         onGoToArtist = ::navigateToArtistForTrack,
                         onGoToArtistByName = ::navigateToSpecificArtist,
-                        onGoToAlbum = ::navigateToAlbumForTrack,
-                        onVerticalDragDelta = ::onPlayerVerticalDragDelta,
-                        onVerticalDragEnd = ::onPlayerVerticalDragEnd
+                        onGoToAlbum = ::navigateToAlbumForTrack
                     )
                 }
             }
@@ -1237,76 +1208,51 @@ fun YtmNavHost(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MiniPlayerOverlaySlot(
+private fun BoxScope.UnifiedPlayerOverlaySlot(
     appContainer: AppContainer,
-    onOpenNowPlaying: () -> Unit,
-    onCollapseNowPlaying: () -> Unit,
-    onVerticalDragDelta: (Float) -> Unit,
-    onVerticalDragEnd: (Float) -> Unit
-) {
-    val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
-    MiniPlayerBar(
-        playerState = playerState,
-        onOpenNowPlaying = onOpenNowPlaying,
-        onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
-        onSkipPrevious = appContainer.playerConnection::skipToPrevious,
-        onSkipNext = appContainer.playerConnection::skipToNext,
-        onStopAndDismiss = {
-            onCollapseNowPlaying()
-            appContainer.playerConnection.stopAndClear()
-        },
-        onDismissError = appContainer.playerConnection::clearError,
-        onVerticalDragDelta = onVerticalDragDelta,
-        onVerticalDragEnd = onVerticalDragEnd
-    )
-}
-
-@Composable
-private fun NowPlayingOverlaySlot(
-    appContainer: AppContainer,
+    anchoredState: AnchoredDraggableState<PlayerSheetAnchor>,
+    screenWidthPx: Float,
+    screenHeightPx: Float,
     likedTrackIds: Set<String>,
     downloadProgressMap: Map<String, com.amil.treblewave.data.repository.TrackDownloadProgress>,
     userSettings: com.amil.treblewave.data.preferences.UserSettings,
-    travelPx: Float,
-    expandProgressProvider: () -> Float,
-    onDismiss: () -> Unit,
     onOpenArtist: (ArtistItem) -> Unit,
     onOpenAlbumOrPlaylist: (Playlist) -> Unit,
     onGoToArtist: (Track) -> Unit,
     onGoToArtistByName: (Track, String) -> Unit,
-    onGoToAlbum: (Track) -> Unit,
-    onVerticalDragDelta: (Float) -> Unit,
-    onVerticalDragEnd: (Float) -> Unit
+    onGoToAlbum: (Track) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
     val preferredAudioDeviceId by appContainer.playerConnection.preferredAudioDeviceId.collectAsStateWithLifecycle()
-    val currentTrack = playerState.currentTrack ?: return
-    val activeVideoId = currentTrack.videoId
-    val isCurrentTrackLiked = activeVideoId in likedTrackIds
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(50f)
-            .graphicsLayer {
-                val p = expandProgressProvider()
-                translationY = (1f - p) * travelPx
-                alpha = (p / 0.12f).coerceIn(0f, 1f)
-            }
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+    val config = remember(userSettings, preferredAudioDeviceId) {
+        PlayerContainerConfig(
+            backgroundStyle = userSettings.nowPlayingBackgroundStyle,
+            lyricsProvider = userSettings.lyricsProvider,
+            dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
+            edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
+            preferredAudioDeviceId = preferredAudioDeviceId
+        )
+    }
+
+    val actions = remember(
+        appContainer,
+        onOpenArtist,
+        onOpenAlbumOrPlaylist,
+        onGoToArtist,
+        onGoToArtistByName,
+        onGoToAlbum
     ) {
-        NowPlayingSheet(
-            playerState = playerState,
-            downloadProgress = downloadProgressMap[activeVideoId],
-            downloadProgressMap = downloadProgressMap,
-            onDismiss = onDismiss,
+        PlayerContainerActions(
             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
             onSkipNext = appContainer.playerConnection::skipToNext,
             onSeekTo = appContainer.playerConnection::seekTo,
+            onDismissError = appContainer.playerConnection::clearError,
             onToggleShuffle = appContainer.playerConnection::toggleShuffle,
             onCycleRepeatMode = appContainer.playerConnection::cycleRepeatMode,
             onToggleAutoplay = appContainer.playerConnection::toggleAutoplay,
@@ -1353,17 +1299,20 @@ private fun NowPlayingOverlaySlot(
             onToggleDownload = { track ->
                 appContainer.downloadRepository.toggleDownload(track)
             },
-            isCurrentTrackLiked = isCurrentTrackLiked,
-            backgroundStyle = userSettings.nowPlayingBackgroundStyle,
-            lyricsProvider = userSettings.lyricsProvider,
-            dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
-            edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
-            preferredAudioDeviceId = preferredAudioDeviceId,
-            onSelectAudioOutputDevice = appContainer.playerConnection::setPreferredAudioDevice,
-            onVerticalDragDelta = onVerticalDragDelta,
-            onVerticalDragEnd = onVerticalDragEnd
+            onSelectAudioOutputDevice = appContainer.playerConnection::setPreferredAudioDevice
         )
     }
+
+    ExpandablePlayerContainer(
+        playerState = playerState,
+        anchoredState = anchoredState,
+        screenWidthPx = screenWidthPx,
+        screenHeightPx = screenHeightPx,
+        likedTrackIds = likedTrackIds,
+        downloadProgressMap = downloadProgressMap,
+        config = config,
+        actions = actions
+    )
 }
 
 @Composable

@@ -2,11 +2,13 @@ package com.amil.treblewave.data.local
 
 import android.content.Context
 import com.amil.treblewave.domain.model.SyncedLyricLine
+import com.amil.treblewave.domain.model.SyncedLyricWord
 import com.amil.treblewave.domain.model.TrackLyrics
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -55,6 +57,22 @@ class OfflineLyricsStore(context: Context) {
                         addJsonObject {
                             put("timeMs", line.timeMs)
                             put("text", line.text)
+                            line.endTimeMs?.let { put("endTimeMs", it) }
+                            if (line.isNativeSyllableSynced) {
+                                put("nativeSyllable", true)
+                            }
+                            if (line.words.isNotEmpty()) {
+                                putJsonArray("words") {
+                                    for (word in line.words) {
+                                        addJsonObject {
+                                            put("t", word.text)
+                                            put("s", word.startTimeMs)
+                                            put("e", word.endTimeMs)
+                                            put("sp", word.isSpaceAfter)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -85,7 +103,28 @@ class OfflineLyricsStore(context: Context) {
                     ?: lineObj["startTimeMs"]?.jsonPrimitive?.longOrNull
                     ?: return@mapNotNull null
                 val text = lineObj["text"]?.jsonPrimitive?.contentOrNull ?: ""
-                SyncedLyricLine(timeMs = timeMs, text = text)
+                val endTimeMs = lineObj["endTimeMs"]?.jsonPrimitive?.longOrNull
+                val isNative = lineObj["nativeSyllable"]?.jsonPrimitive?.booleanOrNull == true
+                val words = (lineObj["words"] as? JsonArray)?.mapNotNull { wElem ->
+                    val wObj = wElem as? JsonObject ?: return@mapNotNull null
+                    val wText = wObj["t"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val wStart = wObj["s"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    val wEnd = wObj["e"]?.jsonPrimitive?.longOrNull ?: (wStart + 250L)
+                    val wSpace = wObj["sp"]?.jsonPrimitive?.booleanOrNull ?: true
+                    SyncedLyricWord(
+                        text = wText,
+                        startTimeMs = wStart,
+                        endTimeMs = wEnd.coerceAtLeast(wStart + 40L),
+                        isSpaceAfter = wSpace
+                    )
+                }.orEmpty()
+                SyncedLyricLine(
+                    timeMs = timeMs,
+                    text = text,
+                    endTimeMs = endTimeMs,
+                    words = words,
+                    isNativeSyllableSynced = isNative
+                )
             }.orEmpty()
             TrackLyrics(
                 videoId = videoId,

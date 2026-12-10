@@ -58,9 +58,21 @@ class LyricsFetcher(
     ): TrackLyrics = withContext(Dispatchers.IO) {
         val cleanTitle = cleanQueryText(track.title)
         val cleanArtist = cleanQueryText(track.cleanArtist)
+
+        // In AUTO mode, first check native Apple Music / BetterLyrics TTML syllable-synced lyrics
+        if (preferredProvider == LyricsProvider.AUTO && cleanTitle.isNotBlank()) {
+            val nativeTtml = runCatching {
+                fetchFromBetterLyricsTtml(track, cleanTitle, cleanArtist)
+            }.getOrNull()?.let(::sanitizeAndValidateTrackLyrics)
+            if (nativeTtml != null && nativeTtml.hasNativeSyllableSync) {
+                return@withContext nativeTtml
+            }
+        }
+
         val orderedProviders = buildProviderOrder(preferredProvider, allowFallback)
 
-        var bestFallback: TrackLyrics? = null
+        var bestSyncedFallback: TrackLyrics? = null
+        var bestPlainFallback: TrackLyrics? = null
         for (provider in orderedProviders) {
             val rawResult = runCatching {
                 when (provider) {
@@ -81,16 +93,73 @@ class LyricsFetcher(
                 if (preferredProvider != LyricsProvider.AUTO && provider == preferredProvider) {
                     return@withContext result
                 }
-                if (result.hasSyncedLyrics) {
+                if (result.hasNativeSyllableSync) {
                     return@withContext result
                 }
-                if (bestFallback == null) {
-                    bestFallback = result
+                if (result.hasSyncedLyrics) {
+                    if (bestSyncedFallback == null) {
+                        bestSyncedFallback = result
+                    }
+                    // If AUTO already got a high-confidence synced provider, return right away
+                    if (provider == LyricsProvider.YOUTUBE_MUSIC ||
+                        provider == LyricsProvider.LRCLIB ||
+                        provider == LyricsProvider.SIMPMUSIC ||
+                        provider == LyricsProvider.NETEASE
+                    ) {
+                        return@withContext result
+                    }
+                }
+                if (bestPlainFallback == null) {
+                    bestPlainFallback = result
                 }
             }
         }
 
-        bestFallback ?: TrackLyrics(videoId = track.videoId)
+        bestSyncedFallback ?: bestPlainFallback ?: TrackLyrics(videoId = track.videoId)
+    }
+
+    /**
+     * Queries public Apple Music / BetterLyrics TTML endpoint for true millisecond-accurate
+     * syllable-synced lyrics (`<span begin="..." end="...">`). Fails silently and fast if
+     * unavailable or unmatched.
+     */
+    private fun fetchFromBetterLyricsTtml(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank() || artist.isBlank() || artist.equals("Unknown Artist", ignoreCase = true)) {
+            return null
+        }
+        val durParam = track.durationSeconds?.takeIf { it > 0 }?.let { "&d=$it" }.orEmpty()
+        val url = "https://lyrics-api.boidu.dev/getLyrics?s=${Uri.encode(title)}&a=${Uri.encode(artist)}$durParam"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        val fastClient = okHttpClient.newBuilder()
+            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        return fastClient.newCall(req).execute().use { resp ->
+            val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
+            if (!body.trimStart().startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val ttml = root["ttml"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+            val synced = InnerTubeParser.parseTtmlSyllableLyrics(ttml)
+            if (synced.isEmpty()) return null
+            val plain = synced.joinToString("\n") { it.text }.trim()
+            TrackLyrics(
+                videoId = track.videoId,
+                syncedLines = synced,
+                plainLyrics = plain.takeIf { it.isNotBlank() },
+                source = "Source: Apple Music (Syllable Sync)"
+            )
+        }
     }
 
     private fun buildProviderOrder(
@@ -101,8 +170,8 @@ class LyricsFetcher(
             LyricsProvider.YOUTUBE_MUSIC,
             LyricsProvider.LRCLIB,
             LyricsProvider.SIMPMUSIC,
-            LyricsProvider.MUSIXMATCH,
             LyricsProvider.NETEASE,
+            LyricsProvider.MUSIXMATCH,
             LyricsProvider.KUGOU,
             LyricsProvider.GENIUS,
             LyricsProvider.LYRICFIND
@@ -297,7 +366,7 @@ class LyricsFetcher(
                 }
         } ?: return null
 
-        val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1"
+        val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1&yv=1&ytv=-1"
         val lyricReq = Request.Builder()
             .url(lyricUrl)
             .header("User-Agent", BROWSER_USER_AGENT)
@@ -310,21 +379,28 @@ class LyricsFetcher(
             val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return null
             if (!body.trimStart().startsWith("{")) return null
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+            val yrcRaw = root["yrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
             val lrc = root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() } ?: return null
+                ?.takeIf { it.isNotBlank() }
 
-            val synced = InnerTubeParser.parseLrcSyncedLyrics(lrc)
-            val plain = if (synced.isNotEmpty()) {
-                synced.joinToString("\n") { it.text }.trim()
+            val yrcSynced = yrcRaw?.let(InnerTubeParser::parseNetEaseYrcLyrics).orEmpty()
+            val synced = if (yrcSynced.isNotEmpty()) {
+                yrcSynced
             } else {
-                lrc.replace(Regex("""\[[^\]]*\]"""), "").trim()
+                InnerTubeParser.parseLrcSyncedLyrics(lrc)
+            }
+            val plain = when {
+                synced.isNotEmpty() -> synced.joinToString("\n") { it.text }.trim()
+                !lrc.isNullOrBlank() -> lrc.replace(Regex("""\[[^\]]*\]"""), "").trim()
+                else -> ""
             }
             if (synced.isEmpty() && plain.isBlank()) return null
             TrackLyrics(
                 videoId = track.videoId,
                 syncedLines = synced,
                 plainLyrics = plain.takeIf { it.isNotBlank() },
-                source = "Source: NetEase"
+                source = if (yrcSynced.isNotEmpty()) "Source: NetEase (Syllable Sync)" else "Source: NetEase"
             )
         }
     }
@@ -757,7 +833,11 @@ class LyricsFetcher(
         val syncedOk = nonEmptySyncedLines.size >= 2 && isValidLyricsText(syncedCombined)
 
         val cleanPlain = candidate.plainLyrics?.trim()?.takeIf { isValidLyricsText(it) }
-        val finalSynced = if (syncedOk) validSynced else emptyList()
+        val finalSynced = if (syncedOk) {
+            InnerTubeParser.enrichLinesWithSyllableTimings(validSynced)
+        } else {
+            emptyList()
+        }
         val finalPlain = cleanPlain ?: if (syncedOk) syncedCombined else null
 
         if (finalSynced.isEmpty() && finalPlain.isNullOrBlank()) return null
