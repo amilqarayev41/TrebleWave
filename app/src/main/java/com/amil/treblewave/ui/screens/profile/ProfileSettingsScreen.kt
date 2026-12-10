@@ -131,7 +131,6 @@ fun ProfileSettingsScreen(
     val downloadRepository = appContainer.downloadRepository
     val appPreferences = appContainer.appPreferences
     val streamResolver = appContainer.streamResolver
-    val addonManager = appContainer.addonManager
     val spotifyAuthManager = appContainer.spotifyAuthManager
     val spotifyClient = appContainer.spotifyClient
     val spotifyTransferManager = appContainer.spotifyTransferManager
@@ -139,13 +138,11 @@ fun ProfileSettingsScreen(
     val authState by authManager.authState.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
-    val configuredAddons by addonManager.addons.collectAsStateWithLifecycle()
     val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var switchAccountMode by remember { mutableStateOf(false) }
     var showEqualizerScreen by remember { mutableStateOf(false) }
-    var showAddonsScreen by remember { mutableStateOf(false) }
     var showSpotifyScreen by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
@@ -181,7 +178,6 @@ fun ProfileSettingsScreen(
         if (retapTrigger > 0) {
             showEqualizerScreen = false
             showWebViewLogin = false
-            showAddonsScreen = false
             showSpotifyScreen = false
             scrollState.animateScrollTo(0)
         }
@@ -248,16 +244,6 @@ fun ProfileSettingsScreen(
         EqualizerScreen(
             appPreferences = appPreferences,
             onBack = { showEqualizerScreen = false },
-            modifier = modifier
-        )
-        return
-    }
-
-    if (showAddonsScreen) {
-        AddonsScreen(
-            addonManager = addonManager,
-            streamResolver = streamResolver,
-            onBack = { showAddonsScreen = false },
             modifier = modifier
         )
         return
@@ -511,17 +497,8 @@ fun ProfileSettingsScreen(
             }
         )
 
-        // 1b. Sources & Integrations Section (Spotify Transfer + BitChord-compatible Add-ons)
-        SettingsSectionCard(title = "Sources & Integrations") {
-            val activeAddonCount = configuredAddons.count { it.enabled && it.baseUrl.isNotBlank() }
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Extension,
-                title = "Sources & Add-ons",
-                subtitle = "Stream lossless or Hi-Res audio from Tidal, Qobuz, or custom HTTP add-ons",
-                valueLabel = if (activeAddonCount > 0) "$activeAddonCount active" else "YouTube Music",
-                onClick = { showAddonsScreen = true }
-            )
-            SettingsRowDivider()
+        // 1b. Integrations Section (Spotify Playlist Transfer)
+        SettingsSectionCard(title = "Integrations") {
             val spotifySubtitle = when (val st = spotifyAuthState) {
                 is SpotifyAuthState.Connected -> "Connected as ${st.displayName} • Transfer playlists & Liked Songs"
                 SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
@@ -651,14 +628,14 @@ fun ProfileSettingsScreen(
             )
         }
 
-        // 3b. Local Files Section (< 30s toggle + Multi-directory selector)
+        // 3b. Local Files Section (Hide < 30s toggle + Multi-directory selector)
         SettingsSectionCard(title = "Local Files") {
             SettingsToggleRow(
                 icon = MaterialSymbolsRounded.MusicNote,
-                title = "Show tracks under 30 seconds",
-                subtitle = "Include short audio files and clips shorter than 30 seconds in Local files",
-                checked = settings.showShortLocalAudio,
-                onCheckedChange = appPreferences::setShowShortLocalAudio
+                title = "Hide tracks under 30 seconds",
+                subtitle = "Exclude short audio files and clips shorter than 30 seconds from Local files",
+                checked = settings.hideShortLocalAudio,
+                onCheckedChange = appPreferences::setHideShortLocalAudio
             )
             SettingsRowDivider()
             LocalAudioDirectoriesBlock(

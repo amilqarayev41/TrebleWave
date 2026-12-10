@@ -1,7 +1,6 @@
 package com.amil.treblewave.di
 
 import android.content.Context
-import com.amil.treblewave.data.addons.AddonManager
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
@@ -48,13 +47,6 @@ class AppContainer(context: Context) {
         AuthManager(appContext)
     }
 
-    val addonManager: AddonManager by lazy {
-        AddonManager(
-            context = appContext,
-            okHttpClient = okHttpClient
-        )
-    }
-
     val spotifyAuthManager: SpotifyAuthManager by lazy {
         SpotifyAuthManager(appContext)
     }
@@ -74,8 +66,7 @@ class AppContainer(context: Context) {
         StreamResolver(
             context = appContext,
             innerTubeClient = innerTubeClient,
-            appPreferences = appPreferences,
-            addonManager = addonManager
+            appPreferences = appPreferences
         )
     }
 

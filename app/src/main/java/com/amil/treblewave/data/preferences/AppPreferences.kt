@@ -209,7 +209,7 @@ data class UserSettings(
     val eqPresetName: String = TenBandEqPreset.FLAT.presetName,
     val eqBandGainsDb: List<Float> = TenBandEqPreset.FLAT.gainsDb,
     val eqPreampDb: Float = 0f,
-    val showShortLocalAudio: Boolean = false,
+    val hideShortLocalAudio: Boolean = false,
     val localAudioDirectories: List<String> = emptyList()
 ) {
     val audioCacheLimitBytes: Long
@@ -418,7 +418,7 @@ class AppPreferences(context: Context) {
                 ?: TenBandEqPreset.FLAT.presetName,
             eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
             eqPreampDb = 0f,
-            showShortLocalAudio = prefs.getBoolean(KEY_SHOW_SHORT_LOCAL_AUDIO, false),
+            hideShortLocalAudio = prefs.getBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, false),
             localAudioDirectories = loadLocalAudioDirectories()
         )
     }
@@ -465,7 +465,7 @@ class AppPreferences(context: Context) {
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
             .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
             .putFloat(KEY_EQ_PREAMP_DB, 0f)
-            .putBoolean(KEY_SHOW_SHORT_LOCAL_AUDIO, enforced.showShortLocalAudio)
+            .putBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, enforced.hideShortLocalAudio)
             .putString(KEY_LOCAL_AUDIO_DIRECTORIES, enforced.localAudioDirectories.joinToString("\n"))
             .apply()
         _settings.value = enforced
@@ -511,8 +511,8 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(edgeToEdgePlaylistCover = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
-    fun setShowShortLocalAudio(enabled: Boolean) =
-        updateSettings { it.copy(showShortLocalAudio = enabled) }
+    fun setHideShortLocalAudio(enabled: Boolean) =
+        updateSettings { it.copy(hideShortLocalAudio = enabled) }
 
     fun addLocalAudioDirectory(dirPath: String) {
         val cleaned = dirPath.trim().replace('\\', '/')
@@ -626,7 +626,7 @@ class AppPreferences(context: Context) {
                 put("eqEnabled", s.eqEnabled)
                 put("eqPresetName", s.eqPresetName)
                 put("eqPreampDb", s.eqPreampDb.toDouble())
-                put("showShortLocalAudio", s.showShortLocalAudio)
+                put("hideShortLocalAudio", s.hideShortLocalAudio)
                 putJsonArray("localAudioDirectories") {
                     s.localAudioDirectories.forEach { add(JsonPrimitive(it)) }
                 }
@@ -728,8 +728,8 @@ class AppPreferences(context: Context) {
                 ?: current.eqPresetName,
             eqBandGainsDb = importedBands,
             eqPreampDb = 0f,
-            showShortLocalAudio = settingsObj["showShortLocalAudio"]?.jsonPrimitive?.booleanOrNull
-                ?: current.showShortLocalAudio,
+            hideShortLocalAudio = settingsObj["hideShortLocalAudio"]?.jsonPrimitive?.booleanOrNull
+                ?: current.hideShortLocalAudio,
             localAudioDirectories = importedLocalDirs
         )
 
@@ -780,7 +780,7 @@ class AppPreferences(context: Context) {
         private const val KEY_EQ_PRESET_NAME = "eq_preset_name"
         private const val KEY_EQ_BANDS_DB = "eq_bands_db"
         private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
-        private const val KEY_SHOW_SHORT_LOCAL_AUDIO = "show_short_local_audio"
+        private const val KEY_HIDE_SHORT_LOCAL_AUDIO = "hide_short_local_audio"
         private const val KEY_LOCAL_AUDIO_DIRECTORIES = "local_audio_directories"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"
         private const val KEY_DOWNLOADED_COLLECTION_IDS = "explicitly_downloaded_collection_ids"

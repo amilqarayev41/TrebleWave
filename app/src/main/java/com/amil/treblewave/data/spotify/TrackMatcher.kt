@@ -1,12 +1,11 @@
-package com.amil.treblewave.data.addons
+package com.amil.treblewave.data.spotify
 
 import java.text.Normalizer
 import kotlin.math.abs
 
 /**
- * Shared cross-source track matcher used by both the BitChord-compatible Add-on resolver
- * (matching YouTube Music tracks onto Tidal/Qobuz/self-hosted catalogues) and the Spotify
- * playlist transfer engine (matching Spotify tracks onto YouTube Music).
+ * Strict cross-source track matcher used by Spotify playlist transfer to match
+ * Spotify tracks onto YouTube Music songs by title, artist, duration, and album.
  */
 object TrackMatcher {
 
@@ -60,10 +59,6 @@ object TrackMatcher {
         "clean"
     )
 
-    /**
-     * Picks the best matching candidate for [target], or `null` when no candidate clears the
-     * minimum confidence threshold (preventing wrong-song substitution).
-     */
     fun <T> best(
         candidates: List<Candidate<T>>,
         target: Target,
@@ -87,19 +82,16 @@ object TrackMatcher {
         for (candidate in candidates) {
             if (candidate.title.isBlank()) continue
 
-            // Reject mismatched versions (e.g. karaoke, live, remix, sped up, instrumental)
             val candTitleRawLower = candidate.title.lowercase()
             val hasUnwantedVariant = VERSION_VARIANT_KEYWORDS.any { kw ->
                 candTitleRawLower.contains(kw) && !targetTitleRawLower.contains(kw)
             }
             if (hasUnwantedVariant) continue
 
-            // Duration gate
             val targetDur = target.durationSec?.takeIf { it > 0 }
             val candDur = candidate.durationSec?.takeIf { it > 0 }
             val durDiff = if (targetDur != null && candDur != null) abs(targetDur - candDur) else null
             if (strictLength && durDiff != null && durDiff > maxDurationDriftSec) continue
-            // Reject 30-second previews when target is a full track
             if (targetDur != null && targetDur >= 60 && candDur != null && candDur in 25..35) continue
 
             val candFullTitle = normalize(candidate.title)

@@ -469,10 +469,27 @@ fun SpotifyTransferScreen(
                                     color = cs.error
                                 )
                             } else if (userPlaylists.isNotEmpty()) {
-                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                                 val isTransferBusy = transferState is SpotifyTransferState.FetchingPlaylist ||
                                     transferState is SpotifyTransferState.MatchingTracks ||
                                     transferState is SpotifyTransferState.SavingPlaylist
+
+                                Button(
+                                    enabled = !isTransferBusy,
+                                    onClick = { spotifyTransferManager.transferAllUserPlaylists(userPlaylists) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Sync,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Transfer all (${userPlaylists.size})")
+                                }
+
+                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     userPlaylists.forEach { playlist ->
@@ -545,7 +562,8 @@ private fun TransferStatusCard(
         shape = RoundedCornerShape(22.dp),
         color = when (state) {
             is SpotifyTransferState.Failed -> cs.errorContainer.copy(alpha = 0.7f)
-            is SpotifyTransferState.Completed -> cs.primaryContainer.copy(alpha = 0.65f)
+            is SpotifyTransferState.Completed,
+            is SpotifyTransferState.BatchCompleted -> cs.primaryContainer.copy(alpha = 0.65f)
             else -> cs.secondaryContainer.copy(alpha = 0.65f)
         }
     ) {
@@ -569,8 +587,13 @@ private fun TransferStatusCard(
                 }
 
                 is SpotifyTransferState.MatchingTracks -> {
+                    val batchPrefix = if (state.batchIndex != null && state.batchTotal != null) {
+                        "Playlist ${state.batchIndex}/${state.batchTotal} • "
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "Transferring \"${state.playlistTitle}\"",
+                        text = "${batchPrefix}Transferring \"${state.playlistTitle}\"",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = cs.onSecondaryContainer
@@ -595,8 +618,13 @@ private fun TransferStatusCard(
                 }
 
                 is SpotifyTransferState.SavingPlaylist -> {
+                    val batchPrefix = if (state.batchIndex != null && state.batchTotal != null) {
+                        "Playlist ${state.batchIndex}/${state.batchTotal} • "
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "Saving \"${state.playlistTitle}\" (${state.matchedCount} tracks)...",
+                        text = "${batchPrefix}Saving \"${state.playlistTitle}\" (${state.matchedCount} tracks)...",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.onSecondaryContainer
                     )
@@ -623,6 +651,60 @@ private fun TransferStatusCard(
                             )
                             Text(
                                 text = "${state.matchedCount} of ${state.totalTracks} tracks matched and added to Library",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onPrimaryContainer
+                            )
+                        }
+                    }
+                    if (state.unmatchedTracks.isNotEmpty()) {
+                        TextButton(onClick = onToggleUnmatched) {
+                            Text(
+                                text = if (showUnmatched) {
+                                    "Hide ${state.unmatchedTracks.size} unmatched tracks"
+                                } else {
+                                    "View ${state.unmatchedTracks.size} unmatched tracks"
+                                }
+                            )
+                        }
+                        if (showUnmatched) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                state.unmatchedTracks.take(25).forEach { missed ->
+                                    Text(
+                                        text = "• ${missed.title} — ${missed.artist}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDismiss) { Text("Done") }
+                    }
+                }
+
+                is SpotifyTransferState.BatchCompleted -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.CheckCircle,
+                            contentDescription = null,
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Transferred ${state.playlistsTransferred} of ${state.totalPlaylists} playlists",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onPrimaryContainer
+                            )
+                            Text(
+                                text = "${state.matchedCount} of ${state.totalTracks} total tracks matched and added to Library",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onPrimaryContainer
                             )

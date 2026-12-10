@@ -258,9 +258,6 @@ class DownloadUtil(
 
                     val headers = buildMap {
                         put("User-Agent", streamInfo.userAgent)
-                        streamInfo.extraHeaders.forEach { (k, v) ->
-                            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
-                        }
                         streamInfo.contentLength?.takeIf { it > 0L }?.let { len ->
                             put(HEADER_CONTENT_LENGTH_HINT, len.toString())
                         }
@@ -290,15 +287,6 @@ class DownloadUtil(
     }
 
     /**
-     * Direct HTTP DataSource for external DASH (`.mpd`) and HLS (`.m3u8`) add-on streams
-     * (e.g., Tidal Hi-Res FLAC) that bypass single-file `SimpleCache`.
-     */
-    private val directAddonHttpDataSourceFactory: DataSource.Factory by lazy {
-        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent("TrebleWave/1.2.0")
-    }
-
-    /**
      * Resolves `ytm://track/<videoId>` URIs for offline downloads using configured Download Audio Quality.
      */
     private val downloadResolvingDataSourceFactory: DataSource.Factory by lazy {
@@ -307,10 +295,10 @@ class DownloadUtil(
 
     /**
      * Primary [DataSource.Factory] used by ExoPlayer:
-     * 1. Routes direct `http://` / `https://` URIs (e.g., DASH/HLS add-on manifests & segments)
-     *    directly to [directAddonHttpDataSourceFactory].
-     * 2. For `ytm://` URIs, checks permanent [downloadCache] first in READ-ONLY mode, then falls
-     *    back to [streamAudioCache] backed by [resolvingUpstreamDataSourceFactory].
+     * 1. Checks permanent [downloadCache] first in READ-ONLY mode (`cacheWriteDataSinkFactory = null`),
+     *    so already-downloaded tracks play 100% offline and NEVER duplicate into [streamAudioCache].
+     * 2. Falls back to [streamAudioCache] (read+write LRU cache) backed by [resolvingUpstreamDataSourceFactory]
+     *    for non-downloaded remote tracks.
      * (Local `content://` / `file://` files are handled by `DefaultDataSource` before reaching this factory.)
      */
     val mediaDataSourceFactory: DataSource.Factory by lazy {
@@ -320,19 +308,12 @@ class DownloadUtil(
             .setUpstreamDataSourceFactory(resolvingUpstreamDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-        val cachedYtmFactory = CacheDataSource.Factory()
+        CacheDataSource.Factory()
             .setCache(downloadCache)
             .setCacheKeyFactory(cacheKeyFactory)
             .setCacheWriteDataSinkFactory(null) // Read-only check against permanent downloads!
             .setUpstreamDataSourceFactory(streamCachingFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
-        DataSource.Factory {
-            SchemeRoutingDataSource(
-                ytmDataSource = cachedYtmFactory.createDataSource(),
-                directHttpDataSource = directAddonHttpDataSourceFactory.createDataSource()
-            )
-        }
     }
 
     val downloadNotificationHelper: DownloadNotificationHelper by lazy {
@@ -608,29 +589,19 @@ class DownloadUtil(
 
             for (attempt in 0 until maxAttempts) {
                 try {
-                    val isGoogleVideo = requestUrl.contains("googlevideo.com", ignoreCase = true)
+                    var endByte = currentPosition + RANGE_CHUNK_SIZE_BYTES - 1L
+                    if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+                        endByte = min(endByte, currentPosition + bytesRemaining - 1L)
+                    }
+                    if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+                        endByte = min(endByte, totalContentLength - 1L)
+                    }
+                    if (endByte < currentPosition) return false
+
                     val reqBuilder = Request.Builder()
                         .url(requestUrl)
                         .get()
-                    var endByte = -1L
-                    if (isGoogleVideo) {
-                        endByte = currentPosition + RANGE_CHUNK_SIZE_BYTES - 1L
-                        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
-                            endByte = min(endByte, currentPosition + bytesRemaining - 1L)
-                        }
-                        if (totalContentLength != C.LENGTH_UNSET.toLong()) {
-                            endByte = min(endByte, totalContentLength - 1L)
-                        }
-                        if (endByte < currentPosition) return false
-                        reqBuilder.header("Range", "bytes=$currentPosition-$endByte")
-                    } else if (currentPosition > 0L || bytesRemaining != C.LENGTH_UNSET.toLong()) {
-                        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
-                            endByte = currentPosition + bytesRemaining - 1L
-                            reqBuilder.header("Range", "bytes=$currentPosition-$endByte")
-                        } else {
-                            reqBuilder.header("Range", "bytes=$currentPosition-")
-                        }
-                    }
+                        .header("Range", "bytes=$currentPosition-$endByte")
                     wireHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
 
                     val response = okHttpClient.newCall(reqBuilder.build()).execute()
@@ -641,29 +612,29 @@ class DownloadUtil(
                     }
                     if (code !in 200..299) {
                         response.close()
-                        throw IOException("HTTP $code while fetching stream at $currentPosition")
+                        throw IOException("HTTP $code while fetching range $currentPosition-$endByte")
                     }
 
                     val body = response.body ?: run {
                         response.close()
-                        throw IOException("Empty HTTP body at $currentPosition")
+                        throw IOException("Empty HTTP body for range $currentPosition-$endByte")
                     }
 
                     if (code == 206) {
-                        serverSupportsRange = isGoogleVideo
+                        serverSupportsRange = true
                         val contentRange = response.header("Content-Range")
                         val parsedTotal = parseTotalLengthFromContentRange(contentRange)
                         if (parsedTotal != null && parsedTotal > 0L) {
                             totalContentLength = parsedTotal
                         }
                         val chunkLen = body.contentLength().takeIf { it > 0L }
-                            ?: if (endByte >= currentPosition) (endByte - currentPosition + 1L) else C.LENGTH_UNSET.toLong()
+                            ?: (endByte - currentPosition + 1L)
                         currentResponse = response
                         currentInputStream = body.byteStream()
                         currentChunkRemaining = chunkLen
                         return true
                     } else {
-                        // Server sent full 200 OK stream
+                        // Server ignored Range header and sent full 200 OK stream
                         serverSupportsRange = false
                         val fullLen = body.contentLength().takeIf { it > 0L }
                         if (fullLen != null) {
@@ -724,50 +695,6 @@ class DownloadUtil(
             if (opened) {
                 opened = false
                 transferEnded()
-            }
-        }
-    }
-
-    /**
-     * Routes `ytm://` URIs through TrebleWave's cached resolving pipeline and `http(s)://`
-     * URIs (used for DASH/HLS add-on manifests & segments) straight to OkHttpDataSource.
-     */
-    private class SchemeRoutingDataSource(
-        private val ytmDataSource: DataSource,
-        private val directHttpDataSource: DataSource
-    ) : DataSource {
-        private var active: DataSource? = null
-
-        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
-            ytmDataSource.addTransferListener(transferListener)
-            directHttpDataSource.addTransferListener(transferListener)
-        }
-
-        override fun open(dataSpec: DataSpec): Long {
-            val scheme = dataSpec.uri.scheme?.lowercase()
-            val delegate = if (scheme == "http" || scheme == "https") {
-                directHttpDataSource
-            } else {
-                ytmDataSource
-            }
-            active = delegate
-            return delegate.open(dataSpec)
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
-        }
-
-        override fun getUri(): Uri? = active?.uri
-
-        override fun getResponseHeaders(): Map<String, List<String>> =
-            active?.responseHeaders ?: emptyMap()
-
-        override fun close() {
-            try {
-                active?.close()
-            } finally {
-                active = null
             }
         }
     }

@@ -445,9 +445,6 @@ class PlayerConnection(
         }
 
         activeCommandJob = scope.launch {
-            if (!targetTrack.isLocalFile) {
-                streamResolver?.registerTrack(targetTrack)
-            }
             val resolvedStartVideoId = if (
                 streamResolver != null &&
                 !targetTrack.isLocalFile &&
@@ -464,36 +461,13 @@ class PlayerConnection(
 
             registerTrackInLookup(targetTrack, resolvedStartVideoId)
             expectedMediaId = resolvedStartVideoId
-
-            // When external add-ons are active, pre-resolve on IO so DASH (.mpd) / HLS (.m3u8)
-            // manifests (e.g. Tidal Hi-Res FLAC) get their exact MediaItem MIME type immediately.
-            val preResolvedTargetStream = if (
-                streamResolver != null &&
-                !targetTrack.isLocalFile &&
-                !targetTrack.preserveOriginalVideo &&
-                streamResolver.hasActiveAddons(isDownload = false)
-            ) {
-                kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                        streamResolver.resolveAudioStream(
-                            videoId = resolvedStartVideoId,
-                            allowAtvReplacement = true,
-                            isDownload = false
-                        ).getOrNull()
-                    }
+            if (!targetTrack.isLocalFile) {
+                if (targetTrack.preserveOriginalVideo) {
+                    streamResolver?.prefetchTrackAsync(targetTrack)
+                } else {
+                    streamResolver?.prefetchAsync(resolvedStartVideoId)
                 }
-            } else {
-                if (!targetTrack.isLocalFile) {
-                    if (targetTrack.preserveOriginalVideo) {
-                        streamResolver?.prefetchTrackAsync(targetTrack)
-                    } else {
-                        streamResolver?.prefetchAsync(resolvedStartVideoId)
-                    }
-                }
-                null
             }
-
-            if (!isActive || playbackGeneration.get() != gen) return@launch
 
             val mediaItems = activeQueue.mapIndexed { idx, item ->
                 val playbackId = when {
@@ -506,12 +480,7 @@ class PlayerConnection(
                     }
                 }
                 registerTrackInLookup(item, playbackId)
-                val cachedStream = if (idx == targetIndex) {
-                    preResolvedTargetStream
-                } else {
-                    streamResolver?.getCachedStream(playbackId, allowAtvReplacement = !item.preserveOriginalVideo, isDownload = false)
-                }
-                item.toMediaItem(playbackVideoId = playbackId, resolvedStream = cachedStream)
+                item.toMediaItem(playbackVideoId = playbackId)
             }
 
             if (!isActive || playbackGeneration.get() != gen) return@launch
@@ -1195,10 +1164,7 @@ class PlayerConnection(
         progressJob = null
     }
 
-    private fun Track.toMediaItem(
-        playbackVideoId: String = videoId,
-        resolvedStream: com.amil.treblewave.domain.model.StreamInfo? = null
-    ): MediaItem {
+    private fun Track.toMediaItem(playbackVideoId: String = videoId): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setDisplayTitle(title)
@@ -1217,22 +1183,6 @@ class PlayerConnection(
             return MediaItem.Builder()
                 .setMediaId(videoId)
                 .setUri(android.net.Uri.parse(localContentUri))
-                .setMediaMetadata(metadataBuilder.build())
-                .build()
-        }
-
-        if (resolvedStream != null && resolvedStream.transport != null) {
-            val mime = when (resolvedStream.transport) {
-                com.amil.treblewave.data.addons.AddonStream.TRANSPORT_DASH ->
-                    androidx.media3.common.MimeTypes.APPLICATION_MPD
-                com.amil.treblewave.data.addons.AddonStream.TRANSPORT_HLS ->
-                    androidx.media3.common.MimeTypes.APPLICATION_M3U8
-                else -> null
-            }
-            return MediaItem.Builder()
-                .setMediaId(playbackVideoId)
-                .setUri(android.net.Uri.parse(resolvedStream.streamUrl))
-                .setMimeType(mime)
                 .setMediaMetadata(metadataBuilder.build())
                 .build()
         }

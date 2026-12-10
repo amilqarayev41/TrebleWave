@@ -505,33 +505,15 @@ class PlaybackService : MediaSessionService() {
             // Backoff before retrying (450ms -> 1100ms)
             delay(if (attemptNumber == 1) 450L else 1_100L)
 
-            // Evict expired/403 stream URL, handle DASH/HLS add-on manifests, or fall back to YouTube Music
-            val previousCached = streamResolver.getCachedStream(
-                videoId = videoId,
-                allowAtvReplacement = !isExplicitVideo,
-                isDownload = false
-            )
-            val needsDirectManifestUpgrade = previousCached != null &&
-                previousCached.transport != null &&
-                currentItem.localConfiguration?.uri?.scheme == DownloadUtil.YTM_URI_SCHEME
-
+            // Evict expired/403 stream URL, rotate InnerTube client profile, and drop any broken stream cache span
             val freshResult = withContext(Dispatchers.IO) {
-                if (needsDirectManifestUpgrade) {
-                    Result.success(previousCached!!)
-                } else {
-                    if (previousCached?.isFromAddon == true) {
-                        // Add-on stream failed in player — fall back cleanly to YouTube Music
-                        streamResolver.markAddonFailedForVideo(videoId)
-                    } else {
-                        streamResolver.rotateClientProfileForVideo(videoId)
-                    }
-                    downloadUtil.evictFromStreamCache(videoId)
-                    streamResolver.resolveAudioStream(
-                        videoId = videoId,
-                        allowAtvReplacement = !isExplicitVideo,
-                        isDownload = false
-                    )
-                }
+                streamResolver.rotateClientProfileForVideo(videoId)
+                downloadUtil.evictFromStreamCache(videoId)
+                streamResolver.resolveAudioStream(
+                    videoId = videoId,
+                    allowAtvReplacement = !isExplicitVideo,
+                    isDownload = false
+                )
             }
 
             if (!::player.isInitialized || player.mediaItemCount == 0) {
@@ -540,36 +522,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             if (freshResult.isSuccess) {
-                val resolvedInfo = freshResult.getOrNull()
                 val safeIndex = savedIndex.coerceIn(0, player.mediaItemCount - 1)
-                if (resolvedInfo != null && resolvedInfo.transport != null) {
-                    val mime = when (resolvedInfo.transport) {
-                        com.amil.treblewave.data.addons.AddonStream.TRANSPORT_DASH ->
-                            androidx.media3.common.MimeTypes.APPLICATION_MPD
-                        com.amil.treblewave.data.addons.AddonStream.TRANSPORT_HLS ->
-                            androidx.media3.common.MimeTypes.APPLICATION_M3U8
-                        else -> null
-                    }
-                    val upgradedItem = currentItem.buildUpon()
-                        .setUri(android.net.Uri.parse(resolvedInfo.streamUrl))
-                        .setMimeType(mime)
-                        .build()
-                    player.replaceMediaItem(safeIndex, upgradedItem)
-                } else if (currentItem.localConfiguration?.uri?.scheme != DownloadUtil.YTM_URI_SCHEME &&
-                    !videoId.startsWith(Track.LOCAL_TRACK_PREFIX)
-                ) {
-                    // Revert direct add-on HTTP item back to ytm:// for YouTube Music fallback
-                    val fallbackUri = if (isExplicitVideo) {
-                        DownloadUtil.buildVideoUri(videoId)
-                    } else {
-                        DownloadUtil.buildTrackUri(videoId)
-                    }
-                    val fallbackItem = currentItem.buildUpon()
-                        .setUri(fallbackUri)
-                        .setMimeType(null)
-                        .build()
-                    player.replaceMediaItem(safeIndex, fallbackItem)
-                }
                 player.seekTo(safeIndex, savedPositionMs)
                 player.prepare()
                 if (savedPlayWhenReady) {
