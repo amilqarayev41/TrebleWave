@@ -227,6 +227,20 @@ fun LibraryScreen(
     val downloadedCollectionIds by viewModel.downloadedCollectionIds.collectAsStateWithLifecycle()
     val pinnedPlaylistIds by viewModel.pinnedPlaylistIds.collectAsStateWithLifecycle()
     val pinnedDownloadPlaylistIds by viewModel.pinnedDownloadPlaylistIds.collectAsStateWithLifecycle()
+    val localAudioSettingsKey by viewModel.localAudioSettingsKey.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiState.selectedTab, localAudioSettingsKey) {
+        if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+                viewModel.scanLocalAudioFiles(context)
+            }
+        }
+    }
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 

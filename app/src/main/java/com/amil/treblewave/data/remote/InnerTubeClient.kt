@@ -842,27 +842,42 @@ class InnerTubeClient(
     suspend fun addTrackToPlaylistRemote(
         playlistId: String,
         videoId: String
+    ): JsonObject = addTracksToPlaylistRemote(playlistId, listOf(videoId))
+
+    /**
+     * Appends one or more tracks to a user playlist on YouTube Music in chunks of 50 (`ACTION_ADD_VIDEO`).
+     */
+    suspend fun addTracksToPlaylistRemote(
+        playlistId: String,
+        videoIds: List<String>
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = playlistId.removePrefix("VL")
-        val payload = buildJsonObject {
-            put("context", buildWebRemixContext(includeAuth = true))
-            put("playlistId", cleanId)
-            putJsonArray("actions") {
-                addJsonObject {
-                    put("action", "ACTION_ADD_VIDEO")
-                    put("addedVideoId", videoId)
-                    put("dedupeOption", "DEDUPE_OPTION_SKIP")
+        val validIds = videoIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        var lastResponse = JsonObject(emptyMap())
+        for (chunk in validIds.chunked(50)) {
+            val payload = buildJsonObject {
+                put("context", buildWebRemixContext(includeAuth = true))
+                put("playlistId", cleanId)
+                putJsonArray("actions") {
+                    for (vid in chunk) {
+                        addJsonObject {
+                            put("action", "ACTION_ADD_VIDEO")
+                            put("addedVideoId", vid)
+                            put("dedupeOption", "DEDUPE_OPTION_SKIP")
+                        }
+                    }
                 }
             }
+            lastResponse = postJson(
+                url = "$YTM_BASE_URL/browse/edit_playlist?prettyPrint=false",
+                body = payload,
+                userAgent = WEB_REMIX_USER_AGENT,
+                clientNameId = "67",
+                clientVersion = WEB_REMIX_VERSION,
+                includeAuth = true
+            )
         }
-        postJson(
-            url = "$YTM_BASE_URL/browse/edit_playlist?prettyPrint=false",
-            body = payload,
-            userAgent = WEB_REMIX_USER_AGENT,
-            clientNameId = "67",
-            clientVersion = WEB_REMIX_VERSION,
-            includeAuth = true
-        )
+        lastResponse
     }
 
     /**

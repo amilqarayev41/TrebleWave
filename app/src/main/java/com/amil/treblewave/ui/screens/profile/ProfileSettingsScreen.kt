@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
@@ -75,6 +79,7 @@ import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
+import com.amil.treblewave.data.spotify.SpotifyAuthState
 import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.ui.components.ArtworkImage
@@ -126,16 +131,48 @@ fun ProfileSettingsScreen(
     val downloadRepository = appContainer.downloadRepository
     val appPreferences = appContainer.appPreferences
     val streamResolver = appContainer.streamResolver
+    val addonManager = appContainer.addonManager
+    val spotifyAuthManager = appContainer.spotifyAuthManager
+    val spotifyClient = appContainer.spotifyClient
+    val spotifyTransferManager = appContainer.spotifyTransferManager
 
     val authState by authManager.authState.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
+    val configuredAddons by addonManager.addons.collectAsStateWithLifecycle()
+    val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var switchAccountMode by remember { mutableStateOf(false) }
     var showEqualizerScreen by remember { mutableStateOf(false) }
+    var showAddonsScreen by remember { mutableStateOf(false) }
+    var showSpotifyScreen by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val parsedDir = LocalAudioScanner.parseTreeUriToDirectoryPath(treeUri)
+            if (parsedDir != null) {
+                appPreferences.addLocalAudioDirectory(parsedDir)
+                Toast.makeText(
+                    context,
+                    "Added folder: ${LocalAudioScanner.formatDirectoryDisplayName(parsedDir)}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(context, "Could not read selected folder path", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
@@ -144,6 +181,8 @@ fun ProfileSettingsScreen(
         if (retapTrigger > 0) {
             showEqualizerScreen = false
             showWebViewLogin = false
+            showAddonsScreen = false
+            showSpotifyScreen = false
             scrollState.animateScrollTo(0)
         }
     }
@@ -209,6 +248,28 @@ fun ProfileSettingsScreen(
         EqualizerScreen(
             appPreferences = appPreferences,
             onBack = { showEqualizerScreen = false },
+            modifier = modifier
+        )
+        return
+    }
+
+    if (showAddonsScreen) {
+        AddonsScreen(
+            addonManager = addonManager,
+            streamResolver = streamResolver,
+            onBack = { showAddonsScreen = false },
+            modifier = modifier
+        )
+        return
+    }
+
+    if (showSpotifyScreen) {
+        SpotifyTransferScreen(
+            spotifyAuthManager = spotifyAuthManager,
+            spotifyClient = spotifyClient,
+            spotifyTransferManager = spotifyTransferManager,
+            isYtmSignedIn = authState is AuthState.SignedIn,
+            onBack = { showSpotifyScreen = false },
             modifier = modifier
         )
         return
@@ -450,6 +511,30 @@ fun ProfileSettingsScreen(
             }
         )
 
+        // 1b. Sources & Integrations Section (Spotify Transfer + BitChord-compatible Add-ons)
+        SettingsSectionCard(title = "Sources & Integrations") {
+            val activeAddonCount = configuredAddons.count { it.enabled && it.baseUrl.isNotBlank() }
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Extension,
+                title = "Sources & Add-ons",
+                subtitle = "Stream lossless or Hi-Res audio from Tidal, Qobuz, or custom HTTP add-ons",
+                valueLabel = if (activeAddonCount > 0) "$activeAddonCount active" else "YouTube Music",
+                onClick = { showAddonsScreen = true }
+            )
+            SettingsRowDivider()
+            val spotifySubtitle = when (val st = spotifyAuthState) {
+                is SpotifyAuthState.Connected -> "Connected as ${st.displayName} • Transfer playlists & Liked Songs"
+                SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
+            }
+            SettingsChoiceRow(
+                icon = MaterialSymbolsRounded.Sync,
+                title = "Spotify Playlist Transfer",
+                subtitle = spotifySubtitle,
+                valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) "Connected" else null,
+                onClick = { showSpotifyScreen = true }
+            )
+        }
+
         // 2. Audio & Playback Section
         SettingsSectionCard(title = strings.sectionAudioPlayback) {
             SettingsChoiceRow(
@@ -563,6 +648,29 @@ fun ProfileSettingsScreen(
                 onClearImageCacheClick = {
                     clearCacheTarget = ClearCacheConfirmTarget.IMAGE_CACHE
                 }
+            )
+        }
+
+        // 3b. Local Files Section (< 30s toggle + Multi-directory selector)
+        SettingsSectionCard(title = "Local Files") {
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.MusicNote,
+                title = "Show tracks under 30 seconds",
+                subtitle = "Include short audio files and clips shorter than 30 seconds in Local files",
+                checked = settings.showShortLocalAudio,
+                onCheckedChange = appPreferences::setShowShortLocalAudio
+            )
+            SettingsRowDivider()
+            LocalAudioDirectoriesBlock(
+                directories = settings.localAudioDirectories,
+                onAddFolderClick = {
+                    runCatching { folderPickerLauncher.launch(null) }
+                        .onFailure {
+                            Toast.makeText(context, "Unable to open folder picker", Toast.LENGTH_SHORT).show()
+                        }
+                },
+                onRemoveDirectory = appPreferences::removeLocalAudioDirectory,
+                onResetAll = appPreferences::clearLocalAudioDirectories
             )
         }
 
@@ -1610,4 +1718,129 @@ private fun formatStorageBytes(bytes: Long): String {
         else -> "$safe B"
     }
 }
+
+@Composable
+private fun LocalAudioDirectoriesBlock(
+    directories: List<String>,
+    onAddFolderClick: () -> Unit,
+    onRemoveDirectory: (String) -> Unit,
+    onResetAll: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconBadge(icon = MaterialSymbolsRounded.FolderOpen)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Local music folders",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface
+                )
+                Text(
+                    text = if (directories.isEmpty()) {
+                        "Scanning all music folders on device"
+                    } else {
+                        "${directories.size} folder${if (directories.size == 1) "" else "s"} selected"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        if (directories.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                directories.forEach { dir ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.FolderOpen,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = LocalAudioScanner.formatDirectoryDisplayName(dir),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onRemoveDirectory(dir) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Close,
+                                    contentDescription = "Remove folder",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = onAddFolderClick,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = MaterialSymbolsRounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (directories.isEmpty()) "Choose folder" else "Add another folder",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (directories.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = onResetAll,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Scan all",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
 

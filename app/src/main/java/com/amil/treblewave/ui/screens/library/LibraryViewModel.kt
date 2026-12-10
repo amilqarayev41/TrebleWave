@@ -236,11 +236,28 @@ class LibraryViewModel(
         _uiState.update { it.copy(selectedSortOrder = order) }
     }
 
+    val localAudioSettingsKey: StateFlow<Pair<Boolean, List<String>>> = appPreferences.settings
+        .let { settingsFlow ->
+            val initial = settingsFlow.value.let { it.showShortLocalAudio to it.localAudioDirectories }
+            kotlinx.coroutines.flow.MutableStateFlow(initial).also { out ->
+                viewModelScope.launch {
+                    settingsFlow.collect { s ->
+                        out.value = s.showShortLocalAudio to s.localAudioDirectories
+                    }
+                }
+            }
+        }
+
     fun scanLocalAudioFiles(context: Context) {
         if (_uiState.value.isScanningLocalFiles) return
+        val settings = appPreferences.settings.value
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningLocalFiles = true) }
-            val scanned = LocalAudioScanner.scanDeviceAudioTracks(context)
+            val scanned = LocalAudioScanner.scanDeviceAudioTracks(
+                context = context,
+                includeShortTracks = settings.showShortLocalAudio,
+                includedDirectories = settings.localAudioDirectories
+            )
             _uiState.update {
                 it.copy(
                     localAudioTracks = scanned,

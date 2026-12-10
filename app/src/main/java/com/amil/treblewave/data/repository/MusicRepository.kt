@@ -3170,6 +3170,55 @@ class MusicRepository(
     }
 
     /**
+     * Batch-adds [tracks] to [playlist] in Room and syncs them to YouTube Music in 50-track chunks
+     * when signed in (used by Spotify playlist transfer).
+     */
+    suspend fun addTracksToPlaylist(
+        playlist: Playlist,
+        tracks: List<Track>
+    ): Playlist = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext playlist
+        val uniqueTracks = tracks.distinctBy { it.videoId }
+        val merged = mergeWithLocalState(uniqueTracks)
+        upsertTracksPreservingTimestamps(merged)
+
+        val existing = playlistDao.getTracksForPlaylist(playlist.playlistId)
+        val existingIds = existing.map { it.videoId }.toHashSet()
+        val toInsert = merged.filter { it.videoId !in existingIds }
+
+        val startPos = existing.size
+        if (toInsert.isNotEmpty()) {
+            val refs = toInsert.mapIndexed { idx, track ->
+                PlaylistTrackCrossRef(
+                    playlistId = playlist.playlistId,
+                    videoId = track.videoId,
+                    position = startPos + idx
+                )
+            }
+            playlistDao.upsertPlaylistTrackCrossRefs(refs)
+        }
+
+        val finalCount = existing.size + toInsert.size
+        val cover = playlist.thumbnailUrl ?: merged.firstOrNull()?.highResThumbnailUrl
+        playlistDao.updatePlaylistMeta(
+            playlistId = playlist.playlistId,
+            trackCount = finalCount,
+            thumbnailUrl = cover
+        )
+
+        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) && toInsert.isNotEmpty()) {
+            runCatchingCancellable {
+                innerTubeClient.addTracksToPlaylistRemote(
+                    playlistId = playlist.playlistId,
+                    videoIds = toInsert.map { it.videoId }
+                )
+            }
+        }
+
+        playlist.copy(trackCount = finalCount, thumbnailUrl = cover)
+    }
+
+    /**
      * Removes [track] from a saved or local playlist in Room (`PlaylistTrackCrossRef`)
      * and syncs with YouTube Music when signed in.
      */

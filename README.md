@@ -36,20 +36,22 @@
 
 ## Features
 
-### Streaming, Podcasts & Audio Engine
+### Streaming, Add-ons, Podcasts & Audio Engine
+- **BitChord-Compatible Add-on System**: Connect external HTTP add-ons (`/manifest.json`, `/search`, `/stream/{id}`) for **Tidal**, **Qobuz**, or self-hosted music servers with lossless FLAC / Hi-Res MPEG-DASH & HLS support, per-add-on quality selection, priority reordering, live health checks, and seamless automatic fallback to YouTube Music.
 - **Ad-Free Audio Streaming & Background Playback**: Resolves high-bitrate adaptive audio streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`, with separate quality preferences for **Wi-Fi**, **Mobile Data**, and **Offline Downloads**.
 - **Podcasts Support**: Browse podcasts on Home and Search, open full podcast show episode lists, and enjoy automatic **-10s Replay** and **+30s Forward** controls on Now Playing.
 - **Automatic Content-Gate Confirmation**: Seamlessly resolves age-restricted and sensitive-content tracks without interrupting playback.
 - **Distortion-Free 10-Band Equalizer**: Built-in 10-band ISO equalizer with curated presets and automatic dynamic anti-clipping headroom protection.
 - **Audio Controls & Routing**: Gapless playback, volume normalization, skip silence, Bluetooth auto-resume, live audio output device switcher, sleep timer, and optional **Stop playback on app close** toggle.
 
-### YouTube Music Account & Library Sync
+### Spotify Transfer, YouTube Music Sync & Local Files
+- **Spotify Playlist Transfer**: Import public playlists instantly by pasting a Spotify link (no login required), or connect your Spotify account in-app to browse and transfer all your private playlists and **Liked Songs** directly into your TrebleWave & YouTube Music library with live matching progress.
 - **Google Sign-In & Two-Way Sync**: Built-in WebView Google Sign-In with automatic `SAPISIDHASH` authentication.
 - **Listening History Sync**: Tracks played in TrebleWave sync directly to your YouTube Music listening history.
 - **Full Library Management**: Syncs **Liked Songs**, **Playlists**, **Saved Albums**, and **Subscribed Artists** — including remote like/unlike sync, playlist creation, track adding/removing, and **Pinning up to 5 playlists** in both Playlists and Downloads.
 - **Full Playlist Editor**: Edit playlist **name**, **description**, and set a custom **cover image** directly from your gallery.
 - **Offline Downloads & Lyrics**: Download individual tracks, full albums, or playlists (with **Download over Wi-Fi only** enabled by default), saving **1080p HD cover art** and **synced/plain lyrics** offline.
-- **Local Audio Files**: Scan and play music stored locally on your device alongside your YouTube Music library.
+- **Local Audio Files**: Scan and play music stored locally on your device with customizable **multi-folder directory selection** (internal storage & SD cards) and a Settings toggle to include or hide **tracks under 30 seconds**.
 
 ### Now Playing, Search & Discovery
 - **Expressive Now Playing Sheet**:
@@ -79,15 +81,17 @@
 ## Project Architecture
 
 - **[`app/`](app/README.md)**: Single-module Android application (`com.amil.treblewave`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
+  - `data/addons/` — BitChord-compatible HTTP Add-on protocol (`AddonModels`, `AddonClient`, `AddonManager`, shared `TrackMatcher`).
+  - `data/spotify/` — Spotify playlist transfer & WebPlayer session integration (`SpotifyAuthManager`, `SpotifyClient`, `SpotifyTransferManager`).
   - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
-  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and 9-provider `LyricsFetcher`.
-  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore`, and `LocalAudioScanner`.
-  - `data/preferences/` — `AppPreferences` persisting user settings, pinned playlists, remembered shuffle, and JSON backup import/export.
+  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON parser (`InnerTubeParser`), multi-source audio `StreamResolver` (Add-ons -> YouTube Music fallback), and 9-provider `LyricsFetcher`.
+  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore`, and configurable `LocalAudioScanner`.
+  - `data/preferences/` — `AppPreferences` persisting user settings, local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.
   - `data/update/` — Automatic GitHub Releases updater (`AppUpdateManager`).
-  - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
+  - `media/` — `PlaybackService` (with DASH/HLS & progressive support), `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
   - `widget/` — Native Android Home Screen Widgets (`4×1`, `2×2`, `4×2`).
-  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `EqualizerScreen`, `AuthScreen`), shared components (`NowPlayingSheet`, `MiniPlayerBar`, `AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
+  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `AddonsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), shared components (`NowPlayingSheet`, `MiniPlayerBar`, `AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
 - **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow building the APK with JDK 17 and Gradle 8.9.
 
 ---

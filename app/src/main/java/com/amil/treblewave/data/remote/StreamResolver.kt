@@ -24,7 +24,8 @@ import kotlin.math.abs
 class StreamResolver(
     context: Context,
     private val innerTubeClient: InnerTubeClient,
-    private val appPreferences: AppPreferences
+    private val appPreferences: AppPreferences,
+    private val addonManager: com.amil.treblewave.data.addons.AddonManager? = null
 ) {
     private val appContext = context.applicationContext
     private val atvPrefs = appContext.getSharedPreferences(ATV_PREFS_NAME, Context.MODE_PRIVATE)
@@ -33,6 +34,7 @@ class StreamResolver(
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
     private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<StreamInfo>>>()
     private val failedProfileOffset = ConcurrentHashMap<String, Int>()
+    private val addonSkippedVideoIds = ConcurrentHashMap.newKeySet<String>()
     private val lastActiveNetworkId = AtomicReference<String?>(null)
 
     // Maps original OMV videoId -> strictly verified MUSIC_VIDEO_TYPE_ATV videoId
@@ -109,6 +111,23 @@ class StreamResolver(
 
     fun clearStreamUrlCache() {
         streamCache.clear()
+        addonSkippedVideoIds.clear()
+    }
+
+    fun hasActiveAddons(isDownload: Boolean = false): Boolean {
+        return addonManager?.hasActiveAddons(isDownload) == true
+    }
+
+    fun markAddonFailedForVideo(videoId: String) {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
+        val effectiveId = getEffectiveCacheKey(videoId)
+        addonSkippedVideoIds.add(videoId)
+        addonSkippedVideoIds.add(effectiveId)
+        invalidate(videoId)
+    }
+
+    fun getResolvedSourceLabel(videoId: String): String? {
+        return getCachedStream(videoId, allowAtvReplacement = true, isDownload = false)?.sourceLabel
     }
 
     fun registerTrack(track: Track) {
@@ -202,6 +221,8 @@ class StreamResolver(
         val effectiveId = getEffectiveCacheKey(videoId)
         failedProfileOffset.remove(videoId)
         failedProfileOffset.remove(effectiveId)
+        addonSkippedVideoIds.remove(videoId)
+        addonSkippedVideoIds.remove(effectiveId)
     }
 
     /**
@@ -514,6 +535,50 @@ class StreamResolver(
 
         val deferred = scope.async {
             try {
+                // Priority 1: Check enabled external Add-ons (Tidal, Qobuz, self-hosted, etc.)
+                val canTryAddons = addonManager != null &&
+                    addonManager.hasActiveAddons(isDownload = isDownload) &&
+                    allowAtvReplacement &&
+                    registeredTrack != null &&
+                    !registeredTrack.isLocalFile &&
+                    !registeredTrack.preserveOriginalVideo &&
+                    !registeredTrack.isPodcastEpisode &&
+                    videoId !in addonSkippedVideoIds &&
+                    effectiveVideoId !in addonSkippedVideoIds
+
+                if (canTryAddons && registeredTrack != null && addonManager != null) {
+                    val addonStream = runCatching {
+                        addonManager.resolveStreamForTrack(
+                            track = registeredTrack,
+                            preferredQuality = quality,
+                            isDownload = isDownload
+                        )
+                    }.getOrNull()
+
+                    if (addonStream != null) {
+                        val info = StreamInfo(
+                            videoId = effectiveVideoId,
+                            streamUrl = addonStream.url,
+                            mimeType = addonStream.mimeType,
+                            bitrate = addonStream.bitrateBps,
+                            contentLength = null,
+                            durationSeconds = addonStream.durationSeconds,
+                            expiresAtEpochMs = addonStream.expiresAtEpochMs,
+                            userAgent = "TrebleWave/1.2.0",
+                            transport = addonStream.transport,
+                            extraHeaders = addonStream.headers,
+                            sourceLabel = addonStream.sourceLabel,
+                            isFromAddon = true
+                        )
+                        streamCache[streamCacheKey(effectiveVideoId, quality)] = info
+                        if (effectiveVideoId != videoId) {
+                            streamCache[streamCacheKey(videoId, quality)] = info
+                        }
+                        return@async Result.success(info)
+                    }
+                }
+
+                // Priority 2: Seamless fallback to YouTube Music (InnerTube)
                 val result = performResolution(effectiveVideoId, registeredTrack, quality)
                 // If a remapped ATV ID failed for any reason, fall back cleanly to the original videoId
                 if (result.isFailure && effectiveVideoId != videoId) {

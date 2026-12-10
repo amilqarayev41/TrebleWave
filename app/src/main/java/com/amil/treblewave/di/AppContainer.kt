@@ -1,6 +1,7 @@
 package com.amil.treblewave.di
 
 import android.content.Context
+import com.amil.treblewave.data.addons.AddonManager
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
@@ -10,6 +11,9 @@ import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
+import com.amil.treblewave.data.spotify.SpotifyAuthManager
+import com.amil.treblewave.data.spotify.SpotifyClient
+import com.amil.treblewave.data.spotify.SpotifyTransferManager
 import com.amil.treblewave.data.update.AppUpdateManager
 import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.media.DownloadUtil
@@ -44,6 +48,21 @@ class AppContainer(context: Context) {
         AuthManager(appContext)
     }
 
+    val addonManager: AddonManager by lazy {
+        AddonManager(
+            context = appContext,
+            okHttpClient = okHttpClient
+        )
+    }
+
+    val spotifyAuthManager: SpotifyAuthManager by lazy {
+        SpotifyAuthManager(appContext)
+    }
+
+    val spotifyClient: SpotifyClient by lazy {
+        SpotifyClient(okHttpClient = okHttpClient)
+    }
+
     val innerTubeClient: InnerTubeClient by lazy {
         InnerTubeClient(
             okHttpClient = okHttpClient,
@@ -55,7 +74,8 @@ class AppContainer(context: Context) {
         StreamResolver(
             context = appContext,
             innerTubeClient = innerTubeClient,
-            appPreferences = appPreferences
+            appPreferences = appPreferences,
+            addonManager = addonManager
         )
     }
 
@@ -91,6 +111,14 @@ class AppContainer(context: Context) {
             streamResolver = streamResolver,
             artworkLoader = artworkLoader,
             offlineLyricsStore = offlineLyricsStore
+        )
+    }
+
+    val spotifyTransferManager: SpotifyTransferManager by lazy {
+        SpotifyTransferManager(
+            spotifyClient = spotifyClient,
+            spotifyAuthManager = spotifyAuthManager,
+            musicRepository = musicRepository
         )
     }
 

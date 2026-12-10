@@ -208,7 +208,9 @@ data class UserSettings(
     val eqEnabled: Boolean = false,
     val eqPresetName: String = TenBandEqPreset.FLAT.presetName,
     val eqBandGainsDb: List<Float> = TenBandEqPreset.FLAT.gainsDb,
-    val eqPreampDb: Float = 0f
+    val eqPreampDb: Float = 0f,
+    val showShortLocalAudio: Boolean = false,
+    val localAudioDirectories: List<String> = emptyList()
 ) {
     val audioCacheLimitBytes: Long
         get() = if (totalCacheLimitMb <= 0) Long.MAX_VALUE else ((totalCacheLimitMb * 85L) / 100L).coerceAtLeast(128L) * 1024L * 1024L
@@ -415,15 +417,27 @@ class AppPreferences(context: Context) {
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
                 ?: TenBandEqPreset.FLAT.presetName,
             eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
-            eqPreampDb = 0f
+            eqPreampDb = 0f,
+            showShortLocalAudio = prefs.getBoolean(KEY_SHOW_SHORT_LOCAL_AUDIO, false),
+            localAudioDirectories = loadLocalAudioDirectories()
         )
+    }
+
+    private fun loadLocalAudioDirectories(): List<String> {
+        val raw = prefs.getString(KEY_LOCAL_AUDIO_DIRECTORIES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     private fun persistSettings(updated: UserSettings) {
         val enforced = updated.copy(
             dynamicNowPlayingColors = true,
             highResArtwork = true,
-            eqPreampDb = 0f
+            eqPreampDb = 0f,
+            localAudioDirectories = updated.localAudioDirectories
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
         )
         prefs.edit()
             .putString(KEY_WIFI_QUALITY, enforced.wifiQuality.name)
@@ -451,6 +465,8 @@ class AppPreferences(context: Context) {
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
             .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
             .putFloat(KEY_EQ_PREAMP_DB, 0f)
+            .putBoolean(KEY_SHOW_SHORT_LOCAL_AUDIO, enforced.showShortLocalAudio)
+            .putString(KEY_LOCAL_AUDIO_DIRECTORIES, enforced.localAudioDirectories.joinToString("\n"))
             .apply()
         _settings.value = enforced
     }
@@ -494,6 +510,35 @@ class AppPreferences(context: Context) {
     fun setEdgeToEdgePlaylistCover(enabled: Boolean) =
         updateSettings { it.copy(edgeToEdgePlaylistCover = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
+
+    fun setShowShortLocalAudio(enabled: Boolean) =
+        updateSettings { it.copy(showShortLocalAudio = enabled) }
+
+    fun addLocalAudioDirectory(dirPath: String) {
+        val cleaned = dirPath.trim().replace('\\', '/')
+        if (cleaned.isEmpty()) return
+        updateSettings { current ->
+            if (current.localAudioDirectories.any { it.equals(cleaned, ignoreCase = true) }) {
+                current
+            } else {
+                current.copy(localAudioDirectories = current.localAudioDirectories + cleaned)
+            }
+        }
+    }
+
+    fun removeLocalAudioDirectory(dirPath: String) {
+        updateSettings { current ->
+            current.copy(
+                localAudioDirectories = current.localAudioDirectories.filterNot {
+                    it.equals(dirPath, ignoreCase = true)
+                }
+            )
+        }
+    }
+
+    fun clearLocalAudioDirectories() {
+        updateSettings { it.copy(localAudioDirectories = emptyList()) }
+    }
 
     fun setEqEnabled(enabled: Boolean) = updateSettings { it.copy(eqEnabled = enabled) }
 
@@ -554,7 +599,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 4)
+            put("schemaVersion", 5)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -581,6 +626,10 @@ class AppPreferences(context: Context) {
                 put("eqEnabled", s.eqEnabled)
                 put("eqPresetName", s.eqPresetName)
                 put("eqPreampDb", s.eqPreampDb.toDouble())
+                put("showShortLocalAudio", s.showShortLocalAudio)
+                putJsonArray("localAudioDirectories") {
+                    s.localAudioDirectories.forEach { add(JsonPrimitive(it)) }
+                }
                 putJsonArray("eqBandGainsDb") {
                     s.eqBandGainsDb.forEach { add(JsonPrimitive(it.toDouble())) }
                 }
@@ -612,6 +661,10 @@ class AppPreferences(context: Context) {
             ?.mapNotNull { it.jsonPrimitive.floatOrNull?.coerceIn(-12f, 12f) }
             ?.takeIf { it.size == 10 }
             ?: current.eqBandGainsDb
+        val importedLocalDirs = (settingsObj["localAudioDirectories"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { d -> d.isNotEmpty() } }
+            ?.distinct()
+            ?: current.localAudioDirectories
         val importedTotalCache = settingsObj["totalCacheLimitMb"]?.jsonPrimitive?.intOrNull
             ?: settingsObj["audioCacheLimitMb"]?.jsonPrimitive?.intOrNull?.let { UserSettings.nearestCacheOptionMb(it) }
             ?: current.totalCacheLimitMb
@@ -674,7 +727,10 @@ class AppPreferences(context: Context) {
             eqPresetName = settingsObj["eqPresetName"]?.jsonPrimitive?.contentOrNull
                 ?: current.eqPresetName,
             eqBandGainsDb = importedBands,
-            eqPreampDb = 0f
+            eqPreampDb = 0f,
+            showShortLocalAudio = settingsObj["showShortLocalAudio"]?.jsonPrimitive?.booleanOrNull
+                ?: current.showShortLocalAudio,
+            localAudioDirectories = importedLocalDirs
         )
 
         val playlists = mutableListOf<ExportedLocalPlaylist>()
@@ -724,6 +780,8 @@ class AppPreferences(context: Context) {
         private const val KEY_EQ_PRESET_NAME = "eq_preset_name"
         private const val KEY_EQ_BANDS_DB = "eq_bands_db"
         private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
+        private const val KEY_SHOW_SHORT_LOCAL_AUDIO = "show_short_local_audio"
+        private const val KEY_LOCAL_AUDIO_DIRECTORIES = "local_audio_directories"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"
         private const val KEY_DOWNLOADED_COLLECTION_IDS = "explicitly_downloaded_collection_ids"
         private const val KEY_PINNED_PLAYLIST_IDS = "pinned_playlist_ids"
