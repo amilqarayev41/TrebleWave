@@ -71,9 +71,18 @@ class LyricsFetcher(
 
         val orderedProviders = buildProviderOrder(preferredProvider, allowFallback)
 
+        val syllableCapableProviders = setOf(
+            LyricsProvider.LRCLIB,
+            LyricsProvider.SIMPMUSIC,
+            LyricsProvider.NETEASE,
+            LyricsProvider.MUSIXMATCH
+        )
+        val remainingSyllableProviders = orderedProviders.filterTo(mutableSetOf()) { it in syllableCapableProviders }
+
         var bestSyncedFallback: TrackLyrics? = null
         var bestPlainFallback: TrackLyrics? = null
         for (provider in orderedProviders) {
+            remainingSyllableProviders.remove(provider)
             val rawResult = runCatching {
                 when (provider) {
                     LyricsProvider.AUTO -> null
@@ -100,18 +109,16 @@ class LyricsFetcher(
                     if (bestSyncedFallback == null) {
                         bestSyncedFallback = result
                     }
-                    // If AUTO already got a high-confidence synced provider, return right away
-                    if (provider == LyricsProvider.YOUTUBE_MUSIC ||
-                        provider == LyricsProvider.LRCLIB ||
-                        provider == LyricsProvider.SIMPMUSIC ||
-                        provider == LyricsProvider.NETEASE
-                    ) {
-                        return@withContext result
+                    // Once all native syllable-capable providers have been checked, return best line-synced immediately
+                    if (remainingSyllableProviders.isEmpty()) {
+                        return@withContext bestSyncedFallback
                     }
                 }
                 if (bestPlainFallback == null) {
                     bestPlainFallback = result
                 }
+            } else if (bestSyncedFallback != null && remainingSyllableProviders.isEmpty()) {
+                return@withContext bestSyncedFallback
             }
         }
 
@@ -662,7 +669,24 @@ class LyricsFetcher(
                 }
             }
 
-            // 2. Verify track.subtitles.get status and restricted flag
+            // 2A. Check track.richsync.get for authentic syllable/word-synced Musixmatch lyrics
+            val richSyncMsg = macroCalls["track.richsync.get"]?.jsonObject?.get("message")?.jsonObject
+            val richSyncStatus = richSyncMsg?.get("header")?.jsonObject
+                ?.get("status_code")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 404
+            val richSyncObj = if (richSyncStatus == 200) {
+                richSyncMsg?.get("body")?.jsonObject?.get("richsync")?.jsonObject
+            } else {
+                null
+            }
+            val richSyncRestricted = richSyncObj?.get("restricted")?.jsonPrimitive?.contentOrNull?.toIntOrNull() == 1
+            val richSyncBody = if (!richSyncRestricted) {
+                richSyncObj?.get("richsync_body")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val richSynced = InnerTubeParser.parseMusixmatchRichSync(richSyncBody)
+
+            // 2B. Verify track.subtitles.get status and restricted flag
             val subtitlesMsg = macroCalls["track.subtitles.get"]?.jsonObject?.get("message")?.jsonObject
             val subtitlesStatus = subtitlesMsg?.get("header")?.jsonObject
                 ?.get("status_code")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 200
@@ -701,7 +725,11 @@ class LyricsFetcher(
                 null
             }
 
-            val synced = InnerTubeParser.parseLrcSyncedLyrics(subtitleBody)
+            val synced = if (richSynced.isNotEmpty()) {
+                richSynced
+            } else {
+                InnerTubeParser.parseLrcSyncedLyrics(subtitleBody)
+            }
             val effectivePlain = plainBody
                 ?: synced.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
 
@@ -710,7 +738,7 @@ class LyricsFetcher(
                 videoId = track.videoId,
                 syncedLines = synced,
                 plainLyrics = effectivePlain,
-                source = "Source: Musixmatch"
+                source = if (richSynced.isNotEmpty()) "Source: Musixmatch (Syllable Sync)" else "Source: Musixmatch"
             )
         }
     }
@@ -834,7 +862,7 @@ class LyricsFetcher(
 
         val cleanPlain = candidate.plainLyrics?.trim()?.takeIf { isValidLyricsText(it) }
         val finalSynced = if (syncedOk) {
-            InnerTubeParser.enrichLinesWithSyllableTimings(validSynced)
+            InnerTubeParser.fillLineEndTimes(validSynced)
         } else {
             emptyList()
         }

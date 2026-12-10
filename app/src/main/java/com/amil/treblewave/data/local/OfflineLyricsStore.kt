@@ -105,25 +105,29 @@ class OfflineLyricsStore(context: Context) {
                 val text = lineObj["text"]?.jsonPrimitive?.contentOrNull ?: ""
                 val endTimeMs = lineObj["endTimeMs"]?.jsonPrimitive?.longOrNull
                 val isNative = lineObj["nativeSyllable"]?.jsonPrimitive?.booleanOrNull == true
-                val words = (lineObj["words"] as? JsonArray)?.mapNotNull { wElem ->
-                    val wObj = wElem as? JsonObject ?: return@mapNotNull null
-                    val wText = wObj["t"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val wStart = wObj["s"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-                    val wEnd = wObj["e"]?.jsonPrimitive?.longOrNull ?: (wStart + 250L)
-                    val wSpace = wObj["sp"]?.jsonPrimitive?.booleanOrNull ?: true
-                    SyncedLyricWord(
-                        text = wText,
-                        startTimeMs = wStart,
-                        endTimeMs = wEnd.coerceAtLeast(wStart + 40L),
-                        isSpaceAfter = wSpace
-                    )
-                }.orEmpty()
+                val words = if (isNative) {
+                    (lineObj["words"] as? JsonArray)?.mapNotNull { wElem ->
+                        val wObj = wElem as? JsonObject ?: return@mapNotNull null
+                        val wText = wObj["t"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val wStart = wObj["s"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                        val wEnd = wObj["e"]?.jsonPrimitive?.longOrNull ?: (wStart + 250L)
+                        val wSpace = wObj["sp"]?.jsonPrimitive?.booleanOrNull ?: true
+                        SyncedLyricWord(
+                            text = wText,
+                            startTimeMs = wStart,
+                            endTimeMs = wEnd.coerceAtLeast(wStart + 40L),
+                            isSpaceAfter = wSpace
+                        )
+                    }.orEmpty()
+                } else {
+                    emptyList()
+                }
                 SyncedLyricLine(
                     timeMs = timeMs,
                     text = text,
                     endTimeMs = endTimeMs,
                     words = words,
-                    isNativeSyllableSynced = isNative
+                    isNativeSyllableSynced = isNative && words.isNotEmpty()
                 )
             }.orEmpty()
             TrackLyrics(

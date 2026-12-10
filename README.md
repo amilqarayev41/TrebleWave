@@ -54,11 +54,11 @@
 
 ### Now Playing, Search & Discovery
 - **Unified 1:1 Morphing Player Surface**:
-  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the floating mini-player and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and M3 squircle-to-circle Play/Pause morph.
+  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
   - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
   - **Horizontal swipe artwork peek** to preview and switch between previous/next songs in the queue.
   - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
-  - **Apple Music-Style Syllable-Synced Lyrics**: 60/120fps progressive per-syllable sweep illumination, active lift & luminance glow, zero-reflow line choreography, breathing interlude dots (`• • •`), and native TTML / NetEase YRC / Enhanced LRC syllable parsing across 9 selectable lyrics providers.
+  - **Apple Music-Style Native Syllable-Synced & Line-Synced Lyrics**: Automatically displays authentic provider-supplied syllable-synced lyrics (Apple Music TTML, LRCLIB Enhanced LRC, NetEase YRC, Musixmatch RichSync) rendered smoothly in the GPU draw phase with zero per-frame recompositions, and cleanly falls back to fluent line-synced lyrics (never synthesizing fake syllable timings) across 9 selectable providers.
   - Drag-to-reorder **Up Next** queue with remembered Shuffle, smart Repeat, Autoplay radio, and **Related** tracks.
 - **Deep Search & Discovery**:
   - Dedicated filters for **Songs**, **Videos**, **Albums**, **Artists**, **Community playlists**, **Featured playlists**, and **Podcasts**, with deep pagination and alternate album editions (Deluxe, Refill, etc.) surfaced directly in results.

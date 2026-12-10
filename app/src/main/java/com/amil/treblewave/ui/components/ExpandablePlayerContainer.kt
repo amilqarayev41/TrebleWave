@@ -189,10 +189,10 @@ data class PlayerContainerActions(
     val onSelectAudioOutputDevice: (Int?) -> Unit = {}
 )
 
-val MINI_PLAYER_HEIGHT = 64.dp
-val MINI_PLAYER_HORIZONTAL_PADDING = 14.dp
-val MINI_PLAYER_CORNER_RADIUS = 18.dp
 val FLOATING_NAV_BAR_HEIGHT = 68.dp
+val MINI_PLAYER_HEIGHT = 51.dp // Exact 0.75x of FLOATING_NAV_BAR_HEIGHT (68.dp)
+val MINI_PLAYER_HORIZONTAL_PADDING = 14.dp
+val MINI_PLAYER_CORNER_RADIUS = 25.5.dp // Full pill matching floating nav bar
 val FLOATING_NAV_BOTTOM_PADDING = 8.dp
 val MINI_PLAYER_NAV_GAP = 8.dp
 
@@ -1402,12 +1402,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             if (miniAlpha > 0.005f) {
                 val miniTapSource = remember { MutableInteractionSource() }
                 val miniPlaySource = remember { MutableInteractionSource() }
-                val miniNextSource = remember { MutableInteractionSource() }
-                val progressFraction = if (durationMs > 0L) {
-                    (displayPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
 
                 Box(
                     modifier = Modifier
@@ -1425,11 +1419,11 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 10.dp, end = 6.dp, bottom = 2.dp),
+                            .padding(start = 12.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Reserve exact 48.dp slot where the single shared morphing artwork docks at 0f
-                        Spacer(modifier = Modifier.size(48.dp))
+                        // Reserve exact 34.dp slot where the single shared morphing artwork docks at 0f
+                        Spacer(modifier = Modifier.size(34.dp))
                         Spacer(modifier = Modifier.width(10.dp))
 
                         Box(
@@ -1460,8 +1454,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(2.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
 
+                        // Single clean borderless Play / Pause button
                         IconButton(
                             onClick = { if (miniControlsInteractive) actions.onTogglePlayPause() },
                             enabled = miniControlsInteractive,
@@ -1501,51 +1496,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                 }
                             }
                         }
-
-                        IconButton(
-                            onClick = { if (miniControlsInteractive) actions.onSkipNext() },
-                            enabled = miniControlsInteractive && playerState.hasNext,
-                            interactionSource = miniNextSource,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .pressScale(
-                                    interactionSource = miniNextSource,
-                                    pressedScale = 0.88f,
-                                    enabled = playerState.hasNext
-                                )
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.SkipNext,
-                                contentDescription = "Next track",
-                                tint = if (playerState.hasNext) {
-                                    cs.onSurface
-                                } else {
-                                    cs.onSurfaceVariant.copy(alpha = 0.45f)
-                                },
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
                     }
-
-                    // Thin bottom progress bar on mini-player
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.5.dp)
-                            .align(Alignment.BottomCenter),
-                        color = cs.primary,
-                        trackColor = cs.surfaceContainerHighest.copy(alpha = 0.55f),
-                        strokeCap = StrokeCap.Round,
-                        drawStopIndicator = {}
-                    )
                 }
             }
 
             // --- Layer 4: SINGLE SHARED MORPHING ALBUM ARTWORK (Zero Duplicate Covers!) ---
             // Smoothly interpolates size, X/Y coordinates, and corner radius from 0f -> 1f at 60/120fps
-            val collapsedArtSizePx = with(density) { 48.dp.toPx() }
-            val collapsedArtXPx = with(density) { 10.dp.toPx() }
+            val collapsedArtSizePx = with(density) { 34.dp.toPx() }
+            val collapsedArtXPx = with(density) { 12.dp.toPx() }
             val collapsedArtYPx = ((miniPlayerHeightPx - collapsedArtSizePx) / 2f).coerceAtLeast(0f)
 
             val compactHeaderArtSizePx = with(density) { 44.dp.toPx() }
@@ -2117,7 +2075,7 @@ private fun UnifiedPlayerControlsContent(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Sculptural Transport Controls with M3 Expressive Squircle-to-Circle Play/Pause Morph
+            // Sculptural borderless floating transport controls (Podcast mode uses Replay10 / Forward30)
             val isPodcastEpisode = track.isPodcastEpisode
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2128,7 +2086,7 @@ private fun UnifiedPlayerControlsContent(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
                         .clickable(
                             enabled = interactive,
@@ -2155,66 +2113,57 @@ private fun UnifiedPlayerControlsContent(
                         },
                         contentDescription = if (isPodcastEpisode) "Replay 10 seconds" else "Previous",
                         tint = palette.onBackdrop,
-                        modifier = Modifier.size(if (isPodcastEpisode) 42.dp else 48.dp)
+                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
                     )
                 }
 
-                // Squircle (Playing, 22.dp radius) <-> Circle (Paused, 38.dp radius) Play/Pause Morph
+                // Clean borderless floating Play / Pause button (no background container)
                 val playInteractionSource = remember { MutableInteractionSource() }
-                val playCornerRadius by animateDpAsState(
-                    targetValue = if (playerState.isPlaying) 22.dp else 38.dp,
-                    animationSpec = if (reducedMotion) {
-                        tween(0)
-                    } else {
-                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-                    },
-                    label = "play_pause_squircle_morph"
-                )
-                Surface(
-                    onClick = { if (interactive) onTogglePlayPause() },
-                    enabled = interactive,
-                    interactionSource = playInteractionSource,
-                    shape = RoundedCornerShape(playCornerRadius),
-                    color = palette.playButtonBg,
-                    contentColor = palette.playButtonContent,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = interactive,
+                            interactionSource = playInteractionSource,
+                            indication = null,
+                            onClick = onTogglePlayPause
+                        )
                         .pressScale(
                             interactionSource = playInteractionSource,
-                            pressedScale = 0.90f
+                            pressedScale = 0.86f
                         )
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (playerState.isBuffering) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(30.dp),
-                                color = palette.playButtonContent,
-                                trackColor = palette.playButtonContent.copy(alpha = 0.22f),
-                                strokeWidth = 3.dp
-                            )
-                        } else {
-                            AnimatedContent(
-                                targetState = playerState.isPlaying,
-                                transitionSpec = {
-                                    val dur = if (reducedMotion) 0 else 150
-                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.78f, animationSpec = tween(dur)))
-                                        .togetherWith(
-                                            fadeOut(tween(dur)) + scaleOut(targetScale = 0.78f, animationSpec = tween(dur))
-                                        )
+                    if (playerState.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(42.dp),
+                            color = palette.onBackdrop,
+                            trackColor = palette.onBackdrop.copy(alpha = 0.22f),
+                            strokeWidth = 3.5.dp
+                        )
+                    } else {
+                        AnimatedContent(
+                            targetState = playerState.isPlaying,
+                            transitionSpec = {
+                                val dur = if (reducedMotion) 0 else 150
+                                (fadeIn(tween(dur)) + scaleIn(initialScale = 0.78f, animationSpec = tween(dur)))
+                                    .togetherWith(
+                                        fadeOut(tween(dur)) + scaleOut(targetScale = 0.78f, animationSpec = tween(dur))
+                                    )
+                            },
+                            label = "unified_play_pause_icon_morph"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) {
+                                    MaterialSymbolsRounded.Pause
+                                } else {
+                                    MaterialSymbolsRounded.PlayArrow
                                 },
-                                label = "unified_play_pause_icon_morph"
-                            ) { playing ->
-                                Icon(
-                                    imageVector = if (playing) {
-                                        MaterialSymbolsRounded.Pause
-                                    } else {
-                                        MaterialSymbolsRounded.PlayArrow
-                                    },
-                                    contentDescription = if (playing) "Pause" else "Play",
-                                    tint = palette.playButtonContent,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                            }
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = palette.onBackdrop,
+                                modifier = Modifier.size(70.dp)
+                            )
                         }
                     }
                 }
@@ -2224,7 +2173,7 @@ private fun UnifiedPlayerControlsContent(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
                         .clickable(
                             enabled = rightButtonEnabled,
@@ -2257,7 +2206,7 @@ private fun UnifiedPlayerControlsContent(
                         } else {
                             palette.onBackdropMuted
                         },
-                        modifier = Modifier.size(if (isPodcastEpisode) 42.dp else 48.dp)
+                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
                     )
                 }
             }

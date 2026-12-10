@@ -4120,85 +4120,114 @@ object InnerTubeParser {
     }
 
     /**
-     * Ensures every non-empty [SyncedLyricLine] has accurate `endTimeMs` and per-word/syllable
-     * timings. Native word/syllable timings (TTML, NetEase YRC, Enhanced LRC) are preserved
-     * untouched; line-synced lines receive natural vowel-cluster & punctuation-weighted timings
-     * so every synced song renders smooth Apple Music-style progressive word illumination.
+     * Parses Musixmatch `richsync_body` JSON (`[{"ts":12.3,"te":15.8,"l":[{"c":"Hello","o":0.0},...],"x":"Hello world"}]`)
+     * into authentic syllable/word-synced [SyncedLyricLine] items.
      */
-    fun enrichLinesWithSyllableTimings(lines: List<SyncedLyricLine>): List<SyncedLyricLine> {
+    fun parseMusixmatchRichSync(richSyncBody: String?): List<SyncedLyricLine> {
+        val raw = richSyncBody?.trim()?.takeIf { it.startsWith("[") } ?: return emptyList()
+        val arr = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonArray }
+            .getOrNull() ?: return emptyList()
+        val lines = mutableListOf<SyncedLyricLine>()
+        for (item in arr) {
+            val obj = item as? JsonObject ?: continue
+            val tsSec = obj["ts"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
+            val teSec = obj["te"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            val lineStartMs = (tsSec * 1000.0).toLong().coerceAtLeast(0L)
+            val lineEndMs = teSec?.let { (it * 1000.0).toLong() }?.takeIf { it > lineStartMs }
+            val lineTextFallback = obj["x"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val tokensArr = obj["l"] as? JsonArray ?: continue
+
+            val rawParts = mutableListOf<Pair<Long, String>>()
+            for (tokEl in tokensArr) {
+                val tokObj = tokEl as? JsonObject ?: continue
+                val c = tokObj["c"]?.jsonPrimitive?.contentOrNull ?: continue
+                val offsetSec = tokObj["o"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                val absMs = lineStartMs + (offsetSec * 1000.0).toLong().coerceAtLeast(0L)
+                rawParts.add(absMs to c)
+            }
+            if (rawParts.isEmpty()) continue
+
+            val words = mutableListOf<SyncedLyricWord>()
+            for (i in rawParts.indices) {
+                val (startMs, chunk) = rawParts[i]
+                val nextStartMs = rawParts.getOrNull(i + 1)?.first
+                val endMs = when {
+                    nextStartMs != null && nextStartMs > startMs -> nextStartMs
+                    lineEndMs != null && lineEndMs > startMs -> lineEndMs
+                    else -> startMs + (chunk.trim().length * 80L).coerceIn(160L, 650L)
+                }
+                if (chunk.isBlank()) {
+                    if (words.isNotEmpty()) {
+                        val last = words.removeAt(words.lastIndex)
+                        words.add(last.copy(isSpaceAfter = true))
+                    }
+                    continue
+                }
+                val trailingSpace = chunk.endsWith(" ")
+                val cleaned = chunk.trim()
+                if (cleaned.isEmpty()) continue
+                words.add(
+                    SyncedLyricWord(
+                        text = cleaned,
+                        startTimeMs = startMs,
+                        endTimeMs = endMs.coerceAtLeast(startMs + 40L),
+                        isSpaceAfter = trailingSpace
+                    )
+                )
+            }
+            if (words.isEmpty()) continue
+            val lastIdx = words.lastIndex
+            words[lastIdx] = words[lastIdx].copy(isSpaceAfter = false)
+            val text = lineTextFallback.ifBlank {
+                buildString {
+                    words.forEachIndexed { idx, w ->
+                        append(w.text)
+                        if (w.isSpaceAfter && idx < words.lastIndex) append(' ')
+                    }
+                }.trim()
+            }
+            if (text.isEmpty()) continue
+            lines.add(
+                SyncedLyricLine(
+                    timeMs = lineStartMs,
+                    text = text,
+                    endTimeMs = (lineEndMs ?: words.last().endTimeMs).coerceAtLeast(words.last().endTimeMs),
+                    words = words,
+                    isNativeSyllableSynced = true
+                )
+            )
+        }
+        return lines.sortedBy { it.timeMs }
+    }
+
+    /**
+     * Populates missing `endTimeMs` boundaries on [SyncedLyricLine] items without ever synthesizing
+     * fake word/syllable timings. Native syllable-synced lines keep their real provider timings;
+     * line-synced lines remain cleanly line-synced (`words = emptyList()`, `isNativeSyllableSynced = false`).
+     */
+    fun fillLineEndTimes(lines: List<SyncedLyricLine>): List<SyncedLyricLine> {
         if (lines.isEmpty()) return emptyList()
         return lines.mapIndexed { index, line ->
             val nextLineStart = lines.getOrNull(index + 1)?.timeMs
-            val cleanText = line.text.trim()
-            if (cleanText.isEmpty()) {
-                val fallbackEnd = line.endTimeMs ?: nextLineStart ?: (line.timeMs + 2_000L)
-                return@mapIndexed line.copy(endTimeMs = fallbackEnd.coerceAtLeast(line.timeMs + 100L))
-            }
-
-            if (line.words.isNotEmpty()) {
+            if (line.isNativeSyllableSynced && line.words.isNotEmpty()) {
                 val resolvedEnd = (line.endTimeMs ?: line.words.last().endTimeMs)
                     .coerceAtLeast(line.words.last().endTimeMs)
                 return@mapIndexed line.copy(endTimeMs = resolvedEnd)
             }
-
-            val tokens = cleanText.split(Regex("""\s+""")).filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) return@mapIndexed line
-
-            // Estimate natural vocal line duration when provider didn't supply explicit endTimeMs
-            val estimatedVocalMs = (cleanText.length * 78L + tokens.size * 110L).coerceIn(900L, 6_200L)
-            val resolvedEndMs = when {
-                line.endTimeMs != null && line.endTimeMs > line.timeMs + 150L -> {
-                    if (nextLineStart != null && nextLineStart > line.timeMs + 200L) {
-                        minOf(line.endTimeMs, nextLineStart - 40L)
-                    } else {
-                        line.endTimeMs
-                    }
-                }
+            val cleanText = line.text.trim()
+            val estimatedMs = (cleanText.length * 75L + 700L).coerceIn(900L, 5_500L)
+            val resolvedEnd = when {
+                line.endTimeMs != null && line.endTimeMs > line.timeMs + 100L -> line.endTimeMs
                 nextLineStart != null && nextLineStart > line.timeMs + 200L -> {
                     val gap = nextLineStart - line.timeMs
-                    if (gap <= 6_500L) {
-                        (nextLineStart - 90L).coerceAtLeast(line.timeMs + 250L)
-                    } else {
-                        // Long instrumental gap after this line — don't stretch the line across silence
-                        line.timeMs + minOf(estimatedVocalMs, gap - 600L)
-                    }
+                    if (gap <= 6_000L) (nextLineStart - 80L).coerceAtLeast(line.timeMs + 200L)
+                    else line.timeMs + minOf(estimatedMs, gap - 600L)
                 }
-                else -> line.timeMs + estimatedVocalMs
-            }.coerceAtLeast(line.timeMs + 300L)
-
-            val totalDurationMs = (resolvedEndMs - line.timeMs).toDouble()
-            val weights = tokens.map { token ->
-                val vowels = VOWEL_CLUSTER_REGEX.findAll(token).count().coerceAtLeast(1)
-                val punctPause = when {
-                    token.endsWith(",") || token.endsWith(";") || token.endsWith("—") -> 0.55
-                    token.endsWith(".") || token.endsWith("!") || token.endsWith("?") -> 0.85
-                    else -> 0.0
-                }
-                (vowels * 1.35) + (token.length * 0.32) + punctPause
+                else -> line.timeMs + estimatedMs
             }
-            val weightSum = weights.sum().coerceAtLeast(1.0)
-
-            var cursor = line.timeMs.toDouble()
-            val synthesizedWords = tokens.mapIndexed { wIdx, token ->
-                val wStart = cursor.toLong()
-                val slice = (weights[wIdx] / weightSum) * totalDurationMs
-                cursor += slice
-                val wEnd = if (wIdx == tokens.lastIndex) {
-                    resolvedEndMs
-                } else {
-                    cursor.toLong().coerceAtLeast(wStart + 50L)
-                }
-                SyncedLyricWord(
-                    text = token,
-                    startTimeMs = wStart,
-                    endTimeMs = wEnd.coerceAtLeast(wStart + 50L),
-                    isSpaceAfter = wIdx < tokens.lastIndex
-                )
-            }
-
             line.copy(
-                endTimeMs = resolvedEndMs,
-                words = synthesizedWords,
+                endTimeMs = resolvedEnd,
+                words = emptyList(),
                 isNativeSyllableSynced = false
             )
         }
