@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.components
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.PredictiveBackHandler
@@ -58,6 +59,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -119,6 +121,7 @@ import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistItem
+import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Playlist
 import com.amil.treblewave.domain.model.RelatedContent
 import com.amil.treblewave.domain.model.Track
@@ -265,7 +268,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
-    val strings = LocalAppStrings.current
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
     val focusManager = LocalFocusManager.current
@@ -546,121 +548,29 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
-    // Modal sub-sheets
-    if (showSleepTimerSheet) {
-        SleepTimerBottomSheet(
-            remainingMs = playerState.sleepTimerRemainingMs,
-            isEndOfTrackActive = playerState.sleepTimerEndOfTrack,
-            onDismiss = { showSleepTimerSheet = false },
-            onSelectMinutes = { mins ->
-                actions.onSetSleepTimerMinutes(mins)
-                showSleepTimerSheet = false
-            },
-            onSelectEndOfTrack = {
-                actions.onSetSleepTimerEndOfTrack()
-                showSleepTimerSheet = false
-            },
-            onCancelTimer = {
-                actions.onCancelSleepTimer()
-                showSleepTimerSheet = false
-            }
-        )
-    }
-
-    if (showAudioOutputSheet) {
-        AudioOutputBottomSheet(
-            outputState = audioOutputState,
-            onDismiss = { showAudioOutputSheet = false },
-            onSelectDevice = { deviceId ->
-                actions.onSelectAudioOutputDevice(deviceId)
-                showAudioOutputSheet = false
-            },
-            onOpenSystemAudioSettings = {
-                showAudioOutputSheet = false
-                val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(intent) }.onFailure {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_SOUND_SETTINGS).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
-                }
-            }
-        )
-    }
-
-    val sleepTimerBadge = when {
-        playerState.sleepTimerEndOfTrack -> "End of track"
-        playerState.sleepTimerRemainingMs != null -> formatMillis(playerState.sleepTimerRemainingMs)
-        else -> null
-    }
-
-    if (showTrackOptionsSheet) {
-        TrackOptionsBottomSheet(
-            track = track,
-            effectiveDownloadState = effectiveDownloadState,
-            downloadProgress = downloadProgress,
-            onDismiss = { showTrackOptionsSheet = false },
-            onPlayNext = actionHandler?.let { handler ->
-                {
-                    showTrackOptionsSheet = false
-                    handler.onPlayNext(track)
-                }
-            },
-            onAddToQueue = actionHandler?.let { handler ->
-                {
-                    showTrackOptionsSheet = false
-                    handler.onAddToQueue(track)
-                }
-            },
-            onAddToPlaylist = actionHandler?.let { handler ->
-                {
-                    showTrackOptionsSheet = false
-                    handler.onAddToPlaylist(track)
-                }
-            },
-            onToggleLike = {
-                actions.onToggleLike(track)
-                showTrackOptionsSheet = false
-            },
-            onToggleDownload = {
-                actions.onToggleDownload(track)
-                showTrackOptionsSheet = false
-            },
-            onSleepTimerClick = {
-                showTrackOptionsSheet = false
-                showSleepTimerSheet = true
-            },
-            sleepTimerBadge = sleepTimerBadge,
-            onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
-                {
-                    showTrackOptionsSheet = false
-                    goToArtist(track)
-                }
-            },
-            onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
-                {
-                    showTrackOptionsSheet = false
-                    collapsePlayer()
-                    goToAlbum(track)
-                }
-            },
-            onStartRadio = {
-                showTrackOptionsSheet = false
-                actions.onStartRadio(track)
-            },
-            onShareTrack = actionHandler?.let { handler ->
-                {
-                    showTrackOptionsSheet = false
-                    handler.onShareTrack(track)
-                }
-            }
-        )
-    }
+    // Modal sub-sheets (extracted to keep ExpandablePlayerContainer register count low)
+    PlayerModalSheets(
+        track = track,
+        playerState = playerState,
+        effectiveDownloadState = effectiveDownloadState,
+        downloadProgress = downloadProgress,
+        audioOutputState = audioOutputState,
+        showSleepTimerSheet = showSleepTimerSheet,
+        showAudioOutputSheet = showAudioOutputSheet,
+        showTrackOptionsSheet = showTrackOptionsSheet,
+        actions = actions,
+        actionHandler = actionHandler,
+        resolvedGoToArtist = resolvedGoToArtist,
+        resolvedGoToAlbum = resolvedGoToAlbum,
+        onDismissSleepTimer = { showSleepTimerSheet = false },
+        onDismissAudioOutput = { showAudioOutputSheet = false },
+        onDismissTrackOptions = { showTrackOptionsSheet = false },
+        onOpenSleepTimerFromOptions = {
+            showTrackOptionsSheet = false
+            showSleepTimerSheet = true
+        },
+        onCollapsePlayer = ::collapsePlayer
+    )
 
     // Palette & opaque backgrounds
     val isDarkBackdrop = (config.backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) ||
@@ -1144,727 +1054,1046 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
             .then(unifiedGestureModifier)
     ) {
-            // --- Layer 1: Expanded Opaque Now Playing Backdrop (crossfades cleanly over opaque base) ---
-            if (effectiveProgress > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = (effectiveProgress / 0.65f).coerceIn(0f, 1f)
-                        }
-                ) {
-                    Box(
+        // --- Layer 1: Expanded Opaque Now Playing Backdrop (crossfades cleanly over opaque base) ---
+        if (effectiveProgress > 0.01f) {
+            ExpandedBackdropLayer(
+                effectiveProgress = effectiveProgress,
+                simpleBackgroundBrush = simpleBackgroundBrush,
+                backgroundStyle = config.backgroundStyle,
+                blurredBgBitmap = blurredBgBitmap,
+                isSubTabOpen = selectedTab != NowPlayingTab.PLAYER,
+                reducedMotion = reducedMotion
+            )
+        }
+
+        // --- Layer 2: Full-Screen Now Playing Controls (alpha ramps 0.62 -> 1.0) ---
+        if (effectiveProgress > 0.20f) {
+            ExpandedNowPlayingLayer(
+                state = ExpandedNowPlayingState(
+                    track = track,
+                    playerState = playerState,
+                    durationMs = durationMs,
+                    effectiveProgress = effectiveProgress,
+                    expandedControlsInteractive = expandedControlsInteractive,
+                    controlsTopPaddingDp = controlsTopPaddingDp,
+                    selectedTab = selectedTab,
+                    npPalette = npPalette,
+                    isDarkBackdrop = isDarkBackdrop,
+                    darkBackdropScheme = darkBackdropScheme,
+                    audioOutputState = audioOutputState,
+                    trackLyrics = trackLyrics,
+                    isLoadingLyrics = isLoadingLyrics,
+                    activeLyricsProvider = activeLyricsProvider,
+                    relatedContent = relatedContent,
+                    isLoadingRelated = isLoadingRelated,
+                    downloadProgressMap = downloadProgressMap
+                ),
+                config = config,
+                actions = actions,
+                positionMsFlow = positionMsFlow,
+                resolvedGoToArtist = resolvedGoToArtist,
+                resolvedGoToAlbum = resolvedGoToAlbum,
+                onSelectTab = { selectedTab = it },
+                onSelectLyricsProvider = { chosen ->
+                    activeLyricsProvider = chosen
+                    explicitProviderPick = true
+                    actions.onSelectLyricsProvider(chosen)
+                },
+                onOpenTrackMenu = { showTrackOptionsSheet = true },
+                onOpenAudioOutput = { showAudioOutputSheet = true },
+                onCollapsePlayer = ::collapsePlayer,
+                onDragDownDelta = { dy -> anchoredState.dispatchRawDelta(dy) },
+                onDragDownRelease = { vy -> scope.launch { anchoredState.settle(vy) } }
+            )
+        }
+
+        // --- Layer 3: Mini-Player Controls Layer (alpha fades 1 -> 0 across progress 0..0.22) ---
+        val miniAlpha = (1f - effectiveProgress / 0.22f).coerceIn(0f, 1f)
+        if (miniAlpha > 0.005f) {
+            CollapsedMiniPlayerLayer(
+                track = track,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
+                isPlaying = playerState.isPlaying,
+                isBuffering = playerState.isBuffering,
+                miniAlpha = miniAlpha,
+                interactive = miniControlsInteractive,
+                miniTextSwipePx = miniTextSwipeAnim.value,
+                miniTextPageWidthPx = miniTextPageWidthPx,
+                reducedMotion = reducedMotion,
+                onPageWidthChanged = { miniTextPageWidthPx = it },
+                onExpand = ::expandPlayer,
+                onTogglePlayPause = actions.onTogglePlayPause,
+                modifier = Modifier.align(Alignment.TopStart)
+            )
+        }
+
+        // --- Layer 4: SINGLE SHARED MORPHING ALBUM ARTWORK (Zero Duplicate Covers!) ---
+        val currentSwipePx = if (effectiveProgress > 0.85f && selectedTab == NowPlayingTab.PLAYER) {
+            artworkSwipeAnim.value
+        } else {
+            0f
+        }
+        SharedMorphingArtworkLayer(
+            track = track,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
+            geometry = SharedArtworkGeometry(
+                miniPlayerHeightPx = miniPlayerHeightPx,
+                statusBarInsetTopPx = statusBarInsetTopPx,
+                screenWidthPx = screenWidthPx,
+                edgeArtworkHeightPx = edgeArtworkHeightPx,
+                classicArtSizePx = classicArtSizePx,
+                classicArtTopPx = classicArtTopPx,
+                swipePageSpacingPx = swipePageSpacingPx
+            ),
+            effectiveProgress = effectiveProgress,
+            compactSubTabProgress = compactSubTabProgress,
+            currentSwipePx = currentSwipePx,
+            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
+            animatedCoverArtEnabled = config.animatedCoverArtEnabled,
+            animatedCoverUrl = animatedCoverUrl,
+            isPlaying = playerState.isPlaying,
+            selectedTab = selectedTab
+        )
+    }
+}
+
+private class ExpandedNowPlayingState(
+    val track: Track,
+    val playerState: PlayerUiState,
+    val durationMs: Long,
+    val effectiveProgress: Float,
+    val expandedControlsInteractive: Boolean,
+    val controlsTopPaddingDp: Dp,
+    val selectedTab: NowPlayingTab,
+    val npPalette: NowPlayingPalette,
+    val isDarkBackdrop: Boolean,
+    val darkBackdropScheme: ColorScheme,
+    val audioOutputState: AudioOutputState,
+    val trackLyrics: TrackLyrics?,
+    val isLoadingLyrics: Boolean,
+    val activeLyricsProvider: LyricsProvider,
+    val relatedContent: RelatedContent?,
+    val isLoadingRelated: Boolean,
+    val downloadProgressMap: Map<String, TrackDownloadProgress>
+)
+
+private class SharedArtworkGeometry(
+    val miniPlayerHeightPx: Float,
+    val statusBarInsetTopPx: Float,
+    val screenWidthPx: Float,
+    val edgeArtworkHeightPx: Float,
+    val classicArtSizePx: Float,
+    val classicArtTopPx: Float,
+    val swipePageSpacingPx: Float
+)
+
+@Composable
+private fun PlayerModalSheets(
+    track: Track,
+    playerState: PlayerUiState,
+    effectiveDownloadState: DownloadState,
+    downloadProgress: TrackDownloadProgress?,
+    audioOutputState: AudioOutputState,
+    showSleepTimerSheet: Boolean,
+    showAudioOutputSheet: Boolean,
+    showTrackOptionsSheet: Boolean,
+    actions: PlayerContainerActions,
+    actionHandler: TrackActionHandler?,
+    resolvedGoToArtist: ((Track) -> Unit)?,
+    resolvedGoToAlbum: ((Track) -> Unit)?,
+    onDismissSleepTimer: () -> Unit,
+    onDismissAudioOutput: () -> Unit,
+    onDismissTrackOptions: () -> Unit,
+    onOpenSleepTimerFromOptions: () -> Unit,
+    onCollapsePlayer: () -> Unit
+) {
+    val context = LocalContext.current
+
+    if (showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+            remainingMs = playerState.sleepTimerRemainingMs,
+            isEndOfTrackActive = playerState.sleepTimerEndOfTrack,
+            onDismiss = onDismissSleepTimer,
+            onSelectMinutes = { mins ->
+                actions.onSetSleepTimerMinutes(mins)
+                onDismissSleepTimer()
+            },
+            onSelectEndOfTrack = {
+                actions.onSetSleepTimerEndOfTrack()
+                onDismissSleepTimer()
+            },
+            onCancelTimer = {
+                actions.onCancelSleepTimer()
+                onDismissSleepTimer()
+            }
+        )
+    }
+
+    if (showAudioOutputSheet) {
+        AudioOutputBottomSheet(
+            outputState = audioOutputState,
+            onDismiss = onDismissAudioOutput,
+            onSelectDevice = { deviceId ->
+                actions.onSelectAudioOutputDevice(deviceId)
+                onDismissAudioOutput()
+            },
+            onOpenSystemAudioSettings = {
+                onDismissAudioOutput()
+                val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }.onFailure {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_SOUND_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }
+                }
+            }
+        )
+    }
+
+    if (showTrackOptionsSheet) {
+        val sleepTimerBadge = when {
+            playerState.sleepTimerEndOfTrack -> "End of track"
+            playerState.sleepTimerRemainingMs != null -> formatMillis(playerState.sleepTimerRemainingMs)
+            else -> null
+        }
+
+        TrackOptionsBottomSheet(
+            track = track,
+            effectiveDownloadState = effectiveDownloadState,
+            downloadProgress = downloadProgress,
+            onDismiss = onDismissTrackOptions,
+            onPlayNext = actionHandler?.let { handler ->
+                {
+                    onDismissTrackOptions()
+                    handler.onPlayNext(track)
+                }
+            },
+            onAddToQueue = actionHandler?.let { handler ->
+                {
+                    onDismissTrackOptions()
+                    handler.onAddToQueue(track)
+                }
+            },
+            onAddToPlaylist = actionHandler?.let { handler ->
+                {
+                    onDismissTrackOptions()
+                    handler.onAddToPlaylist(track)
+                }
+            },
+            onToggleLike = {
+                actions.onToggleLike(track)
+                onDismissTrackOptions()
+            },
+            onToggleDownload = {
+                actions.onToggleDownload(track)
+                onDismissTrackOptions()
+            },
+            onSleepTimerClick = onOpenSleepTimerFromOptions,
+            sleepTimerBadge = sleepTimerBadge,
+            onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
+                {
+                    onDismissTrackOptions()
+                    goToArtist(track)
+                }
+            },
+            onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
+                {
+                    onDismissTrackOptions()
+                    onCollapsePlayer()
+                    goToAlbum(track)
+                }
+            },
+            onStartRadio = {
+                onDismissTrackOptions()
+                actions.onStartRadio(track)
+            },
+            onShareTrack = actionHandler?.let { handler ->
+                {
+                    onDismissTrackOptions()
+                    handler.onShareTrack(track)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExpandedBackdropLayer(
+    effectiveProgress: Float,
+    simpleBackgroundBrush: Brush,
+    backgroundStyle: NowPlayingBackgroundStyle,
+    blurredBgBitmap: Bitmap?,
+    isSubTabOpen: Boolean,
+    reducedMotion: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = (effectiveProgress / 0.65f).coerceIn(0f, 1f)
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(simpleBackgroundBrush)
+        )
+
+        if (backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) {
+            val rawLuminance = remember(blurredBgBitmap) {
+                computeBitmapLuminance(blurredBgBitmap)
+            }
+            val animatedLuminance by animateFloatAsState(
+                targetValue = rawLuminance,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
+                label = "unified_np_bg_luminance"
+            )
+            val panelDimExtra by animateFloatAsState(
+                targetValue = if (isSubTabOpen) 0.24f else 0f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 260),
+                label = "unified_np_panel_dim"
+            )
+
+            val brightnessScale = (0.94f - (animatedLuminance - 0.36f).coerceAtLeast(0f) * 0.42f)
+                .coerceIn(0.58f, 0.94f)
+            val colorFilter = remember(brightnessScale) {
+                val saturationMatrix = ColorMatrix().apply { setToSaturation(1.28f) }
+                val brightnessMatrix = ColorMatrix(
+                    floatArrayOf(
+                        brightnessScale, 0f, 0f, 0f, 0f,
+                        0f, brightnessScale, 0f, 0f, 0f,
+                        0f, 0f, brightnessScale, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                saturationMatrix.timesAssign(brightnessMatrix)
+                ColorFilter.colorMatrix(saturationMatrix)
+            }
+
+            Crossfade(
+                targetState = blurredBgBitmap,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 480),
+                label = "unified_np_blurred_bg_crossfade",
+                modifier = Modifier.fillMaxSize()
+            ) { bmp ->
+                val img = remember(bmp) { bmp?.asImageBitmap() }
+                if (img != null) {
+                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.blur(10.dp)
+                    } else {
+                        Modifier
+                    }
+                    Image(
+                        bitmap = img,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = colorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(simpleBackgroundBrush)
-                    )
-
-                    if (config.backgroundStyle == NowPlayingBackgroundStyle.DEFAULT) {
-                        val rawLuminance = remember(blurredBgBitmap) {
-                            computeBitmapLuminance(blurredBgBitmap)
-                        }
-                        val animatedLuminance by animateFloatAsState(
-                            targetValue = rawLuminance,
-                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
-                            label = "unified_np_bg_luminance"
-                        )
-                        val panelDimExtra by animateFloatAsState(
-                            targetValue = if (selectedTab != NowPlayingTab.PLAYER) 0.24f else 0f,
-                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 260),
-                            label = "unified_np_panel_dim"
-                        )
-
-                        val brightnessScale = (0.94f - (animatedLuminance - 0.36f).coerceAtLeast(0f) * 0.42f)
-                            .coerceIn(0.58f, 0.94f)
-                        val colorFilter = remember(brightnessScale) {
-                            val saturationMatrix = ColorMatrix().apply { setToSaturation(1.28f) }
-                            val brightnessMatrix = ColorMatrix(
-                                floatArrayOf(
-                                    brightnessScale, 0f, 0f, 0f, 0f,
-                                    0f, brightnessScale, 0f, 0f, 0f,
-                                    0f, 0f, brightnessScale, 0f, 0f,
-                                    0f, 0f, 0f, 1f, 0f
-                                )
-                            )
-                            saturationMatrix.timesAssign(brightnessMatrix)
-                            ColorFilter.colorMatrix(saturationMatrix)
-                        }
-
-                        Crossfade(
-                            targetState = blurredBgBitmap,
-                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 480),
-                            label = "unified_np_blurred_bg_crossfade",
-                            modifier = Modifier.fillMaxSize()
-                        ) { bmp ->
-                            val img = remember(bmp) { bmp?.asImageBitmap() }
-                            if (img != null) {
-                                val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    Modifier.blur(10.dp)
-                                } else {
-                                    Modifier
-                                }
-                                Image(
-                                    bitmap = img,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    colorFilter = colorFilter,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.12f
-                                            scaleY = 1.12f
-                                        }
-                                        .then(blurMod)
-                                )
+                            .graphicsLayer {
+                                scaleX = 1.12f
+                                scaleY = 1.12f
                             }
-                        }
-
-                        val topAlpha = (0.08f + animatedLuminance * 0.14f + panelDimExtra).coerceIn(0.08f, 0.60f)
-                        val midAlpha = (0.16f + animatedLuminance * 0.24f + panelDimExtra).coerceIn(0.16f, 0.72f)
-                        val lowerAlpha = (0.28f + animatedLuminance * 0.24f + panelDimExtra * 0.8f).coerceIn(0.28f, 0.80f)
-                        val bottomAlpha = (0.40f + animatedLuminance * 0.22f + panelDimExtra * 0.6f).coerceIn(0.40f, 0.86f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.Black.copy(alpha = topAlpha),
-                                        0.46f to Color.Black.copy(alpha = midAlpha),
-                                        0.76f to Color.Black.copy(alpha = lowerAlpha),
-                                        1.0f to Color.Black.copy(alpha = bottomAlpha)
-                                    )
-                                )
-                        )
-                    }
-                }
-            }
-
-            // --- Layer 2: Full-Screen Now Playing Controls (alpha ramps 0.62 -> 1.0) ---
-            if (effectiveProgress > 0.20f) {
-                // Collect playback position ONLY while Now Playing is expanding/expanded so collapsed
-                // Home/Search/Library scrolling experiences ZERO 350ms recompositions!
-                val livePositionMs by positionMsFlow.collectAsStateWithLifecycle(initialValue = playerState.positionMs)
-                var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
-                var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
-                var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
-
-                LaunchedEffect(livePositionMs, pendingSeekTargetMs) {
-                    val target = pendingSeekTargetMs ?: return@LaunchedEffect
-                    if (abs(livePositionMs - target) <= 1500L) {
-                        pendingSeekTargetMs = null
-                    } else {
-                        delay(850L)
-                        if (pendingSeekTargetMs == target) {
-                            pendingSeekTargetMs = null
-                        }
-                    }
-                }
-
-                val displayPositionMs = when {
-                    isDraggingSlider -> sliderPositionMs.toLong()
-                    pendingSeekTargetMs != null -> pendingSeekTargetMs!!
-                    else -> livePositionMs
-                }
-
-                val lyricsPreviewText = remember(trackLyrics, displayPositionMs, strings.lyricsPreview) {
-                    val lyrics = trackLyrics
-                    if (lyrics != null && lyrics.hasSyncedLyrics) {
-                        val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
-                        val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
-                        lineText.ifBlank { strings.lyricsPreview }
-                    } else {
-                        strings.lyricsPreview
-                    }
-                }
-
-                val expandedAlpha = ((effectiveProgress - 0.62f) / 0.38f).coerceIn(0f, 1f)
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = expandedAlpha }
-                        .navigationBarsPadding()
-                ) {
-                    // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
-                    if (selectedTab != NowPlayingTab.PLAYER) {
-                        Column(modifier = Modifier.statusBarsPadding()) {
-                            CompactPlayingHeader(
-                                track = track,
-                                isPlaying = playerState.isPlaying,
-                                isBuffering = playerState.isBuffering,
-                                palette = npPalette,
-                                onClickHeader = {
-                                    if (expandedControlsInteractive) selectedTab = NowPlayingTab.PLAYER
-                                },
-                                onTogglePlayPause = {
-                                    if (expandedControlsInteractive) actions.onTogglePlayPause()
-                                },
-                                onOpenTrackMenu = {
-                                    if (expandedControlsInteractive) showTrackOptionsSheet = true
-                                },
-                                onDragDownDelta = { dy ->
-                                    anchoredState.dispatchRawDelta(dy)
-                                },
-                                onDragDownRelease = { vy ->
-                                    scope.launch { anchoredState.settle(vy) }
-                                },
-                                renderOwnArtwork = false
-                            )
-                            if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
-                                QueueRelatedTabSwitcher(
-                                    selectedTab = selectedTab,
-                                    palette = npPalette,
-                                    onSelectTab = {
-                                        if (expandedControlsInteractive) selectedTab = it
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Main Body Area (Player lower controls / Up Next / Lyrics / Related)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        AnimatedContent(
-                            targetState = selectedTab,
-                            transitionSpec = {
-                                if (reducedMotion) {
-                                    fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                                } else {
-                                    val slideDir = if (targetState == NowPlayingTab.PLAYER) -1 else 1
-                                    (fadeIn(tween(180)) + slideInVertically(
-                                        initialOffsetY = { slideDir * (it / 18) },
-                                        animationSpec = TrebleMotion.spatialFast(false)
-                                    )).togetherWith(
-                                        fadeOut(tween(140)) + slideOutVertically(
-                                            targetOffsetY = { -slideDir * (it / 24) },
-                                            animationSpec = TrebleMotion.spatialFast(false)
-                                        )
-                                    )
-                                }
-                            },
-                            label = "unified_np_tab_switch"
-                        ) { activeTab ->
-                            when (activeTab) {
-                                NowPlayingTab.PLAYER -> {
-                                    UnifiedPlayerControlsContent(
-                                        track = track,
-                                        playerState = playerState,
-                                        displayPositionMs = displayPositionMs,
-                                        durationMs = durationMs,
-                                        lyricsPreviewText = lyricsPreviewText,
-                                        palette = npPalette,
-                                        controlsTopPadding = controlsTopPaddingDp,
-                                        edgeToEdgeArtwork = config.edgeToEdgeArtwork,
-                                        interactive = expandedControlsInteractive,
-                                        onCollapse = ::collapsePlayer,
-                                        onOpenLyrics = { selectedTab = NowPlayingTab.LYRICS },
-                                        onOpenTrackMenu = { showTrackOptionsSheet = true },
-                                        onSliderDragChange = { newVal ->
-                                            isDraggingSlider = true
-                                            sliderPositionMs = newVal
-                                        },
-                                        onSliderDragFinished = {
-                                            val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
-                                            pendingSeekTargetMs = targetMs
-                                            isDraggingSlider = false
-                                            actions.onSeekTo(targetMs)
-                                        },
-                                        onSeekDirect = { targetMs ->
-                                            val clamped = targetMs.coerceIn(0L, durationMs)
-                                            pendingSeekTargetMs = clamped
-                                            isDraggingSlider = false
-                                            actions.onSeekTo(clamped)
-                                        },
-                                        onTogglePlayPause = actions.onTogglePlayPause,
-                                        onSkipPrevious = actions.onSkipPrevious,
-                                        onSkipNext = actions.onSkipNext,
-                                        onToggleLike = { actions.onToggleLike(track) },
-                                        onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
-                                            { goToArtist(track) }
-                                        },
-                                        onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
-                                            { artistName ->
-                                                collapsePlayer()
-                                                goToSpecific(track, artistName)
-                                            }
-                                        },
-                                        onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
-                                            {
-                                                collapsePlayer()
-                                                goToAlbum(track)
-                                            }
-                                        }
-                                    )
-                                }
-
-                                NowPlayingTab.UP_NEXT -> {
-                                    UpNextQueuePanel(
-                                        queue = playerState.queue,
-                                        currentQueueIndex = playerState.currentQueueIndex,
-                                        shuffleEnabled = playerState.shuffleEnabled,
-                                        repeatMode = playerState.repeatMode,
-                                        autoplayEnabled = playerState.autoplayEnabled,
-                                        isFetchingRadio = playerState.isFetchingRadio,
-                                        palette = npPalette,
-                                        onToggleShuffle = actions.onToggleShuffle,
-                                        onCycleRepeatMode = actions.onCycleRepeatMode,
-                                        onToggleAutoplay = actions.onToggleAutoplay,
-                                        onClearQueue = actions.onClearQueue,
-                                        onSelectQueueIndex = actions.onSelectQueueIndex,
-                                        onMoveQueueItem = actions.onMoveQueueItem,
-                                        onRemoveQueueItem = actions.onRemoveQueueItem
-                                    )
-                                }
-
-                                NowPlayingTab.LYRICS -> {
-                                    LyricsPanel(
-                                        trackKey = track.videoId,
-                                        lyrics = trackLyrics,
-                                        isLoading = isLoadingLyrics,
-                                        currentPositionMs = displayPositionMs,
-                                        isPlaying = playerState.isPlaying,
-                                        activeProvider = activeLyricsProvider,
-                                        palette = npPalette,
-                                        onSelectProvider = { chosen ->
-                                            activeLyricsProvider = chosen
-                                            explicitProviderPick = true
-                                            actions.onSelectLyricsProvider(chosen)
-                                        },
-                                        onSeekTo = actions.onSeekTo
-                                    )
-                                }
-
-                                NowPlayingTab.RELATED -> {
-                                    MaterialTheme(
-                                        colorScheme = if (isDarkBackdrop && !isDarkTheme) darkBackdropScheme else cs
-                                    ) {
-                                        RelatedPanel(
-                                            relatedContent = relatedContent,
-                                            isLoading = isLoadingRelated,
-                                            currentPlayingVideoId = track.videoId,
-                                            downloadProgressMap = downloadProgressMap,
-                                            palette = npPalette,
-                                            onTrackClick = actions.onPlayTrackFromRelated,
-                                            onAlbumOrPlaylistClick = { item ->
-                                                collapsePlayer()
-                                                actions.onOpenAlbumOrPlaylistFromRelated(item)
-                                            },
-                                            onArtistClick = { artist ->
-                                                collapsePlayer()
-                                                actions.onOpenArtistFromRelated(artist)
-                                            },
-                                            onToggleLike = actions.onToggleLike,
-                                            onToggleDownload = actions.onToggleDownload
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bottom 3-Icon Action Row: Lyrics | Audio Output Device | Queue/Related
-                    NowPlayingBottomActionBar(
-                        selectedTab = selectedTab,
-                        audioOutputState = audioOutputState,
-                        palette = npPalette,
-                        onToggleLyrics = {
-                            if (expandedControlsInteractive) {
-                                selectedTab = if (selectedTab == NowPlayingTab.LYRICS) {
-                                    NowPlayingTab.PLAYER
-                                } else {
-                                    NowPlayingTab.LYRICS
-                                }
-                            }
-                        },
-                        onOpenAudioOutput = {
-                            if (expandedControlsInteractive) showAudioOutputSheet = true
-                        },
-                        onToggleQueue = {
-                            if (expandedControlsInteractive) {
-                                selectedTab = if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
-                                    NowPlayingTab.PLAYER
-                                } else {
-                                    NowPlayingTab.UP_NEXT
-                                }
-                            }
-                        }
+                            .then(blurMod)
                     )
                 }
             }
 
-            // --- Layer 3: Mini-Player Controls Layer (alpha fades 1 -> 0 across progress 0..0.22) ---
-            val miniAlpha = (1f - effectiveProgress / 0.22f).coerceIn(0f, 1f)
-            if (miniAlpha > 0.005f) {
-                val miniTapSource = remember { MutableInteractionSource() }
-                val miniPlaySource = remember { MutableInteractionSource() }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(MINI_PLAYER_HEIGHT)
-                        .align(Alignment.TopStart)
-                        .graphicsLayer { alpha = miniAlpha }
-                        .clickable(
-                            enabled = miniControlsInteractive,
-                            interactionSource = miniTapSource,
-                            indication = null,
-                            onClick = ::expandPlayer
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Reserve exact 34.dp slot where the single shared morphing artwork docks at 0f
-                        Spacer(modifier = Modifier.size(34.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .onSizeChanged { size ->
-                                    if (size.width > 0) {
-                                        miniTextPageWidthPx = size.width.toFloat()
-                                    }
-                                }
-                                .clipToBounds(),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            val miniSwipePx = miniTextSwipeAnim.value
-                            val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
-
-                            if (miniSwipePx > 1f && prevTrack != null) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .graphicsLayer {
-                                            translationX = miniSwipePx - pageW
-                                            alpha = (miniSwipePx / pageW).coerceIn(0.35f, 1f)
-                                        },
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = prevTrack.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = prevTrack.cleanArtist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        translationX = miniSwipePx
-                                        alpha = (1f - (abs(miniSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
-                                    },
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = track.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = track.cleanArtist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (miniSwipePx < -1f && nextTrack != null) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .graphicsLayer {
-                                            translationX = miniSwipePx + pageW
-                                            alpha = (-miniSwipePx / pageW).coerceIn(0.35f, 1f)
-                                        },
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = nextTrack.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = nextTrack.cleanArtist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        // Single clean borderless Play / Pause button
-                        IconButton(
-                            onClick = { if (miniControlsInteractive) actions.onTogglePlayPause() },
-                            enabled = miniControlsInteractive,
-                            interactionSource = miniPlaySource,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .pressScale(interactionSource = miniPlaySource, pressedScale = 0.88f)
-                        ) {
-                            if (playerState.isBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = cs.onSurface
-                                )
-                            } else {
-                                AnimatedContent(
-                                    targetState = playerState.isPlaying,
-                                    transitionSpec = {
-                                        val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
-                                        (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
-                                            .togetherWith(
-                                                fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
-                                            )
-                                    },
-                                    label = "unified_mini_play_pause_morph"
-                                ) { playing ->
-                                    Icon(
-                                        imageVector = if (playing) {
-                                            MaterialSymbolsRounded.Pause
-                                        } else {
-                                            MaterialSymbolsRounded.PlayArrow
-                                        },
-                                        contentDescription = if (playing) "Pause" else "Play",
-                                        tint = cs.onSurface,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // --- Layer 4: SINGLE SHARED MORPHING ALBUM ARTWORK (Zero Duplicate Covers!) ---
-            // Smoothly interpolates size, X/Y coordinates, and corner radius from 0f -> 1f at 60/120fps
-            val collapsedArtSizePx = with(density) { 34.dp.toPx() }
-            val collapsedArtXPx = with(density) { 12.dp.toPx() }
-            val collapsedArtYPx = ((miniPlayerHeightPx - collapsedArtSizePx) / 2f).coerceAtLeast(0f)
-
-            val compactHeaderArtSizePx = with(density) { 44.dp.toPx() }
-            val compactHeaderArtXPx = with(density) { 16.dp.toPx() }
-            val compactHeaderArtYPx = statusBarInsetTopPx + with(density) { 10.dp.toPx() }
-
-            val heroArtWidthPx = if (config.edgeToEdgeArtwork) screenWidthPx else classicArtSizePx
-            val heroArtHeightPx = if (config.edgeToEdgeArtwork) edgeArtworkHeightPx else classicArtSizePx
-            val heroArtXPx = if (config.edgeToEdgeArtwork) 0f else ((screenWidthPx - classicArtSizePx) / 2f)
-            val heroArtYPx = if (config.edgeToEdgeArtwork) 0f else classicArtTopPx
-            val heroArtCornerDp = if (config.edgeToEdgeArtwork) 0.dp else 18.dp
-
-            val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, compactSubTabProgress)
-            val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, compactSubTabProgress)
-            val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, compactSubTabProgress)
-            val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, compactSubTabProgress)
-            val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, compactSubTabProgress)
-
-            val artCornerDp = lerp(8.dp, expandedArtCornerDp, effectiveProgress)
-            val artShape = RoundedCornerShape(artCornerDp)
-            val currentSwipePx = if (effectiveProgress > 0.85f && selectedTab == NowPlayingTab.PLAYER) {
-                artworkSwipeAnim.value
-            } else {
-                0f
-            }
-            val dissolveStrength = if (config.edgeToEdgeArtwork && compactSubTabProgress < 0.15f) {
-                ((effectiveProgress - 0.55f) / 0.45f).coerceIn(0f, 1f) * (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-
-            val edgeDissolveModifier = if (dissolveStrength > 0.01f) {
-                Modifier
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        val minAlpha = 1f - dissolveStrength
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.00f to Color.Black,
-                                0.60f to Color.Black,
-                                0.76f to Color.Black.copy(alpha = lerpFloat(1f, 0.78f, dissolveStrength)),
-                                0.89f to Color.Black.copy(alpha = lerpFloat(1f, 0.30f, dissolveStrength)),
-                                0.96f to Color.Black.copy(alpha = lerpFloat(1f, 0.08f, dissolveStrength)),
-                                1.00f to Color.Black.copy(alpha = minAlpha)
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-            } else {
-                Modifier
-            }
-
-            // Optional Prev/Next peek artworks rendered ONLY during active expanded horizontal swipe
-            if (currentSwipePx > 1f && prevTrack != null) {
-                Box(
-                    modifier = Modifier
-                        .layout { measurable, _ ->
-                            val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
-                            val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(w, h))
-                            layout(w, h) {
-                                placeable.placeRelative(
-                                    (expandedArtXPx + currentSwipePx - swipePageSpacingPx).roundToInt(),
-                                    expandedArtYPx.roundToInt()
-                                )
-                            }
-                        }
-                        .clip(artShape)
-                        .then(edgeDissolveModifier)
-                ) {
-                    ArtworkImage(
-                        videoId = prevTrack.videoId,
-                        thumbnailUrl = prevTrack.thumbnailUrl,
-                        contentDescription = prevTrack.title,
-                        cornerRadius = 0.dp,
-                        targetSizePx = 1080,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            if (currentSwipePx < -1f && nextTrack != null) {
-                Box(
-                    modifier = Modifier
-                        .layout { measurable, _ ->
-                            val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
-                            val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(w, h))
-                            layout(w, h) {
-                                placeable.placeRelative(
-                                    (expandedArtXPx + currentSwipePx + swipePageSpacingPx).roundToInt(),
-                                    expandedArtYPx.roundToInt()
-                                )
-                            }
-                        }
-                        .clip(artShape)
-                        .then(edgeDissolveModifier)
-                ) {
-                    ArtworkImage(
-                        videoId = nextTrack.videoId,
-                        thumbnailUrl = nextTrack.thumbnailUrl,
-                        contentDescription = nextTrack.title,
-                        cornerRadius = 0.dp,
-                        targetSizePx = 1080,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
-            val classicShadowElevation = if (!config.edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
-                lerp(0.dp, 14.dp, effectiveProgress) * (1f - compactSubTabProgress * 4f).coerceIn(0f, 1f)
-            } else {
-                0.dp
-            }
+            val topAlpha = (0.08f + animatedLuminance * 0.14f + panelDimExtra).coerceIn(0.08f, 0.60f)
+            val midAlpha = (0.16f + animatedLuminance * 0.24f + panelDimExtra).coerceIn(0.16f, 0.72f)
+            val lowerAlpha = (0.28f + animatedLuminance * 0.24f + panelDimExtra * 0.8f).coerceIn(0.28f, 0.80f)
+            val bottomAlpha = (0.40f + animatedLuminance * 0.22f + panelDimExtra * 0.6f).coerceIn(0.40f, 0.86f)
             Box(
                 modifier = Modifier
-                    .layout { measurable, _ ->
-                        val p = effectiveProgress
-                        val w = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p).roundToInt().coerceAtLeast(1)
-                        val h = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p).roundToInt().coerceAtLeast(1)
-                        val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).roundToInt()
-                        val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
-                        val placeable = measurable.measure(Constraints.fixed(w, h))
-                        layout(w, h) {
-                            placeable.placeRelative(x, y)
-                        }
-                    }
-                    .graphicsLayer {
-                        translationX = currentSwipePx
-                    }
-                    .shadow(
-                        elevation = classicShadowElevation,
-                        shape = artShape,
-                        clip = false
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = topAlpha),
+                            0.46f to Color.Black.copy(alpha = midAlpha),
+                            0.76f to Color.Black.copy(alpha = lowerAlpha),
+                            1.0f to Color.Black.copy(alpha = bottomAlpha)
+                        )
                     )
-                    .clip(artShape)
-                    .then(edgeDissolveModifier)
-            ) {
-                ArtworkImage(
-                    videoId = track.videoId,
-                    thumbnailUrl = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    cornerRadius = 0.dp,
-                    targetSizePx = 1080,
-                    modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedNowPlayingLayer(
+    state: ExpandedNowPlayingState,
+    config: PlayerContainerConfig,
+    actions: PlayerContainerActions,
+    positionMsFlow: Flow<Long>,
+    resolvedGoToArtist: ((Track) -> Unit)?,
+    resolvedGoToAlbum: ((Track) -> Unit)?,
+    onSelectTab: (NowPlayingTab) -> Unit,
+    onSelectLyricsProvider: (LyricsProvider) -> Unit,
+    onOpenTrackMenu: () -> Unit,
+    onOpenAudioOutput: () -> Unit,
+    onCollapsePlayer: () -> Unit,
+    onDragDownDelta: (Float) -> Unit,
+    onDragDownRelease: (Float) -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
+    val isDarkTheme = LocalIsDarkTheme.current
+
+    val track = state.track
+    val playerState = state.playerState
+    val durationMs = state.durationMs
+    val selectedTab = state.selectedTab
+    val npPalette = state.npPalette
+    val expandedControlsInteractive = state.expandedControlsInteractive
+
+    // Collect playback position ONLY while ExpandedNowPlayingLayer is mounted so collapsed
+    // Home/Search/Library scrolling experiences ZERO 350ms recompositions.
+    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle(initialValue = playerState.positionMs)
+    var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
+    var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
+    var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(livePositionMs, pendingSeekTargetMs) {
+        val target = pendingSeekTargetMs ?: return@LaunchedEffect
+        if (abs(livePositionMs - target) <= 1500L) {
+            pendingSeekTargetMs = null
+        } else {
+            delay(850L)
+            if (pendingSeekTargetMs == target) {
+                pendingSeekTargetMs = null
+            }
+        }
+    }
+
+    val displayPositionMs = when {
+        isDraggingSlider -> sliderPositionMs.toLong()
+        pendingSeekTargetMs != null -> pendingSeekTargetMs!!
+        else -> livePositionMs
+    }
+
+    val lyricsPreviewText = remember(state.trackLyrics, displayPositionMs, strings.lyricsPreview) {
+        val lyrics = state.trackLyrics
+        if (lyrics != null && lyrics.hasSyncedLyrics) {
+            val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
+            val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
+            lineText.ifBlank { strings.lyricsPreview }
+        } else {
+            strings.lyricsPreview
+        }
+    }
+
+    val expandedAlpha = ((state.effectiveProgress - 0.62f) / 0.38f).coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = expandedAlpha }
+            .navigationBarsPadding()
+    ) {
+        // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
+        if (selectedTab != NowPlayingTab.PLAYER) {
+            Column(modifier = Modifier.statusBarsPadding()) {
+                CompactPlayingHeader(
+                    track = track,
+                    isPlaying = playerState.isPlaying,
+                    isBuffering = playerState.isBuffering,
+                    palette = npPalette,
+                    onClickHeader = {
+                        if (expandedControlsInteractive) onSelectTab(NowPlayingTab.PLAYER)
+                    },
+                    onTogglePlayPause = {
+                        if (expandedControlsInteractive) actions.onTogglePlayPause()
+                    },
+                    onOpenTrackMenu = {
+                        if (expandedControlsInteractive) onOpenTrackMenu()
+                    },
+                    onDragDownDelta = onDragDownDelta,
+                    onDragDownRelease = onDragDownRelease,
+                    renderOwnArtwork = false
                 )
-
-                // Optional muted looping Animated Cover Art (mounts only when expanded on PLAYER tab)
-                val activeAnimatedUrl = animatedCoverUrl
-                val animatedCoverVisibilityAlpha = if (
-                    config.animatedCoverArtEnabled &&
-                    activeAnimatedUrl != null &&
-                    selectedTab == NowPlayingTab.PLAYER &&
-                    compactSubTabProgress < 0.15f
-                ) {
-                    ((effectiveProgress - 0.72f) / 0.28f).coerceIn(0f, 1f) *
-                        (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                if (
-                    config.animatedCoverArtEnabled &&
-                    activeAnimatedUrl != null &&
-                    effectiveProgress > 0.35f &&
-                    selectedTab == NowPlayingTab.PLAYER &&
-                    compactSubTabProgress < 0.15f
-                ) {
-                    AnimatedCoverVideo(
-                        hlsUrl = activeAnimatedUrl,
-                        isPlaying = playerState.isPlaying,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = animatedCoverVisibilityAlpha }
-                    )
-                }
-
-                // Subtle top status-bar protection gradient for edge-to-edge full-bleed cover
-                if (dissolveStrength > 0.05f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(76.dp)
-                            .align(Alignment.TopCenter)
-                            .graphicsLayer { alpha = dissolveStrength }
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.28f),
-                                    1.0f to Color.Transparent
-                                )
-                            )
+                if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
+                    QueueRelatedTabSwitcher(
+                        selectedTab = selectedTab,
+                        palette = npPalette,
+                        onSelectTab = {
+                            if (expandedControlsInteractive) onSelectTab(it)
+                        }
                     )
                 }
             }
         }
+
+        // Main Body Area (Player lower controls / Up Next / Lyrics / Related)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                    } else {
+                        val slideDir = if (targetState == NowPlayingTab.PLAYER) -1 else 1
+                        (fadeIn(tween(180)) + slideInVertically(
+                            initialOffsetY = { slideDir * (it / 18) },
+                            animationSpec = TrebleMotion.spatialFast(false)
+                        )).togetherWith(
+                            fadeOut(tween(140)) + slideOutVertically(
+                                targetOffsetY = { -slideDir * (it / 24) },
+                                animationSpec = TrebleMotion.spatialFast(false)
+                            )
+                        )
+                    }
+                },
+                label = "unified_np_tab_switch"
+            ) { activeTab ->
+                when (activeTab) {
+                    NowPlayingTab.PLAYER -> {
+                        UnifiedPlayerControlsContent(
+                            track = track,
+                            playerState = playerState,
+                            displayPositionMs = displayPositionMs,
+                            durationMs = durationMs,
+                            lyricsPreviewText = lyricsPreviewText,
+                            palette = npPalette,
+                            controlsTopPadding = state.controlsTopPaddingDp,
+                            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
+                            interactive = expandedControlsInteractive,
+                            onCollapse = onCollapsePlayer,
+                            onOpenLyrics = { onSelectTab(NowPlayingTab.LYRICS) },
+                            onOpenTrackMenu = onOpenTrackMenu,
+                            onSliderDragChange = { newVal ->
+                                isDraggingSlider = true
+                                sliderPositionMs = newVal
+                            },
+                            onSliderDragFinished = {
+                                val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
+                                pendingSeekTargetMs = targetMs
+                                isDraggingSlider = false
+                                actions.onSeekTo(targetMs)
+                            },
+                            onSeekDirect = { targetMs ->
+                                val clamped = targetMs.coerceIn(0L, durationMs)
+                                pendingSeekTargetMs = clamped
+                                isDraggingSlider = false
+                                actions.onSeekTo(clamped)
+                            },
+                            onTogglePlayPause = actions.onTogglePlayPause,
+                            onSkipPrevious = actions.onSkipPrevious,
+                            onSkipNext = actions.onSkipNext,
+                            onToggleLike = { actions.onToggleLike(track) },
+                            onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
+                                { goToArtist(track) }
+                            },
+                            onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
+                                { artistName ->
+                                    onCollapsePlayer()
+                                    goToSpecific(track, artistName)
+                                }
+                            },
+                            onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
+                                {
+                                    onCollapsePlayer()
+                                    goToAlbum(track)
+                                }
+                            }
+                        )
+                    }
+
+                    NowPlayingTab.UP_NEXT -> {
+                        UpNextQueuePanel(
+                            queue = playerState.queue,
+                            currentQueueIndex = playerState.currentQueueIndex,
+                            shuffleEnabled = playerState.shuffleEnabled,
+                            repeatMode = playerState.repeatMode,
+                            autoplayEnabled = playerState.autoplayEnabled,
+                            isFetchingRadio = playerState.isFetchingRadio,
+                            palette = npPalette,
+                            onToggleShuffle = actions.onToggleShuffle,
+                            onCycleRepeatMode = actions.onCycleRepeatMode,
+                            onToggleAutoplay = actions.onToggleAutoplay,
+                            onClearQueue = actions.onClearQueue,
+                            onSelectQueueIndex = actions.onSelectQueueIndex,
+                            onMoveQueueItem = actions.onMoveQueueItem,
+                            onRemoveQueueItem = actions.onRemoveQueueItem
+                        )
+                    }
+
+                    NowPlayingTab.LYRICS -> {
+                        LyricsPanel(
+                            trackKey = track.videoId,
+                            lyrics = state.trackLyrics,
+                            isLoading = state.isLoadingLyrics,
+                            currentPositionMs = displayPositionMs,
+                            isPlaying = playerState.isPlaying,
+                            activeProvider = state.activeLyricsProvider,
+                            palette = npPalette,
+                            onSelectProvider = onSelectLyricsProvider,
+                            onSeekTo = actions.onSeekTo
+                        )
+                    }
+
+                    NowPlayingTab.RELATED -> {
+                        MaterialTheme(
+                            colorScheme = if (state.isDarkBackdrop && !isDarkTheme) state.darkBackdropScheme else cs
+                        ) {
+                            RelatedPanel(
+                                relatedContent = state.relatedContent,
+                                isLoading = state.isLoadingRelated,
+                                currentPlayingVideoId = track.videoId,
+                                downloadProgressMap = state.downloadProgressMap,
+                                palette = npPalette,
+                                onTrackClick = actions.onPlayTrackFromRelated,
+                                onAlbumOrPlaylistClick = { item ->
+                                    onCollapsePlayer()
+                                    actions.onOpenAlbumOrPlaylistFromRelated(item)
+                                },
+                                onArtistClick = { artist ->
+                                    onCollapsePlayer()
+                                    actions.onOpenArtistFromRelated(artist)
+                                },
+                                onToggleLike = actions.onToggleLike,
+                                onToggleDownload = actions.onToggleDownload
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom 3-Icon Action Row: Lyrics | Audio Output Device | Queue/Related
+        NowPlayingBottomActionBar(
+            selectedTab = selectedTab,
+            audioOutputState = state.audioOutputState,
+            palette = npPalette,
+            onToggleLyrics = {
+                if (expandedControlsInteractive) {
+                    onSelectTab(
+                        if (selectedTab == NowPlayingTab.LYRICS) {
+                            NowPlayingTab.PLAYER
+                        } else {
+                            NowPlayingTab.LYRICS
+                        }
+                    )
+                }
+            },
+            onOpenAudioOutput = {
+                if (expandedControlsInteractive) onOpenAudioOutput()
+            },
+            onToggleQueue = {
+                if (expandedControlsInteractive) {
+                    onSelectTab(
+                        if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
+                            NowPlayingTab.PLAYER
+                        } else {
+                            NowPlayingTab.UP_NEXT
+                        }
+                    )
+                }
+            }
+        )
     }
+}
+
+@Composable
+private fun CollapsedMiniPlayerLayer(
+    track: Track,
+    prevTrack: Track?,
+    nextTrack: Track?,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    miniAlpha: Float,
+    interactive: Boolean,
+    miniTextSwipePx: Float,
+    miniTextPageWidthPx: Float,
+    reducedMotion: Boolean,
+    onPageWidthChanged: (Float) -> Unit,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val miniTapSource = remember { MutableInteractionSource() }
+    val miniPlaySource = remember { MutableInteractionSource() }
+    val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(MINI_PLAYER_HEIGHT)
+            .graphicsLayer { alpha = miniAlpha }
+            .clickable(
+                enabled = interactive,
+                interactionSource = miniTapSource,
+                indication = null,
+                onClick = onExpand
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Reserve exact 34.dp slot where the single shared morphing artwork docks at 0f
+            Spacer(modifier = Modifier.size(34.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .onSizeChanged { size ->
+                        if (size.width > 0) {
+                            onPageWidthChanged(size.width.toFloat())
+                        }
+                    }
+                    .clipToBounds(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (miniTextSwipePx > 1f && prevTrack != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = miniTextSwipePx - pageW
+                                alpha = (miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
+                            },
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = prevTrack.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = prevTrack.cleanArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationX = miniTextSwipePx
+                            alpha = (1f - (abs(miniTextSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
+                        },
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.cleanArtist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (miniTextSwipePx < -1f && nextTrack != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = miniTextSwipePx + pageW
+                                alpha = (-miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
+                            },
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = nextTrack.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = nextTrack.cleanArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Single clean borderless Play / Pause button
+            IconButton(
+                onClick = { if (interactive) onTogglePlayPause() },
+                enabled = interactive,
+                interactionSource = miniPlaySource,
+                modifier = Modifier
+                    .size(40.dp)
+                    .pressScale(interactionSource = miniPlaySource, pressedScale = 0.88f)
+            ) {
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = cs.onSurface
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
+                            (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
+                                .togetherWith(
+                                    fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+                                )
+                        },
+                        label = "unified_mini_play_pause_morph"
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) {
+                                MaterialSymbolsRounded.Pause
+                            } else {
+                                MaterialSymbolsRounded.PlayArrow
+                            },
+                            contentDescription = if (playing) "Pause" else "Play",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedMorphingArtworkLayer(
+    track: Track,
+    prevTrack: Track?,
+    nextTrack: Track?,
+    geometry: SharedArtworkGeometry,
+    effectiveProgress: Float,
+    compactSubTabProgress: Float,
+    currentSwipePx: Float,
+    edgeToEdgeArtwork: Boolean,
+    animatedCoverArtEnabled: Boolean,
+    animatedCoverUrl: String?,
+    isPlaying: Boolean,
+    selectedTab: NowPlayingTab
+) {
+    val density = LocalDensity.current
+    val collapsedArtSizePx = with(density) { 34.dp.toPx() }
+    val collapsedArtXPx = with(density) { 12.dp.toPx() }
+    val collapsedArtYPx = ((geometry.miniPlayerHeightPx - collapsedArtSizePx) / 2f).coerceAtLeast(0f)
+
+    val compactHeaderArtSizePx = with(density) { 44.dp.toPx() }
+    val compactHeaderArtXPx = with(density) { 16.dp.toPx() }
+    val compactHeaderArtYPx = geometry.statusBarInsetTopPx + with(density) { 10.dp.toPx() }
+
+    val heroArtWidthPx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
+    val heroArtHeightPx = if (edgeToEdgeArtwork) geometry.edgeArtworkHeightPx else geometry.classicArtSizePx
+    val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
+    val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
+    val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 18.dp
+
+    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, compactSubTabProgress)
+    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, compactSubTabProgress)
+    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, compactSubTabProgress)
+    val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, compactSubTabProgress)
+    val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, compactSubTabProgress)
+
+    val artCornerDp = lerp(8.dp, expandedArtCornerDp, effectiveProgress)
+    val artShape = RoundedCornerShape(artCornerDp)
+
+    val dissolveStrength = if (edgeToEdgeArtwork && compactSubTabProgress < 0.15f) {
+        ((effectiveProgress - 0.55f) / 0.45f).coerceIn(0f, 1f) * (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val edgeDissolveModifier = if (dissolveStrength > 0.01f) {
+        Modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val minAlpha = 1f - dissolveStrength
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to Color.Black,
+                        0.60f to Color.Black,
+                        0.76f to Color.Black.copy(alpha = lerpFloat(1f, 0.78f, dissolveStrength)),
+                        0.89f to Color.Black.copy(alpha = lerpFloat(1f, 0.30f, dissolveStrength)),
+                        0.96f to Color.Black.copy(alpha = lerpFloat(1f, 0.08f, dissolveStrength)),
+                        1.00f to Color.Black.copy(alpha = minAlpha)
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    } else {
+        Modifier
+    }
+
+    // Optional Prev/Next peek artworks rendered ONLY during active expanded horizontal swipe
+    if (currentSwipePx > 1f && prevTrack != null) {
+        Box(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
+                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) {
+                        placeable.placeRelative(
+                            (expandedArtXPx + currentSwipePx - geometry.swipePageSpacingPx).roundToInt(),
+                            expandedArtYPx.roundToInt()
+                        )
+                    }
+                }
+                .clip(artShape)
+                .then(edgeDissolveModifier)
+        ) {
+            ArtworkImage(
+                videoId = prevTrack.videoId,
+                thumbnailUrl = prevTrack.thumbnailUrl,
+                contentDescription = prevTrack.title,
+                cornerRadius = 0.dp,
+                targetSizePx = 1080,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    if (currentSwipePx < -1f && nextTrack != null) {
+        Box(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
+                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) {
+                        placeable.placeRelative(
+                            (expandedArtXPx + currentSwipePx + geometry.swipePageSpacingPx).roundToInt(),
+                            expandedArtYPx.roundToInt()
+                        )
+                    }
+                }
+                .clip(artShape)
+                .then(edgeDissolveModifier)
+        ) {
+            ArtworkImage(
+                videoId = nextTrack.videoId,
+                thumbnailUrl = nextTrack.thumbnailUrl,
+                contentDescription = nextTrack.title,
+                cornerRadius = 0.dp,
+                targetSizePx = 1080,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
+    val classicShadowElevation = if (!edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
+        lerp(0.dp, 14.dp, effectiveProgress) * (1f - compactSubTabProgress * 4f).coerceIn(0f, 1f)
+    } else {
+        0.dp
+    }
+    Box(
+        modifier = Modifier
+            .layout { measurable, _ ->
+                val p = effectiveProgress
+                val w = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p).roundToInt().coerceAtLeast(1)
+                val h = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p).roundToInt().coerceAtLeast(1)
+                val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).roundToInt()
+                val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(w, h) {
+                    placeable.placeRelative(x, y)
+                }
+            }
+            .graphicsLayer {
+                translationX = currentSwipePx
+            }
+            .shadow(
+                elevation = classicShadowElevation,
+                shape = artShape,
+                clip = false
+            )
+            .clip(artShape)
+            .then(edgeDissolveModifier)
+    ) {
+        ArtworkImage(
+            videoId = track.videoId,
+            thumbnailUrl = track.thumbnailUrl,
+            contentDescription = track.title,
+            cornerRadius = 0.dp,
+            targetSizePx = 1080,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Optional muted looping Animated Cover Art (mounts only when expanded on PLAYER tab)
+        val animatedCoverVisibilityAlpha = if (
+            animatedCoverArtEnabled &&
+            animatedCoverUrl != null &&
+            selectedTab == NowPlayingTab.PLAYER &&
+            compactSubTabProgress < 0.15f
+        ) {
+            ((effectiveProgress - 0.72f) / 0.28f).coerceIn(0f, 1f) *
+                (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        if (
+            animatedCoverArtEnabled &&
+            animatedCoverUrl != null &&
+            effectiveProgress > 0.35f &&
+            selectedTab == NowPlayingTab.PLAYER &&
+            compactSubTabProgress < 0.15f
+        ) {
+            AnimatedCoverVideo(
+                hlsUrl = animatedCoverUrl,
+                isPlaying = isPlaying,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = animatedCoverVisibilityAlpha }
+            )
+        }
+
+        // Subtle top status-bar protection gradient for edge-to-edge full-bleed cover
+        if (dissolveStrength > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(76.dp)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = dissolveStrength }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.28f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+            )
+        }
+    }
+}
 
 /**
  * Expanded Now Playing controls (top collapse affordance, marquee title/artist, Heart, overflow,
