@@ -20,6 +20,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -49,9 +50,9 @@ fun AnimatedCoverVideo(
     var videoWidth by remember(hlsUrl) { mutableStateOf(0) }
     var videoHeight by remember(hlsUrl) { mutableStateOf(0) }
 
-    val exoPlayer = remember(context) {
+    val exoPlayer: ExoPlayer = remember(context) {
         ExoPlayer.Builder(context.applicationContext)
-            .setHandleAudioFocus(false)
+            .setAudioAttributes(AudioAttributes.DEFAULT, false)
             .build()
             .apply {
                 volume = 0f
