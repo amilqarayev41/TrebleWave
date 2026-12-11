@@ -919,6 +919,8 @@ private fun HomeMoodChipsRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -936,17 +938,33 @@ private fun HomeMoodChipsRow(
                 },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
-                    containerColor = cs.surfaceContainerLow,
+                    containerColor = if (liquidGlass) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDark, selected = false)
+                    } else {
+                        cs.surfaceContainerLow
+                    },
                     labelColor = cs.onSurfaceVariant,
-                    selectedContainerColor = cs.primaryContainer,
+                    selectedContainerColor = if (liquidGlass) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDark, selected = true)
+                    } else {
+                        cs.primaryContainer
+                    },
                     selectedLabelColor = cs.onPrimaryContainer
                 ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isAllSelected,
-                    borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                    selectedBorderColor = Color.Transparent
-                )
+                border = if (liquidGlass) {
+                    com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
+                        isDark = isDark,
+                        width = 0.9.dp,
+                        strength = if (isAllSelected) 1.15f else 0.85f
+                    )
+                } else {
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isAllSelected,
+                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                        selectedBorderColor = Color.Transparent
+                    )
+                }
             )
         }
 
@@ -967,17 +985,33 @@ private fun HomeMoodChipsRow(
                 },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
-                    containerColor = cs.surfaceContainerLow,
+                    containerColor = if (liquidGlass) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDark, selected = false)
+                    } else {
+                        cs.surfaceContainerLow
+                    },
                     labelColor = cs.onSurfaceVariant,
-                    selectedContainerColor = cs.primaryContainer,
+                    selectedContainerColor = if (liquidGlass) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDark, selected = true)
+                    } else {
+                        cs.primaryContainer
+                    },
                     selectedLabelColor = cs.onPrimaryContainer
                 ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                    selectedBorderColor = Color.Transparent
-                )
+                border = if (liquidGlass) {
+                    com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
+                        isDark = isDark,
+                        width = 0.9.dp,
+                        strength = if (isSelected) 1.15f else 0.85f
+                    )
+                } else {
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                        selectedBorderColor = Color.Transparent
+                    )
+                }
             )
         }
     }

@@ -89,8 +89,11 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -745,6 +748,24 @@ fun ProfileSettingsScreen(
                 checked = settings.edgeToEdgePlaylistCover,
                 onCheckedChange = appPreferences::setEdgeToEdgePlaylistCover
             )
+            SettingsRowDivider()
+
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.GridView,
+                title = strings.liquidGlassTitle,
+                subtitle = strings.liquidGlassSubtitle,
+                checked = settings.liquidGlassEnabled,
+                onCheckedChange = appPreferences::setLiquidGlassEnabled
+            )
+            SettingsRowDivider()
+
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.OndemandVideo,
+                title = strings.animatedCoverArtTitle,
+                subtitle = strings.animatedCoverArtSubtitle,
+                checked = settings.animatedCoverArtEnabled,
+                onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
+            )
         }
 
         // System Integration (Android Default Links)
@@ -858,15 +879,22 @@ private fun AccountSummaryCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
+        color = if (liquidGlass) LiquidGlassStyle.cardFill(cs, isDark) else cs.surfaceContainerLow,
+        border = if (liquidGlass) {
+            LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.90f)
+        } else {
+            BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark, strength = 0.65f) else Modifier)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1062,6 +1090,8 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
@@ -1072,11 +1102,17 @@ private fun SettingsSectionCard(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            color = cs.surfaceContainerLow,
-            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
+            color = if (liquidGlass) LiquidGlassStyle.cardFill(cs, isDark) else cs.surfaceContainerLow,
+            border = if (liquidGlass) {
+                LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.85f)
+            } else {
+                BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
+            }
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark, strength = 0.55f) else Modifier),
                 content = content
             )
         }

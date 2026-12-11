@@ -53,19 +53,22 @@
 - **Local Audio Files**: Scan and play music stored locally on your device with customizable **multi-folder directory selection** (internal storage & SD cards) and an optional **Hide tracks under 30 seconds** toggle (off by default).
 
 ### Now Playing, Search & Discovery
-- **Unified 1:1 Morphing Player Surface**:
-  - Single opaque `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause, horizontal swipe **track-name peek** for prev/next songs) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
+  - **Unified 1:1 Morphing Player Surface**:
+  - Single `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause, horizontal swipe **track-name peek** for prev/next songs) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
+  - **Animated Cover Art** (toggleable in Settings): Automatically resolves and plays smooth muted looping motion cover art over the HD cover on Now Playing when available, seamlessly falling back to crisp static 1080p artwork.
   - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
   - **Horizontal swipe artwork peek** on Now Playing and **track-name peek** on the mini-player to preview and switch between previous/next songs in the queue.
   - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
-  - **Locked 60/120fps Native Syllable-Synced & Line-Synced Lyrics**: `Auto` automatically checks all existing supported providers (LRCLIB Enhanced LRC, SimpMusic RichSync/Enhanced LRC, NetEase YRC, Musixmatch RichSync, KuGou) for authentic syllable-synced lyrics first and falls back cleanly to line-synced lyrics (never synthesizing fake syllable timings). Active syllable lines run isolated vsync `withFrameMillis` interpolation in the draw phase with soft feathered gradient sweeps, subtle vertical lift, and zero per-frame recompositions.
+  - **Locked 60/120fps Native Syllable-Synced & Background Vocal Lyrics**: `Auto` automatically checks all 12 supported providers (**LyricsPlus**, **BetterLyrics**, **BiniLyrics**, **lrc.red**, **LRCLIB**, **SimpMusic**, **NetEase**, **Musixmatch**, **YouTube Music**, **KuGou**, **Genius**, **LyricFind**) for authentic syllable-synced lyrics first and falls back cleanly to line-synced lyrics (never synthesizing fake syllable timings). Supports **simultaneous background vocals / ad-libs** and overlapping lines rendered together at 60/120fps via isolated vsync draw-phase sweeps with soft feathered gradients and zero per-frame recompositions.
   - Drag-to-reorder **Up Next** queue with remembered Shuffle, smart Repeat, Autoplay radio, and **Related** tracks.
 - **Deep Search & Discovery**:
   - Dedicated filters for **Songs**, **Videos**, **Albums**, **Artists**, **Community playlists**, **Featured playlists**, and **Podcasts**, with deep pagination and alternate album editions (Deluxe, Refill, etc.) surfaced directly in results.
   - Dedicated **Artist Pages** with Top Songs, expandable full Discography (**Albums**, **Singles & EPs**), and **Fans also like**.
   - Personalized **Home** feed with mood filters, snap-scrollable **Recents**, **New releases**, **Top picks**, **Favourite artists**, **Podcasts**, and **Mixes**.
 
-### Home Screen Widgets & Material 3 Design
+### Home Screen Widgets, Liquid Glass & High-Refresh-Rate Design
+- **Liquid Glass UI/UX** (toggleable in Settings): Translucent frosted surfaces with directional specular rim borders, upper-edge glass sheen, and a luminous gliding lens indicator across the floating pill navigation bar, mini-player pill, Now Playing controls, chips, search bar, settings cards, dialogs, and menus.
+- **Native 60/120Hz High-Refresh-Rate Fluidity**: Automatically selects the display's highest supported refresh rate mode (`90/120/144Hz`), eliminates collapsed-player playback tick recompositions during scrolling, and uses an expanded LRU bitmap cache for smooth scrolling even with dense libraries.
 - **3 Native Home Screen Widgets**:
   - **4×1** full-pill controller with rounded-square HD artwork and Material Symbols Rounded controls.
   - **2×2** full-cover square card with subtle bottom scrim and play/pause control.
@@ -83,14 +86,14 @@
 - **[`app/`](app/README.md)**: Single-module Android application (`com.amil.treblewave`) following MVVM + Clean Repository architecture with a lightweight manual DI container (`AppContainer`).
   - `data/spotify/` — Spotify playlist transfer & WebPlayer session integration (`SpotifyAuthManager`, `SpotifyClient`, `SpotifyTransferManager` with **Transfer all**, and `TrackMatcher`).
   - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
-  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON & syllable lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, and 9-provider `LyricsFetcher` (native syllable sync via LRCLIB, SimpMusic, NetEase YRC, Musixmatch RichSync, KuGou + line-synced/plain fallback).
-  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore` (with syllable timings persistence), and configurable `LocalAudioScanner`.
-  - `data/preferences/` — `AppPreferences` persisting user settings, local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
+  - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON/TTML/LyricsPlus syllable & background-vocal lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, 12-provider `LyricsFetcher` (**LyricsPlus**, **BetterLyrics**, **BiniLyrics**, **lrc.red**, LRCLIB, SimpMusic, NetEase YRC, Musixmatch RichSync, YouTube Music, KuGou, Genius, LyricFind), and cached `AnimatedCoverFetcher`.
+  - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore` (with syllable & background vocal timings persistence), and configurable `LocalAudioScanner`.
+  - `data/preferences/` — `AppPreferences` persisting user settings (including `liquidGlassEnabled` and `animatedCoverArtEnabled`), local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.
   - `data/update/` — Automatic GitHub Releases updater (`AppUpdateManager`).
   - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
   - `widget/` — Native Android Home Screen Widgets (`4×1`, `2×2`, `4×2`).
-  - `ui/` — Jetpack Compose Material 3 screens (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), unified morphing player (`ExpandablePlayerContainer`), Apple Music-style syllable lyrics (`SyllableLyricsView`), Now Playing sub-panels (`NowPlayingSheet`), shared components (`AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
+  - `ui/` — Jetpack Compose Material 3 & `LiquidGlass` UI (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), unified morphing player (`ExpandablePlayerContainer`) with `AnimatedCoverVideo`, 60/120fps draw-phase `SyllableLyricsView` with simultaneous background vocals, Now Playing sub-panels (`NowPlayingSheet`), shared components (`AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
 - **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow building the APK with JDK 17 and Gradle 8.9.
 
 ---

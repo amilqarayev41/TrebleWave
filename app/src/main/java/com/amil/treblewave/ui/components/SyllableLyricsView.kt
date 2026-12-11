@@ -74,6 +74,9 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -88,7 +91,8 @@ private data class MeasuredSyllableToken(
     val width: Float,
     val height: Float,
     val startTimeMs: Long,
-    val endTimeMs: Long
+    val endTimeMs: Long,
+    val isBackground: Boolean = false
 )
 
 private data class MeasuredSyllableLineLayout(
@@ -97,16 +101,19 @@ private data class MeasuredSyllableLineLayout(
 )
 
 /**
- * Locked 60/120fps Apple Music-inspired lyrics view:
- * - Global list & inactive lines stay strictly driven by the throttled `currentPositionMs` (zero 60Hz list recomposition).
- * - **ONLY the currently active native syllable-synced line** runs a lightweight vsync `withFrameMillis`
- *   clock anchored to `(anchorPositionMs, anchorElapsedRealtimeMs, playbackSpeed)` and paints every
- *   syllable purely inside the **draw phase** (`Canvas` + cached `TextLayoutResult` + `drawText`)
- *   with a soft 24.dp feathered gradient sweep, organic `-1.8.dp` eased vertical lift, and subtle soft glow.
- * - Line-synced tracks (no provider syllable timings) render cleanly line-by-line with zero-reflow GPU scaling.
+ * Locked 60/120fps syllable-synced lyrics view with simultaneous background vocals & ad-libs:
+ * - Global list & inactive lines stay driven by throttled playback updates (zero 60Hz list recomposition).
+ * - Active native syllable-synced lines run a lightweight vsync `withFrameMillis` clock anchored to
+ *   `(anchorPositionMs, anchorElapsedRealtimeMs, playbackSpeed)` and paint BOTH lead vocals AND
+ *   simultaneous background vocals / ad-libs purely inside the **draw phase** (`Canvas` + cached
+ *   `TextLayoutResult` + `drawText`) with a soft 24.dp feathered gradient sweep, smooth eased
+ *   vertical lift, and subtle luminance glow.
+ * - Overlapping lines and background ad-libs stay simultaneously illuminated & sweeping without
+ *   cutting off early.
+ * - Line-synced tracks without provider syllable timings render cleanly line-by-line.
  */
 @Composable
-internal fun AppleStyleSyllableLyricsView(
+internal fun SyllableLyricsView(
     trackKey: String,
     syncedLines: List<SyncedLyricLine>,
     sourceLabel: String?,
@@ -124,6 +131,7 @@ internal fun AppleStyleSyllableLyricsView(
 ) {
     val strings = LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
@@ -131,8 +139,8 @@ internal fun AppleStyleSyllableLyricsView(
         InnerTubeParser.fillLineEndTimes(syncedLines)
     }
 
-    // Active line index driven by throttled ExoPlayer position (never triggers 60Hz list recompositions!)
-    val activeIndex = remember(currentPositionMs, preparedLines) {
+    // Primary anchor index driven by throttled ExoPlayer position (controls auto-scroll & distance fade)
+    val primaryActiveIndex = remember(currentPositionMs, preparedLines) {
         if (preparedLines.isEmpty()) {
             -1
         } else {
@@ -199,13 +207,13 @@ internal fun AppleStyleSyllableLyricsView(
             if (isAutoScrollPaused && !listState.isScrollInProgress) {
                 delay(4_500L)
                 isAutoScrollPaused = false
-                scrollToActiveLine(activeIndex)
+                scrollToActiveLine(primaryActiveIndex)
             }
         }
 
-        LaunchedEffect(activeIndex, trackKey) {
-            if (!isAutoScrollPaused && !listState.isScrollInProgress && activeIndex >= 0) {
-                scrollToActiveLine(activeIndex)
+        LaunchedEffect(primaryActiveIndex, trackKey) {
+            if (!isAutoScrollPaused && !listState.isScrollInProgress && primaryActiveIndex >= 0) {
+                scrollToActiveLine(primaryActiveIndex)
             }
         }
 
@@ -235,7 +243,7 @@ internal fun AppleStyleSyllableLyricsView(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             // Item 0: Optional intro breathing dots when song starts with an instrumental intro
-            item(key = "lyrics_intro_dots") {
+            item(key = "lyrics_intro_dots", contentType = "intro_dots") {
                 AnimatedVisibility(
                     visible = showIntroDots,
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
@@ -255,28 +263,36 @@ internal fun AppleStyleSyllableLyricsView(
 
             itemsIndexed(
                 items = preparedLines,
-                key = { index, line -> "lyr_${trackKey}_${line.timeMs}_$index" }
+                key = { index, line -> "lyr_${trackKey}_${line.timeMs}_$index" },
+                contentType = { _, line -> if (line.hasBackgroundVocal) "lyric_line_bg" else "lyric_line" }
             ) { index, line ->
-                val isActive = index == activeIndex
-                val isPast = activeIndex >= 0 && index < activeIndex
-                val distance = if (activeIndex < 0) index else abs(index - activeIndex)
                 val lineEndMs = line.endTimeMs
                     ?: preparedLines.getOrNull(index + 1)?.timeMs
                     ?: (line.timeMs + 3_500L)
                 val nextLineStartMs = preparedLines.getOrNull(index + 1)?.timeMs
                 val gapAfterMs = if (nextLineStartMs != null) nextLineStartMs - lineEndMs else 0L
 
-                val isInInterludeAfter = isActive &&
+                val isPrimary = index == primaryActiveIndex
+                val isOverlappingActive = primaryActiveIndex >= 0 &&
+                    line.isNativeSyllableSynced &&
+                    currentPositionMs + 140L >= line.timeMs &&
+                    currentPositionMs <= lineEndMs + 120L
+
+                val isInInterludeAfter = isPrimary &&
                     gapAfterMs >= 4_200L &&
                     nextLineStartMs != null &&
                     currentPositionMs >= lineEndMs + 120L &&
                     currentPositionMs < nextLineStartMs - 150L
 
+                val isActive = (isPrimary || isOverlappingActive) && !isInInterludeAfter
+                val isPast = (primaryActiveIndex >= 0 && index < primaryActiveIndex && !isOverlappingActive) || isInInterludeAfter
+                val distance = if (isActive) 0 else if (primaryActiveIndex < 0) index else abs(index - primaryActiveIndex)
+
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LyricLineItem(
                         line = line,
-                        isActive = isActive && !isInInterludeAfter,
-                        isPast = isPast || isInInterludeAfter,
+                        isActive = isActive,
+                        isPast = isPast,
                         distanceFromActive = distance,
                         reportedPositionMs = currentPositionMs,
                         isPlaying = isPlaying,
@@ -313,7 +329,7 @@ internal fun AppleStyleSyllableLyricsView(
             }
 
             sourceLabel?.takeIf { it.isNotBlank() }?.let { src ->
-                item(key = "lyrics_source_footer") {
+                item(key = "lyrics_source_footer", contentType = "footer") {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = src,
@@ -324,7 +340,7 @@ internal fun AppleStyleSyllableLyricsView(
             }
         }
 
-        // Floating M3 "Sync" pill when manual scroll has paused auto-scroll
+        // Floating "Sync" pill when manual scroll has paused auto-scroll
         AnimatedVisibility(
             visible = isAutoScrollPaused,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
@@ -333,17 +349,27 @@ internal fun AppleStyleSyllableLyricsView(
                 .align(Alignment.TopEnd)
                 .padding(top = 12.dp, end = 16.dp)
         ) {
+            val pillShape = RoundedCornerShape(50)
             Surface(
                 onClick = {
                     isAutoScrollPaused = false
-                    scope.launch { scrollToActiveLine(activeIndex) }
+                    scope.launch { scrollToActiveLine(primaryActiveIndex) }
                 },
-                shape = RoundedCornerShape(50),
-                color = if (isDarkBackdrop) Color.Black.copy(alpha = 0.72f) else chipSelectedContainer,
-                contentColor = onBackdrop
+                shape = pillShape,
+                color = if (liquidGlass) {
+                    LiquidGlassStyle.playerGlassControlFill(isDarkBackdrop = isDarkBackdrop, selected = true)
+                } else if (isDarkBackdrop) {
+                    Color.Black.copy(alpha = 0.72f)
+                } else {
+                    chipSelectedContainer
+                },
+                contentColor = onBackdrop,
+                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDarkBackdrop) else null
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDarkBackdrop) else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -443,30 +469,42 @@ private fun LyricLineItem(
                 reducedMotion = reducedMotion
             )
         } else {
-            Text(
-                text = displayText,
-                fontFamily = InterFontFamily,
-                fontSize = 24.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isActive) onBackdrop else onBackdropVariant,
-                style = TextStyle(shadow = if (isActive) baseShadow else null),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = displayText,
+                    fontFamily = InterFontFamily,
+                    fontSize = 24.sp,
+                    lineHeight = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActive) onBackdrop else onBackdropVariant,
+                    style = TextStyle(shadow = if (isActive) baseShadow else null),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                line.backgroundText?.takeIf { it.isNotBlank() }?.let { bg ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = bg,
+                        fontFamily = InterFontFamily,
+                        fontSize = 18.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = (if (isActive) onBackdrop else onBackdropVariant).copy(alpha = 0.82f),
+                        style = TextStyle(shadow = if (isActive) baseShadow else null),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
 
 /**
- * Isolated vsync-interpolated active syllable line:
- * - Runs `withFrameMillis` ONLY while this single active line is mounted and playing.
- * - Anchors playback to `(anchorPositionMs, anchorElapsedRealtimeMs, playbackSpeed)` and resyncs
- *   cleanly on seeks or drift > 60ms so motion glides at a locked 60/120fps.
- * - Measures every syllable token ONCE via `rememberTextMeasurer()` and paints all tokens inside
- *   a single `Canvas` draw pass (ZERO per-frame recompositions!) with:
- *   - 24.dp soft feathered leading gradient sweep (bright white 1.0f -> dim unsung 0.38f)
- *   - Smooth eased vertical float/lift (`-1.8.dp`) on currently sung syllables
- *   - Subtle soft luminance glow on active syllables
+ * Isolated vsync-interpolated active syllable line rendering BOTH lead vocals AND simultaneous
+ * background vocals / ad-libs in a single GPU draw pass:
+ * - Runs ONE `withFrameMillis` loop per active line (zero per-frame recompositions!).
+ * - Measures lead tokens (`24.sp` Bold) and optional background vocal tokens (`18.sp` SemiBold)
+ *   ONCE via `rememberTextMeasurer()` and paints all tokens together inside one `Canvas` so
+ *   overlapping lead & ad-lib sweeps animate in exact frame lockstep at 60/120fps.
  */
 @Composable
 private fun ActiveSyllableLineCanvas(
@@ -481,10 +519,8 @@ private fun ActiveSyllableLineCanvas(
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
 
-    // Anchor state for monotonic 60/120fps elapsedRealtime interpolation (resyncs on seek or >60ms drift)
     val anchorPosRef = remember(line.timeMs) { mutableLongStateOf(reportedPositionMs) }
     val anchorElapsedRef = remember(line.timeMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    // Frame tick state read ONLY inside Canvas draw lambda -> ZERO per-frame recomposition!
     val frameElapsedState = remember(line.timeMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
     LaunchedEffect(reportedPositionMs, isPlaying, playbackSpeed) {
@@ -513,7 +549,7 @@ private fun ActiveSyllableLineCanvas(
         }
     }
 
-    val textStyle = remember {
+    val mainStyle = remember {
         TextStyle(
             fontFamily = InterFontFamily,
             fontSize = 24.sp,
@@ -521,43 +557,93 @@ private fun ActiveSyllableLineCanvas(
             fontWeight = FontWeight.Bold
         )
     }
+    val bgStyle = remember {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontSize = 18.sp,
+            lineHeight = 25.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 
     val topLiftPadPx = with(density) { 3.dp.toPx() }
-    val lineStepPx = with(density) { 32.sp.toPx() }
+    val mainLineStepPx = with(density) { 32.sp.toPx() }
+    val bgLineStepPx = with(density) { 25.sp.toPx() }
+    val bgGapPx = with(density) { 5.dp.toPx() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val maxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
 
-        // Pre-measure & wrap all syllable tokens ONCE for this (line, width) — zero per-frame layout work!
-        val layoutData = remember(line.words, maxWidthPx, textStyle) {
-            measureAndWrapSyllableTokens(
+        val layoutData = remember(line.words, line.backgroundWords, line.backgroundText, maxWidthPx, mainStyle, bgStyle) {
+            val mainLayout = measureAndWrapSyllableTokens(
                 words = line.words,
-                textStyle = textStyle,
                 maxWidthPx = maxWidthPx,
-                lineStepPx = lineStepPx,
+                lineStepPx = mainLineStepPx,
                 topOffsetPx = topLiftPadPx,
+                isBackground = false,
                 measureToken = { text ->
                     textMeasurer.measure(
                         text = text,
-                        style = textStyle,
+                        style = mainStyle,
                         maxLines = 1,
                         softWrap = false,
                         constraints = Constraints(maxWidth = maxWidthPx.roundToInt().coerceAtLeast(1))
                     )
                 }
             )
+            val bgWordsToMeasure = when {
+                line.backgroundWords.isNotEmpty() -> line.backgroundWords
+                !line.backgroundText.isNullOrBlank() -> {
+                    val bgStart = line.backgroundStartTimeMs ?: line.timeMs
+                    val bgEnd = line.backgroundEndTimeMs ?: line.endTimeMs ?: (bgStart + 2_000L)
+                    listOf(
+                        SyncedLyricWord(
+                            text = line.backgroundText,
+                            startTimeMs = bgStart,
+                            endTimeMs = bgEnd,
+                            isSpaceAfter = false
+                        )
+                    )
+                }
+                else -> emptyList()
+            }
+            if (bgWordsToMeasure.isEmpty()) {
+                mainLayout
+            } else {
+                val bgLayout = measureAndWrapSyllableTokens(
+                    words = bgWordsToMeasure,
+                    maxWidthPx = maxWidthPx,
+                    lineStepPx = bgLineStepPx,
+                    topOffsetPx = mainLayout.totalHeightPx + bgGapPx,
+                    isBackground = true,
+                    measureToken = { text ->
+                        textMeasurer.measure(
+                            text = text,
+                            style = bgStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            constraints = Constraints(maxWidth = maxWidthPx.roundToInt().coerceAtLeast(1))
+                        )
+                    }
+                )
+                MeasuredSyllableLineLayout(
+                    tokens = mainLayout.tokens + bgLayout.tokens,
+                    totalHeightPx = bgLayout.totalHeightPx
+                )
+            }
         }
 
         val totalHeightDp = with(density) { (layoutData.totalHeightPx + topLiftPadPx).toDp() }
-        val litColor = onBackdrop
-        val unlitColor = remember(onBackdrop) { onBackdrop.copy(alpha = 0.38f) }
+        val mainLitColor = onBackdrop
+        val mainUnlitColor = remember(onBackdrop) { onBackdrop.copy(alpha = 0.38f) }
+        val bgLitColor = remember(onBackdrop) { onBackdrop.copy(alpha = 0.88f) }
+        val bgUnlitColor = remember(onBackdrop) { onBackdrop.copy(alpha = 0.32f) }
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(totalHeightDp)
         ) {
-            // Read frameElapsedState strictly in the DRAW PHASE (zero recomposition!)
             val nowElapsed = frameElapsedState.longValue
             val smoothPosMs = if (isPlaying && !reducedMotion) {
                 anchorPosRef.longValue + ((nowElapsed - anchorElapsedRef.longValue) * playbackSpeed).toLong()
@@ -569,6 +655,8 @@ private fun ActiveSyllableLineCanvas(
             val maxLiftPx = if (reducedMotion) 0f else 1.8.dp.toPx()
 
             for (token in layoutData.tokens) {
+                val litColor = if (token.isBackground) bgLitColor else mainLitColor
+                val unlitColor = if (token.isBackground) bgUnlitColor else mainUnlitColor
                 val dur = (token.endTimeMs - token.startTimeMs).coerceAtLeast(1L).toFloat()
                 val rawProgress = ((smoothPosMs - token.startTimeMs).toFloat() / dur).coerceIn(0f, 1f)
 
@@ -581,7 +669,7 @@ private fun ActiveSyllableLineCanvas(
                     continue
                 }
 
-                // Organic Apple Music vertical lift: cubic ease-out rise while singing + gentle settle over 320ms
+                // Organic cubic ease-out vertical lift while singing + gentle settle over 320ms
                 val inv = 1f - rawProgress
                 val easeOut = 1f - inv * inv * inv
                 val postDecay = if (smoothPosMs > token.endTimeMs) {
@@ -590,11 +678,13 @@ private fun ActiveSyllableLineCanvas(
                     1f
                 }
                 val floatAmount = (easeOut * postDecay).coerceIn(0f, 1f)
-                val liftY = -maxLiftPx * floatAmount
+                val liftScale = if (token.isBackground) 0.72f else 1f
+                val liftY = -maxLiftPx * liftScale * floatAmount
 
                 val activeShadow = if (!reducedMotion && floatAmount > 0.06f) {
+                    val glowMax = if (token.isBackground) 0.24f else 0.34f
                     Shadow(
-                        color = litColor.copy(alpha = (0.34f * floatAmount).coerceIn(0f, 0.34f)),
+                        color = litColor.copy(alpha = (glowMax * floatAmount).coerceIn(0f, glowMax)),
                         offset = Offset.Zero,
                         blurRadius = 14f * floatAmount + 2f
                     )
@@ -610,10 +700,10 @@ private fun ActiveSyllableLineCanvas(
                         shadow = activeShadow
                     )
                 } else {
-                    // Smooth 24.dp feathered leading edge gliding across the syllable width
-                    val sweepCenter = (-featherPx * 0.5f) + (token.width + featherPx) * rawProgress
-                    val gradStartX = sweepCenter - featherPx * 0.5f
-                    val gradEndX = sweepCenter + featherPx * 0.5f
+                    val tokenFeather = if (token.isBackground) featherPx * 0.80f else featherPx
+                    val sweepCenter = (-tokenFeather * 0.5f) + (token.width + tokenFeather) * rawProgress
+                    val gradStartX = sweepCenter - tokenFeather * 0.5f
+                    val gradEndX = sweepCenter + tokenFeather * 0.5f
                     val sweepBrush = Brush.horizontalGradient(
                         colors = listOf(litColor, unlitColor),
                         startX = gradStartX,
@@ -637,15 +727,14 @@ private fun ActiveSyllableLineCanvas(
  */
 private fun measureAndWrapSyllableTokens(
     words: List<SyncedLyricWord>,
-    textStyle: TextStyle,
     maxWidthPx: Float,
     lineStepPx: Float,
     topOffsetPx: Float,
+    isBackground: Boolean,
     measureToken: (String) -> TextLayoutResult
 ): MeasuredSyllableLineLayout {
-    if (words.isEmpty()) return MeasuredSyllableLineLayout(emptyList(), lineStepPx)
+    if (words.isEmpty()) return MeasuredSyllableLineLayout(emptyList(), topOffsetPx + lineStepPx)
 
-    // Group consecutive syllables with isSpaceAfter == false into word clusters
     val clusters = mutableListOf<List<SyncedLyricWord>>()
     var currentCluster = mutableListOf<SyncedLyricWord>()
     for (w in words) {
@@ -671,7 +760,6 @@ private fun measureAndWrapSyllableTokens(
         }
         val clusterWidth = layouts.sumOf { it.second.size.width }.toFloat()
 
-        // Wrap entire word cluster onto next visual row if it overflows remaining width
         if (cursorX > 0f && cursorX + clusterWidth > maxWidthPx) {
             cursorX = 0f
             cursorY += lineStepPx
@@ -688,7 +776,8 @@ private fun measureAndWrapSyllableTokens(
                     width = w,
                     height = h,
                     startTimeMs = syl.startTimeMs,
-                    endTimeMs = syl.endTimeMs.coerceAtLeast(syl.startTimeMs + 1L)
+                    endTimeMs = syl.endTimeMs.coerceAtLeast(syl.startTimeMs + 1L),
+                    isBackground = isBackground
                 )
             )
             cursorX += w
@@ -705,7 +794,7 @@ private fun measureAndWrapSyllableTokens(
 }
 
 /**
- * Apple Music-style 3-dot instrumental interlude indicator with isolated vsync Canvas animation.
+ * 3-dot instrumental interlude indicator with isolated vsync Canvas animation.
  */
 @Composable
 private fun InterludeBreathingDots(

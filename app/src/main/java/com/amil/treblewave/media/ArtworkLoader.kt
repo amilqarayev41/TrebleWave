@@ -71,7 +71,7 @@ class ArtworkLoader(
 
     private val memoryCacheBytes: Int = run {
         val maxHeap = Runtime.getRuntime().maxMemory().takeIf { it > 0L } ?: (256L * 1024L * 1024L)
-        minOf(48 * 1024 * 1024, maxOf(28 * 1024 * 1024, (maxHeap / 6L).toInt()))
+        minOf(72 * 1024 * 1024, maxOf(36 * 1024 * 1024, (maxHeap / 5L).toInt()))
     }
 
     // In-memory LRU cache for decoded Bitmaps

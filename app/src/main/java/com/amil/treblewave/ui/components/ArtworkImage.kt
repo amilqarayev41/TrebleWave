@@ -58,6 +58,9 @@ fun ArtworkImage(
     val memCached = remember(identityKey, targetSizePx, artworkLoader) {
         artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
+    val memCachedSufficient = remember(memCached, targetSizePx) {
+        memCached != null && minOf(memCached.width, memCached.height) >= (targetSizePx * 3) / 4
+    }
 
     var asyncBitmap by remember(identityKey) {
         mutableStateOf<Bitmap?>(memCached)
@@ -66,8 +69,8 @@ fun ArtworkImage(
 
     val effectiveBitmap = asyncBitmap ?: memCached
 
-    LaunchedEffect(videoId, thumbnailUrl, targetSizePx, artworkLoader) {
-        if (artworkLoader == null) return@LaunchedEffect
+    LaunchedEffect(identityKey, targetSizePx, artworkLoader, memCachedSufficient) {
+        if (artworkLoader == null || memCachedSufficient) return@LaunchedEffect
         if (thumbnailUrl.isNullOrBlank() && videoId.isNullOrBlank()) return@LaunchedEffect
 
         val hasExact = artworkLoader.hasExactMemoryCached(videoId, thumbnailUrl, targetSizePx)

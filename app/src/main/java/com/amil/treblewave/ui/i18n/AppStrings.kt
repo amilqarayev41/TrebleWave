@@ -139,6 +139,10 @@ open class AppStrings {
     open val appearanceLight: String = "Light"
     open val themeMaterialYou: String = "Material You"
     open val themeMaterialYouSub: String = "Dynamic wallpaper colors (Android 12+)"
+    open val liquidGlassTitle: String = "Liquid Glass"
+    open val liquidGlassSubtitle: String = "Translucent frosted surfaces with specular glass highlights"
+    open val animatedCoverArtTitle: String = "Animated cover art"
+    open val animatedCoverArtSubtitle: String = "Play looping motion cover art on Now Playing when available"
 
     open val sectionAdvancedDev: String = "Advanced / Developer"
     open val advancedDevSubtitle: String = "Auth diagnostics, sync logs, manual cookie, JSON backup"

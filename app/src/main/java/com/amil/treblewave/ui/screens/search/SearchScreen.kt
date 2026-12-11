@@ -83,7 +83,11 @@ import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 
 private const val INITIAL_SECTION_LIMIT = 5
 
@@ -269,20 +273,38 @@ fun SearchScreen(
                         .background(cs.background)
                         .statusBarsPadding()
                 ) {
-        // 1. Official Material Design 3 Docked Pill Search Bar (56dp height, 28dp shape, surfaceContainerHigh)
+        // 1. Docked Pill Search Bar (56dp height, 28dp shape; Liquid Glass when enabled)
+        val isDarkTheme = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+        val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
                 .height(56.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            color = cs.surfaceContainerHigh,
+            color = if (liquidGlass) {
+                com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkTheme)
+            } else {
+                cs.surfaceContainerHigh
+            },
             contentColor = cs.onSurface,
-            tonalElevation = 2.dp
+            tonalElevation = if (liquidGlass) 0.dp else 2.dp,
+            border = if (liquidGlass) {
+                com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
+            } else {
+                null
+            }
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassSheen(isDark = isDarkTheme)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -338,7 +360,7 @@ fun SearchScreen(
             }
         }
 
-        // 2. Official Material Design 3 Scrollable FilterChip Row
+        // 2. Scrollable FilterChip Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -375,17 +397,33 @@ fun SearchScreen(
                     },
                     shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = cs.surfaceContainerLow,
+                        containerColor = if (liquidGlass) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = false)
+                        } else {
+                            cs.surfaceContainerLow
+                        },
                         labelColor = cs.onSurfaceVariant,
-                        selectedContainerColor = cs.primaryContainer,
+                        selectedContainerColor = if (liquidGlass) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = true)
+                        } else {
+                            cs.primaryContainer
+                        },
                         selectedLabelColor = cs.onPrimaryContainer
                     ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = isSelected,
-                        borderColor = cs.outlineVariant,
-                        selectedBorderColor = Color.Transparent
-                    )
+                    border = if (liquidGlass) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
+                            isDark = isDarkTheme,
+                            width = 0.9.dp,
+                            strength = if (isSelected) 1.15f else 0.85f
+                        )
+                    } else {
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = cs.outlineVariant,
+                            selectedBorderColor = Color.Transparent
+                        )
+                    }
                 )
             }
         }

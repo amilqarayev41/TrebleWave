@@ -142,8 +142,12 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -309,13 +313,26 @@ internal fun QueueRelatedTabSwitcher(
     onSelectTab: (NowPlayingTab) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val pillShape = RoundedCornerShape(50)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .height(40.dp)
-            .clip(RoundedCornerShape(50))
-            .background(palette.chipContainer)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = pillShape,
+                        fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                        isDark = palette.isDarkBackdrop
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(palette.chipContainer)
+                }
+            )
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -329,8 +346,20 @@ internal fun QueueRelatedTabSwitcher(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isSelected) palette.chipSelectedContainer else Color.Transparent)
+                    .then(
+                        if (isSelected && liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = pillShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.75.dp
+                            )
+                        } else {
+                            Modifier
+                                .clip(pillShape)
+                                .background(if (isSelected) palette.chipSelectedContainer else Color.Transparent)
+                        }
+                    )
                     .clickable { onSelectTab(tab) },
                 contentAlignment = Alignment.Center
             ) {
@@ -459,6 +488,8 @@ internal fun NowPlayingBottomActionBar(
 ) {
     val isLyricsActive = selectedTab == NowPlayingTab.LYRICS
     val isQueueActive = selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val pillShape = RoundedCornerShape(50)
 
     Row(
         modifier = Modifier
@@ -482,8 +513,20 @@ internal fun NowPlayingBottomActionBar(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isLyricsActive) palette.chipSelectedContainer else Color.Transparent)
+                    .then(
+                        if (isLyricsActive && liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = pillShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.75.dp
+                            )
+                        } else {
+                            Modifier
+                                .clip(pillShape)
+                                .background(if (isLyricsActive) palette.chipSelectedContainer else Color.Transparent)
+                        }
+                    )
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -546,8 +589,20 @@ internal fun NowPlayingBottomActionBar(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isQueueActive) palette.chipSelectedContainer else Color.Transparent)
+                    .then(
+                        if (isQueueActive && liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = pillShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.75.dp
+                            )
+                        } else {
+                            Modifier
+                                .clip(pillShape)
+                                .background(if (isQueueActive) palette.chipSelectedContainer else Color.Transparent)
+                        }
+                    )
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1289,6 +1344,8 @@ private fun LyricsProviderChipDropdown(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     fun providerLabel(p: LyricsProvider): String =
         if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
@@ -1296,13 +1353,23 @@ private fun LyricsProviderChipDropdown(
         Surface(
             onClick = { expanded = true },
             shape = RoundedCornerShape(50),
-            color = palette.chipContainer,
+            color = if (liquidGlass) {
+                LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+            } else {
+                palette.chipContainer
+            },
             contentColor = palette.onBackdrop,
-            border = BorderStroke(1.dp, palette.divider),
+            border = if (liquidGlass) {
+                LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
+            } else {
+                BorderStroke(1.dp, palette.divider)
+            },
             modifier = Modifier.height(34.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier
+                    .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1340,8 +1407,9 @@ private fun LyricsProviderChipDropdown(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = cs.surfaceContainerHigh,
-            shape = MaterialTheme.shapes.large
+            containerColor = if (liquidGlass) LiquidGlassStyle.dialogFill(cs, isDark) else cs.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark) else null
         ) {
             LyricsProvider.entries.forEach { provider ->
                 val isSelected = provider == activeProvider
@@ -1522,7 +1590,7 @@ internal fun LyricsPanel(
                 }
 
                 lyrics.hasSyncedLyrics -> {
-                    AppleStyleSyllableLyricsView(
+                    SyllableLyricsView(
                         trackKey = trackKey,
                         syncedLines = lyrics.syncedLines,
                         sourceLabel = lyrics.source,

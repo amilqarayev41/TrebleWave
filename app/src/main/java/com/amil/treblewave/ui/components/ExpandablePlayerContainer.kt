@@ -129,10 +129,16 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -156,6 +162,7 @@ data class PlayerContainerConfig(
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
     val dynamicColorsEnabled: Boolean = true,
     val edgeToEdgeArtwork: Boolean = true,
+    val animatedCoverArtEnabled: Boolean = false,
     val preferredAudioDeviceId: Int? = null
 )
 
@@ -179,6 +186,7 @@ data class PlayerContainerActions(
     val onFetchLyrics: (suspend (Track, LyricsProvider, Boolean) -> Result<TrackLyrics>)? = null,
     val onSelectLyricsProvider: (LyricsProvider) -> Unit = {},
     val onFetchRelated: (suspend (Track) -> Result<RelatedContent>)? = null,
+    val onFetchAnimatedCoverUrl: (suspend (Track) -> String?)? = null,
     val onPlayTrackFromRelated: (Track, List<Track>) -> Unit = { _, _ -> },
     val onOpenArtistFromRelated: (ArtistItem) -> Unit = {},
     val onOpenAlbumOrPlaylistFromRelated: (Playlist) -> Unit = {},
@@ -232,11 +240,12 @@ private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
     start + (stop - start) * fraction
 
 /**
- * Single unified, 100% opaque, 1:1 morphing player surface modeled after YouTube Music:
+ * Single unified, 1:1 morphing player surface:
  * - One container morphing continuously (`0f` = Collapsed Mini-Player -> `1f` = Edge-to-Edge Now Playing)
  * - One single shared album artwork composable smoothly interpolating size, X/Y position, and corner radius
  * - Two-stage opacity crossfades (mini controls fade 0..0.22, full controls fade 0.62..1.0)
  * - Strict directional axis locking (`|dx|` vs `|dy|` past `touchSlop`) with floor clamp at `0f`
+ * - Zero collapsed recompositions on playback position ticks (`positionMsFlow` only collected when expanded)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -249,6 +258,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     downloadProgressMap: Map<String, TrackDownloadProgress>,
     config: PlayerContainerConfig,
     actions: PlayerContainerActions,
+    positionMsFlow: Flow<Long> = flowOf(playerState.positionMs),
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -262,6 +272,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val keyboardController = LocalSoftwareKeyboardController.current
     val cs = MaterialTheme.colorScheme
     val isDarkTheme = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
 
     val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val statusBarInsetTopPx = WindowInsets.statusBars.getTop(density).toFloat()
@@ -385,11 +396,20 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
-    var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
-    var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
-    var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
-
     val audioOutputState = rememberAudioOutputState(context, config.preferredAudioDeviceId)
+
+    // Resolve optional animated cover art stream URL when toggle is enabled
+    var animatedCoverUrl by remember(track.videoId, config.animatedCoverArtEnabled) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(track.videoId, config.animatedCoverArtEnabled, actions.onFetchAnimatedCoverUrl) {
+        if (!config.animatedCoverArtEnabled) {
+            animatedCoverUrl = null
+            return@LaunchedEffect
+        }
+        val fetcher = actions.onFetchAnimatedCoverUrl ?: return@LaunchedEffect
+        animatedCoverUrl = fetcher(track)
+    }
 
     // Blurred full-screen artwork bitmap for Default background mode
     var blurredBgBitmap by remember(track.videoId, config.backgroundStyle) {
@@ -471,35 +491,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
     val durationMs = playerState.durationMs.takeIf { it > 0L }
         ?: ((track.durationSeconds ?: 0) * 1000L)
-
-    LaunchedEffect(playerState.positionMs, pendingSeekTargetMs) {
-        val target = pendingSeekTargetMs ?: return@LaunchedEffect
-        if (abs(playerState.positionMs - target) <= 1500L) {
-            pendingSeekTargetMs = null
-        } else {
-            delay(850L)
-            if (pendingSeekTargetMs == target) {
-                pendingSeekTargetMs = null
-            }
-        }
-    }
-
-    val displayPositionMs = when {
-        isDraggingSlider -> sliderPositionMs.toLong()
-        pendingSeekTargetMs != null -> pendingSeekTargetMs!!
-        else -> playerState.positionMs
-    }
-
-    val lyricsPreviewText = remember(trackLyrics, displayPositionMs, strings.lyricsPreview) {
-        val lyrics = trackLyrics
-        if (lyrics != null && lyrics.hasSyncedLyrics) {
-            val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
-            val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
-            lineText.ifBlank { strings.lyricsPreview }
-        } else {
-            strings.lyricsPreview
-        }
-    }
 
     fun expandPlayer() {
         focusManager.clearFocus(force = true)
@@ -835,7 +826,15 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val containerCornerDp: Dp = lerp(MINI_PLAYER_CORNER_RADIUS, 0.dp, effectiveProgress)
     val containerShape = RoundedCornerShape(containerCornerDp)
     val expandedOpaqueBase = if (isDarkBackdrop) Color.Black else cs.background
-    val containerOpaqueColor = lerp(cs.surfaceContainerHigh, expandedOpaqueBase, effectiveProgress)
+    val collapsedBaseColor = if (liquidGlass) {
+        LiquidGlassStyle.floatingBarFill(cs, isDarkTheme)
+    } else {
+        cs.surfaceContainerHigh
+    }
+    // Smoothly ramp to 100% opaque within first 30% of expansion so underlying content never bleeds through
+    val opaqueProgress = (effectiveProgress / 0.30f).coerceIn(0f, 1f)
+    val containerBaseColor = lerp(collapsedBaseColor, expandedOpaqueBase, opaqueProgress)
+    val collapsedGlassStrength = if (liquidGlass) (1f - effectiveProgress / 0.28f).coerceIn(0f, 1f) else 0f
     val collapsedBorderAlpha = (1f - effectiveProgress / 0.30f).coerceIn(0f, 1f) * 0.55f
     val collapsedShadowDp = lerp(6.dp, 0.dp, (effectiveProgress / 0.35f).coerceIn(0f, 1f))
 
@@ -1119,10 +1118,21 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 clip = false
             )
             .clip(containerShape)
-            // 100% OPAQUE base surface so underlying screens & nav bar NEVER bleed through
-            .background(containerOpaqueColor)
+            // Opaque when expanding so underlying screens & nav bar never bleed through; Liquid Glass when collapsed
+            .background(containerBaseColor)
             .then(
-                if (collapsedBorderAlpha > 0.01f) {
+                if (collapsedGlassStrength > 0.01f) {
+                    Modifier
+                        .liquidGlassSheen(isDark = isDarkTheme, strength = collapsedGlassStrength)
+                        .border(
+                            border = LiquidGlassStyle.rimBorder(
+                                isDark = isDarkTheme,
+                                width = 1.dp,
+                                strength = collapsedGlassStrength
+                            ),
+                            shape = containerShape
+                        )
+                } else if (collapsedBorderAlpha > 0.01f) {
                     Modifier.border(
                         width = 0.75.dp,
                         color = cs.outlineVariant.copy(alpha = collapsedBorderAlpha),
@@ -1231,6 +1241,42 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
             // --- Layer 2: Full-Screen Now Playing Controls (alpha ramps 0.62 -> 1.0) ---
             if (effectiveProgress > 0.20f) {
+                // Collect playback position ONLY while Now Playing is expanding/expanded so collapsed
+                // Home/Search/Library scrolling experiences ZERO 350ms recompositions!
+                val livePositionMs by positionMsFlow.collectAsStateWithLifecycle(initialValue = playerState.positionMs)
+                var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
+                var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
+                var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
+
+                LaunchedEffect(livePositionMs, pendingSeekTargetMs) {
+                    val target = pendingSeekTargetMs ?: return@LaunchedEffect
+                    if (abs(livePositionMs - target) <= 1500L) {
+                        pendingSeekTargetMs = null
+                    } else {
+                        delay(850L)
+                        if (pendingSeekTargetMs == target) {
+                            pendingSeekTargetMs = null
+                        }
+                    }
+                }
+
+                val displayPositionMs = when {
+                    isDraggingSlider -> sliderPositionMs.toLong()
+                    pendingSeekTargetMs != null -> pendingSeekTargetMs!!
+                    else -> livePositionMs
+                }
+
+                val lyricsPreviewText = remember(trackLyrics, displayPositionMs, strings.lyricsPreview) {
+                    val lyrics = trackLyrics
+                    if (lyrics != null && lyrics.hasSyncedLyrics) {
+                        val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
+                        val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
+                        lineText.ifBlank { strings.lyricsPreview }
+                    } else {
+                        strings.lyricsPreview
+                    }
+                }
+
                 val expandedAlpha = ((effectiveProgress - 0.62f) / 0.38f).coerceIn(0f, 1f)
                 Column(
                     modifier = Modifier
@@ -1771,6 +1817,35 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     modifier = Modifier.fillMaxSize()
                 )
 
+                // Optional muted looping Animated Cover Art (mounts only when expanded on PLAYER tab)
+                val activeAnimatedUrl = animatedCoverUrl
+                val animatedCoverVisibilityAlpha = if (
+                    config.animatedCoverArtEnabled &&
+                    activeAnimatedUrl != null &&
+                    selectedTab == NowPlayingTab.PLAYER &&
+                    compactSubTabProgress < 0.15f
+                ) {
+                    ((effectiveProgress - 0.72f) / 0.28f).coerceIn(0f, 1f) *
+                        (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                if (
+                    config.animatedCoverArtEnabled &&
+                    activeAnimatedUrl != null &&
+                    effectiveProgress > 0.35f &&
+                    selectedTab == NowPlayingTab.PLAYER &&
+                    compactSubTabProgress < 0.15f
+                ) {
+                    AnimatedCoverVideo(
+                        hlsUrl = activeAnimatedUrl,
+                        isPlaying = playerState.isPlaying,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = animatedCoverVisibilityAlpha }
+                    )
+                }
+
                 // Subtle top status-bar protection gradient for edge-to-edge full-bleed cover
                 if (dissolveStrength > 0.05f) {
                     Box(
@@ -2048,14 +2123,20 @@ private fun UnifiedPlayerControlsContent(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 // Circular translucent Heart button
+                val liquidGlass = LocalLiquidGlassEnabled.current
                 val likeInteractionSource = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { if (interactive) onToggleLike() },
                     enabled = interactive,
                     interactionSource = likeInteractionSource,
                     shape = CircleShape,
-                    color = palette.chipContainer,
+                    color = if (liquidGlass) {
+                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+                    } else {
+                        palette.chipContainer
+                    },
                     contentColor = palette.onBackdrop,
+                    border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
                     modifier = Modifier
                         .size(38.dp)
                         .pressScale(
@@ -2063,7 +2144,12 @@ private fun UnifiedPlayerControlsContent(
                             pressedScale = 0.88f
                         )
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Crossfade(
                             targetState = track.isLiked,
                             animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
@@ -2098,8 +2184,13 @@ private fun UnifiedPlayerControlsContent(
                     enabled = interactive,
                     interactionSource = menuInteractionSource,
                     shape = CircleShape,
-                    color = palette.chipContainer,
+                    color = if (liquidGlass) {
+                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+                    } else {
+                        palette.chipContainer
+                    },
                     contentColor = palette.onBackdrop,
+                    border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
                     modifier = Modifier
                         .size(38.dp)
                         .pressScale(
@@ -2107,7 +2198,12 @@ private fun UnifiedPlayerControlsContent(
                             pressedScale = 0.90f
                         )
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.MoreVert,
                             contentDescription = "Track options",

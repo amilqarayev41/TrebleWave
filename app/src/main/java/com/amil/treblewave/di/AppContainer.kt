@@ -5,6 +5,7 @@ import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
 import com.amil.treblewave.data.preferences.AppPreferences
+import com.amil.treblewave.data.remote.AnimatedCoverFetcher
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
@@ -74,6 +75,13 @@ class AppContainer(context: Context) {
         LyricsFetcher(
             okHttpClient = okHttpClient,
             innerTubeClient = innerTubeClient
+        )
+    }
+
+    val animatedCoverFetcher: AnimatedCoverFetcher by lazy {
+        AnimatedCoverFetcher(
+            context = appContext,
+            okHttpClient = okHttpClient
         )
     }
 

@@ -167,6 +167,10 @@ enum class LyricsProvider(
     val subtitle: String
 ) {
     AUTO("Auto", "Automatic best match with fallback"),
+    LYRICS_PLUS("LyricsPlus", "Syllable-synced & background vocal catalog"),
+    BETTER_LYRICS("BetterLyrics", "Word-synced TTML & multi-source lyrics"),
+    BINI_LYRICS("BiniLyrics", "Syllable-synced TTML lyrics index"),
+    LRC_RED("lrc.red", "ISRC-indexed syllable-synced TTML catalog"),
     YOUTUBE_MUSIC("YouTube Music", "Official synced & plain lyrics"),
     LRCLIB("LRCLIB", "Open synced LRC & plain lyrics"),
     SIMPMUSIC("SimpMusic", "Synced YouTube Music LRC catalog"),
@@ -204,6 +208,8 @@ data class UserSettings(
     val highResArtwork: Boolean = true,
     val edgeToEdgeNowPlayingArt: Boolean = true,
     val edgeToEdgePlaylistCover: Boolean = true,
+    val liquidGlassEnabled: Boolean = false,
+    val animatedCoverArtEnabled: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
     val eqPresetName: String = TenBandEqPreset.FLAT.presetName,
@@ -412,6 +418,8 @@ class AppPreferences(context: Context) {
             highResArtwork = true,
             edgeToEdgeNowPlayingArt = prefs.getBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, true),
             edgeToEdgePlaylistCover = prefs.getBoolean(KEY_EDGE_TO_EDGE_PLAYLIST_COVER, true),
+            liquidGlassEnabled = prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, false),
+            animatedCoverArtEnabled = prefs.getBoolean(KEY_ANIMATED_COVER_ART_ENABLED, false),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
@@ -460,6 +468,8 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_HIGH_RES_ARTWORK, true)
             .putBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, enforced.edgeToEdgeNowPlayingArt)
             .putBoolean(KEY_EDGE_TO_EDGE_PLAYLIST_COVER, enforced.edgeToEdgePlaylistCover)
+            .putBoolean(KEY_LIQUID_GLASS_ENABLED, enforced.liquidGlassEnabled)
+            .putBoolean(KEY_ANIMATED_COVER_ART_ENABLED, enforced.animatedCoverArtEnabled)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
@@ -509,6 +519,10 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(edgeToEdgeNowPlayingArt = enabled) }
     fun setEdgeToEdgePlaylistCover(enabled: Boolean) =
         updateSettings { it.copy(edgeToEdgePlaylistCover = enabled) }
+    fun setLiquidGlassEnabled(enabled: Boolean) =
+        updateSettings { it.copy(liquidGlassEnabled = enabled) }
+    fun setAnimatedCoverArtEnabled(enabled: Boolean) =
+        updateSettings { it.copy(animatedCoverArtEnabled = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setHideShortLocalAudio(enabled: Boolean) =
@@ -622,6 +636,8 @@ class AppPreferences(context: Context) {
                 put("highResArtwork", s.highResArtwork)
                 put("edgeToEdgeNowPlayingArt", s.edgeToEdgeNowPlayingArt)
                 put("edgeToEdgePlaylistCover", s.edgeToEdgePlaylistCover)
+                put("liquidGlassEnabled", s.liquidGlassEnabled)
+                put("animatedCoverArtEnabled", s.animatedCoverArtEnabled)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
                 put("eqPresetName", s.eqPresetName)
@@ -719,6 +735,10 @@ class AppPreferences(context: Context) {
                 ?: current.edgeToEdgeNowPlayingArt,
             edgeToEdgePlaylistCover = settingsObj["edgeToEdgePlaylistCover"]?.jsonPrimitive?.booleanOrNull
                 ?: current.edgeToEdgePlaylistCover,
+            liquidGlassEnabled = settingsObj["liquidGlassEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.liquidGlassEnabled,
+            animatedCoverArtEnabled = settingsObj["animatedCoverArtEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.animatedCoverArtEnabled,
             appLanguage = AppLanguage.fromCodeOrDefault(
                 settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
             ),
@@ -775,6 +795,8 @@ class AppPreferences(context: Context) {
         private const val KEY_HIGH_RES_ARTWORK = "high_res_artwork"
         private const val KEY_EDGE_TO_EDGE_NOW_PLAYING_ART = "edge_to_edge_now_playing_art"
         private const val KEY_EDGE_TO_EDGE_PLAYLIST_COVER = "edge_to_edge_playlist_cover"
+        private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+        private const val KEY_ANIMATED_COVER_ART_ENABLED = "animated_cover_art_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_PRESET_NAME = "eq_preset_name"

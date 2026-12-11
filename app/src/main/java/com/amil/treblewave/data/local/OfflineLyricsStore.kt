@@ -73,6 +73,21 @@ class OfflineLyricsStore(context: Context) {
                                     }
                                 }
                             }
+                            line.backgroundText?.takeIf { it.isNotBlank() }?.let { put("bgText", it) }
+                            line.backgroundStartTimeMs?.let { put("bgStart", it) }
+                            line.backgroundEndTimeMs?.let { put("bgEnd", it) }
+                            if (line.backgroundWords.isNotEmpty()) {
+                                putJsonArray("bgWords") {
+                                    for (word in line.backgroundWords) {
+                                        addJsonObject {
+                                            put("t", word.text)
+                                            put("s", word.startTimeMs)
+                                            put("e", word.endTimeMs)
+                                            put("sp", word.isSpaceAfter)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -97,6 +112,21 @@ class OfflineLyricsStore(context: Context) {
             val obj = json.parseToJsonElement(raw).jsonObject
             val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val source = obj["source"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            fun parseWordsArray(arr: JsonArray?): List<SyncedLyricWord> {
+                return arr?.mapNotNull { wElem ->
+                    val wObj = wElem as? JsonObject ?: return@mapNotNull null
+                    val wText = wObj["t"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val wStart = wObj["s"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    val wEnd = wObj["e"]?.jsonPrimitive?.longOrNull ?: (wStart + 250L)
+                    val wSpace = wObj["sp"]?.jsonPrimitive?.booleanOrNull ?: true
+                    SyncedLyricWord(
+                        text = wText,
+                        startTimeMs = wStart,
+                        endTimeMs = wEnd.coerceAtLeast(wStart + 40L),
+                        isSpaceAfter = wSpace
+                    )
+                }.orEmpty()
+            }
             val synced = (obj["syncedLines"] as? JsonArray)?.mapNotNull { elem ->
                 val lineObj = elem as? JsonObject ?: return@mapNotNull null
                 val timeMs = lineObj["timeMs"]?.jsonPrimitive?.longOrNull
@@ -105,29 +135,21 @@ class OfflineLyricsStore(context: Context) {
                 val text = lineObj["text"]?.jsonPrimitive?.contentOrNull ?: ""
                 val endTimeMs = lineObj["endTimeMs"]?.jsonPrimitive?.longOrNull
                 val isNative = lineObj["nativeSyllable"]?.jsonPrimitive?.booleanOrNull == true
-                val words = if (isNative) {
-                    (lineObj["words"] as? JsonArray)?.mapNotNull { wElem ->
-                        val wObj = wElem as? JsonObject ?: return@mapNotNull null
-                        val wText = wObj["t"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                        val wStart = wObj["s"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-                        val wEnd = wObj["e"]?.jsonPrimitive?.longOrNull ?: (wStart + 250L)
-                        val wSpace = wObj["sp"]?.jsonPrimitive?.booleanOrNull ?: true
-                        SyncedLyricWord(
-                            text = wText,
-                            startTimeMs = wStart,
-                            endTimeMs = wEnd.coerceAtLeast(wStart + 40L),
-                            isSpaceAfter = wSpace
-                        )
-                    }.orEmpty()
-                } else {
-                    emptyList()
-                }
+                val words = if (isNative) parseWordsArray(lineObj["words"] as? JsonArray) else emptyList()
+                val bgWords = if (isNative) parseWordsArray(lineObj["bgWords"] as? JsonArray) else emptyList()
+                val bgText = lineObj["bgText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val bgStart = lineObj["bgStart"]?.jsonPrimitive?.longOrNull
+                val bgEnd = lineObj["bgEnd"]?.jsonPrimitive?.longOrNull
                 SyncedLyricLine(
                     timeMs = timeMs,
                     text = text,
                     endTimeMs = endTimeMs,
                     words = words,
-                    isNativeSyllableSynced = isNative && words.isNotEmpty()
+                    isNativeSyllableSynced = isNative && words.isNotEmpty(),
+                    backgroundText = bgText,
+                    backgroundWords = bgWords,
+                    backgroundStartTimeMs = bgStart,
+                    backgroundEndTimeMs = bgEnd
                 )
             }.orEmpty()
             TrackLyrics(

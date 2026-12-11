@@ -32,12 +32,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 
 private val M3DialogScrimColor = Color(0x99000000)
 
 /**
  * Material Design 3 Basic Dialog (`extraLarge` 28.dp shape, `surfaceContainerHigh`, 24.dp padding,
- * `headlineSmall` title, and right-aligned action row) that works cleanly in both Light & Dark themes.
+ * `headlineSmall` title, and right-aligned action row) with optional Liquid Glass styling.
  */
 @Composable
 fun OpaqueModalDialog(
@@ -46,7 +50,14 @@ fun OpaqueModalDialog(
     content: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit
 ) {
-    val containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val containerColor = if (liquidGlass) {
+        LiquidGlassStyle.dialogFill(cs, isDark)
+    } else {
+        cs.surfaceContainerHigh
+    }
 
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -90,13 +101,15 @@ fun OpaqueModalDialog(
                     ),
                 shape = MaterialTheme.shapes.extraLarge,
                 color = containerColor,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 6.dp,
-                shadowElevation = 12.dp
+                contentColor = cs.onSurface,
+                tonalElevation = if (liquidGlass) 0.dp else 6.dp,
+                shadowElevation = 12.dp,
+                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark) else null
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark, strength = 0.85f) else Modifier)
                         .padding(24.dp)
                 ) {
                     Text(

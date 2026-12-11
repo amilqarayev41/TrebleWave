@@ -144,7 +144,12 @@ import com.amil.treblewave.ui.screens.profile.ProfileSettingsScreen
 import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassSheen
+import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -611,7 +616,8 @@ fun YtmNavHost(
             LocalReducedMotion provides reducedMotion,
             LocalIsPlaying provides isPlaying,
             LocalSharedTransitionScope provides this,
-            LocalAppStrings provides appStrings
+            LocalAppStrings provides appStrings,
+            LocalLiquidGlassEnabled provides userSettings.liquidGlassEnabled
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
@@ -1226,7 +1232,19 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val playerState by appContainer.playerConnection.uiState.collectAsStateWithLifecycle()
+    // Strip 350ms positionMs ticks at the container boundary so scrolling Home/Search/Library
+    // never recomposes the collapsed mini-player; ExpandablePlayerContainer collects positionMsFlow
+    // ONLY while expanded!
+    val stablePlayerState by remember(appContainer.playerConnection) {
+        appContainer.playerConnection.uiState
+            .map { it.copy(positionMs = 0L) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = appContainer.playerConnection.uiState.value.copy(positionMs = 0L))
+    val positionMsFlow = remember(appContainer.playerConnection) {
+        appContainer.playerConnection.uiState
+            .map { it.positionMs }
+            .distinctUntilChanged()
+    }
     val preferredAudioDeviceId by appContainer.playerConnection.preferredAudioDeviceId.collectAsStateWithLifecycle()
 
     val config = remember(userSettings, preferredAudioDeviceId) {
@@ -1235,6 +1253,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             lyricsProvider = userSettings.lyricsProvider,
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
             edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
+            animatedCoverArtEnabled = userSettings.animatedCoverArtEnabled,
             preferredAudioDeviceId = preferredAudioDeviceId
         )
     }
@@ -1282,6 +1301,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
                 appContainer.appPreferences.setLyricsProvider(provider)
             },
             onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
+            onFetchAnimatedCoverUrl = appContainer.animatedCoverFetcher::fetchAnimatedCoverUrl,
             onPlayTrackFromRelated = { track, queue ->
                 appContainer.playerConnection.playTrack(track, queue)
             },
@@ -1304,14 +1324,15 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
     }
 
     ExpandablePlayerContainer(
-        playerState = playerState,
+        playerState = stablePlayerState,
         anchoredState = anchoredState,
         screenWidthPx = screenWidthPx,
         screenHeightPx = screenHeightPx,
         likedTrackIds = likedTrackIds,
         downloadProgressMap = downloadProgressMap,
         config = config,
-        actions = actions
+        actions = actions,
+        positionMsFlow = positionMsFlow
     )
 }
 
@@ -1324,6 +1345,8 @@ private fun FloatingPillNavigationBar(
     val density = LocalDensity.current
     val strings = LocalAppStrings.current
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
     fun localizedTabLabel(screen: Screen): String = when (screen) {
@@ -1333,23 +1356,29 @@ private fun FloatingPillNavigationBar(
         Screen.PROFILE -> strings.navProfile
     }
 
+    val barShape = RoundedCornerShape(34.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .height(68.dp),
-        shape = RoundedCornerShape(34.dp),
-        color = cs.surfaceContainerHigh,
+        shape = barShape,
+        color = if (liquidGlass) LiquidGlassStyle.floatingBarFill(cs, isDark) else cs.surfaceContainerHigh,
         contentColor = cs.onSurface,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = cs.outlineVariant.copy(alpha = 0.55f)
-        )
+        tonalElevation = if (liquidGlass) 0.dp else 4.dp,
+        shadowElevation = if (liquidGlass) 12.dp else 8.dp,
+        border = if (liquidGlass) {
+            LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp)
+        } else {
+            BorderStroke(
+                width = 0.75.dp,
+                color = cs.outlineVariant.copy(alpha = 0.55f)
+            )
+        }
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark) else Modifier)
                 .padding(5.dp)
         ) {
             val tabCount = Screen.entries.size.coerceAtLeast(1)
@@ -1361,7 +1390,8 @@ private fun FloatingPillNavigationBar(
                 label = "nav_pill_glide_x"
             )
 
-            // Material 3 Expressive GPU-gliding active pill indicator (`secondaryContainer`)
+            // Active pill indicator (Liquid Glass refractive lens or standard M3 secondaryContainer)
+            val lensShape = RoundedCornerShape(50)
             Box(
                 modifier = Modifier
                     .width(tabWidthDp)
@@ -1369,8 +1399,19 @@ private fun FloatingPillNavigationBar(
                     .graphicsLayer {
                         translationX = indicatorTranslationX
                     }
-                    .clip(RoundedCornerShape(50))
-                    .background(cs.secondaryContainer)
+                    .clip(lensShape)
+                    .then(
+                        if (liquidGlass) {
+                            Modifier
+                                .background(LiquidGlassStyle.activeNavLensBrush(cs, isDark))
+                                .border(
+                                    border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 0.85.dp, strength = 1.05f),
+                                    shape = lensShape
+                                )
+                        } else {
+                            Modifier.background(cs.secondaryContainer)
+                        }
+                    )
             )
 
             Row(

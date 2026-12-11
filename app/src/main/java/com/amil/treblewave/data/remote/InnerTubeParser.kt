@@ -4041,9 +4041,129 @@ object InnerTubeParser {
             .replace("&#x27;", "'")
     }
 
+    private val TTML_BG_SPAN_OPEN_REGEX = Regex(
+        """<span\b[^>]*\b(?:ttm:)?role\s*=\s*["']x-bg["'][^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TTML_SPAN_TAG_TOKEN_REGEX = Regex(
+        """</?span\b[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun extractTtmlBackgroundBlocks(pInner: String): Pair<String, List<String>> {
+        if (!pInner.contains("x-bg", ignoreCase = true)) return pInner to emptyList()
+        val mainOut = StringBuilder(pInner.length)
+        val bgBlocks = mutableListOf<String>()
+        var cursor = 0
+        while (cursor < pInner.length) {
+            val openMatch = TTML_BG_SPAN_OPEN_REGEX.find(pInner, cursor)
+            if (openMatch == null) {
+                mainOut.append(pInner, cursor, pInner.length)
+                break
+            }
+            mainOut.append(pInner, cursor, openMatch.range.first)
+            val contentStart = openMatch.range.last + 1
+            var depth = 1
+            var scan = contentStart
+            var closed = false
+            while (scan < pInner.length && depth > 0) {
+                val tag = TTML_SPAN_TAG_TOKEN_REGEX.find(pInner, scan) ?: break
+                val tagText = tag.value
+                if (tagText.startsWith("</", ignoreCase = true)) {
+                    depth--
+                    if (depth == 0) {
+                        bgBlocks.add(pInner.substring(contentStart, tag.range.first))
+                        cursor = tag.range.last + 1
+                        closed = true
+                        break
+                    }
+                } else if (!tagText.endsWith("/>")) {
+                    depth++
+                }
+                scan = tag.range.last + 1
+            }
+            if (!closed) {
+                bgBlocks.add(pInner.substring(contentStart))
+                break
+            }
+        }
+        return mainOut.toString() to bgBlocks
+    }
+
+    private fun parseTtmlLeafSpans(xmlFragment: String): MutableList<SyncedLyricWord> {
+        val words = mutableListOf<SyncedLyricWord>()
+        for (sm in TTML_SPAN_REGEX.findAll(xmlFragment)) {
+            val sAttrs = sm.groupValues[1]
+            if (sm.groupValues[2].contains("<span", ignoreCase = true)) continue
+            val sStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
+                ?: continue
+            val sEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
+                ?: (sStart + 240L)
+            val rawText = decodeBasicXmlEntities(sm.groupValues[2].replace(TTML_XML_TAG_REGEX, ""))
+            val trailingWs = sm.groupValues[3]
+            val spaceAfter = rawText.endsWith(" ") || trailingWs.isNotEmpty()
+            val clean = rawText.trim()
+            if (clean.isEmpty()) continue
+            words.add(
+                SyncedLyricWord(
+                    text = clean,
+                    startTimeMs = sStart.coerceAtLeast(0L),
+                    endTimeMs = sEnd.coerceAtLeast(sStart + 50L),
+                    isSpaceAfter = spaceAfter
+                )
+            )
+        }
+        return words
+    }
+
+    private fun stripOuterParenthesesFromWords(words: MutableList<SyncedLyricWord>) {
+        if (words.isEmpty()) return
+        val first = words.first().text
+        val last = words.last().text
+        if (first.startsWith("(") && last.endsWith(")")) {
+            if (words.size == 1) {
+                val stripped = first.removePrefix("(").removeSuffix(")").trim()
+                if (stripped.isNotEmpty()) {
+                    words[0] = words[0].copy(text = stripped)
+                }
+            } else {
+                val newFirst = first.removePrefix("(").trimStart()
+                if (newFirst.isNotEmpty()) {
+                    words[0] = words[0].copy(text = newFirst)
+                } else {
+                    words.removeAt(0)
+                }
+                if (words.isNotEmpty()) {
+                    val lastIdx = words.lastIndex
+                    val newLast = words[lastIdx].text.removeSuffix(")").trimEnd()
+                    if (newLast.isNotEmpty()) {
+                        words[lastIdx] = words[lastIdx].copy(text = newLast)
+                    } else {
+                        words.removeAt(lastIdx)
+                    }
+                }
+            }
+        }
+        if (words.isNotEmpty()) {
+            val lastIdx = words.lastIndex
+            words[lastIdx] = words[lastIdx].copy(isSpaceAfter = false)
+        }
+    }
+
+    private fun joinSyncedWords(words: List<SyncedLyricWord>): String {
+        if (words.isEmpty()) return ""
+        return buildString {
+            words.forEachIndexed { idx, w ->
+                append(w.text)
+                if (w.isSpaceAfter && idx < words.lastIndex) append(' ')
+            }
+        }.trim()
+    }
+
     /**
-     * Parses Apple Music / BetterLyrics TTML word/syllable-synced XML payloads:
-     * `<p begin="..." end="..."><span begin="..." end="...">word</span> ...</p>`.
+     * Parses TTML word/syllable-synced XML payloads including simultaneous `<span ttm:role="x-bg">`
+     * background vocals and ad-libs:
+     * `<p begin="..." end="..."><span begin="..." end="...">word</span> <span ttm:role="x-bg">...</span></p>`.
      */
     fun parseTtmlSyllableLyrics(ttmlXml: String?): List<SyncedLyricLine> {
         if (ttmlXml.isNullOrBlank() || !ttmlXml.contains("<p", ignoreCase = true)) return emptyList()
@@ -4054,55 +4174,77 @@ object InnerTubeParser {
             val pStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
             val pEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
 
-            val spanMatches = TTML_SPAN_REGEX.findAll(pInner).toList()
-            val words = mutableListOf<SyncedLyricWord>()
-            for (sm in spanMatches) {
-                val sAttrs = sm.groupValues[1]
-                // Skip background-vocal container spans that wrap nested spans
-                if (sm.groupValues[2].contains("<span", ignoreCase = true)) continue
-                val sStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
-                    ?: continue
-                val sEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(sAttrs)?.groupValues?.getOrNull(1))
-                    ?: (sStart + 240L)
-                val rawText = decodeBasicXmlEntities(sm.groupValues[2].replace(TTML_XML_TAG_REGEX, ""))
-                val trailingWs = sm.groupValues[3]
-                val spaceAfter = rawText.endsWith(" ") || trailingWs.isNotEmpty()
-                val clean = rawText.trim()
-                if (clean.isEmpty()) continue
-                words.add(
-                    SyncedLyricWord(
-                        text = clean,
-                        startTimeMs = sStart.coerceAtLeast(0L),
-                        endTimeMs = sEnd.coerceAtLeast(sStart + 50L),
-                        isSpaceAfter = spaceAfter
-                    )
-                )
+            val (mainInner, bgBlocks) = extractTtmlBackgroundBlocks(pInner)
+            val words = parseTtmlLeafSpans(mainInner)
+
+            val bgWords = mutableListOf<SyncedLyricWord>()
+            val bgPlainParts = mutableListOf<String>()
+            for (bgXml in bgBlocks) {
+                val parsedBg = parseTtmlLeafSpans(bgXml)
+                if (parsedBg.isNotEmpty()) {
+                    if (bgWords.isNotEmpty()) {
+                        val lastIdx = bgWords.lastIndex
+                        bgWords[lastIdx] = bgWords[lastIdx].copy(isSpaceAfter = true)
+                    }
+                    bgWords.addAll(parsedBg)
+                } else {
+                    val plainBg = decodeBasicXmlEntities(bgXml.replace(TTML_XML_TAG_REGEX, " "))
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                        .removeSurrounding("(", ")")
+                        .trim()
+                    if (plainBg.isNotEmpty()) bgPlainParts.add(plainBg)
+                }
             }
+            stripOuterParenthesesFromWords(bgWords)
+            val bgText = joinSyncedWords(bgWords).ifBlank { bgPlainParts.joinToString(" ").trim() }
+                .takeIf { it.isNotBlank() }
+            val bgStartMs = bgWords.firstOrNull()?.startTimeMs
+            val bgEndMs = bgWords.lastOrNull()?.endTimeMs
 
             if (words.isNotEmpty()) {
                 val lastIdx = words.lastIndex
                 words[lastIdx] = words[lastIdx].copy(isSpaceAfter = false)
-                val joined = buildString {
-                    words.forEachIndexed { idx, w ->
-                        append(w.text)
-                        if (w.isSpaceAfter && idx < words.lastIndex) append(' ')
-                    }
-                }.trim()
+                val joined = joinSyncedWords(words)
                 val lineStart = pStart ?: words.first().startTimeMs
-                val lineEnd = pEnd ?: words.last().endTimeMs
+                val maxEnd = maxOf(
+                    pEnd ?: 0L,
+                    words.last().endTimeMs,
+                    bgEndMs ?: 0L
+                ).coerceAtLeast(lineStart + 100L)
                 if (joined.isNotEmpty()) {
                     lines.add(
                         SyncedLyricLine(
                             timeMs = lineStart.coerceAtLeast(0L),
                             text = joined,
-                            endTimeMs = lineEnd.coerceAtLeast(lineStart + 100L),
+                            endTimeMs = maxEnd,
                             words = words,
+                            isNativeSyllableSynced = true,
+                            backgroundText = bgText,
+                            backgroundWords = bgWords,
+                            backgroundStartTimeMs = bgStartMs,
+                            backgroundEndTimeMs = bgEndMs
+                        )
+                    )
+                }
+            } else if (bgWords.isNotEmpty()) {
+                // Standalone background vocal paragraph with no lead vocal
+                val lineStart = pStart ?: bgWords.first().startTimeMs
+                val lineEnd = (pEnd ?: bgWords.last().endTimeMs).coerceAtLeast(lineStart + 100L)
+                val joinedBg = joinSyncedWords(bgWords)
+                if (joinedBg.isNotEmpty()) {
+                    lines.add(
+                        SyncedLyricLine(
+                            timeMs = lineStart.coerceAtLeast(0L),
+                            text = joinedBg,
+                            endTimeMs = lineEnd,
+                            words = bgWords,
                             isNativeSyllableSynced = true
                         )
                     )
                 }
             } else if (pStart != null) {
-                val plainLine = decodeBasicXmlEntities(pInner.replace(TTML_XML_TAG_REGEX, " "))
+                val plainLine = decodeBasicXmlEntities(mainInner.replace(TTML_XML_TAG_REGEX, " "))
                     .replace(Regex("""\s+"""), " ")
                     .trim()
                 if (plainLine.isNotEmpty()) {
@@ -4110,11 +4252,140 @@ object InnerTubeParser {
                         SyncedLyricLine(
                             timeMs = pStart.coerceAtLeast(0L),
                             text = plainLine,
-                            endTimeMs = pEnd?.takeIf { it > pStart }
+                            endTimeMs = pEnd?.takeIf { it > pStart },
+                            backgroundText = bgText,
+                            backgroundWords = bgWords,
+                            backgroundStartTimeMs = bgStartMs,
+                            backgroundEndTimeMs = bgEndMs
                         )
                     )
                 }
             }
+        }
+        return lines.sortedBy { it.timeMs }
+    }
+
+    /**
+     * Parses LyricsPlus v2 JSON (`{"type":"Word"|"Line","lyrics":[{"time":...,"duration":...,"text":...,"syllabus":[...],"element":{...}}]}`)
+     * into authentic syllable-synced or line-synced [SyncedLyricLine] items with full support for
+     * simultaneous background vocals (`isBackground: true`).
+     */
+    fun parseLyricsPlusJson(rawJson: String?): List<SyncedLyricLine> {
+        val raw = rawJson?.trim()?.takeIf { it.startsWith("{") } ?: return emptyList()
+        val root = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject }
+            .getOrNull() ?: return emptyList()
+        val lyricsArr = root["lyrics"] as? JsonArray ?: return emptyList()
+        val isWordType = root["type"]?.jsonPrimitive?.contentOrNull?.equals("Word", ignoreCase = true) == true
+
+        val lines = mutableListOf<SyncedLyricLine>()
+        for (entryEl in lyricsArr) {
+            val obj = entryEl as? JsonObject ?: continue
+            val lineStartMs = obj["time"]?.jsonPrimitive?.longOrNull?.coerceAtLeast(0L) ?: continue
+            val lineDurMs = obj["duration"]?.jsonPrimitive?.longOrNull?.coerceAtLeast(0L) ?: 0L
+            val rawLineText = obj["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val elementObj = obj["element"] as? JsonObject
+            val wholeLineIsBg = elementObj?.get("isBackground")?.jsonPrimitive?.booleanOrNull == true
+            val syllabusArr = obj["syllabus"] as? JsonArray
+
+            val mainWords = mutableListOf<SyncedLyricWord>()
+            val bgWords = mutableListOf<SyncedLyricWord>()
+
+            if (syllabusArr != null && syllabusArr.isNotEmpty()) {
+                for (sylEl in syllabusArr) {
+                    val sylObj = sylEl as? JsonObject ?: continue
+                    val sylStart = sylObj["time"]?.jsonPrimitive?.longOrNull?.coerceAtLeast(0L) ?: continue
+                    val sylDur = sylObj["duration"]?.jsonPrimitive?.longOrNull?.coerceAtLeast(40L) ?: 150L
+                    val rawPiece = sylObj["text"]?.jsonPrimitive?.contentOrNull ?: continue
+                    val isBgSyl = wholeLineIsBg ||
+                        (sylObj["isBackground"]?.jsonPrimitive?.booleanOrNull == true)
+                    val targetList = if (isBgSyl) bgWords else mainWords
+
+                    if (rawPiece.isBlank()) {
+                        if (targetList.isNotEmpty()) {
+                            val lastIdx = targetList.lastIndex
+                            targetList[lastIdx] = targetList[lastIdx].copy(isSpaceAfter = true)
+                        }
+                        continue
+                    }
+                    val spaceAfter = rawPiece.endsWith(" ")
+                    val trimmedPiece = rawPiece.trim()
+                    if (trimmedPiece.isEmpty()) continue
+                    targetList.add(
+                        SyncedLyricWord(
+                            text = trimmedPiece,
+                            startTimeMs = sylStart,
+                            endTimeMs = (sylStart + sylDur).coerceAtLeast(sylStart + 40L),
+                            isSpaceAfter = spaceAfter
+                        )
+                    )
+                }
+            }
+
+            if (mainWords.isNotEmpty()) {
+                val lastIdx = mainWords.lastIndex
+                mainWords[lastIdx] = mainWords[lastIdx].copy(isSpaceAfter = false)
+            }
+            stripOuterParenthesesFromWords(bgWords)
+
+            // If this whole entry is a background vocal overlapping or immediately following the previous main line,
+            // attach it directly to the previous line so both display & animate simultaneously.
+            if (mainWords.isEmpty() && bgWords.isNotEmpty() && lines.isNotEmpty()) {
+                val prev = lines.last()
+                val prevEnd = prev.endTimeMs ?: (prev.timeMs + 3_000L)
+                if (!prev.hasBackgroundVocal && lineStartMs <= prevEnd + 450L) {
+                    val bgText = joinSyncedWords(bgWords).ifBlank {
+                        rawLineText.removeSurrounding("(", ")").trim()
+                    }
+                    val bgStart = bgWords.first().startTimeMs
+                    val bgEnd = bgWords.last().endTimeMs
+                    lines[lines.lastIndex] = prev.copy(
+                        endTimeMs = maxOf(prevEnd, bgEnd),
+                        backgroundText = bgText.takeIf { it.isNotBlank() },
+                        backgroundWords = bgWords,
+                        backgroundStartTimeMs = bgStart,
+                        backgroundEndTimeMs = bgEnd
+                    )
+                    continue
+                }
+            }
+
+            val mainText = when {
+                mainWords.isNotEmpty() -> joinSyncedWords(mainWords)
+                wholeLineIsBg && bgWords.isNotEmpty() -> joinSyncedWords(bgWords)
+                else -> rawLineText
+            }
+            if (mainText.isBlank()) continue
+
+            val effectiveWords = when {
+                mainWords.isNotEmpty() -> mainWords
+                wholeLineIsBg && bgWords.isNotEmpty() -> bgWords
+                else -> emptyList()
+            }
+            val effectiveBgWords = if (mainWords.isNotEmpty()) bgWords else emptyList()
+            val effectiveBgText = if (effectiveBgWords.isNotEmpty()) {
+                joinSyncedWords(effectiveBgWords).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val lineEndMs = maxOf(
+                lineStartMs + lineDurMs,
+                effectiveWords.lastOrNull()?.endTimeMs ?: 0L,
+                effectiveBgWords.lastOrNull()?.endTimeMs ?: 0L
+            ).takeIf { it > lineStartMs }
+
+            lines.add(
+                SyncedLyricLine(
+                    timeMs = lineStartMs,
+                    text = mainText,
+                    endTimeMs = lineEndMs,
+                    words = if (isWordType || effectiveWords.isNotEmpty()) effectiveWords else emptyList(),
+                    isNativeSyllableSynced = effectiveWords.isNotEmpty(),
+                    backgroundText = effectiveBgText,
+                    backgroundWords = effectiveBgWords,
+                    backgroundStartTimeMs = effectiveBgWords.firstOrNull()?.startTimeMs,
+                    backgroundEndTimeMs = effectiveBgWords.lastOrNull()?.endTimeMs
+                )
+            )
         }
         return lines.sortedBy { it.timeMs }
     }
@@ -4210,8 +4481,12 @@ object InnerTubeParser {
         return lines.mapIndexed { index, line ->
             val nextLineStart = lines.getOrNull(index + 1)?.timeMs
             if (line.isNativeSyllableSynced && line.words.isNotEmpty()) {
-                val resolvedEnd = (line.endTimeMs ?: line.words.last().endTimeMs)
-                    .coerceAtLeast(line.words.last().endTimeMs)
+                val resolvedEnd = maxOf(
+                    line.endTimeMs ?: 0L,
+                    line.words.last().endTimeMs,
+                    line.backgroundEndTimeMs ?: 0L,
+                    line.backgroundWords.lastOrNull()?.endTimeMs ?: 0L
+                ).coerceAtLeast(line.timeMs + 100L)
                 return@mapIndexed line.copy(endTimeMs = resolvedEnd)
             }
             val cleanText = line.text.trim()

@@ -12,10 +12,17 @@ data class SyncedLyricLine(
     val text: String,
     val endTimeMs: Long? = null,
     val words: List<SyncedLyricWord> = emptyList(),
-    val isNativeSyllableSynced: Boolean = false
+    val isNativeSyllableSynced: Boolean = false,
+    val backgroundText: String? = null,
+    val backgroundWords: List<SyncedLyricWord> = emptyList(),
+    val backgroundStartTimeMs: Long? = null,
+    val backgroundEndTimeMs: Long? = null
 ) {
     val hasSyllableTimings: Boolean
         get() = words.isNotEmpty()
+
+    val hasBackgroundVocal: Boolean
+        get() = !backgroundText.isNullOrBlank() || backgroundWords.isNotEmpty()
 }
 
 data class TrackLyrics(

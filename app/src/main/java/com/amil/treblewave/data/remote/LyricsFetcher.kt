@@ -62,6 +62,10 @@ class LyricsFetcher(
         val orderedProviders = buildProviderOrder(preferredProvider, allowFallback)
 
         val syllableCapableProviders = setOf(
+            LyricsProvider.LYRICS_PLUS,
+            LyricsProvider.BETTER_LYRICS,
+            LyricsProvider.BINI_LYRICS,
+            LyricsProvider.LRC_RED,
             LyricsProvider.LRCLIB,
             LyricsProvider.SIMPMUSIC,
             LyricsProvider.NETEASE,
@@ -77,6 +81,10 @@ class LyricsFetcher(
             val rawResult = runCatching {
                 when (provider) {
                     LyricsProvider.AUTO -> null
+                    LyricsProvider.LYRICS_PLUS -> fetchFromLyricsPlus(track, cleanTitle, cleanArtist)
+                    LyricsProvider.BETTER_LYRICS -> fetchFromBetterLyrics(track, cleanTitle, cleanArtist)
+                    LyricsProvider.BINI_LYRICS -> fetchFromBiniLyrics(track, cleanTitle, cleanArtist)
+                    LyricsProvider.LRC_RED -> fetchFromLrcRed(track, cleanTitle, cleanArtist)
                     LyricsProvider.YOUTUBE_MUSIC -> fetchFromYouTubeMusic(track)
                     LyricsProvider.LRCLIB -> fetchFromLrcLib(track)
                     LyricsProvider.SIMPMUSIC -> fetchFromSimpMusic(track)
@@ -121,6 +129,10 @@ class LyricsFetcher(
         allowFallback: Boolean
     ): List<LyricsProvider> {
         val defaultOrder = listOf(
+            LyricsProvider.LYRICS_PLUS,
+            LyricsProvider.BETTER_LYRICS,
+            LyricsProvider.BINI_LYRICS,
+            LyricsProvider.LRC_RED,
             LyricsProvider.LRCLIB,
             LyricsProvider.SIMPMUSIC,
             LyricsProvider.NETEASE,
@@ -138,6 +150,372 @@ class LyricsFetcher(
         } else {
             listOf(preferred)
         }
+    }
+
+    /**
+     * Queries LyricsPlus v2 (`lyricsplus.binimum.org`) for syllable-synced lyrics with
+     * simultaneous background vocal/ad-lib metadata and line-synced fallback.
+     */
+    private fun fetchFromLyricsPlus(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank()) return null
+        val album = track.cleanAlbum?.takeIf { it.isNotBlank() }?.let(::cleanQueryText).orEmpty()
+        val durationParam = track.durationSeconds?.takeIf { it > 0 }?.let { "&duration=$it" }.orEmpty()
+        val primaryUrl = buildString {
+            append("https://lyricsplus.binimum.org/v2/lyrics/get?title=")
+            append(Uri.encode(title))
+            if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                append("&artist=").append(Uri.encode(artist))
+            }
+            if (album.isNotBlank()) {
+                append("&album=").append(Uri.encode(album))
+            }
+            append(durationParam)
+        }
+        val fallbackUrl = if (album.isNotBlank()) {
+            buildString {
+                append("https://lyricsplus.binimum.org/v2/lyrics/get?title=")
+                append(Uri.encode(title))
+                if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                    append("&artist=").append(Uri.encode(artist))
+                }
+                append(durationParam)
+            }
+        } else {
+            null
+        }
+
+        val urls = listOfNotNull(primaryUrl, fallbackUrl)
+        for (url in urls) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val parsed = runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null)
+                        ?: return@use null
+                    if (!body.trimStart().startsWith("{")) return@use null
+                    val lines = InnerTubeParser.parseLyricsPlusJson(body)
+                    if (lines.isEmpty()) return@use null
+                    val plain = lines.joinToString("\n") { it.text }.trim()
+                    val hasSyllable = lines.any { it.isNativeSyllableSynced }
+                    TrackLyrics(
+                        videoId = track.videoId,
+                        syncedLines = lines,
+                        plainLyrics = plain.takeIf { it.isNotBlank() },
+                        source = if (hasSyllable) "Source: LyricsPlus (Syllable Sync)" else "Source: LyricsPlus"
+                    )
+                }
+            }.getOrNull()
+            if (parsed != null && !parsed.isEmpty) return parsed
+        }
+        return null
+    }
+
+    /**
+     * Queries BetterLyrics (`api.betterlyrics.org`) for TTML syllable-synced lyrics (with full
+     * `ttm:role="x-bg"` background vocal support), sending song, artist, album, duration, and videoId
+     * so cached entries match accurately.
+     */
+    private fun fetchFromBetterLyrics(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank()) return null
+        val album = track.cleanAlbum?.takeIf { it.isNotBlank() }?.let(::cleanQueryText).orEmpty()
+        val dur = track.durationSeconds?.takeIf { it > 0 }
+        val videoParam = if (!track.isLocalFile && track.videoId.isNotBlank()) {
+            "&v=${Uri.encode(track.videoId)}"
+        } else {
+            ""
+        }
+
+        val paramsWithAlbum = buildString {
+            append("s=").append(Uri.encode(title))
+            if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                append("&a=").append(Uri.encode(artist))
+            }
+            if (album.isNotBlank()) {
+                append("&al=").append(Uri.encode(album))
+            }
+            if (dur != null) {
+                append("&d=").append(dur)
+            }
+        }
+        val paramsNoAlbum = buildString {
+            append("s=").append(Uri.encode(title))
+            if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                append("&a=").append(Uri.encode(artist))
+            }
+            if (dur != null) {
+                append("&d=").append(dur)
+            }
+        }
+
+        val candidateUrls = buildList {
+            add("https://api.betterlyrics.org/getLyrics?$paramsWithAlbum$videoParam")
+            if (album.isNotBlank()) {
+                add("https://api.betterlyrics.org/getLyrics?$paramsNoAlbum$videoParam")
+            }
+            add("https://api.betterlyrics.org/ttml/getLyrics?$paramsWithAlbum")
+        }
+
+        for (url in candidateUrls) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val parsed = runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null)
+                        ?: return@use null
+                    if (!body.trimStart().startsWith("{")) return@use null
+                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                        ?: return@use null
+                    val ttml = (root["ttml"] ?: root["lyrics"])?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }
+                        ?: return@use null
+                    val lines = InnerTubeParser.parseTtmlSyllableLyrics(ttml)
+                    if (lines.isEmpty()) return@use null
+                    val plain = lines.joinToString("\n") { it.text }.trim()
+                    val hasSyllable = lines.any { it.isNativeSyllableSynced }
+                    TrackLyrics(
+                        videoId = track.videoId,
+                        syncedLines = lines,
+                        plainLyrics = plain.takeIf { it.isNotBlank() },
+                        source = if (hasSyllable) "Source: BetterLyrics (Syllable Sync)" else "Source: BetterLyrics"
+                    )
+                }
+            }.getOrNull()
+            if (parsed != null && !parsed.isEmpty) return parsed
+        }
+        return null
+    }
+
+    private data class BiniLyricsMatch(
+        val isrc: String?,
+        val lyricsUrl: String?
+    )
+
+    private fun searchBiniLyricsCatalog(
+        track: Track,
+        title: String,
+        artist: String
+    ): BiniLyricsMatch? {
+        if (title.isBlank()) return null
+        val url = buildString {
+            append("https://lyrics-api.binimum.org/?track=").append(Uri.encode(title))
+            if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                append("&artist=").append(Uri.encode(artist))
+            }
+        }
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", APP_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        val normTitle = normalizeMatchToken(title)
+        val normArtist = normalizeMatchToken(artist)
+
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null)
+                    ?: return@use null
+                if (!body.trimStart().startsWith("{")) return@use null
+                val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    ?: return@use null
+                val results = root["results"] as? kotlinx.serialization.json.JsonArray ?: return@use null
+                val candidates = results.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                val best = candidates.mapNotNull { obj ->
+                    val rTrack = normalizeMatchToken(obj["track_name"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val rArtist = normalizeMatchToken(obj["artist_name"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val titleOk = normTitle.isBlank() || rTrack.contains(normTitle) || normTitle.contains(rTrack)
+                    val artistOk = normArtist.isBlank() ||
+                        artist.equals("Unknown Artist", ignoreCase = true) ||
+                        rArtist.contains(normArtist) ||
+                        normArtist.contains(rArtist)
+                    if (!titleOk || !artistOk) return@mapNotNull null
+
+                    val rDur = obj["duration"]?.jsonPrimitive?.intOrNull
+                    val durPenalty = if (track.durationSeconds != null && rDur != null && rDur > 0) {
+                        val diff = abs(track.durationSeconds - rDur)
+                        if (diff > 18) return@mapNotNull null
+                        diff
+                    } else {
+                        5
+                    }
+                    val timing = obj["timing_type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val score = (if (timing.equals("word", ignoreCase = true)) 100 else 40) +
+                        (if (rTrack == normTitle) 30 else 0) +
+                        (if (rArtist == normArtist) 20 else 0) -
+                        durPenalty
+                    score to obj
+                }.maxByOrNull { it.first }?.second ?: return@use null
+
+                val isrc = (best["isrc"] ?: best["id"])?.jsonPrimitive?.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                val lyricsUrl = best["lyricsUrl"]?.jsonPrimitive?.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.startsWith("http") }
+                if (isrc == null && lyricsUrl == null) null else BiniLyricsMatch(isrc = isrc, lyricsUrl = lyricsUrl)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Queries BiniLyrics (`lyrics-api.binimum.org`) metadata catalog and fetches its syllable-synced TTML.
+     */
+    private fun fetchFromBiniLyrics(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        val match = searchBiniLyricsCatalog(track, title, artist) ?: return null
+        val targetUrls = buildList {
+            match.lyricsUrl?.let { add(it) }
+            match.isrc?.let { isrc ->
+                val storageUrl = "https://lyrics-storage.binimum.org/${Uri.encode(isrc)}.ttml"
+                if (storageUrl !in this) add(storageUrl)
+                val lrcRedUrl = "https://lrc.red/s/${Uri.encode(isrc)}.ttml"
+                if (lrcRedUrl !in this) add(lrcRedUrl)
+            }
+        }
+        for (url in targetUrls) {
+            val lyrics = fetchTtmlOrLrcFromUrl(
+                url = url,
+                videoId = track.videoId,
+                providerLabel = "BiniLyrics"
+            )
+            if (lyrics != null && !lyrics.isEmpty) return lyrics
+        }
+        return null
+    }
+
+    /**
+     * Resolves track ISRC (via BiniLyrics index or Deezer public API fallback) and fetches
+     * syllable-synced TTML directly from `https://lrc.red/s/{ISRC}.ttml`.
+     */
+    private fun fetchFromLrcRed(
+        track: Track,
+        title: String,
+        artist: String
+    ): TrackLyrics? {
+        if (title.isBlank()) return null
+        val isrc = searchBiniLyricsCatalog(track, title, artist)?.isrc
+            ?: resolveIsrcViaDeezer(track, title, artist)
+            ?: return null
+        val url = "https://lrc.red/s/${Uri.encode(isrc)}.ttml"
+        return fetchTtmlOrLrcFromUrl(
+            url = url,
+            videoId = track.videoId,
+            providerLabel = "lrc.red"
+        )
+    }
+
+    private fun resolveIsrcViaDeezer(
+        track: Track,
+        title: String,
+        artist: String
+    ): String? {
+        val q = if (artist.isNotBlank() && !artist.equals("Unknown Artist", ignoreCase = true)) {
+            "artist:\"$artist\" track:\"$title\""
+        } else {
+            title
+        }
+        val searchUrl = "https://api.deezer.com/search?q=${Uri.encode(q)}&limit=5"
+        val searchReq = Request.Builder()
+            .url(searchUrl)
+            .header("User-Agent", APP_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        val normTitle = normalizeMatchToken(title)
+        val normArtist = normalizeMatchToken(artist)
+        val deezerTrackId = runCatching {
+            okHttpClient.newCall(searchReq).execute().use { resp ->
+                val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return@use null
+                val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@use null
+                val data = root["data"] as? kotlinx.serialization.json.JsonArray ?: return@use null
+                data.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    .firstNotNullOfOrNull { item ->
+                        val id = item["id"]?.jsonPrimitive?.contentOrNull ?: return@firstNotNullOfOrNull null
+                        val itemTitle = normalizeMatchToken(item["title"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        val itemArtist = normalizeMatchToken(
+                            item["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        )
+                        val titleOk = normTitle.isBlank() || itemTitle.contains(normTitle) || normTitle.contains(itemTitle)
+                        val artistOk = normArtist.isBlank() ||
+                            artist.equals("Unknown Artist", ignoreCase = true) ||
+                            itemArtist.contains(normArtist) ||
+                            normArtist.contains(itemArtist)
+                        val dur = item["duration"]?.jsonPrimitive?.intOrNull
+                        val durOk = track.durationSeconds == null || dur == null || dur <= 0 ||
+                            abs(track.durationSeconds - dur) <= 15
+                        if (titleOk && artistOk && durOk) id else null
+                    }
+            }
+        }.getOrNull() ?: return null
+
+        val detailReq = Request.Builder()
+            .url("https://api.deezer.com/track/$deezerTrackId")
+            .header("User-Agent", APP_USER_AGENT)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return runCatching {
+            okHttpClient.newCall(detailReq).execute().use { resp ->
+                val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null) ?: return@use null
+                val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@use null
+                root["isrc"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.length >= 10 }
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchTtmlOrLrcFromUrl(
+        url: String,
+        videoId: String,
+        providerLabel: String
+    ): TrackLyrics? {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", APP_USER_AGENT)
+            .header("Accept", "application/ttml+xml, application/xml, text/xml, text/plain, */*")
+            .get()
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                val body = readDecodedTextResponse(resp, expectedContentTypePrefix = null)
+                    ?: return@use null
+                val trimmed = body.trim()
+                if (trimmed.isEmpty() || isChallengeOrErrorPage(trimmed)) return@use null
+                val lines = if (trimmed.contains("<p", ignoreCase = true)) {
+                    InnerTubeParser.parseTtmlSyllableLyrics(trimmed)
+                } else {
+                    InnerTubeParser.parseLrcSyncedLyrics(trimmed)
+                }
+                if (lines.isEmpty()) return@use null
+                val plain = lines.joinToString("\n") { it.text }.trim()
+                val hasSyllable = lines.any { it.isNativeSyllableSynced }
+                TrackLyrics(
+                    videoId = videoId,
+                    syncedLines = lines,
+                    plainLyrics = plain.takeIf { it.isNotBlank() },
+                    source = if (hasSyllable) "Source: $providerLabel (Syllable Sync)" else "Source: $providerLabel"
+                )
+            }
+        }.getOrNull()
     }
 
     private suspend fun fetchFromLrcLib(track: Track): TrackLyrics? {
@@ -998,6 +1376,7 @@ class LyricsFetcher(
     }
 
     companion object {
+        private const val APP_USER_AGENT = "TrebleWave/1.1.3 (Android)"
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 

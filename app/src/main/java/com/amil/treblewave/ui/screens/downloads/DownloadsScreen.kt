@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun DownloadsScreen(
@@ -36,7 +39,9 @@ fun DownloadsScreen(
     val tracks by viewModel.offlineTracks.collectAsStateWithLifecycle()
     val downloadProgressMap by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val currentPlayingVideoId by remember(viewModel) {
+        viewModel.playerState.map { it.currentTrack?.videoId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.playerState.value.currentTrack?.videoId)
 
     val downloadedCount = tracks.count {
         (downloadProgressMap[it.videoId]?.state ?: it.downloadState) == DownloadState.DOWNLOADED
@@ -129,11 +134,12 @@ fun DownloadsScreen(
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(
                     items = tracks,
-                    key = { it.videoId }
+                    key = { it.videoId },
+                    contentType = { "download_track" }
                 ) { track ->
                     TrackListItem(
                         track = track,
-                        isCurrentTrack = playerState.currentTrack?.videoId == track.videoId,
+                        isCurrentTrack = currentPlayingVideoId == track.videoId,
                         onTrackClick = viewModel::playTrack,
                         onToggleLike = viewModel::toggleLike,
                         onToggleDownload = viewModel::toggleDownload,

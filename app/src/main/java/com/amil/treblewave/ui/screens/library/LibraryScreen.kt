@@ -1148,6 +1148,8 @@ private fun LibraryMainContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val isDarkLib = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+            val liquidGlassLib = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
             LibraryTab.entries.forEach { tab ->
                 val tabTitle = when (tab) {
                     LibraryTab.DOWNLOADS -> strings.tabDownloads
@@ -1171,17 +1173,33 @@ private fun LibraryMainContent(
                     },
                     shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = cs.surfaceContainerLow,
+                        containerColor = if (liquidGlassLib) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkLib, selected = false)
+                        } else {
+                            cs.surfaceContainerLow
+                        },
                         labelColor = cs.onSurfaceVariant,
-                        selectedContainerColor = cs.primaryContainer,
+                        selectedContainerColor = if (liquidGlassLib) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkLib, selected = true)
+                        } else {
+                            cs.primaryContainer
+                        },
                         selectedLabelColor = cs.onPrimaryContainer
                     ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = isSelected,
-                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                        selectedBorderColor = Color.Transparent
-                    )
+                    border = if (liquidGlassLib) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
+                            isDark = isDarkLib,
+                            width = 0.9.dp,
+                            strength = if (isSelected) 1.15f else 0.85f
+                        )
+                    } else {
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                            selectedBorderColor = Color.Transparent
+                        )
+                    }
                 )
             }
         }
@@ -1192,6 +1210,8 @@ private fun LibraryMainContent(
             enter = fadeIn(tween(150)) + expandVertically(),
             exit = fadeOut(tween(120)) + shrinkVertically()
         ) {
+            val isDarkSub = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+            val liquidGlassSub = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1222,17 +1242,33 @@ private fun LibraryMainContent(
                         },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = cs.surfaceContainerLow,
+                            containerColor = if (liquidGlassSub) {
+                                com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkSub, selected = false)
+                            } else {
+                                cs.surfaceContainerLow
+                            },
                             labelColor = cs.onSurfaceVariant,
-                            selectedContainerColor = cs.tertiaryContainer,
+                            selectedContainerColor = if (liquidGlassSub) {
+                                com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkSub, selected = true)
+                            } else {
+                                cs.tertiaryContainer
+                            },
                             selectedLabelColor = cs.onTertiaryContainer
                         ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                            selectedBorderColor = Color.Transparent
-                        )
+                        border = if (liquidGlassSub) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
+                                isDark = isDarkSub,
+                                width = 0.9.dp,
+                                strength = if (isSelected) 1.15f else 0.85f
+                            )
+                        } else {
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                                selectedBorderColor = Color.Transparent
+                            )
+                        }
                     )
                 }
             }
