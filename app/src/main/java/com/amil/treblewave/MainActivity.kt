@@ -64,7 +64,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
-        enableHighRefreshRate()
         requestNotificationPermissionIfNeeded()
 
         val appContainer = (application as YtmApplication).container
@@ -109,8 +108,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
         enableHighRefreshRate()
     }
 
@@ -121,9 +120,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Selects the highest supported refresh rate display mode matching the active physical
-     * resolution (e.g. 90Hz / 120Hz / 144Hz) so OEM frame-rate governors never throttle
-     * Compose scrolling and animations down to 60Hz.
+     * Requests the display's highest supported refresh rate (e.g. 90Hz / 120Hz / 144Hz)
+     * once the window is attached so OEM frame-rate governors allow smooth high-Hz scrolling.
      */
     private fun enableHighRefreshRate() {
         runCatching {
@@ -134,22 +132,16 @@ class MainActivity : ComponentActivity() {
                 windowManager.defaultDisplay
             } ?: return
 
-            val activeMode = currentDisplay.mode ?: return
-            val bestMode = currentDisplay.supportedModes
-                .filter {
-                    it.physicalWidth == activeMode.physicalWidth &&
-                        it.physicalHeight == activeMode.physicalHeight
-                }
-                .maxByOrNull { it.refreshRate }
-                ?: currentDisplay.supportedModes.maxByOrNull { it.refreshRate }
+            val maxRefreshRate = currentDisplay.supportedModes
+                .maxOfOrNull { it.refreshRate }
+                ?.takeIf { it > 60f }
                 ?: return
 
-            val lp = window.attributes
-            if (lp.preferredDisplayModeId != bestMode.modeId || lp.preferredRefreshRate != bestMode.refreshRate) {
-                lp.preferredDisplayModeId = bestMode.modeId
-                lp.preferredRefreshRate = bestMode.refreshRate
-                window.attributes = lp
+            val lp = WindowManager.LayoutParams().apply {
+                copyFrom(window.attributes)
+                preferredRefreshRate = maxRefreshRate
             }
+            window.attributes = lp
         }
     }
 
