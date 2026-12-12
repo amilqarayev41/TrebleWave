@@ -135,8 +135,10 @@ import com.amil.treblewave.ui.motion.pressScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -275,6 +277,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val cs = MaterialTheme.colorScheme
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val liquidGlassBackdrop = LocalLiquidGlassBackdrop.current
 
     val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val statusBarInsetTopPx = WindowInsets.statusBars.getTop(density).toFloat()
@@ -678,24 +681,20 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val latestEdgeToEdge by rememberUpdatedState(config.edgeToEdgeArtwork)
 
     // Precompute exact Expanded hero artwork geometry so single shared cover lands pixel-perfect
+    // and Now Playing metadata, lyrics preview, seekbar, and transport buttons stay in the EXACT
+    // same position & size whether Edge-to-Edge Album Art is ON or OFF.
     val bottomActionBarReservePx = with(density) { 64.dp.toPx() } + navBarInsetBottomPx
     val expandedBodyHeightPx = (screenHeightPx - bottomActionBarReservePx).coerceAtLeast(320f)
-    val edgeArtworkHeightPx = min(
-        screenWidthPx,
-        (expandedBodyHeightPx - with(density) { 268.dp.toPx() }).coerceAtLeast(with(density) { 240.dp.toPx() })
-    )
     val classicArtSizePx = min(
         (screenWidthPx - with(density) { 56.dp.toPx() }).coerceAtLeast(with(density) { 200.dp.toPx() }),
         (expandedBodyHeightPx - with(density) { 332.dp.toPx() }).coerceAtLeast(with(density) { 210.dp.toPx() })
     )
     val classicArtTopPx = statusBarInsetTopPx + with(density) { 32.dp.toPx() }
-    val controlsTopPaddingDp = with(density) {
-        if (config.edgeToEdgeArtwork) {
-            (edgeArtworkHeightPx - 2.dp.toPx()).coerceAtLeast(200.dp.toPx()).toDp()
-        } else {
-            (classicArtTopPx + classicArtSizePx + 22.dp.toPx()).coerceAtLeast(250.dp.toPx()).toDp()
-        }
-    }
+    val unifiedControlsTopPx = (classicArtTopPx + classicArtSizePx + with(density) { 22.dp.toPx() })
+        .coerceAtLeast(with(density) { 250.dp.toPx() })
+    val edgeArtworkHeightPx = (unifiedControlsTopPx + with(density) { 2.dp.toPx() })
+        .coerceAtLeast(with(density) { 240.dp.toPx() })
+    val controlsTopPaddingDp = with(density) { unifiedControlsTopPx.toDp() }
     val swipePageSpacingPx = if (config.edgeToEdgeArtwork) {
         screenWidthPx.coerceAtLeast(240f)
     } else {
@@ -1007,6 +1006,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
+    val useHardwareLiquidGlass = liquidGlass &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        liquidGlassBackdrop != null
+
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
         modifier = modifier
@@ -1028,12 +1031,25 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 clip = false
             )
             .clip(containerShape)
-            // Opaque when expanding so underlying screens & nav bar never bleed through; Liquid Glass when collapsed
-            .background(containerBaseColor)
             .then(
-                if (collapsedGlassStrength > 0.01f) {
+                if (useHardwareLiquidGlass && collapsedGlassStrength > 0.01f) {
                     Modifier
-                        .liquidGlassSheen(isDark = isDarkTheme, strength = collapsedGlassStrength)
+                        .liquidGlassBackdropSurface(
+                            backdrop = liquidGlassBackdrop,
+                            isDark = isDarkTheme,
+                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme),
+                            cornerRadius = containerCornerDp,
+                            enabled = true,
+                            strength = collapsedGlassStrength,
+                            blurRadius = if (isDarkTheme) 6.5.dp else 4.5.dp,
+                            bezelWidth = 17.dp,
+                            refractionAmount = 15.dp,
+                            dispersionAmount = 2.6.dp,
+                            tintAlpha = if (isDarkTheme) 0.42f else 0.24f,
+                            vibrancy = if (isDarkTheme) 1.18f else 1.28f
+                        )
+                        // Smoothly crossfade to 100% opaque as user expands so underlying content never bleeds through
+                        .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
                         .border(
                             border = LiquidGlassStyle.rimBorder(
                                 isDark = isDarkTheme,
@@ -1042,14 +1058,31 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             ),
                             shape = containerShape
                         )
-                } else if (collapsedBorderAlpha > 0.01f) {
-                    Modifier.border(
-                        width = 0.75.dp,
-                        color = cs.outlineVariant.copy(alpha = collapsedBorderAlpha),
-                        shape = containerShape
-                    )
                 } else {
                     Modifier
+                        .background(containerBaseColor)
+                        .then(
+                            if (collapsedGlassStrength > 0.01f) {
+                                Modifier
+                                    .liquidGlassSheen(isDark = isDarkTheme, strength = collapsedGlassStrength)
+                                    .border(
+                                        border = LiquidGlassStyle.rimBorder(
+                                            isDark = isDarkTheme,
+                                            width = 1.dp,
+                                            strength = collapsedGlassStrength
+                                        ),
+                                        shape = containerShape
+                                    )
+                            } else if (collapsedBorderAlpha > 0.01f) {
+                                Modifier.border(
+                                    width = 0.75.dp,
+                                    color = cs.outlineVariant.copy(alpha = collapsedBorderAlpha),
+                                    shape = containerShape
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                 }
             )
             .then(unifiedGestureModifier)
@@ -2157,32 +2190,7 @@ private fun UnifiedPlayerControlsContent(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle top drag/collapse pill indicator on Classic mode (edge-to-edge keeps top art pure)
-        if (!edgeToEdgeArtwork) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 8.dp)
-                    .clickable(
-                        enabled = interactive,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onCollapse
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.onBackdrop.copy(alpha = 0.32f))
-                )
-            }
-        }
-
-        // Lower Controls Column positioned cleanly beneath the single shared album artwork
+        // Lower Controls Column positioned identically beneath the album artwork in both artwork modes
         Column(
             modifier = Modifier
                 .fillMaxSize()

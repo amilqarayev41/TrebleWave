@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.navigation
 
 import android.content.Intent
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -8,7 +9,9 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,6 +20,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +62,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,8 +71,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -73,6 +85,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -146,14 +159,20 @@ import com.amil.treblewave.ui.screens.search.SearchViewModel
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
+import com.amil.treblewave.ui.theme.liquidGlassLensDroplet
 import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -598,6 +617,7 @@ fun YtmNavHost(
     }
 
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
+    val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -617,7 +637,8 @@ fun YtmNavHost(
             LocalIsPlaying provides isPlaying,
             LocalSharedTransitionScope provides this,
             LocalAppStrings provides appStrings,
-            LocalLiquidGlassEnabled provides userSettings.liquidGlassEnabled
+            LocalLiquidGlassEnabled provides userSettings.liquidGlassEnabled,
+            LocalLiquidGlassBackdrop provides liquidGlassBackdrop
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
@@ -1076,7 +1097,12 @@ fun YtmNavHost(
                 }
 
                 Scaffold(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .captureLiquidGlassBackdrop(
+                            state = liquidGlassBackdrop,
+                            enabled = userSettings.liquidGlassEnabled
+                        ),
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0)
                 ) { _ ->
@@ -1341,12 +1367,19 @@ private fun FloatingPillNavigationBar(
     currentRoute: String,
     onNavigateToTab: (Screen) -> Unit
 ) {
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    if (liquidGlass) {
+        LiquidGlassFloatingNavBar(
+            currentRoute = currentRoute,
+            onNavigateToTab = onNavigateToTab
+        )
+        return
+    }
+
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
     val strings = LocalAppStrings.current
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
     fun localizedTabLabel(screen: Screen): String = when (screen) {
@@ -1362,23 +1395,18 @@ private fun FloatingPillNavigationBar(
             .fillMaxWidth()
             .height(68.dp),
         shape = barShape,
-        color = if (liquidGlass) LiquidGlassStyle.floatingBarFill(cs, isDark) else cs.surfaceContainerHigh,
+        color = cs.surfaceContainerHigh,
         contentColor = cs.onSurface,
-        tonalElevation = if (liquidGlass) 0.dp else 4.dp,
-        shadowElevation = if (liquidGlass) 12.dp else 8.dp,
-        border = if (liquidGlass) {
-            LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp)
-        } else {
-            BorderStroke(
-                width = 0.75.dp,
-                color = cs.outlineVariant.copy(alpha = 0.55f)
-            )
-        }
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = cs.outlineVariant.copy(alpha = 0.55f)
+        )
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark) else Modifier)
                 .padding(5.dp)
         ) {
             val tabCount = Screen.entries.size.coerceAtLeast(1)
@@ -1390,7 +1418,7 @@ private fun FloatingPillNavigationBar(
                 label = "nav_pill_glide_x"
             )
 
-            // Active pill indicator (Liquid Glass refractive lens or standard M3 secondaryContainer)
+            // Standard M3 secondaryContainer pill indicator
             val lensShape = RoundedCornerShape(50)
             Box(
                 modifier = Modifier
@@ -1400,18 +1428,7 @@ private fun FloatingPillNavigationBar(
                         translationX = indicatorTranslationX
                     }
                     .clip(lensShape)
-                    .then(
-                        if (liquidGlass) {
-                            Modifier
-                                .background(LiquidGlassStyle.activeNavLensBrush(cs, isDark))
-                                .border(
-                                    border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 0.85.dp, strength = 1.05f),
-                                    shape = lensShape
-                                )
-                        } else {
-                            Modifier.background(cs.secondaryContainer)
-                        }
-                    )
+                    .background(cs.secondaryContainer)
             )
 
             Row(
@@ -1428,7 +1445,6 @@ private fun FloatingPillNavigationBar(
                         label = "nav_pill_content_${screen.route}"
                     )
 
-                    // Gentle M3 Expressive spring scale pulse when a tab becomes selected
                     val selectionPulse = remember { Animatable(1f) }
                     LaunchedEffect(isSelected) {
                         if (isSelected && !reducedMotion) {
@@ -1497,6 +1513,310 @@ private fun FloatingPillNavigationBar(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * True optical Liquid Glass floating navigation pill:
+ * - Samples the live scrolling viewport beneath it through the AGSL convex SDF refraction shader
+ * - Renders an interactive magnifying & prismatically dispersing Liquid Glass lens droplet
+ *   that glides smoothly on tap or scrubs 1:1 with horizontal finger drags across tabs
+ */
+@Composable
+private fun LiquidGlassFloatingNavBar(
+    currentRoute: String,
+    onNavigateToTab: (Screen) -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val backdrop = LocalLiquidGlassBackdrop.current
+    val navSceneLayer = rememberGraphicsLayer()
+
+    val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val tabCount = Screen.entries.size.coerceAtLeast(1)
+
+    fun localizedTabLabel(screen: Screen): String = when (screen) {
+        Screen.HOME -> strings.navHome
+        Screen.SEARCH -> strings.navSearch
+        Screen.LIBRARY -> strings.navLibrary
+        Screen.PROFILE -> strings.navProfile
+    }
+
+    val barShape = RoundedCornerShape(34.dp)
+    val lensShape = RoundedCornerShape(50)
+    val innerPadDp = 5.dp
+    val innerPadPx = with(density) { innerPadDp.toPx() }
+    val useHardwareLens = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    var isDraggingLens by remember { mutableStateOf(false) }
+    var isPressingBar by remember { mutableStateOf(false) }
+    var dragLensOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+    ) {
+        val barWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val innerWidthDp = (maxWidth - innerPadDp * 2).coerceAtLeast(1.dp)
+        val tabWidthDp = innerWidthDp / tabCount
+        val tabWidthPx = with(density) { tabWidthDp.toPx() }.coerceAtLeast(1f)
+        val maxLensX = ((tabCount - 1) * tabWidthPx).coerceAtLeast(0f)
+
+        val targetRestX = selectedIndex * tabWidthPx
+        val animatedRestX by animateFloatAsState(
+            targetValue = if (isDraggingLens) dragLensOffsetPx else targetRestX,
+            animationSpec = if (isDraggingLens || reducedMotion) {
+                tween(durationMillis = 0)
+            } else {
+                spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            },
+            label = "lg_nav_lens_x"
+        )
+
+        val currentLensX = (if (isDraggingLens) dragLensOffsetPx else animatedRestX).coerceIn(0f, maxLensX)
+        val hoveredIndex = ((currentLensX + tabWidthPx * 0.5f) / tabWidthPx)
+            .toInt()
+            .coerceIn(0, tabCount - 1)
+        val activeDisplayIndex = if (isDraggingLens) hoveredIndex else selectedIndex
+
+        val isMovingOrActive = isDraggingLens || isPressingBar || abs(animatedRestX - targetRestX) > 2.5f
+        val lensBoost by animateFloatAsState(
+            targetValue = if (isDraggingLens) 1f else if (isMovingOrActive) 0.72f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "lg_nav_lens_boost"
+        )
+        val lensScaleX by animateFloatAsState(
+            targetValue = if (reducedMotion) 1f else if (isDraggingLens) 1.07f else if (isMovingOrActive) 1.04f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "lg_nav_lens_scale_x"
+        )
+        val lensScaleY by animateFloatAsState(
+            targetValue = if (reducedMotion) 1f else if (isDraggingLens) 1.15f else if (isMovingOrActive) 1.08f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "lg_nav_lens_scale_y"
+        )
+
+        val latestOnNavigate by androidx.compose.runtime.rememberUpdatedState(onNavigateToTab)
+
+        // Gesture layer: supports both crisp taps AND 1:1 horizontal liquid-lens scrubbing across tabs
+        val barGestureModifier = Modifier.pointerInput(tabCount, tabWidthPx, barWidthPx) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val startX = down.position.x
+                isPressingBar = true
+                var dragging = false
+                var lastX = startX
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    if (!change.pressed) {
+                        val finalIdx = ((lastX - innerPadPx) / tabWidthPx)
+                            .toInt()
+                            .coerceIn(0, tabCount - 1)
+                        isPressingBar = false
+                        isDraggingLens = false
+                        latestOnNavigate(Screen.entries[finalIdx])
+                        break
+                    }
+                    lastX = change.position.x
+                    if (!dragging && abs(lastX - startX) > touchSlop) {
+                        dragging = true
+                        isDraggingLens = true
+                    }
+                    if (dragging) {
+                        change.consume()
+                        dragLensOffsetPx = (lastX - innerPadPx - tabWidthPx * 0.5f).coerceIn(0f, maxLensX)
+                    }
+                }
+            }
+        }
+
+        // Layer 1 + Layer 2: Optical Liquid Glass Pill Bar + Tab Icons (recorded into navSceneLayer)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(
+                    elevation = if (isDark) 14.dp else 10.dp,
+                    shape = barShape,
+                    clip = false
+                )
+                .clip(barShape)
+                .then(barGestureModifier)
+                .drawWithContent {
+                    if (useHardwareLens && size.width >= 2f && size.height >= 2f) {
+                        navSceneLayer.record {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawLayer(navSceneLayer)
+                    } else {
+                        drawContent()
+                    }
+                }
+                .then(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null) {
+                        Modifier.liquidGlassBackdropSurface(
+                            backdrop = backdrop,
+                            isDark = isDark,
+                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                            cornerRadius = 34.dp,
+                            enabled = true,
+                            strength = 1f,
+                            blurRadius = if (isDark) 7.dp else 5.dp,
+                            bezelWidth = 18.dp,
+                            refractionAmount = 15.dp,
+                            dispersionAmount = 2.6.dp,
+                            tintAlpha = if (isDark) 0.44f else 0.28f,
+                            vibrancy = if (isDark) 1.18f else 1.26f
+                        )
+                    } else {
+                        Modifier
+                            .background(LiquidGlassStyle.floatingBarFill(cs, isDark))
+                            .liquidGlassSheen(isDark = isDark)
+                    }
+                )
+                .border(
+                    border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 1.05f),
+                    shape = barShape
+                )
+                .padding(innerPadDp)
+        ) {
+            // Subtle fallback pill behind icons on API < 33 where AGSL lens droplet is unavailable
+            if (!useHardwareLens) {
+                Box(
+                    modifier = Modifier
+                        .width(tabWidthDp)
+                        .fillMaxHeight()
+                        .graphicsLayer { translationX = currentLensX }
+                        .clip(lensShape)
+                        .background(LiquidGlassStyle.activeNavLensBrush(cs, isDark))
+                        .border(
+                            border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 0.85.dp),
+                            shape = lensShape
+                        )
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Screen.entries.forEachIndexed { index, screen ->
+                    val isActive = index == activeDisplayIndex
+                    val tabLabel = localizedTabLabel(screen)
+                    val inactiveColor = if (isDark) {
+                        Color.White.copy(alpha = 0.80f)
+                    } else {
+                        Color(0xFF2B2C32)
+                    }
+                    val activeColor = cs.primary
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isActive) activeColor else inactiveColor,
+                        animationSpec = TrebleMotion.effectFast(reducedMotion),
+                        label = "lg_nav_color_${screen.route}"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Crossfade(
+                                targetState = isActive,
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3),
+                                label = "lg_nav_icon_${screen.route}"
+                            ) { active ->
+                                Icon(
+                                    imageVector = if (active) screen.selectedIcon else screen.unselectedIcon,
+                                    contentDescription = tabLabel,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Layer 3: Interactive Optical Liquid Glass Magnifying Lens Droplet (API 33+)
+        // Floats over the bar so swelling during drag/glide creates a genuine physical lens silhouette!
+        if (useHardwareLens) {
+            val lensLeftPx = innerPadPx + currentLensX
+            val lensTopPx = innerPadPx
+            val lensHeightDp = 68.dp - innerPadDp * 2
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(lensLeftPx.roundToInt(), lensTopPx.roundToInt()) }
+                    .width(tabWidthDp)
+                    .height(lensHeightDp)
+                    .graphicsLayer {
+                        scaleX = lensScaleX
+                        scaleY = lensScaleY
+                    }
+                    .shadow(
+                        elevation = if (isDraggingLens) 10.dp else 4.dp,
+                        shape = lensShape,
+                        clip = false
+                    )
+                    .clip(lensShape)
+                    .liquidGlassLensDroplet(
+                        sourceLayer = navSceneLayer,
+                        offsetInSourceX = lensLeftPx,
+                        offsetInSourceY = lensTopPx,
+                        isDark = isDark,
+                        interactionBoost = lensBoost,
+                        bezelWidth = 15.dp,
+                        refractionAmount = 16.dp,
+                        dispersionAmount = 4.5.dp,
+                        magnification = 1.06f + lensBoost * 0.04f
+                    )
+                    .border(
+                        border = LiquidGlassStyle.rimBorder(
+                            isDark = isDark,
+                            width = 0.9.dp,
+                            strength = 1.0f + lensBoost * 0.35f
+                        ),
+                        shape = lensShape
+                    )
+            )
         }
     }
 }

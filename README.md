@@ -40,7 +40,7 @@
 - **Ad-Free Audio Streaming & Background Playback**: Resolves high-bitrate adaptive audio streams (`Opus` / `AAC`) on demand via Media3 `ResolvingDataSource`, with separate quality preferences for **Wi-Fi**, **Mobile Data**, and **Offline Downloads**.
 - **Podcasts Support**: Browse podcasts on Home and Search, open full podcast show episode lists, and enjoy automatic **-10s Replay** and **+30s Forward** controls on Now Playing.
 - **Automatic Content-Gate Confirmation**: Seamlessly resolves age-restricted and sensitive-content tracks without interrupting playback.
-- **Distortion-Free 10-Band Equalizer**: Built-in 10-band ISO equalizer with curated presets and automatic dynamic anti-clipping headroom protection.
+- **Distortion-Free 10-Band Equalizer & Spatial Audio**: Built-in 10-band ISO equalizer with curated presets and automatic dynamic anti-clipping headroom protection, plus a toggleable **Spatial Audio** engine combining Android 13+ native spatialization support with a real-time binaural/HRTF 3D soundstage DSP processor (`SpatialAudioProcessor`).
 - **Audio Controls & Routing**: Gapless playback, volume normalization, skip silence, Bluetooth auto-resume, live audio output device switcher, sleep timer, and optional **Stop playback on app close** toggle.
 
 ### Spotify Transfer, YouTube Music Sync & Local Files
@@ -56,7 +56,7 @@
   - **Unified 1:1 Morphing Player Surface**:
   - Single `ExpandablePlayerContainer` driven by `AnchoredDraggableState` that morphs 1:1 with your finger between the slim floating pill mini-player (`0.75×` nav bar height, borderless Play/Pause, horizontal swipe **track-name peek** for prev/next songs) and full-screen Now Playing, complete with a **single shared morphing album cover**, two-stage control crossfades, coordinated floating bottom navigation bar slide, strict axis-locked gestures, and borderless sculptural transport controls.
   - **Animated Cover Art** (toggleable in Settings): Automatically resolves and plays smooth muted looping motion cover art over the HD cover on Now Playing when available, seamlessly falling back to crisp static 1080p artwork.
-  - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options.
+  - Blurred HD cover backdrop or ambient gradient with edge-to-edge or rounded-square cover options keeping metadata and controls identically aligned in both modes.
   - **Horizontal swipe artwork peek** on Now Playing and **track-name peek** on the mini-player to preview and switch between previous/next songs in the queue.
   - Tap the **song title** to open its album, or tap any individual **artist name** (even on multi-artist collaborations) to jump straight to that artist.
   - **Locked 60/120fps Native Syllable-Synced & Background Vocal Lyrics**: `Auto` automatically checks all 12 supported providers (**LyricsPlus**, **BetterLyrics**, **BiniLyrics**, **lrc.red**, **LRCLIB**, **SimpMusic**, **NetEase**, **Musixmatch**, **YouTube Music**, **KuGou**, **Genius**, **LyricFind**) for authentic syllable-synced lyrics first and falls back cleanly to line-synced lyrics (never synthesizing fake syllable timings). Supports **simultaneous background vocals / ad-libs** and overlapping lines rendered together at 60/120fps via isolated vsync draw-phase sweeps with soft feathered gradients and zero per-frame recompositions.
@@ -67,7 +67,7 @@
   - Personalized **Home** feed with mood filters, snap-scrollable **Recents**, **New releases**, **Top picks**, **Favourite artists**, **Podcasts**, and **Mixes**.
 
 ### Home Screen Widgets, Liquid Glass & High-Refresh-Rate Design
-- **Liquid Glass UI/UX** (toggleable in Settings): Translucent frosted surfaces with directional specular rim borders, upper-edge glass sheen, and a luminous gliding lens indicator across the floating pill navigation bar, mini-player pill, Now Playing controls, chips, search bar, settings cards, dialogs, and menus.
+- **Liquid Glass UI/UX** (toggleable in Settings): Real-time AGSL optical glass surfaces (`RuntimeShader` + GPU `GraphicsLayer` live backdrop capture) with convex meniscus edge refraction, prismatic RGB dispersion, vibrant color bleed, directional specular bevel lighting, and an interactive magnifying lens droplet on the floating bottom navigation bar (supporting both tap and 1:1 horizontal drag scrubbing).
 - **Native 60/120Hz High-Refresh-Rate Fluidity**: Automatically selects the display's highest supported refresh rate mode (`90/120/144Hz`), eliminates collapsed-player playback tick recompositions during scrolling, and uses an expanded LRU bitmap cache for smooth scrolling even with dense libraries.
 - **3 Native Home Screen Widgets**:
   - **4×1** full-pill controller with rounded-square HD artwork and Material Symbols Rounded controls.
@@ -88,12 +88,12 @@
   - `data/auth/` — Session cookie management and `SAPISIDHASH` header generation (`AuthManager`).
   - `data/remote/` — InnerTube API client (`InnerTubeClient`), JSON/TTML/LyricsPlus syllable & background-vocal lyrics parser (`InnerTubeParser`), multi-profile audio `StreamResolver`, 12-provider `LyricsFetcher` (**LyricsPlus**, **BetterLyrics**, **BiniLyrics**, **lrc.red**, LRCLIB, SimpMusic, NetEase YRC, Musixmatch RichSync, YouTube Music, KuGou, Genius, LyricFind), and cached `AnimatedCoverFetcher`.
   - `data/local/` — Room database (`YtmDatabase`), DAOs (`TrackDao`, `PlaylistDao`, `ArtistDao`), `HomeFeedCache`, `OfflineLyricsStore` (with syllable & background vocal timings persistence), and configurable `LocalAudioScanner`.
-  - `data/preferences/` — `AppPreferences` persisting user settings (including `liquidGlassEnabled` and `animatedCoverArtEnabled`), local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
+  - `data/preferences/` — `AppPreferences` persisting user settings (including `liquidGlassEnabled`, `animatedCoverArtEnabled`, and `spatialAudioEnabled`), local folder filters, pinned playlists, remembered shuffle, and JSON backup import/export.
   - `data/repository/` — `MusicRepository` and `DownloadRepository`.
   - `data/update/` — Automatic GitHub Releases updater (`AppUpdateManager`).
-  - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
+  - `media/` — `PlaybackService`, `TenBandEqualizerAudioProcessor`, `SpatialAudioProcessor`, `OfflineDownloadService`, `ArtworkLoader`, `DownloadUtil`, and `PlayerConnection`.
   - `widget/` — Native Android Home Screen Widgets (`4×1`, `2×2`, `4×2`).
-  - `ui/` — Jetpack Compose Material 3 & `LiquidGlass` UI (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), unified morphing player (`ExpandablePlayerContainer`) with `AnimatedCoverVideo`, 60/120fps draw-phase `SyllableLyricsView` with simultaneous background vocals, Now Playing sub-panels (`NowPlayingSheet`), shared components (`AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
+  - `ui/` — Jetpack Compose Material 3 & optical AGSL `LiquidGlass` UI (`HomeScreen`, `SearchScreen`, `LibraryScreen`, `HistoryScreen`, `ProfileSettingsScreen`, `SpotifyTransferScreen`, `EqualizerScreen`, `AuthScreen`), unified morphing player (`ExpandablePlayerContainer`) with `AnimatedCoverVideo`, 60/120fps draw-phase `SyllableLyricsView` with simultaneous background vocals, Now Playing sub-panels (`NowPlayingSheet`), shared components (`AlbumDetailPage`, `ArtistDetailPage`, `TrackListItem`, `UpdateAvailableDialog`), `MaterialSymbolsRounded` icons, and 9-language localization (`AppStrings`).
 - **[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)**: GitHub Actions CI workflow building the APK with JDK 17 and Gradle 8.9.
 
 ---

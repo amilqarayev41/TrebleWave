@@ -71,6 +71,8 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val tenBandEqualizerProcessor = TenBandEqualizerAudioProcessor()
+    private val spatialAudioProcessor = SpatialAudioProcessor()
+    private var lastAppliedSpatialAudio: Boolean? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var gapPauseJob: Job? = null
@@ -80,6 +82,16 @@ class PlaybackService : MediaSessionService() {
 
     private var recoveryVideoId: String? = null
     private var recoveryAttemptCount: Int = 0
+
+    private fun buildMediaAudioAttributes(spatialAudioEnabled: Boolean): AudioAttributes {
+        return AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setSpatializationBehavior(
+                if (spatialAudioEnabled) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
+            )
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -95,10 +107,9 @@ class PlaybackService : MediaSessionService() {
 
         setMediaNotificationProvider(TrebleWaveMediaNotificationProvider(this))
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
+        val initialSettings = appPreferences.settings.value
+        val audioAttributes = buildMediaAudioAttributes(initialSettings.spatialAudioEnabled)
+        lastAppliedSpatialAudio = initialSettings.spatialAudioEnabled
 
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -121,7 +132,7 @@ class PlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(tenBandEqualizerProcessor))
+                    .setAudioProcessors(arrayOf(tenBandEqualizerProcessor, spatialAudioProcessor))
                     .build()
             }
         }
@@ -135,12 +146,12 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         // Apply initial audio preferences immediately
-        val initialSettings = appPreferences.settings.value
         tenBandEqualizerProcessor.updateSettings(
             enabled = initialSettings.eqEnabled,
             bandGainsDb = initialSettings.eqBandGainsDb,
             preampDb = initialSettings.eqPreampDb
         )
+        spatialAudioProcessor.setEnabled(initialSettings.spatialAudioEnabled)
         player.skipSilenceEnabled = initialSettings.skipSilence
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             onAudioSessionReady(player.audioSessionId, initialSettings)
@@ -205,7 +216,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        // Observe live audio engine settings changes (including real-time 10-band EQ updates)
+        // Observe live audio engine settings changes (including real-time 10-band EQ & Spatial Audio)
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
                 tenBandEqualizerProcessor.updateSettings(
@@ -213,7 +224,15 @@ class PlaybackService : MediaSessionService() {
                     bandGainsDb = settings.eqBandGainsDb,
                     preampDb = settings.eqPreampDb
                 )
+                spatialAudioProcessor.setEnabled(settings.spatialAudioEnabled)
                 if (::player.isInitialized) {
+                    if (lastAppliedSpatialAudio != settings.spatialAudioEnabled) {
+                        lastAppliedSpatialAudio = settings.spatialAudioEnabled
+                        player.setAudioAttributes(
+                            buildMediaAudioAttributes(settings.spatialAudioEnabled),
+                            /* handleAudioFocus = */ true
+                        )
+                    }
                     player.skipSilenceEnabled = settings.skipSilence
                     val sessionId = player.audioSessionId
                     if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {

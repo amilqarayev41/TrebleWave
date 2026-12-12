@@ -573,6 +573,14 @@ fun ProfileSettingsScreen(
                 onCheckedChange = appPreferences::setStopPlaybackOnTaskRemoved
             )
             SettingsRowDivider()
+            SettingsToggleRow(
+                icon = MaterialSymbolsRounded.Headphones,
+                title = strings.spatialAudioTitle,
+                subtitle = strings.spatialAudioSubtitle,
+                checked = settings.spatialAudioEnabled,
+                onCheckedChange = appPreferences::setSpatialAudioEnabled
+            )
+            SettingsRowDivider()
             val eqSubtitle = if (settings.eqEnabled) {
                 settings.eqPresetName
             } else {
