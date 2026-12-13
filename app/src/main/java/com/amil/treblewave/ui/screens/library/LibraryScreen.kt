@@ -80,6 +80,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -137,6 +138,7 @@ import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.horizontalEdgeFade
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.delay
@@ -1245,14 +1247,32 @@ private fun LibraryMainContent(
             }
         }
 
+        // Ramp Library progressive blur smoothly from 0 at rest so initial artwork stays razor-sharp
+        val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
+        val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
+        val libraryScrollBlurStrength by remember(usingLibraryGrid, uiState.selectedTab, blurRampPx) {
+            derivedStateOf {
+                val (idx, offset) = when {
+                    usingLibraryGrid ->
+                        mainGridState.firstVisibleItemIndex to mainGridState.firstVisibleItemScrollOffset
+                    uiState.selectedTab == LibraryTab.LOCAL_FILES ->
+                        localFilesListState.firstVisibleItemIndex to localFilesListState.firstVisibleItemScrollOffset
+                    else ->
+                        mainListState.firstVisibleItemIndex to mainListState.firstVisibleItemScrollOffset
+                }
+                if (idx > 0) 1f else (offset.toFloat() / blurRampPx).coerceIn(0f, 1f)
+            }
+        }
+
         // Unified Progressive Blur Top App Bar overlay wrapping status bar, header, filter chips, sub-filters, and sort row
         ProgressiveBlurTopBarOverlay(
             backdrop = libraryBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
             scrimTopAlpha = if (isDarkLib) 0.82f else 0.86f,
-            extraFadeHeight = 34.dp,
-            blurRadius = 28.dp,
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
+            blurStrength = if (progressiveBlurTopBar) libraryScrollBlurStrength else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Column(
@@ -1446,10 +1466,12 @@ private fun LibraryMainContent(
                 }
 
                 // 2. Single Horizontal Filter Chip Bar: Downloads | Playlists | Songs | Albums | Artists | Local files
+                val mainTabsScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalEdgeFade(mainTabsScrollState)
+                        .horizontalScroll(mainTabsScrollState)
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1514,10 +1536,12 @@ private fun LibraryMainContent(
                     enter = fadeIn(tween(150)) + expandVertically(),
                     exit = fadeOut(tween(120)) + shrinkVertically()
                 ) {
+                    val downloadsSubScrollState = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalEdgeFade(downloadsSubScrollState)
+                            .horizontalScroll(downloadsSubScrollState)
                             .padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1582,10 +1606,12 @@ private fun LibraryMainContent(
                     enter = fadeIn(tween(150)) + expandVertically(),
                     exit = fadeOut(tween(120)) + shrinkVertically()
                 ) {
+                    val localFilesSubScrollState = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalEdgeFade(localFilesSubScrollState)
+                            .horizontalScroll(localFilesSubScrollState)
                             .padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

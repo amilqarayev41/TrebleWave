@@ -26,27 +26,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,7 +107,6 @@ fun Modifier.pressableLongClickable(
         )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CollectionOptionsBottomSheet(
     collection: Playlist,
@@ -130,44 +125,44 @@ fun CollectionOptionsBottomSheet(
     onShare: (() -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val isAlbum = collection.isAlbum &&
         !collection.playlistId.startsWith("VL") &&
         !collection.playlistId.startsWith("PL") &&
         !collection.playlistId.startsWith("LOCAL_PL_")
 
-    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        minWidth = 260.dp,
+        maxWidth = 316.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
                     videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(collection.playlistId),
                     thumbnailUrl = collection.thumbnailUrl,
                     contentDescription = collection.title,
-                    cornerRadius = 12.dp,
-                    targetSizePx = 256,
+                    cornerRadius = 10.dp,
+                    targetSizePx = 192,
                     placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(44.dp)
                 )
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = collection.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -175,7 +170,7 @@ fun CollectionOptionsBottomSheet(
                     Text(
                         text = collection.cleanArtistSubtitle
                             ?: if (isAlbum) strings.labelAlbum else strings.labelPlaylist,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -184,8 +179,8 @@ fun CollectionOptionsBottomSheet(
             }
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 8.dp)
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
             )
 
             ContextMenuActionRow(
@@ -263,7 +258,6 @@ fun CollectionOptionsBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtistOptionsBottomSheet(
     artist: ArtistItem,
@@ -273,46 +267,46 @@ fun ArtistOptionsBottomSheet(
     onToggleSubscribe: () -> Unit,
     onShare: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
-    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        minWidth = 256.dp,
+        maxWidth = 312.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkImage(
                     videoId = null,
                     thumbnailUrl = artist.thumbnailUrl,
                     contentDescription = artist.name,
-                    cornerRadius = 28.dp,
-                    targetSizePx = 256,
+                    cornerRadius = 22.dp,
+                    targetSizePx = 192,
                     placeholderIcon = MaterialSymbolsRounded.Person,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(44.dp)
                 )
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = artist.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = artist.subtitle?.takeIf { it.isNotBlank() } ?: strings.labelArtist,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -321,8 +315,8 @@ fun ArtistOptionsBottomSheet(
             }
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 8.dp)
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
             )
 
             ContextMenuActionRow(
@@ -351,26 +345,26 @@ private fun ContextMenuActionRow(
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = tint
-        )
-    }
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        onClick = onClick
+    )
 }
 
 /**

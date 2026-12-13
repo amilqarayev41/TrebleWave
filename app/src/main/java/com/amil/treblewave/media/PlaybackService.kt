@@ -230,7 +230,7 @@ class PlaybackService : MediaSessionService() {
                         lastAppliedSpatialAudio = settings.spatialAudioEnabled
                         player.setAudioAttributes(
                             buildMediaAudioAttributes(settings.spatialAudioEnabled),
-                            /* handleAudioFocus = */ true
+                            /* handleAudioFocus = */ false
                         )
                     }
                     player.skipSilenceEnabled = settings.skipSilence

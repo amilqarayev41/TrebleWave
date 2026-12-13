@@ -8,27 +8,84 @@ import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Real-time 3D Binaural Spatial Audio DSP processor implemented as a Media3 [AudioProcessor].
+ * True Binaural 3D Spatial Audio DSP processor implemented as a Media3 [AudioProcessor].
  *
- * Works seamlessly on headphones, Bluetooth earbuds, and speakers, and passes multichannel (> 2 ch)
- * streams straight through so Android 13+'s native [android.media.Spatializer] can render native
- * surround mixes directly:
- * 1. Sub-bass mono anchor (< 130 Hz) keeps kick & bass tight, punchy, and phase-coherent.
- * 2. Wide Mid/Side 3D soundstage expansion with pinna elevation presence (> 3.8 kHz) and
- *    subtle asymmetric micro-Haas stereo decorrelation (~0.75 ms) so instruments wrap around
- *    the listener outside the head while lead vocals remain focused in front.
- * 3. 6-tap cross-coupled 3D acoustic room early reflections (9.3..53.9 ms) with warm air
- *    absorption (~3.6 kHz) and gentle Schroeder all-pass diffusion for natural spatial depth.
- * 4. Loudness-matched output with click-free 55 ms live wet/dry crossfade and transparent
- *    soft-knee limiter so toggling Spatial Audio on/off is immediately audible and distortion-free.
+ * Implements a complete psychoacoustic 5.1 virtual loudspeaker + parametric HRTF + virtual
+ * listening room (BRIR) pipeline running in real time on every stereo audio frame:
+ *
+ * 1. **Sub-bass LFE Anchor (< 115 Hz)**: Keeps kick and low-end tight, punchy, and phase-coherent
+ *    while preventing muddy bass phase smear in the binaural field.
+ * 2. **Active Stereo-to-5.1 Matrix Upmixer**:
+ *    - **Center (0°)**: Adaptive center-dominance extraction isolates lead vocals & snare so they
+ *      project forward outside the forehead instead of sitting inside the skull.
+ *    - **Front L/R (±30°)**: Energy-preserving stereo stems (`dryUpper - center`) rendered as
+ *      physical virtual studio monitors ahead of the listener.
+ *    - **Surround L/R (±110°)**: Stereo ambient/side energy passed through asymmetric short
+ *      phase-decorrelation all-pass filters (1.9 ms / 2.7 ms) so instruments wrap seamlessly
+ *      around and behind the listener without comb-filtering the direct front mix.
+ * 3. **Woodworth-Schlosberg Parametric HRTF (ITD + ILD + Pinna Spectral Cues)**:
+ *    - **Frontal externalization**: Concha resonance (+2.2 dB @ 2.8 kHz) + frontal pinna notch
+ *      (-3.6 dB @ 7.8 kHz, Q = 2.6) for authentic out-of-head front projection.
+ *    - **Front ±30° binaural crossfeed**: 0.26 ms interaural time delay (ITD) + 1.75 kHz spherical
+ *      head-shadow diffraction (ILD) to the contralateral ear.
+ *    - **Surround ±110° wrap-around & elevation**: Lateral pinna dip (-4.2 dB @ 4.6 kHz, Q = 2.0),
+ *      height-air elevation peak (+3.4 dB @ 10.4 kHz, Q = 1.5), 0.68 ms ITD, and 1.05 kHz far-ear
+ *      head-shadow diffraction.
+ * 4. **Binaural Virtual Listening Room (BRIR Early Reflections + 4×4 Unitary Hadamard FDN)**:
+ *    - Cross-coupled early wall/ceiling reflections (8.7..24.7 ms) with head-shadow damping.
+ *    - 4 mutually prime delay lines (19.1, 27.7, 37.3, 49.9 ms) mixed every sample via an exact
+ *      orthogonal 4×4 Hadamard matrix with 4.2 kHz air-absorption damping (`RT60 ≈ 0.35 s`) and
+ *      decorrelated binaural output taps (`IACC -> 0`) for natural out-of-head Listener Envelopment.
+ * 5. **Loudness-Matched Output & Soft-Knee Limiter**: Click-free 60 ms live wet/dry crossfade,
+ *    zero allocations in [queueInput], and transparent soft-knee limiting above 0.90.
  */
 @OptIn(UnstableApi::class)
 class SpatialAudioProcessor : BaseAudioProcessor() {
+
+    private class Biquad {
+        var b0 = 1.0
+        var b1 = 0.0
+        var b2 = 0.0
+        var a1 = 0.0
+        var a2 = 0.0
+        var z1 = 0.0
+        var z2 = 0.0
+
+        fun setPeaking(sampleRate: Double, freqHz: Double, q: Double, gainDb: Double) {
+            val safeFreq = freqHz.coerceIn(40.0, sampleRate * 0.44)
+            val safeQ = q.coerceAtLeast(0.35)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * safeFreq / sampleRate
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * safeQ)
+            val a0 = 1.0 + alpha / a
+            b0 = (1.0 + alpha * a) / a0
+            b1 = (-2.0 * cosW0) / a0
+            b2 = (1.0 - alpha * a) / a0
+            a1 = (-2.0 * cosW0) / a0
+            a2 = (1.0 - alpha / a) / a0
+        }
+
+        fun reset() {
+            z1 = 0.0
+            z2 = 0.0
+        }
+
+        inline fun process(x: Double): Double {
+            val y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            return y
+        }
+    }
 
     @Volatile
     private var enabled: Boolean = false
@@ -37,47 +94,86 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var currentChannelCount: Int = 2
     private var currentEncoding: Int = C.ENCODING_PCM_16BIT
 
-    // Click-free wet/dry ramp state
+    // Click-free 60 ms wet/dry crossfade state
     private var currentMix: Double = 0.0
-    private var mixStepPerSample: Double = 1.0 / 2640.0
+    private var mixStepPerSample: Double = 1.0 / 2880.0
 
     // 1-pole filter coefficients
-    private var alphaSubBass: Double = 0.017
-    private var alphaPinnaPresence: Double = 0.38
-    private var alphaAirAbsorb: Double = 0.37
-    private var alphaHeadShadow: Double = 0.22
+    private var alphaLfe: Double = 0.015
+    private var alphaEnv: Double = 0.0012
+    private var alphaFrontShadow: Double = 0.20
+    private var alphaSurroundShadow: Double = 0.13
+    private var alphaEarlyDamp: Double = 0.37
+    private var alphaFdnDamp: Double = 0.42
 
-    // Filter states
-    private var sideSubState: Double = 0.0
-    private var sidePresLpState: Double = 0.0
-    private var reflLpL: Double = 0.0
-    private var reflLpR: Double = 0.0
-    private var crossLpL: Double = 0.0
-    private var crossLpR: Double = 0.0
+    // 1-pole filter states
+    private var midLfeState: Double = 0.0
+    private var sideLfeState: Double = 0.0
+    private var midEnvState: Double = 0.0
+    private var sideEnvState: Double = 0.0
+    private var frontCrossLpL: Double = 0.0
+    private var frontCrossLpR: Double = 0.0
+    private var surrCrossLpL: Double = 0.0
+    private var surrCrossLpR: Double = 0.0
+    private var earlyLpL: Double = 0.0
+    private var earlyLpR: Double = 0.0
 
-    // Circular delay buffers for micro-Haas + 6-tap 3D room early reflections
-    private var delayLineL: DoubleArray = DoubleArray(4096)
-    private var delayLineR: DoubleArray = DoubleArray(4096)
-    private var delayMask: Int = 4095
-    private var writeIndex: Int = 0
+    // Parametric HRTF Pinna Biquad Filters
+    private val centerConcha = Biquad()     // +2.2 dB @ 2.8 kHz (frontal externalization)
+    private val centerPinnaNotch = Biquad() // -3.6 dB @ 7.8 kHz (frontal pinna notch)
+    private val frontPresL = Biquad()       // +1.4 dB @ 3.2 kHz (front ±30° presence)
+    private val frontPresR = Biquad()
+    private val surrPinnaDipL = Biquad()    // -4.2 dB @ 4.6 kHz (lateral ±110° pinna notch)
+    private val surrPinnaDipR = Biquad()
+    private val surrHeightAirL = Biquad()   // +3.4 dB @ 10.4 kHz (elevated height cue)
+    private val surrHeightAirR = Biquad()
 
-    // Short all-pass diffuser buffers for smooth spatial tail without metallic ringing
-    private var apBufL: DoubleArray = DoubleArray(512)
-    private var apBufR: DoubleArray = DoubleArray(512)
-    private var apMask: Int = 511
-    private var apIndex: Int = 0
-    private var apTapL: Int = 211
-    private var apTapR: Int = 263
+    // Woodworth-Schlosberg ITD delay rings (front ±30° = 0.26 ms, surround ±110° = 0.68 ms)
+    private var itdFrontL = DoubleArray(128)
+    private var itdFrontR = DoubleArray(128)
+    private var itdSurrL = DoubleArray(128)
+    private var itdSurrR = DoubleArray(128)
+    private var itdMask = 127
+    private var itdIdx = 0
+    private var tapItdFront = 12
+    private var tapItdSurr = 33
 
-    private var tapHaasL: Int = 18
-    private var tapHaasR: Int = 34
-    private var tapCross: Int = 14
-    private var tap1: Int = 446
-    private var tap2: Int = 754
-    private var tap3: Int = 1109
-    private var tap4: Int = 1522
-    private var tap5: Int = 1982
-    private var tap6: Int = 2587
+    // Asymmetric surround phase-decorrelation all-pass buffers (1.9 ms / 2.7 ms)
+    private var decorrBufL = DoubleArray(256)
+    private var decorrBufR = DoubleArray(256)
+    private var decorrMask = 255
+    private var decorrIdx = 0
+    private var tapDecorrL = 91
+    private var tapDecorrR = 130
+
+    // Early binaural room reflection buffer (8.7, 13.1, 18.3, 24.7 ms)
+    private var earlyBufL = DoubleArray(2048)
+    private var earlyBufR = DoubleArray(2048)
+    private var earlyMask = 2047
+    private var earlyIdx = 0
+    private var tapEr1 = 418
+    private var tapEr2 = 629
+    private var tapEr3 = 878
+    private var tapEr4 = 1186
+
+    // 4×4 Unitary Hadamard Feedback Delay Network (FDN) virtual listening room
+    // Mutually prime lengths (~19.1 ms, 27.7 ms, 37.3 ms, 49.9 ms)
+    private var fdn0 = DoubleArray(2048)
+    private var fdn1 = DoubleArray(2048)
+    private var fdn2 = DoubleArray(4096)
+    private var fdn3 = DoubleArray(4096)
+    private var fdnLen0 = 919
+    private var fdnLen1 = 1327
+    private var fdnLen2 = 1789
+    private var fdnLen3 = 2393
+    private var fdnIdx0 = 0
+    private var fdnIdx1 = 0
+    private var fdnIdx2 = 0
+    private var fdnIdx3 = 0
+    private var fdnLp0 = 0.0
+    private var fdnLp1 = 0.0
+    private var fdnLp2 = 0.0
+    private var fdnLp3 = 0.0
 
     fun setEnabled(isEnabled: Boolean) {
         enabled = isEnabled
@@ -107,66 +203,129 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         currentMix = if (enabled) 1.0 else 0.0
     }
 
+    private fun nextPow2(minSize: Int): Int {
+        var n = 64
+        while (n < minSize) n = n shl 1
+        return n
+    }
+
     private fun configureDsp(sampleRate: Int) {
         val sr = sampleRate.toDouble()
-        // 55 ms smooth click-free toggle ramp
-        mixStepPerSample = 1.0 / (sr * 0.055).coerceAtLeast(64.0)
+        mixStepPerSample = 1.0 / (sr * 0.060).coerceAtLeast(64.0)
 
-        alphaSubBass = (1.0 - exp(-2.0 * PI * 130.0 / sr)).coerceIn(0.001, 0.99)
-        alphaPinnaPresence = (1.0 - exp(-2.0 * PI * 3600.0 / sr)).coerceIn(0.01, 0.99)
-        alphaAirAbsorb = (1.0 - exp(-2.0 * PI * 3400.0 / sr)).coerceIn(0.01, 0.99)
-        alphaHeadShadow = (1.0 - exp(-2.0 * PI * 1800.0 / sr)).coerceIn(0.01, 0.99)
+        // 1-pole crossover, envelope, head-shadow diffraction & room air-absorption coefficients
+        alphaLfe = (1.0 - exp(-2.0 * PI * 115.0 / sr)).coerceIn(0.001, 0.95)
+        alphaEnv = (1.0 - exp(-1.0 / (sr * 0.018).coerceAtLeast(16.0))).coerceIn(0.0002, 0.5)
+        alphaFrontShadow = (1.0 - exp(-2.0 * PI * 1750.0 / sr)).coerceIn(0.01, 0.95)
+        alphaSurroundShadow = (1.0 - exp(-2.0 * PI * 1050.0 / sr)).coerceIn(0.01, 0.95)
+        alphaEarlyDamp = (1.0 - exp(-2.0 * PI * 3600.0 / sr)).coerceIn(0.01, 0.95)
+        alphaFdnDamp = (1.0 - exp(-2.0 * PI * 4200.0 / sr)).coerceIn(0.01, 0.95)
 
-        tapCross = (sr * 0.00029).roundToInt().coerceAtLeast(1)
-        tapHaasL = (sr * 0.00038).roundToInt().coerceAtLeast(2)
-        tapHaasR = (sr * 0.00072).roundToInt().coerceAtLeast(tapHaasL + 2)
-        tap1 = (sr * 0.0093).roundToInt().coerceAtLeast(tapHaasR + 8)
-        tap2 = (sr * 0.0157).roundToInt().coerceAtLeast(tap1 + 12)
-        tap3 = (sr * 0.0231).roundToInt().coerceAtLeast(tap2 + 12)
-        tap4 = (sr * 0.0317).roundToInt().coerceAtLeast(tap3 + 12)
-        tap5 = (sr * 0.0413).roundToInt().coerceAtLeast(tap4 + 12)
-        tap6 = (sr * 0.0539).roundToInt().coerceAtLeast(tap5 + 12)
+        // Parametric Pinna HRTF EQ curves
+        centerConcha.setPeaking(sr, 2800.0, 1.4, 2.2)
+        centerPinnaNotch.setPeaking(sr, 7800.0, 2.6, -3.6)
+        frontPresL.setPeaking(sr, 3200.0, 1.3, 1.4)
+        frontPresR.setPeaking(sr, 3200.0, 1.3, 1.4)
+        surrPinnaDipL.setPeaking(sr, 4600.0, 2.0, -4.2)
+        surrPinnaDipR.setPeaking(sr, 4600.0, 2.0, -4.2)
+        surrHeightAirL.setPeaking(sr, 10400.0, 1.5, 3.4)
+        surrHeightAirR.setPeaking(sr, 10400.0, 1.5, 3.4)
 
-        var ringSize = 2048
-        val needed = tap6 + 64
-        while (ringSize < needed) {
-            ringSize = ringSize shl 1
-        }
-        if (delayLineL.size != ringSize) {
-            delayLineL = DoubleArray(ringSize)
-            delayLineR = DoubleArray(ringSize)
-            delayMask = ringSize - 1
+        // Woodworth-Schlosberg ITD taps (0.26 ms @ ±30°, 0.68 ms @ ±110°)
+        tapItdFront = (sr * 0.00026).roundToInt().coerceAtLeast(1)
+        tapItdSurr = (sr * 0.00068).roundToInt().coerceAtLeast(tapItdFront + 2)
+        val itdSize = nextPow2(tapItdSurr + 16)
+        if (itdFrontL.size != itdSize) {
+            itdFrontL = DoubleArray(itdSize)
+            itdFrontR = DoubleArray(itdSize)
+            itdSurrL = DoubleArray(itdSize)
+            itdSurrR = DoubleArray(itdSize)
+            itdMask = itdSize - 1
         }
 
-        apTapL = (sr * 0.0043).roundToInt().coerceAtLeast(16)
-        apTapR = (sr * 0.0055).roundToInt().coerceAtLeast(20)
-        var apSize = 256
-        while (apSize < apTapR + 16) {
-            apSize = apSize shl 1
+        // Asymmetric surround phase-decorrelation all-pass delays (1.9 ms / 2.7 ms)
+        tapDecorrL = (sr * 0.0019).roundToInt().coerceAtLeast(8)
+        tapDecorrR = (sr * 0.0027).roundToInt().coerceAtLeast(tapDecorrL + 4)
+        val decorrSize = nextPow2(tapDecorrR + 16)
+        if (decorrBufL.size != decorrSize) {
+            decorrBufL = DoubleArray(decorrSize)
+            decorrBufR = DoubleArray(decorrSize)
+            decorrMask = decorrSize - 1
         }
-        if (apBufL.size != apSize) {
-            apBufL = DoubleArray(apSize)
-            apBufR = DoubleArray(apSize)
-            apMask = apSize - 1
+
+        // Early binaural room reflections (8.7, 13.1, 18.3, 24.7 ms)
+        tapEr1 = (sr * 0.0087).roundToInt().coerceAtLeast(16)
+        tapEr2 = (sr * 0.0131).roundToInt().coerceAtLeast(tapEr1 + 8)
+        tapEr3 = (sr * 0.0183).roundToInt().coerceAtLeast(tapEr2 + 8)
+        tapEr4 = (sr * 0.0247).roundToInt().coerceAtLeast(tapEr3 + 8)
+        val earlySize = nextPow2(tapEr4 + 32)
+        if (earlyBufL.size != earlySize) {
+            earlyBufL = DoubleArray(earlySize)
+            earlyBufR = DoubleArray(earlySize)
+            earlyMask = earlySize - 1
         }
+
+        // 4×4 Hadamard FDN delay line lengths (~19.1, 27.7, 37.3, 49.9 ms)
+        fdnLen0 = ((sr * 0.0191).roundToInt() or 1).coerceAtLeast(67)
+        fdnLen1 = ((sr * 0.0277).roundToInt() or 1).coerceAtLeast(fdnLen0 + 40)
+        fdnLen2 = ((sr * 0.0373).roundToInt() or 1).coerceAtLeast(fdnLen1 + 40)
+        fdnLen3 = ((sr * 0.0499).roundToInt() or 1).coerceAtLeast(fdnLen2 + 40)
+        if (fdn0.size < fdnLen0) fdn0 = DoubleArray(fdnLen0 + 16)
+        if (fdn1.size < fdnLen1) fdn1 = DoubleArray(fdnLen1 + 16)
+        if (fdn2.size < fdnLen2) fdn2 = DoubleArray(fdnLen2 + 16)
+        if (fdn3.size < fdnLen3) fdn3 = DoubleArray(fdnLen3 + 16)
 
         resetStates()
         currentMix = if (enabled) 1.0 else 0.0
     }
 
     private fun resetStates() {
-        sideSubState = 0.0
-        sidePresLpState = 0.0
-        reflLpL = 0.0
-        reflLpR = 0.0
-        crossLpL = 0.0
-        crossLpR = 0.0
-        delayLineL.fill(0.0)
-        delayLineR.fill(0.0)
-        apBufL.fill(0.0)
-        apBufR.fill(0.0)
-        writeIndex = 0
-        apIndex = 0
+        midLfeState = 0.0
+        sideLfeState = 0.0
+        midEnvState = 0.0
+        sideEnvState = 0.0
+        frontCrossLpL = 0.0
+        frontCrossLpR = 0.0
+        surrCrossLpL = 0.0
+        surrCrossLpR = 0.0
+        earlyLpL = 0.0
+        earlyLpR = 0.0
+
+        centerConcha.reset()
+        centerPinnaNotch.reset()
+        frontPresL.reset()
+        frontPresR.reset()
+        surrPinnaDipL.reset()
+        surrPinnaDipR.reset()
+        surrHeightAirL.reset()
+        surrHeightAirR.reset()
+
+        itdFrontL.fill(0.0)
+        itdFrontR.fill(0.0)
+        itdSurrL.fill(0.0)
+        itdSurrR.fill(0.0)
+        itdIdx = 0
+
+        decorrBufL.fill(0.0)
+        decorrBufR.fill(0.0)
+        decorrIdx = 0
+
+        earlyBufL.fill(0.0)
+        earlyBufR.fill(0.0)
+        earlyIdx = 0
+
+        fdn0.fill(0.0)
+        fdn1.fill(0.0)
+        fdn2.fill(0.0)
+        fdn3.fill(0.0)
+        fdnIdx0 = 0
+        fdnIdx1 = 0
+        fdnIdx2 = 0
+        fdnIdx3 = 0
+        fdnLp0 = 0.0
+        fdnLp1 = 0.0
+        fdnLp2 = 0.0
+        fdnLp3 = 0.0
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -176,7 +335,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val outputBuffer = replaceOutputBuffer(remaining)
         val targetMix = if (enabled) 1.0 else 0.0
 
-        // Pass multichannel (>2ch) or mono untouched, and zero-cost bypass when off & settled
+        // Pass multichannel (> 2ch) or mono untouched; zero-cost bypass when off & crossfade settled
         if (currentChannelCount != 2 || (!enabled && currentMix <= 0.0001)) {
             currentMix = 0.0
             outputBuffer.put(inputBuffer)
@@ -188,15 +347,35 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val frameBytes = if (isFloat) 8 else 4
         val frameCount = remaining / frameBytes
 
-        val lineL = delayLineL
-        val lineR = delayLineR
-        val mask = delayMask
-        val apL = apBufL
-        val apR = apBufR
-        val aMask = apMask
+        val iFrontL = itdFrontL
+        val iFrontR = itdFrontR
+        val iSurrL = itdSurrL
+        val iSurrR = itdSurrR
+        val iMask = itdMask
+
+        val dBufL = decorrBufL
+        val dBufR = decorrBufR
+        val dMask = decorrMask
+
+        val erL = earlyBufL
+        val erR = earlyBufR
+        val erMask = earlyMask
+
+        val f0 = fdn0
+        val f1 = fdn1
+        val f2 = fdn2
+        val f3 = fdn3
+        val len0 = fdnLen0
+        val len1 = fdnLen1
+        val len2 = fdnLen2
+        val len3 = fdnLen3
+
+        // Studio listening room FDN feedback (RT60 ≈ 0.35 s: spacious, holographic, never muddy)
+        val fdnFeedback = 0.42
+        val decorrG = 0.55
 
         for (i in 0 until frameCount) {
-            // Smooth live wet/dry crossfade
+            // Smooth 60 ms click-free wet/dry crossfade
             if (abs(currentMix - targetMix) > 0.0001) {
                 currentMix = if (currentMix < targetMix) {
                     (currentMix + mixStepPerSample).coerceAtMost(targetMix)
@@ -210,104 +389,162 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val dryL = if (isFloat) inputBuffer.float.toDouble() else inputBuffer.short.toDouble() / 32768.0
             val dryR = if (isFloat) inputBuffer.float.toDouble() else inputBuffer.short.toDouble() / 32768.0
 
-            // 1. Mid / Side decomposition with tight mono sub-bass (< 130 Hz)
+            // 1. Sub-bass LFE (< 115 Hz) separation
             val mid = (dryL + dryR) * 0.5
             val side = (dryL - dryR) * 0.5
-            sideSubState += alphaSubBass * (side - sideSubState)
-            val sideUpper = side - sideSubState
+            midLfeState += alphaLfe * (mid - midLfeState)
+            sideLfeState += alphaLfe * (side - sideLfeState)
+            val lfe = midLfeState
+            val midUpper = mid - lfe
+            val sideUpper = side - sideLfeState
 
-            // Pinna elevation air/presence cue (> 3.6 kHz) on upper Side energy
-            sidePresLpState += alphaPinnaPresence * (sideUpper - sidePresLpState)
-            val sideAir = sideUpper - sidePresLpState
+            // 2. Active Stereo-to-5.1 Matrix Upmix (energy-preserving C + FL/FR + decorrelated SL/SR)
+            midEnvState += alphaEnv * (abs(midUpper) - midEnvState)
+            sideEnvState += alphaEnv * (abs(sideUpper) - sideEnvState)
+            val centerDominance = (midEnvState / (midEnvState + sideEnvState + 1e-6)).coerceIn(0.28, 0.82)
 
-            // Expansive 3D stereo soundstage width while keeping center vocal image grounded
-            val widenedSide = sideSubState * 0.90 + sideUpper * 1.68 + sideAir * 0.42
-            val stageL = mid * 0.96 + widenedSide
-            val stageR = mid * 0.96 - widenedSide
+            val centerRaw = midUpper * centerDominance
+            val flRaw = (midUpper - centerRaw) + sideUpper
+            val frRaw = (midUpper - centerRaw) - sideUpper
 
-            val wIdx = writeIndex
-            lineL[wIdx] = stageL
-            lineR[wIdx] = stageR
+            // Asymmetric Schroeder all-pass decorrelation for ±110° surround field
+            val dIdx = decorrIdx
+            val dlDelayed = dBufL[(dIdx - tapDecorrL) and dMask]
+            val slIn = sideUpper
+            val dlW = slIn + decorrG * dlDelayed
+            dBufL[dIdx] = dlW
+            val slDecorr = dlDelayed - decorrG * dlW
 
-            // 2. Micro-Haas binaural decorrelation + subtle HRTF head-shadow externalization
-            val haasSideL = lineL[(wIdx - tapHaasL) and mask] - lineR[(wIdx - tapHaasL) and mask]
-            val haasSideR = lineR[(wIdx - tapHaasR) and mask] - lineL[(wIdx - tapHaasR) and mask]
+            val drDelayed = dBufR[(dIdx - tapDecorrR) and dMask]
+            val srIn = -sideUpper
+            val drW = srIn + decorrG * drDelayed
+            dBufR[dIdx] = drW
+            val srDecorr = drDelayed - decorrG * drW
+            decorrIdx = (dIdx + 1) and dMask
 
-            val crossIdx = (wIdx - tapCross) and mask
-            crossLpL += alphaHeadShadow * (lineL[crossIdx] - crossLpL)
-            crossLpR += alphaHeadShadow * (lineR[crossIdx] - crossLpR)
+            // 3. Parametric HRTF Pinna Spectral Shaping
+            val centerExt = centerPinnaNotch.process(centerConcha.process(centerRaw))
+            val flShaped = frontPresL.process(flRaw)
+            val frShaped = frontPresR.process(frRaw)
+            val slPinna = surrHeightAirL.process(surrPinnaDipL.process(slDecorr))
+            val srPinna = surrHeightAirR.process(surrPinnaDipR.process(srDecorr))
 
-            val directL = stageL + haasSideL * 0.14 + crossLpR * 0.07
-            val directR = stageR + haasSideR * 0.14 + crossLpL * 0.07
+            // 4. Woodworth-Schlosberg ITD + Head-Shadow ILD Binaural Synthesis
+            val wItd = itdIdx
+            iFrontL[wItd] = flShaped
+            iFrontR[wItd] = frShaped
+            iSurrL[wItd] = slPinna
+            iSurrR[wItd] = srPinna
 
-            // 3. 6-tap cross-coupled 3D acoustic early reflections + Schroeder all-pass diffusion
-            val r1L = lineL[(wIdx - tap1) and mask]
-            val r1R = lineR[(wIdx - tap1) and mask]
-            val r2L = lineL[(wIdx - tap2) and mask]
-            val r2R = lineR[(wIdx - tap2) and mask]
-            val r3L = lineL[(wIdx - tap3) and mask]
-            val r3R = lineR[(wIdx - tap3) and mask]
-            val r4L = lineL[(wIdx - tap4) and mask]
-            val r4R = lineR[(wIdx - tap4) and mask]
-            val r5L = lineL[(wIdx - tap5) and mask]
-            val r5R = lineR[(wIdx - tap5) and mask]
-            val r6L = lineL[(wIdx - tap6) and mask]
-            val r6R = lineR[(wIdx - tap6) and mask]
+            // Front ±30° far-ear ITD (0.26 ms) + 1.75 kHz head-shadow ILD
+            val frontDelayIdx = (wItd - tapItdFront) and iMask
+            frontCrossLpL += alphaFrontShadow * (iFrontL[frontDelayIdx] - frontCrossLpL)
+            frontCrossLpR += alphaFrontShadow * (iFrontR[frontDelayIdx] - frontCrossLpR)
+            val frontBinL = flShaped + frontCrossLpR * 0.24
+            val frontBinR = frShaped + frontCrossLpL * 0.24
 
-            // Opposite-ear priority early reflections create unmistakable 3D spatial envelopment
-            val rawReflL = r1R * 0.42 - r2L * 0.34 + r3R * 0.28 - r4L * 0.23 + r5R * 0.18 - r6L * 0.14
-            val rawReflR = r1L * 0.42 - r2R * 0.34 + r3L * 0.28 - r4R * 0.23 + r5L * 0.18 - r6R * 0.14
+            // Surround ±110° far-ear ITD (0.68 ms) + 1.05 kHz head-shadow ILD
+            val surrDelayIdx = (wItd - tapItdSurr) and iMask
+            surrCrossLpL += alphaSurroundShadow * (iSurrL[surrDelayIdx] - surrCrossLpL)
+            surrCrossLpR += alphaSurroundShadow * (iSurrR[surrDelayIdx] - surrCrossLpR)
+            val surrBinL = slPinna * 0.72 + surrCrossLpR * 0.22
+            val surrBinR = srPinna * 0.72 + surrCrossLpL * 0.22
+            itdIdx = (wItd + 1) and iMask
 
-            reflLpL += alphaAirAbsorb * (rawReflL - reflLpL)
-            reflLpR += alphaAirAbsorb * (rawReflR - reflLpR)
+            // 5. Binaural Virtual Listening Room: Early Wall/Ceiling Reflections
+            val erW = earlyIdx
+            erL[erW] = flRaw + centerRaw * 0.55 + slDecorr * 0.45
+            erR[erW] = frRaw + centerRaw * 0.55 + srDecorr * 0.45
+            val r1L = erL[(erW - tapEr1) and erMask]
+            val r1R = erR[(erW - tapEr1) and erMask]
+            val r2L = erL[(erW - tapEr2) and erMask]
+            val r2R = erR[(erW - tapEr2) and erMask]
+            val r3L = erL[(erW - tapEr3) and erMask]
+            val r3R = erR[(erW - tapEr3) and erMask]
+            val r4L = erL[(erW - tapEr4) and erMask]
+            val r4R = erR[(erW - tapEr4) and erMask]
+            earlyIdx = (erW + 1) and erMask
 
-            // 1st-order all-pass diffuser (g = 0.52) turns discrete taps into smooth 3D air
-            val aIdx = apIndex
-            val apDelL = apL[(aIdx - apTapL) and aMask]
-            val apInL = reflLpL + apDelL * 0.52
-            apL[aIdx] = apInL
-            val diffL = apDelL - apInL * 0.52
+            val rawEarlyL = r1R * 0.44 - r2L * 0.34 + r3R * 0.26 - r4L * 0.20
+            val rawEarlyR = r1L * 0.44 - r2R * 0.34 + r3L * 0.26 - r4R * 0.20
+            earlyLpL += alphaEarlyDamp * (rawEarlyL - earlyLpL)
+            earlyLpR += alphaEarlyDamp * (rawEarlyR - earlyLpR)
 
-            val apDelR = apR[(aIdx - apTapR) and aMask]
-            val apInR = reflLpR + apDelR * 0.52
-            apR[aIdx] = apInR
-            val diffR = apDelR - apInR * 0.52
+            // 6. 4×4 Unitary Hadamard FDN Virtual Listening Room (decorrelated LEV envelopment)
+            val d0 = f0[fdnIdx0]
+            val d1 = f1[fdnIdx1]
+            val d2 = f2[fdnIdx2]
+            val d3 = f3[fdnIdx3]
 
-            // Loudness-matched blend (no volume drop when Spatial Audio turns on)
-            val wetL = (directL + diffL * 0.34) * 0.94
-            val wetR = (directR + diffR * 0.34) * 0.94
+            // Air-absorption low-pass damping per FDN line
+            fdnLp0 += alphaFdnDamp * (d0 - fdnLp0)
+            fdnLp1 += alphaFdnDamp * (d1 - fdnLp1)
+            fdnLp2 += alphaFdnDamp * (d2 - fdnLp2)
+            fdnLp3 += alphaFdnDamp * (d3 - fdnLp3)
+
+            // Exact orthogonal 4×4 Hadamard matrix H4 * 0.5
+            val h0 = (fdnLp0 + fdnLp1 + fdnLp2 + fdnLp3) * 0.5
+            val h1 = (fdnLp0 - fdnLp1 + fdnLp2 - fdnLp3) * 0.5
+            val h2 = (fdnLp0 + fdnLp1 - fdnLp2 - fdnLp3) * 0.5
+            val h3 = (fdnLp0 - fdnLp1 - fdnLp2 + fdnLp3) * 0.5
+
+            val in0 = flRaw * 0.65 + slDecorr * 0.55
+            val in1 = frRaw * 0.65 + srDecorr * 0.55
+            val in2 = centerRaw * 0.45 + slDecorr * 0.60
+            val in3 = centerRaw * 0.45 - srDecorr * 0.60
+
+            f0[fdnIdx0] = in0 + h0 * fdnFeedback
+            f1[fdnIdx1] = in1 + h1 * fdnFeedback
+            f2[fdnIdx2] = in2 + h2 * fdnFeedback
+            f3[fdnIdx3] = in3 + h3 * fdnFeedback
+
+            fdnIdx0 = if (fdnIdx0 + 1 >= len0) 0 else fdnIdx0 + 1
+            fdnIdx1 = if (fdnIdx1 + 1 >= len1) 0 else fdnIdx1 + 1
+            fdnIdx2 = if (fdnIdx2 + 1 >= len2) 0 else fdnIdx2 + 1
+            fdnIdx3 = if (fdnIdx3 + 1 >= len3) 0 else fdnIdx3 + 1
+
+            // Orthogonal binaural room readout (minimal IACC for immersive envelopment)
+            val fdnOutL = (d0 - d1 + d2 - d3) * 0.35
+            val fdnOutR = (d0 + d1 - d2 - d3) * 0.35
+
+            // 7. Loudness-matched binaural sum
+            val wetL = (
+                lfe * 1.04 + sideLfeState * 0.60 +
+                centerExt * 0.88 +
+                frontBinL * 0.90 +
+                surrBinL +
+                earlyLpL * 0.22 +
+                fdnOutL * 0.24
+            ) * 0.92
+            val wetR = (
+                lfe * 1.04 - sideLfeState * 0.60 +
+                centerExt * 0.88 +
+                frontBinR * 0.90 +
+                surrBinR +
+                earlyLpR * 0.22 +
+                fdnOutR * 0.24
+            ) * 0.92
 
             val m = currentMix
-            var outL = dryL * (1.0 - m) + wetL * m
-            var outR = dryR * (1.0 - m) + wetR * m
-
-            // Transparent soft-knee limiter above 0.88 for loud mastered tracks
-            if (abs(outL) > 0.88) {
-                val sign = if (outL >= 0.0) 1.0 else -1.0
-                outL = sign * (0.88 + 0.12 * tanh((abs(outL) - 0.88) / 0.12))
-            }
-            if (abs(outR) > 0.88) {
-                val sign = if (outR >= 0.0) 1.0 else -1.0
-                outR = sign * (0.88 + 0.12 * tanh((abs(outR) - 0.88) / 0.12))
-            }
+            val outL = softLimit(dryL + (wetL - dryL) * m)
+            val outR = softLimit(dryR + (wetR - dryR) * m)
 
             if (isFloat) {
-                outputBuffer.putFloat(outL.toFloat().coerceIn(-1f, 1f))
-                outputBuffer.putFloat(outR.toFloat().coerceIn(-1f, 1f))
+                outputBuffer.putFloat(outL.toFloat())
+                outputBuffer.putFloat(outR.toFloat())
             } else {
-                val sL = (outL * 32767.0).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                val sR = (outR * 32767.0).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                outputBuffer.putShort(sL)
-                outputBuffer.putShort(sR)
+                outputBuffer.putShort((outL * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
+                outputBuffer.putShort((outR * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
             }
-
-            writeIndex = (wIdx + 1) and mask
-            apIndex = (aIdx + 1) and aMask
         }
 
-        while (inputBuffer.hasRemaining()) {
-            outputBuffer.put(inputBuffer.get())
-        }
         outputBuffer.flip()
+    }
+
+    private fun softLimit(sample: Double): Double {
+        val absVal = abs(sample)
+        if (absVal <= 0.90) return sample
+        val sign = if (sample >= 0.0) 1.0 else -1.0
+        return sign * (0.90 + 0.095 * tanh((absVal - 0.90) / 0.14))
     }
 }

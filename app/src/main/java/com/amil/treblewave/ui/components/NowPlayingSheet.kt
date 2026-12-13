@@ -73,7 +73,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,11 +81,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -792,7 +789,6 @@ private fun queryAudioOutputState(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AudioOutputBottomSheet(
     outputState: AudioOutputState,
@@ -801,23 +797,22 @@ internal fun AudioOutputBottomSheet(
     onOpenSystemAudioSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        minWidth = 264.dp,
+        maxWidth = 316.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(vertical = 8.dp)
         ) {
             val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
             Text(
                 text = strings.audioOutputTitle,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
@@ -827,20 +822,20 @@ internal fun AudioOutputBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSelectDevice(device.deviceId) }
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = device.icon,
                         contentDescription = null,
                         tint = if (device.isActive) cs.primary else cs.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = device.label,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.bodyLarge,
                             color = if (device.isActive) cs.primary else cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -856,7 +851,7 @@ internal fun AudioOutputBottomSheet(
                             imageVector = MaterialSymbolsRounded.Check,
                             contentDescription = "Active output",
                             tint = cs.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -868,19 +863,19 @@ internal fun AudioOutputBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenSystemAudioSettings)
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.Earbuds,
                     contentDescription = null,
                     tint = cs.onSurface,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = strings.audioOutputTitle,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -888,7 +883,7 @@ internal fun AudioOutputBottomSheet(
                     imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1871,7 +1866,6 @@ internal fun RelatedPanel(
 
 // --- Sleep Timer Bottom Sheet ---
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SleepTimerBottomSheet(
     remainingMs: Long?,
@@ -1883,29 +1877,28 @@ internal fun SleepTimerBottomSheet(
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetMinutes = listOf(5, 15, 30, 45, 60)
 
-    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        minWidth = 248.dp,
+        maxWidth = 304.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = strings.menuSleepTimer,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface
                 )
                 if (remainingMs != null || isEndOfTrackActive) {
@@ -1925,52 +1918,43 @@ internal fun SleepTimerBottomSheet(
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
 
             presetMinutes.forEach { mins ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectMinutes(mins) }
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "$mins min",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = cs.onSurface
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onSelectEndOfTrack)
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.sleepTimerEndOfTrack,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isEndOfTrackActive) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isEndOfTrackActive) cs.primary else cs.onSurface
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "$mins min",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurface
+                        )
+                    },
+                    onClick = { onSelectMinutes(mins) }
                 )
             }
 
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = strings.sleepTimerEndOfTrack,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isEndOfTrackActive) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isEndOfTrackActive) cs.primary else cs.onSurface
+                    )
+                },
+                onClick = onSelectEndOfTrack
+            )
+
             if (remainingMs != null || isEndOfTrackActive) {
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onCancelTimer)
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.sleepTimerOff,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.error
-                    )
-                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = strings.sleepTimerOff,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.error
+                        )
+                    },
+                    onClick = onCancelTimer
+                )
             }
         }
     }

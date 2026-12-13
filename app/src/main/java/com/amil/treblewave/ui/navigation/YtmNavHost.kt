@@ -46,18 +46,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1083,20 +1080,16 @@ fun YtmNavHost(
                 )
             }
 
-            val isDarkRoot = LocalIsDarkTheme.current
             val discreteBlurProgress by animateFloatAsState(
                 targetValue = if (userSettings.liquidGlassEnabled && modalBlurController.hasDiscreteModal) 1f else 0f,
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
                 label = "discrete_modal_blur_progress"
             )
-            val liveSheetProgress = modalBlurController.liveSheetProgress
-            val combinedBlurProgress = maxOf(liveSheetProgress, discreteBlurProgress).coerceIn(0f, 1f)
-            val modalBlurDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && combinedBlurProgress > 0.005f) {
-                16.dp * combinedBlurProgress
+            val modalBlurDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && discreteBlurProgress > 0.005f) {
+                16.dp * discreteBlurProgress
             } else {
                 0.dp
             }
-            val sheetScrimAlpha = (if (isDarkRoot) 0.54f else 0.36f) * liveSheetProgress
 
             Box(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(
@@ -1272,14 +1265,6 @@ fun YtmNavHost(
                         onGoToAlbum = ::navigateToAlbumForTrack
                     )
                 }
-                }
-
-                if (sheetScrimAlpha > 0.004f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = sheetScrimAlpha))
-                    )
                 }
             }
         }
@@ -1729,12 +1714,12 @@ private fun LiquidGlassFloatingNavBar(
                             cornerRadius = 34.dp,
                             enabled = true,
                             strength = 1f,
-                            blurRadius = if (isDark) 7.dp else 5.dp,
+                            blurRadius = if (isDark) 8.dp else 5.5.dp,
                             bezelWidth = 18.dp,
                             refractionAmount = 15.dp,
                             dispersionAmount = 2.6.dp,
-                            tintAlpha = if (isDark) 0.44f else 0.28f,
-                            vibrancy = if (isDark) 1.18f else 1.26f
+                            tintAlpha = if (isDark) 0.62f else 0.34f,
+                            vibrancy = if (isDark) 1.15f else 1.24f
                         )
                     } else {
                         Modifier
@@ -1772,7 +1757,7 @@ private fun LiquidGlassFloatingNavBar(
                     val isActive = index == activeDisplayIndex
                     val tabLabel = localizedTabLabel(screen)
                     val inactiveColor = if (isDark) {
-                        Color.White.copy(alpha = 0.80f)
+                        Color.White.copy(alpha = 0.88f)
                     } else {
                         Color(0xFF2B2C32)
                     }
@@ -1868,7 +1853,6 @@ private fun LiquidGlassFloatingNavBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddToPlaylistBottomSheet(
     track: Track,
@@ -1877,35 +1861,34 @@ private fun AddToPlaylistBottomSheet(
     onCreateNewPlaylist: () -> Unit,
     onSelectPlaylist: (Playlist) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cs = MaterialTheme.colorScheme
-    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        minWidth = 280.dp,
+        maxWidth = 352.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.PlaylistAdd,
                     contentDescription = null,
                     tint = cs.primary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Add to playlist",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface
                     )
                     Text(
@@ -1919,12 +1902,12 @@ private fun AddToPlaylistBottomSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 FilledTonalButton(
                     onClick = onCreateNewPlaylist,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -1936,33 +1919,33 @@ private fun AddToPlaylistBottomSheet(
             }
 
             HorizontalDivider(
-                color = cs.outlineVariant,
-                modifier = Modifier.padding(vertical = 8.dp)
+                color = cs.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 6.dp)
             )
 
             if (playlists.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.QueueMusic,
                         contentDescription = null,
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "No playlists yet",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = cs.onSurface
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Tap '+ New' above to create a playlist or sync your YouTube Music library.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )
                 }
@@ -1970,7 +1953,7 @@ private fun AddToPlaylistBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp),
+                        .heightIn(max = 340.dp),
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     items(playlists, key = { it.playlistId }) { playlist ->
@@ -1978,33 +1961,33 @@ private fun AddToPlaylistBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectPlaylist(playlist) }
-                                .padding(horizontal = 24.dp, vertical = 10.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ArtworkImage(
                                 videoId = playlist.playlistId,
                                 thumbnailUrl = playlist.thumbnailUrl,
                                 contentDescription = playlist.title,
-                                cornerRadius = 12.dp,
-                                targetSizePx = 256,
+                                cornerRadius = 10.dp,
+                                targetSizePx = 192,
                                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-                                modifier = Modifier.size(52.dp)
+                                modifier = Modifier.size(44.dp)
                             )
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
                                     text = playlist.title,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = cs.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = playlist.cleanArtistSubtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
