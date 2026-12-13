@@ -1106,7 +1106,6 @@ fun AlbumDetailPage(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur(active = showSortMenu)
                                                 DropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
@@ -1297,7 +1296,24 @@ fun AlbumDetailPage(
             }
         }
 
-        // Floating circular Back & Overflow controls transitioning smoothly into a progressive blur sticky top bar
+        // Floating circular Back & Overflow controls transitioning smoothly into a strong progressive blur sticky top bar
+        val blurRampPx = with(density) { 140.dp.toPx() }.coerceAtLeast(1f)
+        val liveTopBarBlurStrength by remember(listState, blurRampPx, edgeToEdgeCover) {
+            derivedStateOf {
+                val baseFloor = if (edgeToEdgeCover) 0.36f else 0.25f
+                if (listState.firstVisibleItemIndex > 0) {
+                    1f
+                } else {
+                    (baseFloor + (listState.firstVisibleItemScrollOffset / blurRampPx) * (1f - baseFloor))
+                        .coerceIn(0f, 1f)
+                }
+            }
+        }
+        val effectiveBarBlurStrength = if (progressiveBlurTopBar) {
+            maxOf(collapsedBarAlpha, liveTopBarBlurStrength)
+        } else {
+            collapsedBarAlpha
+        }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = if (liquidGlass) {
             if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
@@ -1310,7 +1326,10 @@ fun AlbumDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
-            blurStrength = collapsedBarAlpha,
+            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
+            extraFadeHeight = 40.dp,
+            blurRadius = 28.dp,
+            blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(
@@ -1366,209 +1385,197 @@ fun AlbumDetailPage(
                         .graphicsLayer { alpha = collapsedBarAlpha }
                 )
 
-                Box {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .then(
-                                if (liquidGlass) {
-                                    Modifier.liquidGlassPill(
-                                        shape = CircleShape,
-                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                        isDark = isDarkTheme,
-                                        backdrop = pageBackdrop,
-                                        cornerRadius = 21.dp,
-                                        tintColor = cornerBtnTint
-                                    )
-                                } else {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = buttonBgAlpha))
-                                }
-                            )
-                            .clickable { showOverflowMenu = true }
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.MoreVert,
-                            contentDescription = strings.actionMore,
-                            tint = buttonIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur(active = showOverflowMenu)
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { showOverflowMenu = false },
-                        containerColor = if (liquidGlass) {
-                            LiquidGlassStyle.menuFill(cs, isDarkTheme)
-                        } else {
-                            cs.surfaceContainerHigh
-                        },
-                        shape = MaterialTheme.shapes.large,
-                        border = if (liquidGlass) {
-                            LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
-                        } else {
-                            null
-                        }
-                    ) {
-                        if (isPlaylist && onAddTrackToPlaylist != null) {
-                            DropdownMenuItem(
-                                text = { Text(strings.actionAddSong, color = cs.onSurface) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Add,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showAddSongSheet = true
-                                }
-                            )
-                        }
-                        if (!isPlaylist && onToggleSaveAlbum != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
-                                        color = cs.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onToggleSaveAlbum()
-                                }
-                            )
-                        }
-                        if (!isPlaylist && !albumPage?.artistId.isNullOrBlank() && onArtistClick != null) {
-                            val aId = albumPage!!.artistId!!
-                            val aName = albumPage.artistName.ifBlank { strings.labelArtist }
-                            DropdownMenuItem(
-                                text = { Text(strings.menuGoToArtist, color = cs.onSurface) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Person,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onArtistClick(ArtistItem(artistId = aId, name = aName))
-                                }
-                            )
-                        }
-                        if (canEditPlaylist) {
-                            DropdownMenuItem(
-                                text = { Text("Edit playlist", color = cs.onSurface) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Edit,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showRenameDialog = true
-                                }
-                            )
-                        }
-                        if (tracks.isNotEmpty()) {
-                            if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
-                                            color = cs.error
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.FileDownloadOff,
-                                            contentDescription = null,
-                                            tint = cs.error,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showDeleteDownloadsConfirmDialog = true
-                                    }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                    isDark = isDarkTheme,
+                                    backdrop = pageBackdrop,
+                                    cornerRadius = 21.dp,
+                                    tintColor = cornerBtnTint
                                 )
                             } else {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
-                                            color = cs.onSurface
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Download,
-                                            contentDescription = null,
-                                            tint = cs.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onDownloadAll(tracks)
-                                    }
-                                )
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
                             }
-                        }
-                        if (albumPage != null) {
-                            DropdownMenuItem(
-                                text = { Text(strings.menuShare, color = cs.onSurface) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Share,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    shareCurrentCollection()
-                                }
-                            )
-                        }
-                        if (isPlaylist && onDeletePlaylist != null) {
-                            DropdownMenuItem(
-                                text = { Text(strings.actionDelete, color = cs.error) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Delete,
-                                        contentDescription = null,
-                                        tint = cs.error,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showDeleteConfirmDialog = true
-                                }
-                            )
-                        }
-                    }
+                        )
+                        .clickable { showOverflowMenu = true }
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.MoreVert,
+                        contentDescription = strings.actionMore,
+                        tint = buttonIconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
+            }
+        }
+
+        // Localized in-window Liquid Glass 3-dot overflow menu (blur strictly scoped to menu card)
+        com.amil.treblewave.ui.theme.LiquidGlassInWindowOverflowMenu(
+            expanded = showOverflowMenu,
+            onDismissRequest = { showOverflowMenu = false },
+            backdrop = pageBackdrop
+        ) {
+            if (isPlaylist && onAddTrackToPlaylist != null) {
+                DropdownMenuItem(
+                    text = { Text(strings.actionAddSong, color = cs.onSurface) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Add,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        showAddSongSheet = true
+                    }
+                )
+            }
+            if (!isPlaylist && onToggleSaveAlbum != null) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
+                            color = cs.onSurface
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        onToggleSaveAlbum()
+                    }
+                )
+            }
+            if (!isPlaylist && !albumPage?.artistId.isNullOrBlank() && onArtistClick != null) {
+                val aId = albumPage!!.artistId!!
+                val aName = albumPage.artistName.ifBlank { strings.labelArtist }
+                DropdownMenuItem(
+                    text = { Text(strings.menuGoToArtist, color = cs.onSurface) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Person,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        onArtistClick(ArtistItem(artistId = aId, name = aName))
+                    }
+                )
+            }
+            if (canEditPlaylist) {
+                DropdownMenuItem(
+                    text = { Text("Edit playlist", color = cs.onSurface) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Edit,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        showRenameDialog = true
+                    }
+                )
+            }
+            if (tracks.isNotEmpty()) {
+                if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
+                                color = cs.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.FileDownloadOff,
+                                contentDescription = null,
+                                tint = cs.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showDeleteDownloadsConfirmDialog = true
+                        }
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
+                                color = cs.onSurface
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Download,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            onDownloadAll(tracks)
+                        }
+                    )
+                }
+            }
+            if (albumPage != null) {
+                DropdownMenuItem(
+                    text = { Text(strings.menuShare, color = cs.onSurface) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Share,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        shareCurrentCollection()
+                    }
+                )
+            }
+            if (isPlaylist && onDeletePlaylist != null) {
+                DropdownMenuItem(
+                    text = { Text(strings.actionDelete, color = cs.error) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Delete,
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        showDeleteConfirmDialog = true
+                    }
+                )
             }
         }
     }
@@ -1613,22 +1620,11 @@ private fun AddSongToPlaylistBottomSheet(
         isSearching = false
     }
 
-    val isDarkSheet = LocalIsDarkTheme.current
-    val liquidGlassSheet = LocalLiquidGlassEnabled.current
-    ModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        modifier = Modifier
-            .statusBarsPadding()
-            .padding(top = 12.dp),
-        containerColor = if (liquidGlassSheet) LiquidGlassStyle.sheetFill(cs, isDarkSheet) else cs.surfaceContainerLow,
-        contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = cs.outlineVariant) }
     ) {
-        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
-            enabled = liquidGlassSheet,
-            isDark = isDarkSheet
-        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()

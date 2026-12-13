@@ -801,18 +801,11 @@ internal fun AudioOutputBottomSheet(
     onOpenSystemAudioSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
-        contentColor = cs.onSurface
+        sheetState = sheetState
     ) {
-        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1889,21 +1882,14 @@ internal fun SleepTimerBottomSheet(
     onCancelTimer: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetMinutes = listOf(5, 15, 30, 45, 60)
 
-    ModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
-        contentColor = cs.onSurface
+        sheetState = sheetState
     ) {
-        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

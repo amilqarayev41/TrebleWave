@@ -1144,8 +1144,6 @@ private fun LibraryMainContent(
         (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS) ||
         (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS)
 
-    RegisterLiquidGlassModalBlur(active = showSortMenu)
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1247,19 +1245,20 @@ private fun LibraryMainContent(
             }
         }
 
-        // Progressive Blur Top App Bar overlay wrapping Library header, filter chips, sub-filters, and sort row
+        // Unified Progressive Blur Top App Bar overlay wrapping status bar, header, filter chips, sub-filters, and sort row
         ProgressiveBlurTopBarOverlay(
             backdrop = libraryBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            scrimTopAlpha = if (isDarkLib) 0.68f else 0.56f,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topHeaderHeightPx = it.height }
+            scrimTopAlpha = if (isDarkLib) 0.82f else 0.86f,
+            extraFadeHeight = 34.dp,
+            blurRadius = 28.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { topHeaderHeightPx = it.height }
                     .statusBarsPadding()
             ) {
                 // 1. Top Header Bar: Username + [+] [History] [Search] (morphs into inline Search bar)

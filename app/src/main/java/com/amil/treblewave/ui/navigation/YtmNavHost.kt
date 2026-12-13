@@ -1083,31 +1083,33 @@ fun YtmNavHost(
                 )
             }
 
-            val modalBlurDp by animateDpAsState(
-                targetValue = if (
-                    userSettings.liquidGlassEnabled &&
-                    modalBlurController.activeModalCount > 0 &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ) {
-                    14.dp
-                } else {
-                    0.dp
-                },
-                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
-                label = "root_modal_backdrop_blur"
+            val isDarkRoot = LocalIsDarkTheme.current
+            val discreteBlurProgress by animateFloatAsState(
+                targetValue = if (userSettings.liquidGlassEnabled && modalBlurController.hasDiscreteModal) 1f else 0f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                label = "discrete_modal_blur_progress"
             )
+            val liveSheetProgress = modalBlurController.liveSheetProgress
+            val combinedBlurProgress = maxOf(liveSheetProgress, discreteBlurProgress).coerceIn(0f, 1f)
+            val modalBlurDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && combinedBlurProgress > 0.005f) {
+                16.dp * combinedBlurProgress
+            } else {
+                0.dp
+            }
+            val sheetScrimAlpha = (if (isDarkRoot) 0.54f else 0.36f) * liveSheetProgress
 
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.2.dp) {
-                            Modifier.blur(radius = modalBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
+                                Modifier.blur(radius = modalBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                 val screenWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                 val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
@@ -1268,6 +1270,15 @@ fun YtmNavHost(
                         onGoToArtist = ::navigateToArtistForTrack,
                         onGoToArtistByName = ::navigateToSpecificArtist,
                         onGoToAlbum = ::navigateToAlbumForTrack
+                    )
+                }
+                }
+
+                if (sheetScrimAlpha > 0.004f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = sheetScrimAlpha))
                     )
                 }
             }
@@ -1868,21 +1879,10 @@ private fun AddToPlaylistBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        modifier = Modifier
-            .statusBarsPadding()
-            .padding(top = 12.dp),
-        shape = sheetShape,
-        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
-        contentColor = cs.onSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        sheetState = sheetState
     ) {
-        ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

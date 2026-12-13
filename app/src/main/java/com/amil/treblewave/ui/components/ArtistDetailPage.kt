@@ -596,11 +596,10 @@ fun ArtistDetailPage(
                                             contentType = { _, _ -> "top_songs_col" }
                                         ) { colIdx, columnTracks ->
                                             Column(modifier = Modifier.width(colWidth)) {
-                                                columnTracks.forEachIndexed { rowIdx, track ->
-                                                    val rank = colIdx * 5 + rowIdx + 1
+                                                columnTracks.forEach { track ->
                                                     TrackListItem(
                                                         track = track,
-                                                        trackNumber = rank,
+                                                        trackNumber = null,
                                                         isCurrentTrack = currentPlayingVideoId == track.videoId,
                                                         showDivider = false,
                                                         onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
@@ -681,7 +680,24 @@ fun ArtistDetailPage(
             }
         }
 
-        // Floating circular Back & Share controls transitioning smoothly into a progressive blur sticky top bar
+        // Floating circular Back & Share controls transitioning smoothly into a strong progressive blur sticky top bar
+        val blurRampPx = with(density) { 140.dp.toPx() }.coerceAtLeast(1f)
+        val liveTopBarBlurStrength by remember(listState, blurRampPx) {
+            derivedStateOf {
+                val baseFloor = 0.36f
+                if (listState.firstVisibleItemIndex > 0) {
+                    1f
+                } else {
+                    (baseFloor + (listState.firstVisibleItemScrollOffset / blurRampPx) * (1f - baseFloor))
+                        .coerceIn(0f, 1f)
+                }
+            }
+        }
+        val effectiveBarBlurStrength = if (progressiveBlurTopBar) {
+            maxOf(collapsedBarAlpha, liveTopBarBlurStrength)
+        } else {
+            collapsedBarAlpha
+        }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = if (liquidGlass) {
             if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
@@ -694,7 +710,10 @@ fun ArtistDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
-            blurStrength = collapsedBarAlpha,
+            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
+            extraFadeHeight = 40.dp,
+            blurRadius = 28.dp,
+            blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(

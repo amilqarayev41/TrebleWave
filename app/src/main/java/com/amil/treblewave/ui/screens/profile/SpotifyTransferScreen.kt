@@ -545,7 +545,6 @@ fun SpotifyTransferScreen(
             backdrop = transferBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            scrimTopAlpha = if (transferDark) 0.68f else 0.56f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(

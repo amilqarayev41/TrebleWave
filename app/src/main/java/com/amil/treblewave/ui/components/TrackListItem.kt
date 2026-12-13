@@ -379,27 +379,11 @@ fun TrackOptionsBottomSheet(
     val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
     val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-    ModalBottomSheet(
+    com.amil.treblewave.ui.theme.LiquidGlassModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        modifier = Modifier
-            .statusBarsPadding()
-            .padding(top = 12.dp),
-        shape = sheetShape,
-        containerColor = if (liquidGlass) {
-            com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
-        } else {
-            cs.surfaceContainerLow
-        },
-        contentColor = cs.onSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        sheetState = sheetState
     ) {
-        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
-            enabled = liquidGlass,
-            isDark = isDark
-        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()

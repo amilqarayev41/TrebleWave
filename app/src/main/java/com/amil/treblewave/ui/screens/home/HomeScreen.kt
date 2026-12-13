@@ -88,7 +88,12 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -393,32 +398,42 @@ fun HomeScreen(
                             lazyListState = recentsRowState,
                             snapPosition = SnapPosition.Start
                         )
+                        val isDarkHome = LocalIsDarkTheme.current
+                        val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+                        val homeBackdrop = rememberLiquidGlassBackdropState()
 
-                        PullToRefreshBox(
-                            isRefreshing = uiState.isRefreshing,
-                            onRefresh = viewModel::refreshHomeFeed,
-                            state = pullRefreshState,
-                            indicator = {
-                                PullToRefreshDefaults.Indicator(
-                                    state = pullRefreshState,
-                                    isRefreshing = uiState.isRefreshing,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .statusBarsPadding()
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
                         ) {
-                            LazyColumn(
-                                state = homeListState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    top = statusBarTopPadding,
-                                    bottom = LocalFloatingBottomInset.current + 20.dp
-                                )
+                            PullToRefreshBox(
+                                isRefreshing = uiState.isRefreshing,
+                                onRefresh = viewModel::refreshHomeFeed,
+                                state = pullRefreshState,
+                                indicator = {
+                                    PullToRefreshDefaults.Indicator(
+                                        state = pullRefreshState,
+                                        isRefreshing = uiState.isRefreshing,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .statusBarsPadding()
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize()
                             ) {
+                                LazyColumn(
+                                    state = homeListState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .captureLiquidGlassBackdrop(homeBackdrop, enabled = progressiveBlurTopBar),
+                                    contentPadding = PaddingValues(
+                                        top = statusBarTopPadding,
+                                        bottom = LocalFloatingBottomInset.current + 20.dp
+                                    )
+                                ) {
                                 item(key = "home_brand_header", contentType = "brand_header") {
                                     TrebleWaveBrandHeader()
                                 }
@@ -724,6 +739,26 @@ fun HomeScreen(
                                     item(key = "remote_sections_loading_skeleton", contentType = "skeleton") {
                                         HomeRemoteSectionsSkeletonBlock()
                                     }
+                                }
+                            }
+                        }
+
+                            // Subtle status-bar progressive blur & readability scrim over scrolled artwork
+                            if (progressiveBlurTopBar) {
+                                ProgressiveBlurTopBarOverlay(
+                                    backdrop = homeBackdrop,
+                                    enabled = true,
+                                    isDark = isDarkHome,
+                                    scrimTopAlpha = if (isDarkHome) 0.74f else 0.78f,
+                                    extraFadeHeight = 26.dp,
+                                    blurRadius = 22.dp,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                ) {
+                                    Spacer(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .statusBarsPadding()
+                                    )
                                 }
                             }
                         }

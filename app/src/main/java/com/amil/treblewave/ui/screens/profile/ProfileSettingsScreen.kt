@@ -876,7 +876,9 @@ fun ProfileSettingsScreen(
             backdrop = profileBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            scrimTopAlpha = if (isDarkProfile) 0.68f else 0.56f,
+            scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
+            extraFadeHeight = 38.dp,
+            blurRadius = 28.dp,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Box(

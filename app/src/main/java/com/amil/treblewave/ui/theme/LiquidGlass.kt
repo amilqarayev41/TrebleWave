@@ -5,12 +5,18 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,26 +24,43 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -50,6 +73,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,7 +82,9 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -66,6 +92,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -80,15 +107,33 @@ val LocalLiquidGlassEnabled = compositionLocalOf { false }
 val LocalProgressiveBlurTopBarEnabled = compositionLocalOf { true }
 
 /**
- * Reference-counted controller that smoothly blurs the root screen whenever any modal window
- * (`ModalBottomSheet`, `OpaqueModalDialog`, or Liquid Glass `DropdownMenu`) is visible,
- * guaranteeing authentic backdrop blur even on Android devices where separate popup/dialog
- * windows cannot sample the parent window's Compose GraphicsLayer directly.
+ * Controller that coordinates root-screen backdrop blur and dim scrim for modal overlays:
+ * - Discrete modal dialogs (`OpaqueModalDialog`) acquire/release via [acquire]/[release].
+ * - Modal bottom sheets (`LiquidGlassModalBottomSheet`) drive [liveSheetProgress] continuously
+ *   (`0f..1f`) every frame directly from their real-time vertical drag offset with zero toggle lag
+ *   and zero lingering blur once dismissed off-screen.
  */
 @Stable
 class ModalBlurController {
     var activeModalCount: Int by mutableIntStateOf(0)
         private set
+
+    private val sheetProgresses = mutableStateMapOf<Any, Float>()
+    private var sheetVersion by mutableIntStateOf(0)
+
+    val hasDiscreteModal: Boolean
+        get() = activeModalCount > 0
+
+    val liveSheetProgress: Float
+        get() {
+            @Suppress("UNUSED_EXPRESSION")
+            sheetVersion
+            var maxP = 0f
+            for (v in sheetProgresses.values) {
+                if (v > maxP) maxP = v
+            }
+            return maxP.coerceIn(0f, 1f)
+        }
 
     fun acquire() {
         activeModalCount++
@@ -96,6 +141,27 @@ class ModalBlurController {
 
     fun release() {
         if (activeModalCount > 0) activeModalCount--
+    }
+
+    fun setSheetProgress(token: Any, progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        if (clamped <= 0.002f) {
+            if (sheetProgresses.remove(token) != null) {
+                sheetVersion++
+            }
+        } else {
+            val prev = sheetProgresses[token]
+            if (prev == null || abs(prev - clamped) > 0.002f) {
+                sheetProgresses[token] = clamped
+                sheetVersion++
+            }
+        }
+    }
+
+    fun clearSheet(token: Any) {
+        if (sheetProgresses.remove(token) != null) {
+            sheetVersion++
+        }
     }
 }
 
@@ -854,12 +920,12 @@ fun ApplyLiquidGlassWindowBlur(
 /**
  * Shared reusable **Progressive Blur Top App Bar** overlay:
  * - Overlays scrollable lists/grids with a transparent background and zero bottom divider.
- * - Samples the live [backdrop] layer on Android 12+ through a vertical progressive blur mask
- *   (full blur from the top status-bar edge down through the bar, smoothly fading to 0 blur at the
- *   bottom edge of the fade zone).
- * - Layers a soft vertical readability scrim (~65% dark in dark mode / soft surface tint in light
- *   mode fading smoothly to 0% transparent slightly below the bar) so titles, status-bar icons, and
- *   circular glass buttons remain razor-sharp over bright artwork with zero hard horizontal cutoff.
+ * - Records an opaque [MaterialTheme.colorScheme.background] base beneath the live [backdrop]
+ *   layer so scrolled sharp text NEVER bleeds through transparent gaps.
+ * - Uses dual-pass optical Gaussian blur on Android 12+ (`heavyBlur` across the full status bar +
+ *   header content, transitioning through `softBlur` across [extraFadeHeight] down to 0% blur)
+ *   so the entire sticky header stack is continuously blurred and fades smoothly with zero hard edge.
+ * - Layers a rich vertical readability scrim fading to 0% transparent at the bottom of the fade tail.
  * - Respects [LocalProgressiveBlurTopBarEnabled]; when turned off in Settings, falls back cleanly
  *   to a standard solid [solidBackgroundColor] header.
  */
@@ -872,8 +938,8 @@ fun ProgressiveBlurTopBarOverlay(
     solidBackgroundColor: Color = MaterialTheme.colorScheme.background,
     solidFallbackColor: Color? = null,
     scrimTopAlpha: Float? = null,
-    extraFadeHeight: Dp = 20.dp,
-    blurRadius: Dp = 18.dp,
+    extraFadeHeight: Dp = 36.dp,
+    blurRadius: Dp = 26.dp,
     blurStrength: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -881,15 +947,18 @@ fun ProgressiveBlurTopBarOverlay(
     val density = LocalDensity.current
     val clampedStrength = blurStrength.coerceIn(0f, 1f)
     val effectiveSolidColor = solidFallbackColor ?: solidBackgroundColor
-    val effectiveTopScrimAlpha = scrimTopAlpha ?: if (isDark) 0.68f else 0.78f
+    val effectiveTopScrimAlpha = scrimTopAlpha ?: if (isDark) 0.78f else 0.84f
     val canUseBackdropBlur = enabled &&
         clampedStrength > 0.01f &&
         backdrop != null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    val blurLayer = rememberGraphicsLayer()
+    val softBlurLayer = rememberGraphicsLayer()
+    val heavyBlurLayer = rememberGraphicsLayer()
     var overlayOriginInWindow by remember { mutableStateOf(Offset.Zero) }
-    val blurPx = with(density) { blurRadius.toPx() } * clampedStrength
+    val heavyBlurPx = with(density) { blurRadius.toPx() } * clampedStrength
+    val softBlurPx = (heavyBlurPx * 0.44f).coerceAtLeast(0f)
+    val extraFadePx = with(density) { extraFadeHeight.toPx() }
 
     Box(
         modifier = modifier
@@ -902,61 +971,102 @@ fun ProgressiveBlurTopBarOverlay(
                     Modifier.drawWithContent {
                         val w = size.width
                         val h = size.height
-                        if (canUseBackdropBlur && backdrop != null && backdrop.hasRecordedContent && w >= 2f && h >= 2f) {
-                            val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
-                            val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
-                            blurLayer.record(
-                                size = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
-                            ) {
-                                translate(left = -relX, top = -relY) {
-                                    drawLayer(backdrop.layer)
-                                }
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
-                                blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                    blurPx,
-                                    blurPx,
-                                    Shader.TileMode.CLAMP
-                                ).asComposeRenderEffect()
-                            } else {
-                                blurLayer.renderEffect = null
-                            }
-                            // Draw blurred backdrop inside an offscreen layer masked with a vertical
-                            // progressive DstIn gradient (100% blur at top -> 0% at bottom edge)
-                            drawContext.canvas.saveLayer(
-                                androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
-                                androidx.compose.ui.graphics.Paint()
-                            )
-                            drawLayer(blurLayer)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = clampedStrength),
-                                    0.58f to Color.Black.copy(alpha = 0.86f * clampedStrength),
-                                    0.84f to Color.Black.copy(alpha = 0.34f * clampedStrength),
-                                    1.00f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                            drawContext.canvas.restore()
-                        }
+                        if (h >= 2f && w >= 2f && clampedStrength > 0.01f) {
+                            val fadeFrac = (extraFadePx / h).coerceIn(0.14f, 0.58f)
+                            val contentEnd = (1f - fadeFrac).coerceIn(0.42f, 0.88f)
+                            val midTail = (contentEnd + fadeFrac * 0.50f).coerceIn(contentEnd, 0.99f)
+                            val upperTail = (contentEnd + fadeFrac * 0.25f).coerceIn(contentEnd, 0.99f)
+                            val heavyHold = (contentEnd * 0.88f).coerceIn(0.25f, contentEnd)
 
-                        // Soft vertical readability scrim (~65% black at top -> 0% transparent below bar)
-                        if (clampedStrength > 0.01f) {
-                            val topScrim = if (isDark) {
-                                Color.Black.copy(alpha = effectiveTopScrimAlpha * clampedStrength)
-                            } else {
-                                cs.background.copy(alpha = effectiveTopScrimAlpha * clampedStrength)
+                            if (canUseBackdropBlur && backdrop != null && backdrop.hasRecordedContent) {
+                                val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
+                                val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
+                                val layerSize = IntSize(
+                                    w.roundToInt().coerceAtLeast(1),
+                                    h.roundToInt().coerceAtLeast(1)
+                                )
+                                // Pass 1: Soft base blur with OPAQUE background fill so zero sharp pixels bleed through
+                                softBlurLayer.record(size = layerSize) {
+                                    drawRect(color = cs.background)
+                                    translate(left = -relX, top = -relY) {
+                                        drawLayer(backdrop.layer)
+                                    }
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && softBlurPx > 0.5f) {
+                                    softBlurLayer.renderEffect = RenderEffect.createBlurEffect(
+                                        softBlurPx,
+                                        softBlurPx,
+                                        Shader.TileMode.CLAMP
+                                    ).asComposeRenderEffect()
+                                } else {
+                                    softBlurLayer.renderEffect = null
+                                }
+                                drawContext.canvas.saveLayer(
+                                    androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                                    androidx.compose.ui.graphics.Paint()
+                                )
+                                drawLayer(softBlurLayer)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = clampedStrength),
+                                        contentEnd to Color.Black.copy(alpha = 0.96f * clampedStrength),
+                                        midTail to Color.Black.copy(alpha = 0.48f * clampedStrength),
+                                        1.00f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                                drawContext.canvas.restore()
+
+                                // Pass 2: Heavy progressive upper blur (full intensity across status bar + header)
+                                heavyBlurLayer.record(size = layerSize) {
+                                    drawRect(color = cs.background)
+                                    translate(left = -relX, top = -relY) {
+                                        drawLayer(backdrop.layer)
+                                    }
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && heavyBlurPx > 0.5f) {
+                                    heavyBlurLayer.renderEffect = RenderEffect.createBlurEffect(
+                                        heavyBlurPx,
+                                        heavyBlurPx,
+                                        Shader.TileMode.CLAMP
+                                    ).asComposeRenderEffect()
+                                } else {
+                                    heavyBlurLayer.renderEffect = null
+                                }
+                                drawContext.canvas.saveLayer(
+                                    androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                                    androidx.compose.ui.graphics.Paint()
+                                )
+                                drawLayer(heavyBlurLayer)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = clampedStrength),
+                                        heavyHold to Color.Black.copy(alpha = 0.96f * clampedStrength),
+                                        upperTail to Color.Black.copy(alpha = 0.30f * clampedStrength),
+                                        1.00f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                                drawContext.canvas.restore()
                             }
-                            val midScrim = if (isDark) {
-                                Color.Black.copy(alpha = (effectiveTopScrimAlpha * 0.62f) * clampedStrength)
+
+                            // Continuous vertical readability scrim extending smoothly into the fade tail
+                            val scrimBase = if (isDark) Color.Black else cs.background
+                            val topAlpha = if (canUseBackdropBlur) {
+                                effectiveTopScrimAlpha * clampedStrength
                             } else {
-                                cs.background.copy(alpha = (effectiveTopScrimAlpha * 0.62f) * clampedStrength)
+                                (effectiveTopScrimAlpha + 0.14f).coerceAtMost(0.95f) * clampedStrength
+                            }
+                            val holdAlpha = if (canUseBackdropBlur) {
+                                (effectiveTopScrimAlpha * 0.78f) * clampedStrength
+                            } else {
+                                (effectiveTopScrimAlpha * 0.88f).coerceAtMost(0.86f) * clampedStrength
                             }
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0.00f to topScrim,
-                                    0.60f to midScrim,
-                                    0.88f to topScrim.copy(alpha = 0.10f * clampedStrength),
+                                    0.00f to scrimBase.copy(alpha = topAlpha),
+                                    contentEnd to scrimBase.copy(alpha = holdAlpha),
+                                    midTail to scrimBase.copy(alpha = holdAlpha * 0.32f),
                                     1.00f to Color.Transparent
                                 )
                             )
@@ -974,6 +1084,197 @@ fun ProgressiveBlurTopBarOverlay(
                 .padding(bottom = if (enabled) extraFadeHeight else 0.dp),
             content = content
         )
+    }
+}
+
+/**
+ * Shared interactive Modal Bottom Sheet wrapper used globally across TrebleWave.
+ *
+ * Drives both the root backdrop blur radius and dark dim scrim continuously (`0f..1f`)
+ * frame-for-frame from the sheet's real-time vertical drag offset (`sheetState.requireOffset()`),
+ * with zero boolean open/close delay and zero lingering blur once the sheet clears the bottom edge.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LiquidGlassModalBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier
+        .statusBarsPadding()
+        .padding(top = 12.dp),
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val blurController = LocalModalBackdropBlurController.current
+    val blurToken = remember { Any() }
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val fallbackScreenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val dragHandleEstPx = with(density) { if (dragHandle != null) 36.dp.toPx() else 0f }
+
+    var measuredContentHeightPx by remember { mutableIntStateOf(0) }
+    var expandedVisiblePx by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(blurController) {
+        onDispose {
+            blurController?.clearSheet(blurToken)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        modifier = modifier,
+        shape = shape,
+        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
+        contentColor = cs.onSurface,
+        scrimColor = Color.Transparent,
+        dragHandle = dragHandle
+    ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            runCatching {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window.setDimAmount(0f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    val lp = window.attributes
+                    lp.blurBehindRadius = 0
+                    window.attributes = lp
+                    window.setBackgroundBlurRadius(0)
+                }
+            }
+        }
+
+        LaunchedEffect(sheetState, dialogView, blurController) {
+            if (blurController == null) return@LaunchedEffect
+            snapshotFlow {
+                val rawOffset = runCatching { sheetState.requireOffset() }.getOrNull()
+                if (rawOffset == null || rawOffset.isNaN() || !rawOffset.isFinite()) {
+                    return@snapshotFlow null
+                }
+                val containerH = dialogView.height.toFloat()
+                    .takeIf { it > 100f }
+                    ?: fallbackScreenHeightPx
+                val visibleH = (containerH - rawOffset).coerceAtLeast(0f)
+                if (sheetState.currentValue == SheetValue.Expanded &&
+                    sheetState.targetValue == SheetValue.Expanded &&
+                    visibleH > 40f
+                ) {
+                    expandedVisiblePx = visibleH
+                }
+                val denom = when {
+                    expandedVisiblePx > 40f -> expandedVisiblePx
+                    measuredContentHeightPx > 40 ->
+                        (measuredContentHeightPx.toFloat() + dragHandleEstPx).coerceAtMost(containerH)
+                    else -> (containerH * 0.45f).coerceAtLeast(1f)
+                }
+                (visibleH / denom).coerceIn(0f, 1f)
+            }.collect { progress ->
+                if (progress != null) {
+                    blurController.setSheetProgress(blurToken, progress)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { measuredContentHeightPx = it.height },
+            content = content
+        )
+    }
+}
+
+/**
+ * In-window localized Liquid Glass overflow menu anchored below top-right 3-dot buttons.
+ *
+ * Samples the live in-window [backdrop] strictly inside the rounded menu card bounds via
+ * [liquidGlassPill], eliminating separate-window unblurred flashes on open and lingering
+ * full-screen blur on close.
+ */
+@Composable
+fun LiquidGlassInWindowOverflowMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    backdrop: LiquidGlassBackdropState?,
+    modifier: Modifier = Modifier,
+    topPadding: Dp = 60.dp,
+    endPadding: Dp = 14.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val menuShape = RoundedCornerShape(18.dp)
+
+    if (expanded) {
+        BackHandler(onBack = onDismissRequest)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismissRequest
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(130)) + scaleIn(
+                initialScale = 0.92f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(150)
+            ),
+            exit = fadeOut(tween(100)) + scaleOut(
+                targetScale = 0.94f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(100)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = topPadding, end = endPadding)
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 200.dp, max = 272.dp)
+                    .shadow(
+                        elevation = if (liquidGlass) 14.dp else 8.dp,
+                        shape = menuShape,
+                        clip = false
+                    )
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = menuShape,
+                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                isDark = isDark,
+                                backdrop = backdrop,
+                                cornerRadius = 18.dp,
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                            )
+                        } else {
+                            Modifier
+                                .clip(menuShape)
+                                .background(cs.surfaceContainerHigh)
+                        }
+                    )
+                    .padding(vertical = 6.dp),
+                content = content
+            )
+        }
     }
 }
 

@@ -331,7 +331,76 @@ fun SearchScreen(
                 val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
                 val searchBackdrop = rememberLiquidGlassBackdropState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                val headerClearanceDp = statusBarTop + 124.dp
+                val searchBarClearanceDp = statusBarTop + 76.dp
+
+                val filterChipsRow: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchFilter.entries.forEach { filter ->
+                            val isSelected = uiState.selectedFilter == filter
+                            val filterLabel = when (filter) {
+                                SearchFilter.ALL -> strings.filterAll
+                                SearchFilter.SONGS -> strings.filterSongs
+                                SearchFilter.ARTISTS -> strings.filterArtists
+                                SearchFilter.ALBUMS -> strings.filterAlbums
+                                SearchFilter.COMMUNITY_PLAYLISTS -> strings.filterCommunityPlaylists
+                                SearchFilter.FEATURED_PLAYLISTS -> strings.filterFeaturedPlaylists
+                                SearchFilter.VIDEOS -> strings.filterVideos
+                                SearchFilter.PODCASTS -> strings.filterPodcasts
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    viewModel.onFilterSelected(filter)
+                                },
+                                label = {
+                                    Text(
+                                        text = filterLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = if (liquidGlass) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = false)
+                                    } else {
+                                        cs.surfaceContainerLow
+                                    },
+                                    labelColor = cs.onSurfaceVariant,
+                                    selectedContainerColor = if (liquidGlass) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = true)
+                                    } else {
+                                        cs.primaryContainer
+                                    },
+                                    selectedLabelColor = cs.onPrimaryContainer
+                                ),
+                                border = if (liquidGlass) {
+                                    LiquidGlassStyle.rimBorder(
+                                        isDark = isDarkTheme,
+                                        width = 0.9.dp,
+                                        strength = if (isSelected) 1.15f else 0.85f
+                                    )
+                                } else {
+                                    FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = cs.outlineVariant,
+                                        selectedBorderColor = Color.Transparent
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
 
                 val floatingSearchHeader: @Composable () -> Unit = {
                     Column(
@@ -339,7 +408,7 @@ fun SearchScreen(
                             .fillMaxWidth()
                             .statusBarsPadding()
                     ) {
-                        // 1. Floating Pill Search Bar (56dp height; real live optical Liquid Glass when enabled)
+                        // 1. Sticky Floating Pill Search Bar (56dp height; real live optical Liquid Glass when enabled)
                         val searchBarShape = MaterialTheme.shapes.extraLarge
                         Box(
                             modifier = Modifier
@@ -421,75 +490,7 @@ fun SearchScreen(
                             }
                         }
 
-                        // 2. Scrollable FilterChip Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SearchFilter.entries.forEach { filter ->
-                                val isSelected = uiState.selectedFilter == filter
-                                val filterLabel = when (filter) {
-                                    SearchFilter.ALL -> strings.filterAll
-                                    SearchFilter.SONGS -> strings.filterSongs
-                                    SearchFilter.ARTISTS -> strings.filterArtists
-                                    SearchFilter.ALBUMS -> strings.filterAlbums
-                                    SearchFilter.COMMUNITY_PLAYLISTS -> strings.filterCommunityPlaylists
-                                    SearchFilter.FEATURED_PLAYLISTS -> strings.filterFeaturedPlaylists
-                                    SearchFilter.VIDEOS -> strings.filterVideos
-                                    SearchFilter.PODCASTS -> strings.filterPodcasts
-                                }
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        keyboardController?.hide()
-                                        viewModel.onFilterSelected(filter)
-                                    },
-                                    label = {
-                                        Text(
-                                            text = filterLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    shape = CircleShape,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = if (liquidGlass) {
-                                            LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = false)
-                                        } else {
-                                            cs.surfaceContainerLow
-                                        },
-                                        labelColor = cs.onSurfaceVariant,
-                                        selectedContainerColor = if (liquidGlass) {
-                                            LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = true)
-                                        } else {
-                                            cs.primaryContainer
-                                        },
-                                        selectedLabelColor = cs.onPrimaryContainer
-                                    ),
-                                    border = if (liquidGlass) {
-                                        LiquidGlassStyle.rimBorder(
-                                            isDark = isDarkTheme,
-                                            width = 0.9.dp,
-                                            strength = if (isSelected) 1.15f else 0.85f
-                                        )
-                                    } else {
-                                        FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = isSelected,
-                                            borderColor = cs.outlineVariant,
-                                            selectedBorderColor = Color.Transparent
-                                        )
-                                    }
-                                )
-                            }
-                        }
-
-                        // 3. Live Autocomplete Search Suggestions while typing
+                        // 2. Live Autocomplete Search Suggestions while typing
                         if (uiState.showSuggestions && uiState.suggestions.isNotEmpty() && uiState.query.isNotBlank()) {
                             LiveSuggestionsPanel(
                                 suggestions = uiState.suggestions.take(6),
@@ -521,7 +522,8 @@ fun SearchScreen(
                             uiState.errorMessage == null &&
                             !uiState.searchResults.isEmpty
                         if (!isResultsListMode) {
-                            Spacer(modifier = Modifier.height(headerClearanceDp))
+                            Spacer(modifier = Modifier.height(searchBarClearanceDp))
+                            filterChipsRow()
                         }
 
                         when {
@@ -630,10 +632,13 @@ fun SearchScreen(
                     state = resultsListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        top = headerClearanceDp,
+                        top = searchBarClearanceDp,
                         bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp
                     )
                 ) {
+                    item(key = "search_filter_chips", contentType = "filter_chips") {
+                        filterChipsRow()
+                    }
                     // Section 0: Top Result (musicCardShelfRenderer) in All tab framed in an M3 tonal Card
                     val topResult = results.topResult
 
@@ -998,7 +1003,9 @@ fun SearchScreen(
                         backdrop = searchBackdrop,
                         enabled = progressiveBlurTopBar,
                         solidFallbackColor = cs.background.copy(alpha = 0.96f),
-                        scrimTopAlpha = if (isDarkTheme) 0.68f else 0.56f,
+                        scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
+                        extraFadeHeight = 36.dp,
+                        blurRadius = 28.dp,
                         modifier = Modifier.align(Alignment.TopCenter)
                     ) {
                         floatingSearchHeader()
