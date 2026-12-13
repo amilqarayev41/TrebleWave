@@ -777,7 +777,7 @@ fun ProfileSettingsScreen(
             SettingsRowDivider()
 
             SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Tune,
+                icon = MaterialSymbolsRounded.GridView,
                 title = strings.progressiveBlurTopBarTitle,
                 subtitle = strings.progressiveBlurTopBarSubtitle,
                 checked = settings.progressiveBlurTopBarEnabled,

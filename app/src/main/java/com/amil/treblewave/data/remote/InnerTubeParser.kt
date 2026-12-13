@@ -2815,7 +2815,7 @@ object InnerTubeParser {
             .takeIf { it.isNotEmpty() }
     }
 
-    private fun extractAllResponsiveTrackItems(
+    fun extractAllResponsiveTrackItems(
         element: JsonElement?,
         fallbackArtist: String? = null,
         fallbackAlbum: String? = null,
@@ -3718,7 +3718,7 @@ object InnerTubeParser {
                         val vid = extractVideoId(renderer)
                         var isMatch = vid != null && vid in targetVideoIds
                         if (!isMatch && vid != null && normTargetTitle.isNotEmpty()) {
-                            val parsedRow = parseResponsiveTrackItem(renderer)
+                            val parsedRow = parseResponsiveListItem(renderer)
                             if (parsedRow != null) {
                                 val rowTitle = normalizeMeta(parsedRow.title)
                                 val rowArtist = normalizeMeta(parsedRow.cleanArtist)

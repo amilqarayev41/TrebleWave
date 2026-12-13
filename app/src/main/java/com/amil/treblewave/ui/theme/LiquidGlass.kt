@@ -870,6 +870,8 @@ fun ProgressiveBlurTopBarOverlay(
     enabled: Boolean = LocalProgressiveBlurTopBarEnabled.current,
     isDark: Boolean = LocalIsDarkTheme.current,
     solidBackgroundColor: Color = MaterialTheme.colorScheme.background,
+    solidFallbackColor: Color? = null,
+    scrimTopAlpha: Float? = null,
     extraFadeHeight: Dp = 20.dp,
     blurRadius: Dp = 18.dp,
     blurStrength: Float = 1f,
@@ -878,6 +880,8 @@ fun ProgressiveBlurTopBarOverlay(
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val clampedStrength = blurStrength.coerceIn(0f, 1f)
+    val effectiveSolidColor = solidFallbackColor ?: solidBackgroundColor
+    val effectiveTopScrimAlpha = scrimTopAlpha ?: if (isDark) 0.68f else 0.78f
     val canUseBackdropBlur = enabled &&
         clampedStrength > 0.01f &&
         backdrop != null &&
@@ -939,14 +943,14 @@ fun ProgressiveBlurTopBarOverlay(
                         // Soft vertical readability scrim (~65% black at top -> 0% transparent below bar)
                         if (clampedStrength > 0.01f) {
                             val topScrim = if (isDark) {
-                                Color.Black.copy(alpha = 0.68f * clampedStrength)
+                                Color.Black.copy(alpha = effectiveTopScrimAlpha * clampedStrength)
                             } else {
-                                cs.background.copy(alpha = 0.78f * clampedStrength)
+                                cs.background.copy(alpha = effectiveTopScrimAlpha * clampedStrength)
                             }
                             val midScrim = if (isDark) {
-                                Color.Black.copy(alpha = 0.42f * clampedStrength)
+                                Color.Black.copy(alpha = (effectiveTopScrimAlpha * 0.62f) * clampedStrength)
                             } else {
-                                cs.background.copy(alpha = 0.48f * clampedStrength)
+                                cs.background.copy(alpha = (effectiveTopScrimAlpha * 0.62f) * clampedStrength)
                             }
                             drawRect(
                                 brush = Brush.verticalGradient(
@@ -960,7 +964,7 @@ fun ProgressiveBlurTopBarOverlay(
                         drawContent()
                     }
                 } else {
-                    Modifier.background(solidBackgroundColor.copy(alpha = clampedStrength))
+                    Modifier.background(effectiveSolidColor.copy(alpha = clampedStrength))
                 }
             )
     ) {
