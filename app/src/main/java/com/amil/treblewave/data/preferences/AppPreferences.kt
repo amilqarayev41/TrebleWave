@@ -210,6 +210,7 @@ data class UserSettings(
     val edgeToEdgeNowPlayingArt: Boolean = true,
     val edgeToEdgePlaylistCover: Boolean = true,
     val liquidGlassEnabled: Boolean = false,
+    val progressiveBlurTopBarEnabled: Boolean = true,
     val animatedCoverArtEnabled: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
@@ -421,6 +422,7 @@ class AppPreferences(context: Context) {
             edgeToEdgeNowPlayingArt = prefs.getBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, true),
             edgeToEdgePlaylistCover = prefs.getBoolean(KEY_EDGE_TO_EDGE_PLAYLIST_COVER, true),
             liquidGlassEnabled = prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, false),
+            progressiveBlurTopBarEnabled = prefs.getBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, true),
             animatedCoverArtEnabled = prefs.getBoolean(KEY_ANIMATED_COVER_ART_ENABLED, false),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
@@ -472,6 +474,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, enforced.edgeToEdgeNowPlayingArt)
             .putBoolean(KEY_EDGE_TO_EDGE_PLAYLIST_COVER, enforced.edgeToEdgePlaylistCover)
             .putBoolean(KEY_LIQUID_GLASS_ENABLED, enforced.liquidGlassEnabled)
+            .putBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, enforced.progressiveBlurTopBarEnabled)
             .putBoolean(KEY_ANIMATED_COVER_ART_ENABLED, enforced.animatedCoverArtEnabled)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
@@ -525,6 +528,8 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(edgeToEdgePlaylistCover = enabled) }
     fun setLiquidGlassEnabled(enabled: Boolean) =
         updateSettings { it.copy(liquidGlassEnabled = enabled) }
+    fun setProgressiveBlurTopBarEnabled(enabled: Boolean) =
+        updateSettings { it.copy(progressiveBlurTopBarEnabled = enabled) }
     fun setAnimatedCoverArtEnabled(enabled: Boolean) =
         updateSettings { it.copy(animatedCoverArtEnabled = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
@@ -642,6 +647,7 @@ class AppPreferences(context: Context) {
                 put("edgeToEdgeNowPlayingArt", s.edgeToEdgeNowPlayingArt)
                 put("edgeToEdgePlaylistCover", s.edgeToEdgePlaylistCover)
                 put("liquidGlassEnabled", s.liquidGlassEnabled)
+                put("progressiveBlurTopBarEnabled", s.progressiveBlurTopBarEnabled)
                 put("animatedCoverArtEnabled", s.animatedCoverArtEnabled)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
@@ -744,6 +750,8 @@ class AppPreferences(context: Context) {
                 ?: current.edgeToEdgePlaylistCover,
             liquidGlassEnabled = settingsObj["liquidGlassEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.liquidGlassEnabled,
+            progressiveBlurTopBarEnabled = settingsObj["progressiveBlurTopBarEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.progressiveBlurTopBarEnabled,
             animatedCoverArtEnabled = settingsObj["animatedCoverArtEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.animatedCoverArtEnabled,
             appLanguage = AppLanguage.fromCodeOrDefault(
@@ -804,6 +812,7 @@ class AppPreferences(context: Context) {
         private const val KEY_EDGE_TO_EDGE_NOW_PLAYING_ART = "edge_to_edge_now_playing_art"
         private const val KEY_EDGE_TO_EDGE_PLAYLIST_COVER = "edge_to_edge_playlist_cover"
         private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+        private const val KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED = "progressive_blur_top_bar_enabled"
         private const val KEY_ANIMATED_COVER_ART_ENABLED = "animated_cover_art_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"

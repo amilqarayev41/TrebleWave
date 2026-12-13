@@ -376,9 +376,19 @@ class PlayerConnection(
         startPlaybackAtQueueIndex(targetIndex = 0, resetShuffleIfNotPreserved = false)
     }
 
+    private fun isCurrentlyPlayingOrIntended(): Boolean {
+        val mediaController = controller
+        return if (isResolvingTrack) {
+            _uiState.value.isPlaying
+        } else {
+            mediaController?.playWhenReady == true || _uiState.value.isPlaying
+        }
+    }
+
     private fun startPlaybackAtQueueIndex(
         targetIndex: Int,
-        resetShuffleIfNotPreserved: Boolean = false
+        resetShuffleIfNotPreserved: Boolean = false,
+        autoPlay: Boolean = true
     ) {
         if (targetIndex !in activeQueue.indices) return
         val likedSnapshot = knownLikedIds
@@ -409,7 +419,7 @@ class PlayerConnection(
         activeCommandJob?.cancel()
         lastSeekAtMs = 0L
         isResolvingTrack = true
-        isInitialTrackStart = true
+        isInitialTrackStart = autoPlay
         expectedMediaId = targetTrack.videoId
 
         // Pause any previous ExoPlayer stream immediately so old audio never bleeds through
@@ -420,10 +430,10 @@ class PlayerConnection(
                 currentTrack = targetTrack,
                 queue = activeQueue.toList(),
                 currentQueueIndex = targetIndex,
-                isPlaying = true,
+                isPlaying = autoPlay,
                 positionMs = 0L,
                 durationMs = (targetTrack.durationSeconds ?: 0) * 1000L,
-                isBuffering = true,
+                isBuffering = autoPlay,
                 hasNext = targetIndex < activeQueue.lastIndex || it.autoplayEnabled,
                 hasPrevious = targetIndex > 0,
                 shuffleEnabled = if (resetShuffleIfNotPreserved) false else it.shuffleEnabled,
@@ -431,7 +441,7 @@ class PlayerConnection(
             )
         }
 
-        if (onTrackPlayed != null && !targetTrack.isLocalFile) {
+        if (autoPlay && onTrackPlayed != null && !targetTrack.isLocalFile) {
             scope.launch(Dispatchers.IO) {
                 runCatching { onTrackPlayed.invoke(targetTrack) }
             }
@@ -488,7 +498,12 @@ class PlayerConnection(
             isResolvingTrack = false
             mediaController.setMediaItems(mediaItems, targetIndex, 0L)
             mediaController.prepare()
-            mediaController.play()
+            if (autoPlay) {
+                mediaController.play()
+            } else {
+                mediaController.pause()
+                _uiState.update { it.copy(isPlaying = false, isBuffering = false) }
+            }
 
             // If we are at the end of the queue and autoplay is enabled, pre-append radio tracks
             if (_uiState.value.autoplayEnabled && targetIndex >= activeQueue.lastIndex) {
@@ -499,7 +514,7 @@ class PlayerConnection(
 
     fun togglePlayPause() {
         val mediaController = controller ?: return
-        val shouldPause = isResolvingTrack ||
+        val shouldPause = (isResolvingTrack && _uiState.value.isPlaying) ||
             (mediaController.playWhenReady &&
                 mediaController.playbackState != Player.STATE_IDLE &&
                 mediaController.playbackState != Player.STATE_ENDED)
@@ -537,48 +552,85 @@ class PlayerConnection(
 
     fun skipToNext() {
         if (activeQueue.isEmpty()) return
+        val keepPlaying = isCurrentlyPlayingOrIntended()
         if (_uiState.value.repeatMode == Player.REPEAT_MODE_ONE || controller?.repeatMode == Player.REPEAT_MODE_ONE) {
             controller?.repeatMode = Player.REPEAT_MODE_ALL
             _uiState.update { it.copy(repeatMode = Player.REPEAT_MODE_ALL) }
         }
         val nextIndex = currentQueueIndex + 1
         if (nextIndex in activeQueue.indices) {
-            startPlaybackAtQueueIndex(targetIndex = nextIndex)
+            startPlaybackAtQueueIndex(targetIndex = nextIndex, autoPlay = keepPlaying)
         } else if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL && activeQueue.isNotEmpty()) {
-            startPlaybackAtQueueIndex(targetIndex = 0)
+            startPlaybackAtQueueIndex(targetIndex = 0, autoPlay = keepPlaying)
         } else if (_uiState.value.autoplayEnabled) {
             val seed = activeQueue.lastOrNull() ?: _uiState.value.currentTrack ?: return
-            startRadio(seedTrack = seed, jumpToFirstNewRadioTrack = true)
+            startRadio(seedTrack = seed, jumpToFirstNewRadioTrack = true, autoPlayOnJump = keepPlaying)
         }
     }
 
+    /**
+     * Button skip-to-previous behavior:
+     * - If played > 5 seconds (or at start of queue), restarts the current song from 0:00.
+     * - If played <= 5 seconds and a previous track exists, goes to the previous track.
+     * Always preserves paused state when playback is currently paused.
+     */
     fun skipToPrevious() {
         val mediaController = controller ?: return
+        val keepPlaying = isCurrentlyPlayingOrIntended()
         val livePos = if (isResolvingTrack) 0L else mediaController.currentPosition
-        if (livePos > 3_000L || currentQueueIndex <= 0) {
-            lastSeekTargetMs = 0L
-            lastSeekAtMs = System.currentTimeMillis()
-            val needsBuffer = !isResolvingTrack && mediaController.playbackState != Player.STATE_READY
-            _uiState.update {
-                it.copy(
-                    errorMessage = null,
-                    positionMs = 0L,
-                    isPlaying = true,
-                    isBuffering = isResolvingTrack || needsBuffer
-                )
-            }
-            if (!isResolvingTrack) {
-                mediaController.seekTo(0L)
+        if (livePos > 5_000L || currentQueueIndex <= 0) {
+            restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
+        } else {
+            val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
+            startPlaybackAtQueueIndex(targetIndex = prevIndex, autoPlay = keepPlaying)
+        }
+    }
+
+    /**
+     * Direct horizontal-swipe skip-to-previous behavior (Now Playing & Mini-Player):
+     * Always goes directly to the previous track regardless of current playback position,
+     * preserving paused state if playback is currently paused.
+     */
+    fun skipToPreviousDirect() {
+        val mediaController = controller ?: return
+        val keepPlaying = isCurrentlyPlayingOrIntended()
+        if (currentQueueIndex > 0) {
+            val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
+            startPlaybackAtQueueIndex(targetIndex = prevIndex, autoPlay = keepPlaying)
+        } else if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL && activeQueue.size > 1) {
+            startPlaybackAtQueueIndex(targetIndex = activeQueue.lastIndex, autoPlay = keepPlaying)
+        } else {
+            restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
+        }
+    }
+
+    private fun restartCurrentTrackPreservingPlayState(
+        mediaController: MediaController,
+        keepPlaying: Boolean
+    ) {
+        lastSeekTargetMs = 0L
+        lastSeekAtMs = System.currentTimeMillis()
+        val needsBuffer = keepPlaying && !isResolvingTrack && mediaController.playbackState != Player.STATE_READY
+        _uiState.update {
+            it.copy(
+                errorMessage = null,
+                positionMs = 0L,
+                isPlaying = keepPlaying,
+                isBuffering = (isResolvingTrack && keepPlaying) || needsBuffer
+            )
+        }
+        if (!isResolvingTrack) {
+            mediaController.seekTo(0L)
+            if (keepPlaying) {
                 if (mediaController.playbackState == Player.STATE_IDLE ||
                     mediaController.playbackState == Player.STATE_ENDED
                 ) {
                     mediaController.prepare()
                 }
                 mediaController.play()
+            } else {
+                mediaController.pause()
             }
-        } else {
-            val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
-            startPlaybackAtQueueIndex(targetIndex = prevIndex)
         }
     }
 
@@ -882,7 +934,11 @@ class PlayerConnection(
         }
     }
 
-    fun startRadio(seedTrack: Track, jumpToFirstNewRadioTrack: Boolean = false) {
+    fun startRadio(
+        seedTrack: Track,
+        jumpToFirstNewRadioTrack: Boolean = false,
+        autoPlayOnJump: Boolean = true
+    ) {
         if (seedTrack.isLocalFile) {
             if (!jumpToFirstNewRadioTrack) {
                 playTrack(seedTrack, listOf(seedTrack))
@@ -908,7 +964,7 @@ class PlayerConnection(
             val firstNewIndex = activeQueue.size
             appendTracksToQueueInternal(radioTracks)
             if (jumpToFirstNewRadioTrack && firstNewIndex in activeQueue.indices) {
-                startPlaybackAtQueueIndex(targetIndex = firstNewIndex)
+                startPlaybackAtQueueIndex(targetIndex = firstNewIndex, autoPlay = autoPlayOnJump)
             }
         }
     }

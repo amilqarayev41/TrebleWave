@@ -40,6 +40,8 @@ data class ArtistPage(
     val albumsParams: String? = null,
     val singlesBrowseId: String? = null,
     val singlesParams: String? = null,
+    val topSongsBrowseId: String? = null,
+    val topSongsParams: String? = null,
     val similarArtists: List<ArtistItem> = emptyList()
 ) {
     val highResBannerUrl: String?

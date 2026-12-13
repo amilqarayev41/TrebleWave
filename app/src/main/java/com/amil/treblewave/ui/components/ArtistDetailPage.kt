@@ -8,19 +8,25 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -80,6 +88,8 @@ import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
@@ -92,7 +102,7 @@ import kotlinx.coroutines.CancellationException
 val LocalArtistDiscographyFetcher =
     staticCompositionLocalOf<(suspend (browseId: String, params: String?, artistName: String?) -> List<Playlist>)? > { null }
 
-private data class FullDiscographyRequest(
+data class FullDiscographyRequest(
     val title: String,
     val initialItems: List<Playlist>,
     val browseId: String?,
@@ -118,8 +128,12 @@ fun ArtistDetailPage(
     onToggleSubscribe: (() -> Unit)? = null,
     onShuffleTopSongs: ((List<Track>) -> Unit)? = null,
     onStartArtistRadio: ((Track) -> Unit)? = null,
+    onOpenFullDiscography: ((FullDiscographyRequest) -> Unit)? = null,
     sharedArtworkKey: String? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -150,8 +164,32 @@ fun ArtistDetailPage(
 
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
     val pageBackdrop = rememberLiquidGlassBackdropState()
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset
+    )
+    LaunchedEffect(listState, onScrollPositionChanged) {
+        if (onScrollPositionChanged != null) {
+            androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                if (!scrolling) {
+                    onScrollPositionChanged(
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset
+                    )
+                }
+            }
+        }
+    }
+    DisposableEffect(listState, onScrollPositionChanged) {
+        onDispose {
+            onScrollPositionChanged?.invoke(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
+        }
+    }
     val density = LocalDensity.current
     val collapseThresholdPx = with(density) { 230.dp.toPx() }
     val isBarCollapsed by remember(listState, collapseThresholdPx) {
@@ -245,7 +283,7 @@ fun ArtistDetailPage(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass),
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     item(key = "artist_banner_header", contentType = "header") {
@@ -513,36 +551,70 @@ fun ArtistDetailPage(
                     }
 
                     if (topSongs.isNotEmpty()) {
-                        item(key = "top_songs_header", contentType = "section_title") {
-                            Text(
-                                text = strings.artistTopSongs,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = cs.onSurface,
-                                modifier = Modifier.padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = 20.dp,
-                                    bottom = 8.dp
+                        item(key = "top_songs_section", contentType = "top_songs_shelf") {
+                            val topSongColumns = remember(topSongs) {
+                                topSongs.take(20).chunked(5)
+                            }
+                            val topSongsRowState = rememberLazyListState()
+                            val topSongsSnapFling = rememberSnapFlingBehavior(
+                                lazyListState = topSongsRowState,
+                                snapPosition = SnapPosition.Start
+                            )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = strings.artistTopSongs,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 20.dp,
+                                        bottom = 8.dp
+                                    )
                                 )
-                            )
-                        }
-
-                        itemsIndexed(
-                            items = topSongs,
-                            key = { _, track -> "artist_song_${track.videoId}" },
-                            contentType = { _, _ -> "track_row" }
-                        ) { index, track ->
-                            TrackListItem(
-                                track = track,
-                                trackNumber = index + 1,
-                                isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                showDivider = false,
-                                onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
-                                onToggleLike = onToggleLike,
-                                onToggleDownload = onToggleDownload,
-                                downloadProgress = downloadProgressMap[track.videoId]
-                            )
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val colWidth = if (topSongColumns.size > 1) {
+                                        maxWidth * 0.89f
+                                    } else {
+                                        maxWidth
+                                    }
+                                    val trailingSnapPadding = if (topSongColumns.size > 1) {
+                                        (maxWidth - colWidth).coerceAtLeast(16.dp)
+                                    } else {
+                                        0.dp
+                                    }
+                                    LazyRow(
+                                        state = topSongsRowState,
+                                        flingBehavior = topSongsSnapFling,
+                                        contentPadding = PaddingValues(end = trailingSnapPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = topSongColumns,
+                                            key = { colIdx, col -> "artist_top_col_${colIdx}_${col.firstOrNull()?.videoId}" },
+                                            contentType = { _, _ -> "top_songs_col" }
+                                        ) { colIdx, columnTracks ->
+                                            Column(modifier = Modifier.width(colWidth)) {
+                                                columnTracks.forEachIndexed { rowIdx, track ->
+                                                    val rank = colIdx * 5 + rowIdx + 1
+                                                    TrackListItem(
+                                                        track = track,
+                                                        trackNumber = rank,
+                                                        isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                        showDivider = false,
+                                                        onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
+                                                        onToggleLike = onToggleLike,
+                                                        onToggleDownload = onToggleDownload,
+                                                        downloadProgress = downloadProgressMap[track.videoId],
+                                                        endPadding = if (topSongColumns.size > 1) 0.dp else 16.dp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -553,12 +625,17 @@ fun ArtistDetailPage(
                                 items = albums,
                                 onAlbumClick = onAlbumClick,
                                 onShowAllClick = {
-                                    fullDiscographyRequest = FullDiscographyRequest(
+                                    val req = FullDiscographyRequest(
                                         title = strings.tabAlbums,
                                         initialItems = albums,
                                         browseId = artistPage.albumsBrowseId,
                                         params = artistPage.albumsParams
                                     )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
+                                    }
                                 }
                             )
                         }
@@ -571,12 +648,17 @@ fun ArtistDetailPage(
                                 items = singlesAndEps,
                                 onAlbumClick = onAlbumClick,
                                 onShowAllClick = {
-                                    fullDiscographyRequest = FullDiscographyRequest(
+                                    val req = FullDiscographyRequest(
                                         title = strings.artistSingles,
                                         initialItems = singlesAndEps,
                                         browseId = artistPage.singlesBrowseId,
                                         params = artistPage.singlesParams
                                     )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
+                                    }
                                 }
                             )
                         }
@@ -599,7 +681,7 @@ fun ArtistDetailPage(
             }
         }
 
-        // Floating circular Back & Share controls transitioning smoothly into a collapsible sticky top bar
+        // Floating circular Back & Share controls transitioning smoothly into a progressive blur sticky top bar
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = if (liquidGlass) {
             if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
@@ -607,59 +689,21 @@ fun ArtistDetailPage(
             lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         }
         val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(cs.background.copy(alpha = (if (liquidGlass) 0.72f else 0.94f) * collapsedBarAlpha))
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        ProgressiveBlurTopBarOverlay(
+            backdrop = pageBackdrop,
+            enabled = progressiveBlurTopBar,
+            isDark = isDarkTheme,
+            solidBackgroundColor = cs.background,
+            blurStrength = collapsedBarAlpha,
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
                 modifier = Modifier
-                    .size(42.dp)
-                    .then(
-                        if (liquidGlass) {
-                            Modifier.liquidGlassPill(
-                                shape = CircleShape,
-                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                isDark = isDarkTheme,
-                                backdrop = pageBackdrop,
-                                cornerRadius = 21.dp,
-                                tintColor = cornerBtnTint
-                            )
-                        } else {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = buttonBgAlpha))
-                        }
-                    )
-                    .clickable(onClick = onBack)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = buttonIconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Text(
-                text = artistPage?.name ?: strings.labelArtist,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp)
-                    .graphicsLayer { alpha = collapsedBarAlpha }
-            )
-
-            if (artistPage != null) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -680,14 +724,59 @@ fun ArtistDetailPage(
                                     .background(Color.Black.copy(alpha = buttonBgAlpha))
                             }
                         )
-                        .clickable { shareArtist() }
+                        .clickable(onClick = onBack)
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.Share,
-                        contentDescription = strings.menuShare,
+                        imageVector = MaterialSymbolsRounded.ArrowBack,
+                        contentDescription = "Back",
                         tint = buttonIconTint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
+                }
+
+                Text(
+                    text = artistPage?.name ?: strings.labelArtist,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer { alpha = collapsedBarAlpha }
+                )
+
+                if (artistPage != null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = CircleShape,
+                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                        isDark = isDarkTheme,
+                                        backdrop = pageBackdrop,
+                                        cornerRadius = 21.dp,
+                                        tintColor = cornerBtnTint
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                }
+                            )
+                            .clickable { shareArtist() }
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Share,
+                            contentDescription = strings.menuShare,
+                            tint = buttonIconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -868,23 +957,59 @@ private fun SimilarArtistsCarouselSection(
 }
 
 @Composable
-private fun FullDiscographyView(
+fun FullDiscographyView(
     artistName: String,
     request: FullDiscographyRequest,
     onClose: () -> Unit,
-    onAlbumClick: (Playlist) -> Unit
+    onAlbumClick: (Playlist) -> Unit,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: ((Int, Int) -> Unit)? = null,
+    onItemsLoaded: ((List<Playlist>) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     val fetcher = LocalArtistDiscographyFetcher.current
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
+    val discographyLiquidGlass = LocalLiquidGlassEnabled.current
+    val discographyDark = LocalIsDarkTheme.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val discoBackdrop = rememberLiquidGlassBackdropState()
 
     BackHandler(onBack = onClose)
 
-    var items by remember(request) { mutableStateOf(request.initialItems) }
-    var isLoadingMore by remember(request) { mutableStateOf(request.browseId != null && fetcher != null) }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset
+    )
+    LaunchedEffect(gridState, onScrollPositionChanged) {
+        if (onScrollPositionChanged != null) {
+            androidx.compose.runtime.snapshotFlow { gridState.isScrollInProgress }.collect { scrolling ->
+                if (!scrolling) {
+                    onScrollPositionChanged(
+                        gridState.firstVisibleItemIndex,
+                        gridState.firstVisibleItemScrollOffset
+                    )
+                }
+            }
+        }
+    }
+    DisposableEffect(gridState, onScrollPositionChanged) {
+        onDispose {
+            onScrollPositionChanged?.invoke(
+                gridState.firstVisibleItemIndex,
+                gridState.firstVisibleItemScrollOffset
+            )
+        }
+    }
 
-    LaunchedEffect(request, fetcher) {
+    var items by remember(request.title, request.browseId, request.params) { mutableStateOf(request.initialItems) }
+    var isLoadingMore by remember(request.title, request.browseId, request.params) {
+        mutableStateOf(request.browseId != null && fetcher != null)
+    }
+
+    LaunchedEffect(request.title, request.browseId, request.params, fetcher) {
         val browseId = request.browseId
         if (browseId != null && fetcher != null) {
             isLoadingMore = true
@@ -894,6 +1019,7 @@ private fun FullDiscographyView(
             if (fetched.isNotEmpty()) {
                 val merged = (fetched + request.initialItems).distinctBy { it.playlistId }
                 items = merged
+                onItemsLoaded?.invoke(merged)
             }
             isLoadingMore = false
         } else {
@@ -901,87 +1027,28 @@ private fun FullDiscographyView(
         }
     }
 
-    Column(
-        modifier = Modifier
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarClearance = statusBarTop + 66.dp
+
+    Box(
+        modifier = modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val discographyLiquidGlass = LocalLiquidGlassEnabled.current
-            val discographyDark = LocalIsDarkTheme.current
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(42.dp)
-                    .then(
-                        if (discographyLiquidGlass) {
-                            Modifier.liquidGlassPill(
-                                shape = CircleShape,
-                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, discographyDark),
-                                isDark = discographyDark
-                            )
-                        } else {
-                            Modifier.clip(CircleShape)
-                        }
-                    )
-                    .clickable(onClick = onClose)
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = request.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (artistName.isNotBlank()) {
-                    Text(
-                        text = artistName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (isLoadingMore) {
-            LinearProgressIndicator(
-                color = cs.primary,
-                trackColor = cs.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-            )
-        }
-
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(2),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 12.dp,
+                top = topBarClearance + 10.dp,
                 bottom = floatingBottomInset + 24.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(discoBackdrop, enabled = discographyLiquidGlass || progressiveBlurTopBar)
         ) {
             gridItems(
                 items = items,
@@ -1025,6 +1092,85 @@ private fun FullDiscographyView(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+        }
+
+        ProgressiveBlurTopBarOverlay(
+            backdrop = discoBackdrop,
+            enabled = progressiveBlurTopBar,
+            isDark = discographyDark,
+            solidBackgroundColor = cs.background,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .then(
+                                if (discographyLiquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = CircleShape,
+                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, discographyDark),
+                                        isDark = discographyDark,
+                                        backdrop = discoBackdrop,
+                                        cornerRadius = 21.dp,
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, discographyDark)
+                                    )
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
+                            )
+                            .clickable(onClick = onClose)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = request.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (artistName.isNotBlank()) {
+                            Text(
+                                text = artistName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (isLoadingMore) {
+                    LinearProgressIndicator(
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
                 }
             }
         }

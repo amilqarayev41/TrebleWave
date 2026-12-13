@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -231,7 +233,7 @@ fun TrackListItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 4.dp),
+                    .padding(end = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
@@ -285,7 +287,7 @@ fun TrackListItem(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(end = 4.dp)
+                            modifier = Modifier.padding(start = 2.dp, end = 6.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (pct > 1f) {
@@ -320,7 +322,7 @@ fun TrackListItem(
                             contentDescription = "Downloaded offline",
                             tint = cs.primary,
                             modifier = Modifier
-                                .padding(end = 4.dp)
+                                .padding(start = 2.dp, end = 6.dp)
                                 .size(18.dp)
                         )
                     }
@@ -382,6 +384,9 @@ fun TrackOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp),
         shape = sheetShape,
         containerColor = if (liquidGlass) {
             com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
@@ -391,6 +396,10 @@ fun TrackOptionsBottomSheet(
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlass,
+            isDark = isDark
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -402,7 +411,8 @@ fun TrackOptionsBottomSheet(
                     }
                 )
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier

@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -156,11 +157,18 @@ import com.amil.treblewave.ui.screens.library.LibraryViewModel
 import com.amil.treblewave.ui.screens.profile.ProfileSettingsScreen
 import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalModalBackdropBlurController
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ModalBlurController
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
@@ -618,6 +626,7 @@ fun YtmNavHost(
 
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
     val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
+    val modalBlurController = remember { ModalBlurController() }
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -638,7 +647,9 @@ fun YtmNavHost(
             LocalSharedTransitionScope provides this,
             LocalAppStrings provides appStrings,
             LocalLiquidGlassEnabled provides userSettings.liquidGlassEnabled,
-            LocalLiquidGlassBackdrop provides liquidGlassBackdrop
+            LocalProgressiveBlurTopBarEnabled provides userSettings.progressiveBlurTopBarEnabled,
+            LocalLiquidGlassBackdrop provides liquidGlassBackdrop,
+            LocalModalBackdropBlurController provides modalBlurController
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
@@ -1072,7 +1083,31 @@ fun YtmNavHost(
                 )
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val modalBlurDp by animateDpAsState(
+                targetValue = if (
+                    userSettings.liquidGlassEnabled &&
+                    modalBlurController.activeModalCount > 0 &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ) {
+                    14.dp
+                } else {
+                    0.dp
+                },
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "root_modal_backdrop_blur"
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.2.dp) {
+                            Modifier.blur(radius = modalBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
                 val screenWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                 val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
@@ -1295,6 +1330,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
         PlayerContainerActions(
             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
             onSkipPrevious = appContainer.playerConnection::skipToPrevious,
+            onSwipePrevious = appContainer.playerConnection::skipToPreviousDirect,
             onSkipNext = appContainer.playerConnection::skipToNext,
             onSeekTo = appContainer.playerConnection::seekTo,
             onDismissError = appContainer.playerConnection::clearError,
@@ -1838,15 +1874,20 @@ private fun AddToPlaylistBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp),
         shape = sheetShape,
         containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
+        ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier

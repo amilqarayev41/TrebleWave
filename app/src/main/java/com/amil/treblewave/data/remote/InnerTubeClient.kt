@@ -493,14 +493,21 @@ class InnerTubeClient(
     ): JsonObject = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
 
-        suspend fun executeYtm(endpoint: String, params: String?): JsonObject {
+        suspend fun executeYtm(
+            endpoint: String,
+            params: String? = null,
+            asRemoveLikeParamsKey: Boolean = false
+        ): JsonObject {
+            val visitor = authManager.currentVisitorData
             val url = "$YTM_BASE_URL/$endpoint?prettyPrint=false"
             val payload = buildJsonObject {
-                put("context", buildWebRemixContext(includeAuth = true))
+                put("context", buildWebRemixContext(includeAuth = true, visitorDataOverride = visitor))
                 putJsonObject("target") {
                     put("videoId", cleanId)
                 }
-                params?.takeIf { it.isNotBlank() }?.let { put("params", it) }
+                params?.takeIf { it.isNotBlank() }?.let {
+                    put(if (asRemoveLikeParamsKey) "removeLikeParams" else "params", it)
+                }
             }
             val resp = postJson(
                 url = url,
@@ -508,7 +515,8 @@ class InnerTubeClient(
                 userAgent = WEB_REMIX_USER_AGENT,
                 clientNameId = "67",
                 clientVersion = WEB_REMIX_VERSION,
-                includeAuth = true
+                includeAuth = true,
+                visitorDataOverride = visitor
             )
             if (resp["error"] != null) {
                 throw IOException("InnerTube $endpoint rejected: ${resp["error"]}")
@@ -516,7 +524,11 @@ class InnerTubeClient(
             return resp
         }
 
-        suspend fun executeYtWeb(endpoint: String, params: String?): JsonObject {
+        suspend fun executeYtWeb(
+            endpoint: String,
+            params: String? = null
+        ): JsonObject {
+            val visitor = authManager.currentVisitorData
             val url = "$YT_BASE_URL/$endpoint?prettyPrint=false"
             val payload = buildJsonObject {
                 put("context", buildYoutubeWebContext(includeAuth = true))
@@ -531,12 +543,18 @@ class InnerTubeClient(
                 userAgent = WEB_REMIX_USER_AGENT,
                 clientNameId = "1",
                 clientVersion = YT_WEB_VERSION,
-                includeAuth = true
+                includeAuth = true,
+                visitorDataOverride = visitor
             )
             if (resp["error"] != null) {
                 throw IOException("YouTube WEB $endpoint rejected: ${resp["error"]}")
             }
             return resp
+        }
+
+        fun hasServerConfirmation(resp: JsonObject): Boolean {
+            val actions = resp["actions"] as? JsonArray
+            return actions != null && actions.isNotEmpty()
         }
 
         if (isLiked) {
@@ -548,40 +566,65 @@ class InnerTubeClient(
             }
         }
 
-        // Removing like: always execute clean YTM like/removelike (without stale params) AND
-        // standard YouTube WEB like/removelike, plus target-matched removeLikeParams if available.
+        // Removing like:
+        // 1. Fire clean YTM like/removelike immediately (exact WEB_REMIX payload used by music.youtube.com)
+        // 2. If server returned no confirmation actions or failed, refresh session config and retry
+        // 3. Also submit server removeLikeParams (when provided) and YT WEB like/removelike fallback
         var lastError: Throwable? = null
-        var successResp: JsonObject? = null
+        var confirmedResp: JsonObject? = null
+        var anyResp: JsonObject? = null
 
         val ytmClean = runCatching { executeYtm("like/removelike", null) }
         if (ytmClean.isSuccess) {
-            successResp = ytmClean.getOrThrow()
+            val resp = ytmClean.getOrThrow()
+            anyResp = resp
+            if (hasServerConfirmation(resp)) confirmedResp = resp
         } else {
             lastError = ytmClean.exceptionOrNull()
-            syncAuthenticatedSessionConfig(forceRefresh = true)
-            val ytmCleanRetry = runCatching { executeYtm("like/removelike", null) }
-            if (ytmCleanRetry.isSuccess) {
-                successResp = ytmCleanRetry.getOrThrow()
+        }
+
+        if (confirmedResp == null) {
+            runCatching { syncAuthenticatedSessionConfig(forceRefresh = true) }
+            val ytmRetry = runCatching { executeYtm("like/removelike", null) }
+            if (ytmRetry.isSuccess) {
+                val resp = ytmRetry.getOrThrow()
+                if (anyResp == null) anyResp = resp
+                if (hasServerConfirmation(resp)) confirmedResp = resp
             } else {
-                lastError = ytmCleanRetry.exceptionOrNull()
+                lastError = ytmRetry.exceptionOrNull()
             }
         }
 
         if (!removeLikeParams.isNullOrBlank()) {
-            val ytmWithParams = runCatching { executeYtm("like/removelike", removeLikeParams) }
-            if (ytmWithParams.isSuccess && successResp == null) {
-                successResp = ytmWithParams.getOrThrow()
+            val ytmWithParams = runCatching { executeYtm("like/removelike", removeLikeParams, asRemoveLikeParamsKey = false) }
+            if (ytmWithParams.isSuccess) {
+                val resp = ytmWithParams.getOrThrow()
+                if (anyResp == null) anyResp = resp
+                if (hasServerConfirmation(resp)) confirmedResp = resp
+            }
+            if (confirmedResp == null) {
+                val ytmWithKey = runCatching { executeYtm("like/removelike", removeLikeParams, asRemoveLikeParamsKey = true) }
+                if (ytmWithKey.isSuccess) {
+                    val resp = ytmWithKey.getOrThrow()
+                    if (anyResp == null) anyResp = resp
+                    if (hasServerConfirmation(resp)) confirmedResp = resp
+                }
             }
         }
 
-        val ytWebClean = runCatching { executeYtWeb("like/removelike", null) }
-        if (ytWebClean.isSuccess && successResp == null) {
-            successResp = ytWebClean.getOrThrow()
-        } else if (ytWebClean.isFailure) {
-            lastError = ytWebClean.exceptionOrNull()
+        if (confirmedResp == null) {
+            val ytWebClean = runCatching { executeYtWeb("like/removelike", removeLikeParams) }
+            if (ytWebClean.isSuccess) {
+                val resp = ytWebClean.getOrThrow()
+                if (anyResp == null) anyResp = resp
+                if (hasServerConfirmation(resp)) confirmedResp = resp
+            } else {
+                lastError = ytWebClean.exceptionOrNull()
+            }
         }
 
-        if (successResp != null) return@withContext successResp
+        if (confirmedResp != null) return@withContext confirmedResp
+        if (anyResp != null) return@withContext anyResp
 
         val indifferentAttempt = runCatching { executeYtm("like/indifferent", null) }
         if (indifferentAttempt.isSuccess) return@withContext indifferentAttempt.getOrThrow()

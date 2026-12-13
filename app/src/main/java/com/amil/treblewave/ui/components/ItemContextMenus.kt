@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -140,6 +143,9 @@ fun CollectionOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = if (liquidGlass) {
             com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
@@ -149,11 +155,16 @@ fun CollectionOptionsBottomSheet(
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlass,
+            isDark = isDark
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -231,7 +242,7 @@ fun CollectionOptionsBottomSheet(
             }
             if (hasDownloadedTracks && onDeleteDownloadedCollection != null) {
                 ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Delete,
+                    icon = MaterialSymbolsRounded.FileDownloadOff,
                     label = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
                     tint = MaterialTheme.colorScheme.error,
                     onClick = onDeleteDownloadedCollection
@@ -288,6 +299,9 @@ fun ArtistOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = if (liquidGlass) {
             com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
@@ -297,11 +311,16 @@ fun ArtistOptionsBottomSheet(
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlass,
+            isDark = isDark
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -472,22 +491,6 @@ fun EditPlaylistDetailsDialog(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(cs.primaryContainer.copy(alpha = 0.94f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.AddPhotoAlternate,
-                            contentDescription = "Change cover",
-                            tint = cs.onPrimaryContainer,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
                 }
 
                 FilledTonalButton(
@@ -510,26 +513,99 @@ fun EditPlaylistDetailsDialog(
                     )
                 }
 
-                OutlinedTextField(
-                    value = titleText,
-                    onValueChange = { titleText = it },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    colors = opaqueDialogTextFieldColors(),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                val isDarkDialog = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+                val liquidGlassDialog = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
+                val fieldBg = if (liquidGlassDialog) {
+                    if (isDarkDialog) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                } else {
+                    cs.surfaceContainerLowest
+                }
+                val fieldBorderColor = if (liquidGlassDialog) {
+                    if (isDarkDialog) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
+                } else {
+                    cs.outlineVariant
+                }
 
-                OutlinedTextField(
-                    value = descriptionText,
-                    onValueChange = { descriptionText = it },
-                    minLines = 2,
-                    maxLines = 4,
-                    label = { Text("Description") },
-                    colors = opaqueDialogTextFieldColors(),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Name",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = fieldBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, fieldBorderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            if (titleText.isEmpty()) {
+                                Text(
+                                    text = "Playlist name",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.65f)
+                                )
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = titleText,
+                                onValueChange = { titleText = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Description",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = fieldBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, fieldBorderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            if (descriptionText.isEmpty()) {
+                                Text(
+                                    text = "Add a description",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.65f)
+                                )
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = descriptionText,
+                                onValueChange = { descriptionText = it },
+                                minLines = 2,
+                                maxLines = 4,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             }
         },
         actions = {

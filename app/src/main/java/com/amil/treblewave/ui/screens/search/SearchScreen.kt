@@ -17,15 +17,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +78,7 @@ import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
+import com.amil.treblewave.ui.components.FullDiscographyView
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.components.pressableLongClickable
@@ -86,6 +91,8 @@ import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
@@ -112,6 +119,7 @@ fun SearchScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
+    val resultsListState = rememberLazyListState()
 
     // Double-tapping the Search bottom nav button automatically focuses the search bar & shows keyboard
     LaunchedEffect(retapTrigger) {
@@ -128,6 +136,8 @@ fun SearchScreen(
             when (detail) {
                 is SearchDetailDestination.Artist -> "search_artist_${detail.artistItem.artistId}"
                 is SearchDetailDestination.Album -> "search_album_${detail.albumItem.playlistId}"
+                is SearchDetailDestination.Discography ->
+                    "search_disco_${detail.artistName}_${detail.request.title}_${detail.request.browseId}"
                 null -> "search_main"
             }
         },
@@ -170,6 +180,7 @@ fun SearchScreen(
                         thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
                     )
                 } ?: activeDetail.artistItem
+                val artistId = activeDetail.artistItem.artistId
                 ArtistDetailPage(
                     artistPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
@@ -186,10 +197,50 @@ fun SearchScreen(
                     onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                     onAlbumClick = viewModel::openAlbum,
                     onArtistClick = viewModel::openArtist,
+                    onOpenFullDiscography = { request ->
+                        viewModel.openDiscography(
+                            artistName = currentArtistItem.name,
+                            request = request
+                        )
+                    },
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
-                    sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
+                    sharedArtworkKey = "artwork_$artistId",
                     animatedVisibilityScope = animatedVisibilityScope,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateArtistScroll(artistId, idx, off)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            is SearchDetailDestination.Discography -> {
+                FullDiscographyView(
+                    artistName = activeDetail.artistName,
+                    request = activeDetail.request,
+                    onClose = viewModel::navigateBackFromDetail,
+                    onAlbumClick = viewModel::openAlbum,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateDiscographyScroll(
+                            artistName = activeDetail.artistName,
+                            requestTitle = activeDetail.request.title,
+                            browseId = activeDetail.request.browseId,
+                            index = idx,
+                            offset = off
+                        )
+                    },
+                    onItemsLoaded = { loadedItems ->
+                        viewModel.updateDiscographyItems(
+                            artistName = activeDetail.artistName,
+                            requestTitle = activeDetail.request.title,
+                            browseId = activeDetail.request.browseId,
+                            items = loadedItems
+                        )
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -264,6 +315,11 @@ fun SearchScreen(
                     suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
                     sharedArtworkKey = "artwork_$albumId",
                     animatedVisibilityScope = animatedVisibilityScope,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateAlbumScroll(albumId, idx, off)
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -272,8 +328,10 @@ fun SearchScreen(
                 val cs = MaterialTheme.colorScheme
                 val isDarkTheme = LocalIsDarkTheme.current
                 val liquidGlass = LocalLiquidGlassEnabled.current
+                val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
                 val searchBackdrop = rememberLiquidGlassBackdropState()
-                val headerClearanceDp = 122.dp
+                val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val headerClearanceDp = statusBarTop + 124.dp
 
                 val floatingSearchHeader: @Composable () -> Unit = {
                     Column(
@@ -453,8 +511,10 @@ fun SearchScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(searchBackdrop, enabled = liquidGlass)
-                            .statusBarsPadding()
+                            .captureLiquidGlassBackdrop(
+                                searchBackdrop,
+                                enabled = liquidGlass || progressiveBlurTopBar
+                            )
                     ) {
                         val isResultsListMode = !uiState.query.isBlank() &&
                             !uiState.isLoading &&
@@ -567,6 +627,7 @@ fun SearchScreen(
                 val isAllMode = uiState.selectedFilter == SearchFilter.ALL
 
                 LazyColumn(
+                    state = resultsListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = headerClearanceDp,
@@ -933,7 +994,13 @@ fun SearchScreen(
         }
                     }
 
-                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                    ProgressiveBlurTopBarOverlay(
+                        backdrop = searchBackdrop,
+                        enabled = progressiveBlurTopBar,
+                        solidFallbackColor = cs.background.copy(alpha = 0.96f),
+                        scrimTopAlpha = if (isDarkTheme) 0.68f else 0.56f,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
                         floatingSearchHeader()
                     }
                 }

@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,6 +72,14 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -104,6 +115,12 @@ fun HistoryScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
+    val isDarkHist = LocalIsDarkTheme.current
+    val liquidGlassHist = LocalLiquidGlassEnabled.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val historyBackdrop = rememberLiquidGlassBackdropState()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarClearance = statusBarTop + 62.dp
 
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -152,180 +169,11 @@ fun HistoryScreen(
         filteredEntries.map { it.track }.distinctBy { it.videoId }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding()
     ) {
-        // Top App Bar: Back + "History" + Search icon that morphs into inline search bar
-        AnimatedContent(
-            targetState = isSearchOpen,
-            transitionSpec = {
-                if (reducedMotion) {
-                    fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                } else {
-                    fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
-                }
-            },
-            label = "history_header_search_morph"
-        ) { searching ->
-            val isDarkHist = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-            val liquidGlassHist = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-            if (searching) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = ::closeSearch,
-                        modifier = if (liquidGlassHist) {
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist))
-                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist), CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.ArrowBack,
-                            contentDescription = "Close search",
-                            tint = cs.onSurface
-                        )
-                    }
-                    if (liquidGlassHist) Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (liquidGlassHist) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkHist)
-                        } else {
-                            cs.surfaceContainerHigh
-                        },
-                        border = if (liquidGlassHist) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist)
-                        } else {
-                            null
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .padding(end = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Search,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = strings.searchHistoryPlaceholder,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
-                                    cursorBrush = SolidColor(cs.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = {
-                                            focusManager.clearFocus()
-                                            keyboardController?.hide()
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(searchFocusRequester)
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Close,
-                                        contentDescription = strings.actionClear,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = if (liquidGlassHist) {
-                            Modifier
-                                .padding(start = 6.dp)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist))
-                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist), CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = strings.historyTitle,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { isSearchOpen = true }) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Search,
-                            contentDescription = strings.searchHistoryPlaceholder,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = isLoading && groupedHistory.isNotEmpty(),
@@ -337,15 +185,24 @@ fun HistoryScreen(
                     isRefreshing = isLoading && groupedHistory.isNotEmpty(),
                     containerColor = cs.surfaceContainerHigh,
                     color = cs.primary,
-                    modifier = Modifier.align(Alignment.TopCenter)
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topBarClearance)
                 )
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(
+                    historyBackdrop,
+                    enabled = liquidGlassHist || progressiveBlurTopBar
+                )
         ) {
             when {
                 isLoading && groupedHistory.isEmpty() -> {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarClearance),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = cs.primary)
@@ -356,7 +213,7 @@ fun HistoryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(28.dp),
+                            .padding(top = topBarClearance, start = 28.dp, end = 28.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -387,7 +244,10 @@ fun HistoryScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
+                        contentPadding = PaddingValues(
+                            top = topBarClearance,
+                            bottom = floatingBottomInset + 24.dp
+                        )
                     ) {
                         groupedHistory.forEach { group ->
                             val isSearching = searchQuery.isNotBlank()
@@ -467,6 +327,223 @@ fun HistoryScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Progressive Blur Top App Bar overlay: Back + "History" + Search circular glass button (or inline Liquid Glass search bar)
+        ProgressiveBlurTopBarOverlay(
+            backdrop = historyBackdrop,
+            enabled = progressiveBlurTopBar,
+            solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            scrimTopAlpha = if (isDarkHist) 0.68f else 0.56f,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            AnimatedContent(
+                targetState = isSearchOpen,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                    } else {
+                        fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+                label = "history_header_search_morph"
+            ) { searching ->
+                if (searching) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .then(
+                                    if (liquidGlassHist) {
+                                        Modifier.liquidGlassPill(
+                                            shape = CircleShape,
+                                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist),
+                                            isDark = isDarkHist,
+                                            backdrop = historyBackdrop,
+                                            cornerRadius = 21.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
+                                        )
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
+                                .clickable(onClick = ::closeSearch),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.ArrowBack,
+                                contentDescription = "Close search",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .then(
+                                    if (liquidGlassHist) {
+                                        Modifier.liquidGlassPill(
+                                            shape = RoundedCornerShape(50),
+                                            fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkHist),
+                                            isDark = isDarkHist,
+                                            backdrop = historyBackdrop,
+                                            cornerRadius = 21.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
+                                        )
+                                    } else {
+                                        Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(cs.surfaceContainerHigh)
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Search,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = strings.searchHistoryPlaceholder,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                        cursorBrush = SolidColor(cs.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester)
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Close,
+                                            contentDescription = strings.actionClear,
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .then(
+                                    if (liquidGlassHist) {
+                                        Modifier.liquidGlassPill(
+                                            shape = CircleShape,
+                                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist),
+                                            isDark = isDarkHist,
+                                            backdrop = historyBackdrop,
+                                            cornerRadius = 21.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
+                                        )
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
+                                .clickable(onClick = onBack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = strings.historyTitle,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .then(
+                                    if (liquidGlassHist) {
+                                        Modifier.liquidGlassPill(
+                                            shape = CircleShape,
+                                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist),
+                                            isDark = isDarkHist,
+                                            backdrop = historyBackdrop,
+                                            cornerRadius = 21.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
+                                        )
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
+                                .clickable { isSearchOpen = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Search,
+                                contentDescription = strings.searchHistoryPlaceholder,
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }

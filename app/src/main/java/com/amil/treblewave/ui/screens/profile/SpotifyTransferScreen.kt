@@ -13,17 +13,21 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -73,7 +77,11 @@ import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -89,6 +97,12 @@ fun SpotifyTransferScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val floatingBottomInset = LocalFloatingBottomInset.current
+    val transferLiquidGlass = LocalLiquidGlassEnabled.current
+    val transferDark = LocalIsDarkTheme.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val transferBackdrop = rememberLiquidGlassBackdropState()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarClearance = statusBarTop + 74.dp
 
     val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
     val transferState by spotifyTransferManager.state.collectAsStateWithLifecycle()
@@ -182,7 +196,11 @@ fun SpotifyTransferScreen(
         return
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(cs.background)
+    ) {
         // Silent 1dp WebView to refresh the hourly WebPlayer Bearer token using saved sp_dc cookie
         if (isRefreshingTokenSilently) {
             SpotifySilentTokenRefresher(
@@ -205,63 +223,19 @@ fun SpotifyTransferScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .captureLiquidGlassBackdrop(
+                    transferBackdrop,
+                    enabled = transferLiquidGlass || progressiveBlurTopBar
+                )
                 .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
+                    top = topBarClearance + 8.dp,
                     bottom = floatingBottomInset + 24.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val transferLiquidGlass = LocalLiquidGlassEnabled.current
-                val transferDark = LocalIsDarkTheme.current
-                IconButton(
-                    onClick = onBack,
-                    modifier = if (transferLiquidGlass) {
-                        Modifier
-                            .size(40.dp)
-                            .liquidGlassPill(
-                                shape = CircleShape,
-                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, transferDark),
-                                isDark = transferDark
-                            )
-                    } else {
-                        Modifier
-                    }
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = cs.onSurface
-                    )
-                }
-                Spacer(modifier = Modifier.width(if (transferLiquidGlass) 10.dp else 4.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Spotify Transfer",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface
-                    )
-                    Text(
-                        text = if (isYtmSignedIn) {
-                            "Transferred playlists sync to your YouTube Music account"
-                        } else {
-                            "Transferred playlists save to your TrebleWave Library"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-            }
-
             // Active transfer progress / summary banner
             if (transferState !is SpotifyTransferState.Idle) {
                 TransferStatusCard(
@@ -562,6 +536,73 @@ fun SpotifyTransferScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Progressive Blur Top App Bar overlay
+        ProgressiveBlurTopBarOverlay(
+            backdrop = transferBackdrop,
+            enabled = progressiveBlurTopBar,
+            solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            scrimTopAlpha = if (transferDark) 0.68f else 0.56f,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .then(
+                            if (transferLiquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, transferDark),
+                                    isDark = transferDark,
+                                    backdrop = transferBackdrop,
+                                    cornerRadius = 21.dp,
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, transferDark)
+                                )
+                            } else {
+                                Modifier.clip(CircleShape)
+                            }
+                        )
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Spotify Transfer",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isYtmSignedIn) {
+                            "Transferred playlists sync to your YouTube Music account"
+                        } else {
+                            "Transferred playlists save to your TrebleWave Library"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

@@ -1699,6 +1699,8 @@ object InnerTubeParser {
         var albumsParams: String? = null
         var singlesBrowseId: String? = null
         var singlesParams: String? = null
+        var topSongsBrowseId: String? = null
+        var topSongsParams: String? = null
         val similarArtists = mutableListOf<ArtistItem>()
         val seenSimilarArtistIds = mutableSetOf<String>()
         val normalizedSelfId = artistId.removePrefix("MPLA")
@@ -1714,6 +1716,20 @@ object InnerTubeParser {
                         for (track in items) {
                             if (seenSongIds.add(track.videoId)) {
                                 topSongs.add(track)
+                            }
+                        }
+                        if (topSongsBrowseId == null) {
+                            val songsEp = shelf["bottomEndpoint"]?.jsonObject
+                                ?.get("browseEndpoint")?.jsonObject
+                                ?: shelf["title"]?.jsonObject
+                                    ?.get("runs")?.jsonArray
+                                    ?.firstOrNull()?.jsonObject
+                                    ?.get("navigationEndpoint")?.jsonObject
+                                    ?.get("browseEndpoint")?.jsonObject
+                            val bid = songsEp?.get("browseId")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                            if (bid != null) {
+                                topSongsBrowseId = bid
+                                topSongsParams = songsEp["params"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                             }
                         }
                     }
@@ -1839,6 +1855,8 @@ object InnerTubeParser {
             albumsParams = albumsParams,
             singlesBrowseId = singlesBrowseId,
             singlesParams = singlesParams,
+            topSongsBrowseId = topSongsBrowseId,
+            topSongsParams = topSongsParams,
             similarArtists = similarArtists
         )
     }
@@ -3660,23 +3678,62 @@ object InnerTubeParser {
         )
     }
 
+    data class LibraryTrackRemoveMeta(
+        val feedbackTokens: List<String>,
+        val setVideoIds: Map<String, String>,
+        val matchedVideoIds: Set<String>
+    )
+
     /**
      * Scans a `FEmusic_liked_videos` or `VLLM` browse response to extract exact `LIBRARY_REMOVE`
-     * feedback tokens and `playlistSetVideoId` values for any track in [targetVideoIds].
+     * feedback tokens, `playlistSetVideoId` values, and any alternate ATV/OMV `videoId` matching
+     * either [targetVideoIds] or normalized `(matchTitle, matchArtist)`.
      */
     fun extractTrackRemoveMetaFromLibraryBrowse(
         root: JsonObject,
-        targetVideoIds: Set<String>
-    ): Pair<List<String>, Map<String, String>> {
+        targetVideoIds: Set<String>,
+        matchTitle: String? = null,
+        matchArtist: String? = null
+    ): LibraryTrackRemoveMeta {
         val feedbackTokens = linkedSetOf<String>()
         val setVideoIds = linkedMapOf<String, String>()
+        val matchedVideoIds = linkedSetOf<String>()
+
+        fun normalizeMeta(raw: String?): String = raw
+            .orEmpty()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""\s*[\(\[][^\)\]]*(?:official|video|audio|lyric|remaster|hd|4k)[^\)\]]*[\)\]]"""), "")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+
+        val normTargetTitle = normalizeMeta(matchTitle)
+        val normTargetArtist = normalizeMeta(
+            matchArtist?.split(",", "&", "feat.", "ft.", "•")?.firstOrNull()
+        )
 
         fun visit(node: JsonElement?) {
             when (node) {
                 is JsonObject -> {
                     node["musicResponsiveListItemRenderer"]?.jsonObject?.let { renderer ->
                         val vid = extractVideoId(renderer)
-                        if (vid != null && vid in targetVideoIds) {
+                        var isMatch = vid != null && vid in targetVideoIds
+                        if (!isMatch && vid != null && normTargetTitle.isNotEmpty()) {
+                            val parsedRow = parseResponsiveTrackItem(renderer)
+                            if (parsedRow != null) {
+                                val rowTitle = normalizeMeta(parsedRow.title)
+                                val rowArtist = normalizeMeta(parsedRow.cleanArtist)
+                                val titleMatches = rowTitle == normTargetTitle ||
+                                    (normTargetTitle.length >= 4 && (rowTitle.contains(normTargetTitle) || normTargetTitle.contains(rowTitle)))
+                                val artistMatches = normTargetArtist.isEmpty() ||
+                                    rowArtist.contains(normTargetArtist) ||
+                                    normTargetArtist.contains(rowArtist)
+                                if (titleMatches && artistMatches) {
+                                    isMatch = true
+                                }
+                            }
+                        }
+                        if (vid != null && isMatch) {
+                            matchedVideoIds.add(vid)
                             renderer["playlistItemData"]?.jsonObject
                                 ?.get("playlistSetVideoId")?.jsonPrimitive?.contentOrNull
                                 ?.takeIf { it.isNotBlank() }
@@ -3712,7 +3769,11 @@ object InnerTubeParser {
 
         visit(root["contents"])
         visit(root["continuationContents"])
-        return feedbackTokens.toList() to setVideoIds
+        return LibraryTrackRemoveMeta(
+            feedbackTokens = feedbackTokens.toList(),
+            setVideoIds = setVideoIds,
+            matchedVideoIds = matchedVideoIds
+        )
     }
 
     /**

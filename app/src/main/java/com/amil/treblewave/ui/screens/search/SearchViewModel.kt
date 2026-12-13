@@ -15,6 +15,7 @@ import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.SearchTopResult
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
+import com.amil.treblewave.ui.components.FullDiscographyRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,18 +27,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface SearchDetailDestination {
+    val savedScrollIndex: Int
+    val savedScrollOffset: Int
+
     data class Artist(
         val artistItem: ArtistItem,
         val page: ArtistPage? = null,
         val isLoading: Boolean = true,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        override val savedScrollIndex: Int = 0,
+        override val savedScrollOffset: Int = 0
     ) : SearchDetailDestination
 
     data class Album(
         val albumItem: Playlist,
         val page: AlbumPage? = null,
         val isLoading: Boolean = true,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        override val savedScrollIndex: Int = 0,
+        override val savedScrollOffset: Int = 0
+    ) : SearchDetailDestination
+
+    data class Discography(
+        val artistName: String,
+        val request: FullDiscographyRequest,
+        override val savedScrollIndex: Int = 0,
+        override val savedScrollOffset: Int = 0
     ) : SearchDetailDestination
 }
 
@@ -608,6 +623,99 @@ class SearchViewModel(
         }
     }
 
+    fun openDiscography(artistName: String, request: FullDiscographyRequest) {
+        val destination = SearchDetailDestination.Discography(
+            artistName = artistName,
+            request = request
+        )
+        _uiState.update { state ->
+            val currentTop = state.detailStack.lastOrNull()
+            val nextStack = if (currentTop is SearchDetailDestination.Discography &&
+                currentTop.artistName == artistName &&
+                currentTop.request.title == request.title &&
+                currentTop.request.browseId == request.browseId
+            ) {
+                state.detailStack.dropLast(1) + destination
+            } else {
+                state.detailStack + destination
+            }
+            state.copy(detailStack = nextStack)
+        }
+    }
+
+    fun updateDiscographyItems(
+        artistName: String,
+        requestTitle: String,
+        browseId: String?,
+        items: List<Playlist>
+    ) {
+        _uiState.update { state ->
+            val idx = state.detailStack.indexOfLast { dest ->
+                dest is SearchDetailDestination.Discography &&
+                    dest.artistName == artistName &&
+                    dest.request.title == requestTitle &&
+                    dest.request.browseId == browseId
+            }
+            if (idx < 0) return@update state
+            val target = state.detailStack[idx] as SearchDetailDestination.Discography
+            if (target.request.initialItems == items) return@update state
+            val mutable = state.detailStack.toMutableList()
+            mutable[idx] = target.copy(request = target.request.copy(initialItems = items))
+            state.copy(detailStack = mutable)
+        }
+    }
+
+    fun updateArtistScroll(artistId: String, index: Int, offset: Int) {
+        _uiState.update { state ->
+            val idx = state.detailStack.indexOfLast { dest ->
+                dest is SearchDetailDestination.Artist && dest.artistItem.artistId == artistId
+            }
+            if (idx < 0) return@update state
+            val target = state.detailStack[idx] as SearchDetailDestination.Artist
+            if (target.savedScrollIndex == index && target.savedScrollOffset == offset) return@update state
+            val mutable = state.detailStack.toMutableList()
+            mutable[idx] = target.copy(savedScrollIndex = index, savedScrollOffset = offset)
+            state.copy(detailStack = mutable)
+        }
+    }
+
+    fun updateAlbumScroll(playlistId: String, index: Int, offset: Int) {
+        _uiState.update { state ->
+            val idx = state.detailStack.indexOfLast { dest ->
+                dest is SearchDetailDestination.Album && dest.albumItem.playlistId == playlistId
+            }
+            if (idx < 0) return@update state
+            val target = state.detailStack[idx] as SearchDetailDestination.Album
+            if (target.savedScrollIndex == index && target.savedScrollOffset == offset) return@update state
+            val mutable = state.detailStack.toMutableList()
+            mutable[idx] = target.copy(savedScrollIndex = index, savedScrollOffset = offset)
+            state.copy(detailStack = mutable)
+        }
+    }
+
+    fun updateDiscographyScroll(
+        artistName: String,
+        requestTitle: String,
+        browseId: String?,
+        index: Int,
+        offset: Int
+    ) {
+        _uiState.update { state ->
+            val idx = state.detailStack.indexOfLast { dest ->
+                dest is SearchDetailDestination.Discography &&
+                    dest.artistName == artistName &&
+                    dest.request.title == requestTitle &&
+                    dest.request.browseId == browseId
+            }
+            if (idx < 0) return@update state
+            val target = state.detailStack[idx] as SearchDetailDestination.Discography
+            if (target.savedScrollIndex == index && target.savedScrollOffset == offset) return@update state
+            val mutable = state.detailStack.toMutableList()
+            mutable[idx] = target.copy(savedScrollIndex = index, savedScrollOffset = offset)
+            state.copy(detailStack = mutable)
+        }
+    }
+
     fun navigateBackFromDetail() {
         detailJob?.cancel()
         _uiState.update { state ->
@@ -689,6 +797,7 @@ class SearchViewModel(
                                 )
                             )
                         }
+                        is SearchDetailDestination.Discography -> dest
                     }
                 }
                 val updatedTopResult = when (val top = state.searchResults.topResult) {

@@ -175,6 +175,7 @@ data class PlayerContainerConfig(
 data class PlayerContainerActions(
     val onTogglePlayPause: () -> Unit,
     val onSkipPrevious: () -> Unit,
+    val onSwipePrevious: () -> Unit = onSkipPrevious,
     val onSkipNext: () -> Unit,
     val onSeekTo: (Long) -> Unit,
     val onDismissError: () -> Unit,
@@ -693,8 +694,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val classicArtTopPx = statusBarInsetTopPx + with(density) { 32.dp.toPx() }
     val unifiedControlsTopPx = (classicArtTopPx + classicArtSizePx + with(density) { 22.dp.toPx() })
         .coerceAtLeast(with(density) { 250.dp.toPx() })
-    val edgeArtworkHeightPx = (unifiedControlsTopPx + with(density) { 2.dp.toPx() })
-        .coerceAtLeast(with(density) { 240.dp.toPx() })
+    val edgeArtworkHeightPx = min(
+        screenWidthPx,
+        (unifiedControlsTopPx + with(density) { 2.dp.toPx() })
+    ).coerceAtLeast(with(density) { 240.dp.toPx() })
     val controlsTopPaddingDp = with(density) { unifiedControlsTopPx.toDp() }
     val swipePageSpacingPx = if (config.edgeToEdgeArtwork) {
         screenWidthPx.coerceAtLeast(240f)
@@ -840,12 +843,12 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                                     targetValue = pageW,
                                                     animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
                                                 )
-                                                actions.onSkipPrevious()
+                                                actions.onSwipePrevious()
                                                 miniTextSwipeAnim.snapTo(0f)
                                             }
                                         }
                                         goPrevRestart -> {
-                                            actions.onSkipPrevious()
+                                            actions.onSwipePrevious()
                                             scope.launch {
                                                 miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
                                             }
@@ -880,12 +883,12 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                                     targetValue = swipePageSpacingPx,
                                                     animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
                                                 )
-                                                actions.onSkipPrevious()
+                                                actions.onSwipePrevious()
                                                 artworkSwipeAnim.snapTo(0f)
                                             }
                                         }
                                         goPrevRestart -> {
-                                            actions.onSkipPrevious()
+                                            actions.onSwipePrevious()
                                             scope.launch {
                                                 artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
                                             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -90,10 +91,15 @@ import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -456,49 +462,52 @@ fun ProfileSettingsScreen(
     }
 
     // --- Main Scrollable Material Design 3 Profile & Settings UI ---
+    val isDarkProfile = LocalIsDarkTheme.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val profileBackdrop = rememberLiquidGlassBackdropState()
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(cs.background)
-            .verticalScroll(scrollState)
-            .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = statusBarTopPadding + 14.dp,
-                bottom = floatingBottomInset + 28.dp
-            ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Text(
-            text = strings.profileSettingsTitle,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = cs.onSurface
-        )
+    val topBarClearance = statusBarTopPadding + 62.dp
 
-        // 1. Account Summary Header
-        AccountSummaryCard(
-            authState = authState,
-            isSyncing = isSyncing,
-            statusFeedback = statusFeedback,
-            onSignInClick = {
-                statusFeedback = null
-                switchAccountMode = false
-                showWebViewLogin = true
-            },
-            onSwitchAccountClick = {
-                if (isSyncing) return@AccountSummaryCard
-                statusFeedback = null
-                switchAccountMode = true
-                showWebViewLogin = true
-            },
-            onSignOutClick = {
-                authManager.signOut()
-                appPreferences.addSyncLog("Signed out of Google account")
-                statusFeedback = null
-            }
-        )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(cs.background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(profileBackdrop, enabled = progressiveBlurTopBar)
+                .verticalScroll(scrollState)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topBarClearance + 10.dp,
+                    bottom = floatingBottomInset + 28.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // 1. Account Summary Header
+            AccountSummaryCard(
+                authState = authState,
+                isSyncing = isSyncing,
+                statusFeedback = statusFeedback,
+                onSignInClick = {
+                    statusFeedback = null
+                    switchAccountMode = false
+                    showWebViewLogin = true
+                },
+                onSwitchAccountClick = {
+                    if (isSyncing) return@AccountSummaryCard
+                    statusFeedback = null
+                    switchAccountMode = true
+                    showWebViewLogin = true
+                },
+                onSignOutClick = {
+                    authManager.signOut()
+                    appPreferences.addSyncLog("Signed out of Google account")
+                    statusFeedback = null
+                }
+            )
 
         // 1b. Integrations Section (Spotify Playlist Transfer)
         SettingsSectionCard(title = "Integrations") {
@@ -768,6 +777,15 @@ fun ProfileSettingsScreen(
             SettingsRowDivider()
 
             SettingsToggleRow(
+                icon = MaterialSymbolsRounded.Tune,
+                title = strings.progressiveBlurTopBarTitle,
+                subtitle = strings.progressiveBlurTopBarSubtitle,
+                checked = settings.progressiveBlurTopBarEnabled,
+                onCheckedChange = appPreferences::setProgressiveBlurTopBarEnabled
+            )
+            SettingsRowDivider()
+
+            SettingsToggleRow(
                 icon = MaterialSymbolsRounded.OndemandVideo,
                 title = strings.animatedCoverArtTitle,
                 subtitle = strings.animatedCoverArtSubtitle,
@@ -850,6 +868,32 @@ fun ProfileSettingsScreen(
                     }
                 }
             )
+        }
+        }
+
+        // Progressive Blur Top App Bar overlay for Profile & Settings
+        ProgressiveBlurTopBarOverlay(
+            backdrop = profileBackdrop,
+            enabled = progressiveBlurTopBar,
+            solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            scrimTopAlpha = if (isDarkProfile) 0.68f else 0.56f,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    text = strings.profileSettingsTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1340,7 +1384,7 @@ private fun SettingsToggleRow(
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Switch(
+        LiquidGlassSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange
         )

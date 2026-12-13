@@ -141,6 +141,8 @@ open class AppStrings {
     open val themeMaterialYouSub: String = "Dynamic wallpaper colors (Android 12+)"
     open val liquidGlassTitle: String = "Liquid Glass"
     open val liquidGlassSubtitle: String = "Refractive optical glass surfaces with live backdrop lensing"
+    open val progressiveBlurTopBarTitle: String = "Progressive blur top bar"
+    open val progressiveBlurTopBarSubtitle: String = "Smooth vertical blur fade behind top app bars while scrolling"
     open val animatedCoverArtTitle: String = "Animated cover art"
     open val animatedCoverArtSubtitle: String = "Play looping motion cover art on Now Playing when available"
     open val spatialAudioTitle: String = "Spatial Audio"

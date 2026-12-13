@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -171,6 +173,9 @@ fun AlbumDetailPage(
     edgeToEdgeCover: Boolean = LocalEdgeToEdgePlaylistCover.current,
     sharedArtworkKey: String? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -336,8 +341,32 @@ fun AlbumDetailPage(
 
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val progressiveBlurTopBar = com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled.current
     val pageBackdrop = rememberLiquidGlassBackdropState()
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset
+    )
+    LaunchedEffect(listState, onScrollPositionChanged) {
+        if (onScrollPositionChanged != null) {
+            androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                if (!scrolling) {
+                    onScrollPositionChanged(
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset
+                    )
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(listState, onScrollPositionChanged) {
+        onDispose {
+            onScrollPositionChanged?.invoke(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
+        }
+    }
     val density = LocalDensity.current
     val collapseThresholdPx = with(density) { 270.dp.toPx() }
     val isBarCollapsed by remember(listState, collapseThresholdPx) {
@@ -518,7 +547,7 @@ fun AlbumDetailPage(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass),
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     // 1. Hero cover art (edge-to-edge full-bleed or optional classic rounded square) + title + metadata + actions
@@ -715,17 +744,43 @@ fun AlbumDetailPage(
 
                             val descriptionText = albumPage.description?.trim()?.takeIf { it.isNotBlank() }
                             if (descriptionText != null) {
+                                var isDescExpanded by remember(albumPage.albumId, descriptionText) { mutableStateOf(false) }
+                                var isDescTruncated by remember(albumPage.albumId, descriptionText) { mutableStateOf(false) }
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = descriptionText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant.copy(alpha = 0.88f),
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = descriptionText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant.copy(alpha = 0.88f),
+                                        maxLines = if (isDescExpanded) Int.MAX_VALUE else 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        onTextLayout = { layoutResult ->
+                                            if (!isDescExpanded && layoutResult.hasVisualOverflow) {
+                                                isDescTruncated = true
+                                            }
+                                        },
+                                        modifier = Modifier.clickable {
+                                            if (isDescTruncated || isDescExpanded || descriptionText.length > 140) {
+                                                isDescExpanded = !isDescExpanded
+                                            }
+                                        }
+                                    )
+                                    if (isDescTruncated || isDescExpanded || descriptionText.length > 140) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = if (isDescExpanded) strings.actionShowLess else strings.actionShowMore,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.primary,
+                                            modifier = Modifier
+                                                .clickable { isDescExpanded = !isDescExpanded }
+                                                .padding(vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             // Action Row: [Play] [Shuffle]  <--->  (Edit on Playlists) (Save on Albums) (Download)
@@ -1051,9 +1106,14 @@ fun AlbumDetailPage(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
+                                                com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur(active = showSortMenu)
                                                 DropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
+                                                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+                                                    modifier = Modifier
+                                                        .widthIn(min = 196.dp, max = 250.dp)
+                                                        .heightIn(max = 260.dp),
                                                     containerColor = if (liquidGlass) {
                                                         LiquidGlassStyle.menuFill(cs, isDarkTheme)
                                                     } else {
@@ -1237,7 +1297,7 @@ fun AlbumDetailPage(
             }
         }
 
-        // Floating circular Back & Overflow controls transitioning smoothly into a collapsible sticky top bar
+        // Floating circular Back & Overflow controls transitioning smoothly into a progressive blur sticky top bar
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = if (liquidGlass) {
             if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
@@ -1245,62 +1305,21 @@ fun AlbumDetailPage(
             lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         }
         val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(cs.background.copy(alpha = (if (liquidGlass) 0.72f else 0.94f) * collapsedBarAlpha))
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay(
+            backdrop = pageBackdrop,
+            enabled = progressiveBlurTopBar,
+            isDark = isDarkTheme,
+            solidBackgroundColor = cs.background,
+            blurStrength = collapsedBarAlpha,
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
                 modifier = Modifier
-                    .size(42.dp)
-                    .then(
-                        if (liquidGlass) {
-                            Modifier.liquidGlassPill(
-                                shape = CircleShape,
-                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                isDark = isDarkTheme,
-                                backdrop = pageBackdrop,
-                                cornerRadius = 21.dp,
-                                tintColor = cornerBtnTint
-                            )
-                        } else {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = buttonBgAlpha))
-                        }
-                    )
-                    .clickable {
-                        dismissSearchKeyboardAndFocus()
-                        onBack()
-                    }
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = buttonIconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Text(
-                text = albumPage?.title ?: if (isPlaylist) strings.labelPlaylist else strings.labelAlbum,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp)
-                    .graphicsLayer { alpha = collapsedBarAlpha }
-            )
-
-            Box {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -1321,115 +1340,219 @@ fun AlbumDetailPage(
                                     .background(Color.Black.copy(alpha = buttonBgAlpha))
                             }
                         )
-                        .clickable { showOverflowMenu = true }
+                        .clickable {
+                            dismissSearchKeyboardAndFocus()
+                            onBack()
+                        }
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.MoreVert,
-                        contentDescription = strings.actionMore,
+                        imageVector = MaterialSymbolsRounded.ArrowBack,
+                        contentDescription = "Back",
                         tint = buttonIconTint,
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false },
-                    containerColor = if (liquidGlass) {
-                        LiquidGlassStyle.menuFill(cs, isDarkTheme)
-                    } else {
-                        cs.surfaceContainerHigh
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    border = if (liquidGlass) {
-                        LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
-                    } else {
-                        null
-                    }
-                ) {
-                    if (isPlaylist && onAddTrackToPlaylist != null) {
-                        DropdownMenuItem(
-                            text = { Text(strings.actionAddSong, color = cs.onSurface) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Add,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                showAddSongSheet = true
-                            }
+                Text(
+                    text = albumPage?.title ?: if (isPlaylist) strings.labelPlaylist else strings.labelAlbum,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer { alpha = collapsedBarAlpha }
+                )
+
+                Box {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = CircleShape,
+                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                        isDark = isDarkTheme,
+                                        backdrop = pageBackdrop,
+                                        cornerRadius = 21.dp,
+                                        tintColor = cornerBtnTint
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                }
+                            )
+                            .clickable { showOverflowMenu = true }
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.MoreVert,
+                            contentDescription = strings.actionMore,
+                            tint = buttonIconTint,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    if (!isPlaylist && onToggleSaveAlbum != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
-                                    color = cs.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                onToggleSaveAlbum()
-                            }
-                        )
-                    }
-                    if (!isPlaylist && !albumPage?.artistId.isNullOrBlank() && onArtistClick != null) {
-                        val aId = albumPage!!.artistId!!
-                        val aName = albumPage.artistName.ifBlank { strings.labelArtist }
-                        DropdownMenuItem(
-                            text = { Text(strings.menuGoToArtist, color = cs.onSurface) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Person,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                onArtistClick(ArtistItem(artistId = aId, name = aName))
-                            }
-                        )
-                    }
-                    if (canEditPlaylist) {
-                        DropdownMenuItem(
-                            text = { Text("Edit playlist", color = cs.onSurface) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Edit,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                showRenameDialog = true
-                            }
-                        )
-                    }
-                    if (tracks.isNotEmpty()) {
-                        if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
+
+                    com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur(active = showOverflowMenu)
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        containerColor = if (liquidGlass) {
+                            LiquidGlassStyle.menuFill(cs, isDarkTheme)
+                        } else {
+                            cs.surfaceContainerHigh
+                        },
+                        shape = MaterialTheme.shapes.large,
+                        border = if (liquidGlass) {
+                            LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
+                        } else {
+                            null
+                        }
+                    ) {
+                        if (isPlaylist && onAddTrackToPlaylist != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.actionAddSong, color = cs.onSurface) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Add,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showAddSongSheet = true
+                                }
+                            )
+                        }
+                        if (!isPlaylist && onToggleSaveAlbum != null) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
-                                        color = cs.error
+                                        text = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
+                                        color = cs.onSurface
                                     )
                                 },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleSaveAlbum()
+                                }
+                            )
+                        }
+                        if (!isPlaylist && !albumPage?.artistId.isNullOrBlank() && onArtistClick != null) {
+                            val aId = albumPage!!.artistId!!
+                            val aName = albumPage.artistName.ifBlank { strings.labelArtist }
+                            DropdownMenuItem(
+                                text = { Text(strings.menuGoToArtist, color = cs.onSurface) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Person,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onArtistClick(ArtistItem(artistId = aId, name = aName))
+                                }
+                            )
+                        }
+                        if (canEditPlaylist) {
+                            DropdownMenuItem(
+                                text = { Text("Edit playlist", color = cs.onSurface) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Edit,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showRenameDialog = true
+                                }
+                            )
+                        }
+                        if (tracks.isNotEmpty()) {
+                            if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
+                                            color = cs.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.FileDownloadOff,
+                                            contentDescription = null,
+                                            tint = cs.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showDeleteDownloadsConfirmDialog = true
+                                    }
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
+                                            color = cs.onSurface
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Download,
+                                            contentDescription = null,
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onDownloadAll(tracks)
+                                    }
+                                )
+                            }
+                        }
+                        if (albumPage != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.menuShare, color = cs.onSurface) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Share,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    shareCurrentCollection()
+                                }
+                            )
+                        }
+                        if (isPlaylist && onDeletePlaylist != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.actionDelete, color = cs.error) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.Delete,
@@ -1440,65 +1563,10 @@ fun AlbumDetailPage(
                                 },
                                 onClick = {
                                     showOverflowMenu = false
-                                    showDeleteDownloadsConfirmDialog = true
-                                }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
-                                        color = cs.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Download,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onDownloadAll(tracks)
+                                    showDeleteConfirmDialog = true
                                 }
                             )
                         }
-                    }
-                    if (albumPage != null) {
-                        DropdownMenuItem(
-                            text = { Text(strings.menuShare, color = cs.onSurface) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Share,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                shareCurrentCollection()
-                            }
-                        )
-                    }
-                    if (isPlaylist && onDeletePlaylist != null) {
-                        DropdownMenuItem(
-                            text = { Text(strings.actionDelete, color = cs.error) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Delete,
-                                    contentDescription = null,
-                                    tint = cs.error,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                showDeleteConfirmDialog = true
-                            }
-                        )
                     }
                 }
             }
@@ -1550,15 +1618,23 @@ private fun AddSongToPlaylistBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp),
         containerColor = if (liquidGlassSheet) LiquidGlassStyle.sheetFill(cs, isDarkSheet) else cs.surfaceContainerLow,
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = cs.outlineVariant) }
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlassSheet,
+            isDark = isDarkSheet
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 380.dp, max = 620.dp)
                 .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
                 .padding(bottom = 24.dp)
         ) {
             Row(

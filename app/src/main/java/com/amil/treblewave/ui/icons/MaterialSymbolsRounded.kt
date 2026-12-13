@@ -644,4 +644,12 @@ object MaterialSymbolsRounded {
         )
     }
 
+    // Material Symbols Rounded: file_download_off (default)
+    val FileDownloadOff: ImageVector by lazy {
+        buildSymbol(
+            name = "FileDownloadOff",
+            pathDataList = listOf("M763-112 635-240H240q-33 0-56.5-23.5T160-320v-80q0-17 11.5-28.5T200-440q17 0 28.5 11.5T240-400v80h315L388-487l-38 38q-12 12-28 12t-28-12q-12-12-12-28t12-28l38-38-220-220q-11-11-11-28t11-28q11-11 28-11t28 11l652 652q11 11 11.5 27.5T820-112q-11 11-28 11t-29-11Zm-229-399-94-94v-195q0-17 11.5-28.5T480-840q17 0 28.5 11.5T520-800v207l76-76q11-11 28-11t28 11q11 11 11 28t-11 28L534-511Zm186 191v-80q0-17 11.5-28.5T760-440q17 0 28.5 11.5T800-400v80q0 18-7 34t-19 28l-54-62Z")
+        )
+    }
+
 }

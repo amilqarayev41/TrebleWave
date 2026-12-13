@@ -268,6 +268,25 @@ internal fun SyllableLyricsView(
             }
         }
 
+        val activeInterludeAfterIndex = remember(primaryActiveIndex, currentPositionMs, preparedLines) {
+            if (primaryActiveIndex !in preparedLines.indices) {
+                -1
+            } else {
+                val cur = preparedLines[primaryActiveIndex]
+                val nextStart = preparedLines.getOrNull(primaryActiveIndex + 1)?.timeMs
+                val curEnd = cur.endTimeMs ?: nextStart ?: (cur.timeMs + 3_500L)
+                val gap = if (nextStart != null) nextStart - curEnd else 0L
+                if (gap >= 4_200L && nextStart != null &&
+                    currentPositionMs >= curEnd + 120L &&
+                    currentPositionMs < nextStart - 150L
+                ) {
+                    primaryActiveIndex
+                } else {
+                    -1
+                }
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -317,27 +336,46 @@ internal fun SyllableLyricsView(
                     currentPositionMs + 140L >= line.timeMs &&
                     currentPositionMs <= lineEndMs + 140L
 
-                val isInInterludeAfter = isPrimary &&
-                    gapAfterMs >= 4_200L &&
-                    nextLineStartMs != null &&
-                    currentPositionMs >= lineEndMs + 120L &&
-                    currentPositionMs < nextLineStartMs - 150L
+                val isInInterludeAfter = index == activeInterludeAfterIndex
 
                 val isActive = (isPrimary || isOverlappingActive) && !isInInterludeAfter
                 val isPast = (primaryActiveIndex >= 0 && index < primaryActiveIndex && !isOverlappingActive) || isInInterludeAfter
-                val distance = if (isActive) 0 else if (primaryActiveIndex < 0) index else abs(index - primaryActiveIndex)
 
-                // Dynamic background vocal expand/collapse timing:
-                // - Expands ~280ms before bgStartMs (or immediately when parent line activates if bg overlaps right away)
-                // - Collapses ~400ms after both bgEndMs and parent line end (and avoids shrinking the top-most
-                //   partially-clipped departing line while still scrolling out so viewport never jumps!)
+                // Strict visual distance from the current focal element (active line OR active interlude dots)
+                val distance = when {
+                    isActive -> 0
+                    activeInterludeAfterIndex >= 0 -> {
+                        if (index <= activeInterludeAfterIndex) {
+                            (activeInterludeAfterIndex - index) + 1
+                        } else {
+                            index - activeInterludeAfterIndex
+                        }
+                    }
+                    showIntroDots -> index + 1
+                    primaryActiveIndex < 0 -> index
+                    else -> abs(index - primaryActiveIndex)
+                }
+
+                // Dynamic background vocal lifecycle:
+                // - Expands smoothly ~280ms before bgStartMs (or right when parent line activates)
+                // - Stays visible until BOTH parent line AND background vocal finish (+420ms grace),
+                //   even when entering an interlude gap
+                // - When a past line above the active focal line finishes its sub-lyric, we fade its
+                //   opacity to 0 while holding layout height until it scrolls off the top viewport edge,
+                //   completely eliminating upward layout jumps and clipped/squished frames!
                 val bgStartMs = line.backgroundStartTimeMs ?: line.timeMs
                 val bgEndMs = line.backgroundEndTimeMs ?: lineEndMs
-                val rawBgActive = line.hasBackgroundVocal && !isInInterludeAfter && (
-                    (isActive && bgStartMs <= line.timeMs + 400L) ||
-                        (currentPositionMs >= bgStartMs - 280L && currentPositionMs <= maxOf(bgEndMs, lineEndMs) + 400L)
+                val bgFinishMs = maxOf(bgEndMs, lineEndMs)
+                val bgContentActive = line.hasBackgroundVocal && (
+                    (isActive && bgStartMs <= line.timeMs + 420L) ||
+                        (currentPositionMs >= bgStartMs - 280L && currentPositionMs <= bgFinishMs + 420L)
                     )
-                val showBackgroundVocal = rawBgActive && (isActive || index >= firstVisibleLineIndex)
+                val isDepartingAboveFocal = primaryActiveIndex >= 0 &&
+                    index < primaryActiveIndex &&
+                    index >= firstVisibleLineIndex &&
+                    currentPositionMs > bgFinishMs + 420L &&
+                    currentPositionMs < bgFinishMs + 4_500L
+                val holdBackgroundSlot = line.hasBackgroundVocal && (bgContentActive || isDepartingAboveFocal)
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -349,7 +387,8 @@ internal fun SyllableLyricsView(
                         isPast = isPast,
                         distanceFromActive = distance,
                         suppressBlur = suppressBlur,
-                        showBackgroundVocal = showBackgroundVocal,
+                        showBackgroundSlot = holdBackgroundSlot,
+                        backgroundVisibleAlpha = if (bgContentActive) 1f else 0f,
                         reportedPositionMs = currentPositionMs,
                         isPlaying = isPlaying,
                         playbackSpeed = playbackSpeed,
@@ -368,8 +407,16 @@ internal fun SyllableLyricsView(
                     if (gapAfterMs >= 4_200L && nextLineStartMs != null) {
                         AnimatedVisibility(
                             visible = isInInterludeAfter,
-                            enter = fadeIn(tween(280)) + expandVertically(tween(280)),
-                            exit = fadeOut(tween(240)) + shrinkVertically(tween(260))
+                            enter = fadeIn(tween(300)) + expandVertically(
+                                expandFrom = Alignment.Top,
+                                clip = false,
+                                animationSpec = tween(300, easing = FastOutSlowInEasing)
+                            ),
+                            exit = fadeOut(tween(240)) + shrinkVertically(
+                                shrinkTowards = Alignment.Top,
+                                clip = false,
+                                animationSpec = tween(260, easing = FastOutSlowInEasing)
+                            )
                         ) {
                             InterludeBreathingDots(
                                 startMs = lineEndMs,
@@ -454,7 +501,8 @@ private fun LyricLineItem(
     isPast: Boolean,
     distanceFromActive: Int,
     suppressBlur: Boolean,
-    showBackgroundVocal: Boolean,
+    showBackgroundSlot: Boolean,
+    backgroundVisibleAlpha: Float,
     reportedPositionMs: Long,
     isPlaying: Boolean,
     playbackSpeed: Float,
@@ -471,23 +519,23 @@ private fun LyricLineItem(
     val targetScale = when {
         isActive -> 1.0f
         suppressBlur -> 0.94f
-        distanceFromActive == 1 -> 0.91f
-        else -> 0.87f
+        distanceFromActive == 1 -> 0.92f
+        else -> 0.88f
     }
     val targetAlpha = when {
         isActive -> 1.0f
-        suppressBlur -> if (isPast) 0.58f else 0.74f
-        isPast -> 0.34f
-        distanceFromActive == 1 -> 0.54f
-        distanceFromActive == 2 -> 0.40f
-        else -> 0.28f
+        suppressBlur -> if (isPast) 0.58f else 0.76f
+        distanceFromActive <= 1 -> if (isPast) 0.48f else 0.56f
+        distanceFromActive == 2 -> if (isPast) 0.36f else 0.42f
+        distanceFromActive == 3 -> 0.28f
+        else -> 0.22f
     }
     val targetBlurDp = when {
-        reducedMotion || suppressBlur || isActive -> 0.dp
-        distanceFromActive == 1 -> 1.8.dp
-        distanceFromActive == 2 -> 3.4.dp
-        distanceFromActive == 3 -> 5.0.dp
-        else -> 6.5.dp
+        reducedMotion || suppressBlur || isActive || distanceFromActive <= 0 -> 0.dp
+        distanceFromActive == 1 -> 1.6.dp
+        distanceFromActive == 2 -> 3.2.dp
+        distanceFromActive == 3 -> 4.8.dp
+        else -> 6.2.dp
     }
 
     val animatedScale by animateFloatAsState(
@@ -511,6 +559,11 @@ private fun LyricLineItem(
         targetValue = targetBlurDp,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (suppressBlur) 170 else 280),
         label = "lyric_line_blur"
+    )
+    val animatedBgAlpha by animateFloatAsState(
+        targetValue = backgroundVisibleAlpha,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 320, easing = FastOutSlowInEasing),
+        label = "lyric_bg_alpha"
     )
 
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && animatedBlurDp > 0.1.dp) {
@@ -577,26 +630,28 @@ private fun LyricLineItem(
             )
         }
 
-        // Dynamic AnimatedVisibility background vocal sub-line (hidden by default on inactive lines,
-        // glides open ~280ms before bgStartMs and collapses smoothly ~400ms after completion)
+        // Smooth non-clipping background vocal sub-line (expands smoothly on cue, stays visible until
+        // parent finishes, and fades out without jumping layout upward when departing past lines exit)
         if (line.hasBackgroundVocal) {
             AnimatedVisibility(
-                visible = showBackgroundVocal,
+                visible = showBackgroundSlot,
                 enter = if (reducedMotion) {
                     fadeIn(tween(0))
                 } else {
                     expandVertically(
                         expandFrom = Alignment.Top,
-                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(durationMillis = 220))
+                        clip = false,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(durationMillis = 260, easing = FastOutSlowInEasing))
                 },
                 exit = if (reducedMotion) {
                     fadeOut(tween(0))
                 } else {
                     shrinkVertically(
                         shrinkTowards = Alignment.Top,
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(durationMillis = 220))
+                        clip = false,
+                        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(durationMillis = 240, easing = FastOutSlowInEasing))
                 }
             ) {
                 val bgWordsToRender = remember(line.backgroundWords, cleanBgText, line.backgroundStartTimeMs, line.backgroundEndTimeMs, line.timeMs, line.endTimeMs) {
@@ -622,6 +677,7 @@ private fun LyricLineItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
+                        .graphicsLayer { alpha = animatedBgAlpha }
                 ) {
                     if (bgWordsToRender.isNotEmpty() && line.isNativeSyllableSynced) {
                         SyllableTokenCanvas(
@@ -943,7 +999,9 @@ private fun measureAndWrapSyllableTokens(
 }
 
 /**
- * 3-dot instrumental interlude indicator with isolated vsync Canvas animation.
+ * 3-dot instrumental interlude indicator with isolated 60/120fps vsync Canvas animation:
+ * combines smooth left-to-right progress across the full instrumental gap with a gentle
+ * continuous breathing scale/alpha pulse and soft exhale right before the next lyric enters.
  */
 @Composable
 private fun InterludeBreathingDots(
@@ -956,11 +1014,11 @@ private fun InterludeBreathingDots(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val anchorPosRef = remember(startMs) { mutableLongStateOf(reportedPositionMs) }
-    val anchorElapsedRef = remember(startMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val frameElapsedState = remember(startMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val anchorPosRef = remember(startMs, endMs) { mutableLongStateOf(reportedPositionMs) }
+    val anchorElapsedRef = remember(startMs, endMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val frameElapsedState = remember(startMs, endMs) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
-    LaunchedEffect(reportedPositionMs, isPlaying, playbackSpeed) {
+    LaunchedEffect(reportedPositionMs, isPlaying, playbackSpeed, startMs, endMs) {
         val nowElapsed = SystemClock.elapsedRealtime()
         val predicted = if (isPlaying) {
             anchorPosRef.longValue + ((nowElapsed - anchorElapsedRef.longValue) * playbackSpeed).toLong()
@@ -974,7 +1032,7 @@ private fun InterludeBreathingDots(
         }
     }
 
-    LaunchedEffect(startMs, isPlaying, reducedMotion) {
+    LaunchedEffect(startMs, endMs, isPlaying, reducedMotion) {
         if (!isPlaying || reducedMotion) {
             frameElapsedState.longValue = SystemClock.elapsedRealtime()
             return@LaunchedEffect
@@ -988,8 +1046,8 @@ private fun InterludeBreathingDots(
 
     Canvas(
         modifier = modifier
-            .width(56.dp)
-            .height(16.dp)
+            .width(64.dp)
+            .height(20.dp)
     ) {
         val nowElapsed = frameElapsedState.longValue
         val smoothPosMs = if (isPlaying && !reducedMotion) {
@@ -999,24 +1057,38 @@ private fun InterludeBreathingDots(
         }
         val totalDur = (endMs - startMs).coerceAtLeast(1L).toFloat()
         val progress = ((smoothPosMs - startMs).toFloat() / totalDur).coerceIn(0f, 1f)
-        val baseRadius = 4.6.dp.toPx()
-        val spacing = 18.dp.toPx()
+        // Subtle exhale right before the next vocal line enters (final 350ms)
+        val remainingMs = (endMs - smoothPosMs).coerceAtLeast(0L).toFloat()
+        val endScaleFactor = if (remainingMs < 360f) {
+            (0.75f + 0.25f * (remainingMs / 360f)).coerceIn(0.75f, 1f)
+        } else {
+            1f
+        }
+        val breathePhaseSec = (nowElapsed % 60_000L) / 1000f
+        val baseRadius = 4.8.dp.toPx()
+        val spacing = 19.dp.toPx()
         val centerY = size.height / 2f
 
         for (i in 0 until 3) {
             val segStart = i / 3f
             val segProgress = ((progress - segStart) * 3f).coerceIn(0f, 1f)
-            val pulse = if (segProgress in 0.01f..0.99f) {
+            // Continuous gentle staggered breathing wave so dots feel alive even during long gaps
+            val breatheWave = if (isPlaying && !reducedMotion) {
+                0.5f + 0.5f * sin(breathePhaseSec * 2.8f - i * 0.85f)
+            } else {
+                0.5f
+            }
+            val activeSegPulse = if (segProgress in 0.01f..0.99f) {
                 sin(segProgress * PI.toFloat()).coerceIn(0f, 1f)
             } else {
                 0f
             }
-            val dotAlpha = (0.28f + 0.72f * segProgress).coerceIn(0.28f, 1f)
-            val dotScale = 0.86f + 0.24f * pulse + 0.12f * segProgress
+            val dotAlpha = (0.26f + 0.62f * segProgress + 0.12f * breatheWave).coerceIn(0.24f, 1f)
+            val dotScale = (0.80f + 0.16f * segProgress + 0.14f * breatheWave + 0.16f * activeSegPulse) * endScaleFactor
             drawCircle(
                 color = color.copy(alpha = dotAlpha),
                 radius = baseRadius * dotScale,
-                center = Offset(baseRadius + i * spacing, centerY)
+                center = Offset(baseRadius * 1.4f + i * spacing, centerY)
             )
         }
     }

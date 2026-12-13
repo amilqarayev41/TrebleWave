@@ -812,10 +812,12 @@ internal fun AudioOutputBottomSheet(
         containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 26.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
             Text(
@@ -1532,17 +1534,6 @@ internal fun LyricsPanel(
                     onSelectProvider(chosen)
                 }
             )
-
-            lyrics?.source?.takeIf { it.isNotBlank() && !isLoading }?.let { src ->
-                Text(
-                    text = src,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.onBackdropMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 10.dp)
-                )
-            }
         }
 
         Box(
@@ -1912,9 +1903,11 @@ internal fun SleepTimerBottomSheet(
         containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface
     ) {
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(enabled = liquidGlass, isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(bottom = 24.dp)
         ) {
             Row(

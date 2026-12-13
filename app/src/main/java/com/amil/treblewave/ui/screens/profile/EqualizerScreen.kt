@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,9 +64,14 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -77,73 +86,30 @@ fun EqualizerScreen(
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val eqBackdrop = rememberLiquidGlassBackdropState()
     val strings = LocalAppStrings.current
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val floatingBottomInset = LocalFloatingBottomInset.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarClearance = statusBarTop + 62.dp
     val bands = settings.eqBandGainsDb
     val enabled = settings.eqEnabled
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding()
     ) {
-        // Top Header Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = if (liquidGlass) {
-                    Modifier
-                        .size(40.dp)
-                        .liquidGlassPill(
-                            shape = CircleShape,
-                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark),
-                            isDark = isDark
-                        )
-                } else {
-                    Modifier
-                }
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = cs.onSurface
-                )
-            }
-            if (liquidGlass) {
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text(
-                text = strings.equalizer10BandTitle,
-                style = MaterialTheme.typography.titleLarge,
-                color = cs.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = appPreferences::resetEqualizerToFlat) {
-                Text(
-                    text = strings.actionReset,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.primary
-                )
-            }
-        }
-
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 14.dp,
+                    top = topBarClearance + 10.dp,
                     bottom = floatingBottomInset + 28.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -190,7 +156,7 @@ fun EqualizerScreen(
                             color = bannerContentColor.copy(alpha = 0.78f)
                         )
                     }
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = enabled,
                         onCheckedChange = appPreferences::setEqEnabled
                     )
@@ -303,6 +269,74 @@ fun EqualizerScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+        }
+
+        // Progressive Blur Top App Bar overlay
+        ProgressiveBlurTopBarOverlay(
+            backdrop = eqBackdrop,
+            enabled = progressiveBlurTopBar,
+            solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            scrimTopAlpha = if (isDark) 0.68f else 0.56f,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = CircleShape,
+                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark),
+                                        isDark = isDark,
+                                        backdrop = eqBackdrop,
+                                        cornerRadius = 21.dp,
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                    )
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
+                            )
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = strings.equalizer10BandTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = appPreferences::resetEqualizerToFlat) {
+                        Text(
+                            text = strings.actionReset,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.primary
+                        )
+                    }
+                }
+                if (!progressiveBlurTopBar) {
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                 }
             }
         }

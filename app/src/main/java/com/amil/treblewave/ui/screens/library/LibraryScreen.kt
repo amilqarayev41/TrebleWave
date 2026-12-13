@@ -32,12 +32,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,13 +92,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -111,6 +118,7 @@ import com.amil.treblewave.media.ArtworkLoader
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.FullDiscographyView
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.TrackListItem
@@ -122,6 +130,15 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
+import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
+import com.amil.treblewave.ui.theme.RegisterLiquidGlassModalBlur
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.delay
 
 private sealed class LibraryDestination {
@@ -314,6 +331,8 @@ fun LibraryScreen(
                 is LibraryDestination.Detail -> when (val d = dest.detail) {
                     is SearchDetailDestination.Album -> "lib_album_${d.albumItem.playlistId}"
                     is SearchDetailDestination.Artist -> "lib_artist_${d.artistItem.artistId}"
+                    is SearchDetailDestination.Discography ->
+                        "lib_disco_${d.artistName}_${d.request.title}_${d.request.browseId}"
                 }
                 LibraryDestination.History -> "lib_history"
                 LibraryDestination.Main -> "lib_main"
@@ -395,6 +414,8 @@ fun LibraryScreen(
                             !rawPid.startsWith("OLAK5uy_") &&
                             !rawPid.startsWith("DL_ARTIST_") &&
                             !rawPid.startsWith("DL_ALBUM_") &&
+                            !rawPid.startsWith("LOCAL_ALBUM_") &&
+                            !rawPid.startsWith("LOCAL_ARTIST_") &&
                             rawPid != "LM" &&
                             rawPid != "VLLM"
                         val ownerDisplayName = (authState as? AuthState.SignedIn)
@@ -423,7 +444,7 @@ fun LibraryScreen(
                             onArtistClick = viewModel::openArtist,
                             onAlbumClick = viewModel::openPlaylist,
                             isSaved = isSavedAlbum,
-                            onToggleSaveAlbum = if (!isPlaylist && !rawPid.startsWith("DL_")) {
+                            onToggleSaveAlbum = if (!isPlaylist && !rawPid.startsWith("DL_") && !rawPid.startsWith("LOCAL_")) {
                                 { viewModel.toggleSaveAlbum(currentAlbumItem, activeDetail.page) }
                             } else {
                                 null
@@ -469,6 +490,11 @@ fun LibraryScreen(
                             suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
                             sharedArtworkKey = "artwork_${selectedPlaylist.playlistId}",
                             animatedVisibilityScope = animatedVisibilityScope,
+                            initialScrollIndex = activeDetail.savedScrollIndex,
+                            initialScrollOffset = activeDetail.savedScrollOffset,
+                            onScrollPositionChanged = { idx, off ->
+                                viewModel.updateAlbumScroll(selectedPlaylist.playlistId, idx, off)
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -499,11 +525,51 @@ fun LibraryScreen(
                             onToggleDownload = viewModel::toggleDownload,
                             onAlbumClick = viewModel::openPlaylist,
                             onArtistClick = viewModel::openArtist,
+                            onOpenFullDiscography = { request ->
+                                viewModel.openDiscography(
+                                    artistName = currentArtistItem.name,
+                                    request = request
+                                )
+                            },
                             onStartArtistRadio = viewModel::startRadio,
                             isSubscribed = isSubscribed,
                             onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                             sharedArtworkKey = "artwork_${selectedArtist.artistId}",
                             animatedVisibilityScope = animatedVisibilityScope,
+                            initialScrollIndex = activeDetail.savedScrollIndex,
+                            initialScrollOffset = activeDetail.savedScrollOffset,
+                            onScrollPositionChanged = { idx, off ->
+                                viewModel.updateArtistScroll(selectedArtist.artistId, idx, off)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    is SearchDetailDestination.Discography -> {
+                        FullDiscographyView(
+                            artistName = activeDetail.artistName,
+                            request = activeDetail.request,
+                            onClose = viewModel::navigateBackFromDetail,
+                            onAlbumClick = viewModel::openPlaylist,
+                            initialScrollIndex = activeDetail.savedScrollIndex,
+                            initialScrollOffset = activeDetail.savedScrollOffset,
+                            onScrollPositionChanged = { idx, off ->
+                                viewModel.updateDiscographyScroll(
+                                    artistName = activeDetail.artistName,
+                                    requestTitle = activeDetail.request.title,
+                                    browseId = activeDetail.request.browseId,
+                                    index = idx,
+                                    offset = off
+                                )
+                            },
+                            onItemsLoaded = { loadedItems ->
+                                viewModel.updateDiscographyItems(
+                                    artistName = activeDetail.artistName,
+                                    requestTitle = activeDetail.request.title,
+                                    browseId = activeDetail.request.browseId,
+                                    items = loadedItems
+                                )
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -543,6 +609,7 @@ fun LibraryScreen(
                     onSearchQueryChange = viewModel::updateLibrarySearchQuery,
                     onSelectTab = viewModel::selectTab,
                     onSelectDownloadsSubView = viewModel::selectDownloadsSubView,
+                    onSelectLocalFilesSubView = viewModel::selectLocalFilesSubView,
                     onSelectSortOrder = viewModel::selectSortOrder,
                     onToggleViewMode = viewModel::toggleViewMode,
                     onSyncLibrary = viewModel::syncLibrary,
@@ -590,6 +657,7 @@ private fun LibraryMainContent(
     onSearchQueryChange: (String) -> Unit,
     onSelectTab: (LibraryTab?) -> Unit,
     onSelectDownloadsSubView: (DownloadsSubView?) -> Unit,
+    onSelectLocalFilesSubView: (LocalFilesSubView?) -> Unit,
     onSelectSortOrder: (LibrarySortOrder) -> Unit,
     onToggleViewMode: () -> Unit,
     onSyncLibrary: () -> Unit,
@@ -856,6 +924,56 @@ private fun LibraryMainContent(
             }
     }
 
+    // Local Files sub-filter entries (Playlists, Albums, Artists, Songs)
+    val localTracksById = remember(uiState.localAudioTracks) {
+        uiState.localAudioTracks.associateBy { it.videoId }
+    }
+    val localPlaylistEntries = remember(rawPlaylists, refsByCanonicalId, localTracksById, query) {
+        val result = mutableListOf<LibraryEntry.DownloadedCollectionEntry>()
+        val seenCanonicalIds = mutableSetOf<String>()
+        for (pl in rawPlaylists) {
+            if (!matchesPlaylistQuery(pl)) continue
+            val canonicalId = pl.playlistId.removePrefix("VL")
+            if (!seenCanonicalIds.add(canonicalId)) continue
+            val refs = refsByCanonicalId[canonicalId].orEmpty()
+            val localTracksInPl = refs.mapNotNull { localTracksById[it.videoId] }.distinctBy { it.videoId }
+            if (localTracksInPl.isNotEmpty()) {
+                result.add(LibraryEntry.DownloadedCollectionEntry(pl, localTracksInPl, isAlbum = false))
+            }
+        }
+        result
+    }
+    val localAlbumEntries = remember(filteredLocalFiles, query) {
+        filteredLocalFiles
+            .groupBy { it.album?.trim()?.takeIf { alb -> alb.isNotBlank() } ?: "Unknown Album" }
+            .mapNotNull { (albumName, albumTracks) ->
+                val first = albumTracks.first()
+                val virtualAlbum = Playlist(
+                    playlistId = "LOCAL_ALBUM_${albumName.lowercase()}",
+                    title = albumName,
+                    subtitle = first.cleanArtist,
+                    thumbnailUrl = first.highResThumbnailUrl,
+                    trackCount = albumTracks.size,
+                    isAlbum = true
+                )
+                if (!matchesPlaylistQuery(virtualAlbum)) return@mapNotNull null
+                LibraryEntry.DownloadedCollectionEntry(virtualAlbum, albumTracks, isAlbum = true)
+            }
+    }
+    val localArtistEntries = remember(filteredLocalFiles, query) {
+        filteredLocalFiles
+            .groupBy { it.cleanArtist.trim().ifEmpty { "Unknown Artist" } }
+            .mapNotNull { (artistName, artistTracks) ->
+                if (query.isNotEmpty() && !artistName.contains(query, ignoreCase = true)) return@mapNotNull null
+                LibraryEntry.DownloadedArtistEntry(
+                    artistName = artistName,
+                    artistId = null,
+                    thumbnailUrl = artistTracks.firstOrNull()?.highResThumbnailUrl,
+                    offlineTracks = artistTracks
+                )
+            }
+    }
+
     val activePinnedOrder = remember(uiState.selectedTab, pinnedPlaylistIds, pinnedDownloadPlaylistIds) {
         val list = if (uiState.selectedTab == LibraryTab.DOWNLOADS) {
             pinnedDownloadPlaylistIds
@@ -919,15 +1037,20 @@ private fun LibraryMainContent(
     val displayedEntries: List<LibraryEntry> = remember(
         uiState.selectedTab,
         uiState.selectedDownloadsSubView,
+        uiState.selectedLocalFilesSubView,
         playlistEntries,
         albumEntries,
         artistEntries,
         filteredLikedTracks,
         filteredDownloadedTracks,
         filteredCachedTracks,
+        filteredLocalFiles,
         downloadedPlaylistEntries,
         downloadedAlbumEntries,
         downloadedArtistEntries,
+        localPlaylistEntries,
+        localAlbumEntries,
+        localArtistEntries,
         sortOrder,
         recentRankMap,
         activePinnedOrder
@@ -964,7 +1087,25 @@ private fun LibraryMainContent(
             }
             LibraryTab.ALBUMS -> albumEntries
             LibraryTab.ARTISTS -> artistEntries
-            LibraryTab.LOCAL_FILES -> emptyList()
+            LibraryTab.LOCAL_FILES -> when (uiState.selectedLocalFilesSubView) {
+                null -> {
+                    val localSongEntries = filteredLocalFiles.map { t ->
+                        LibraryEntry.SongEntry(track = t, queue = filteredLocalFiles)
+                    }
+                    buildList {
+                        addAll(localPlaylistEntries)
+                        addAll(localAlbumEntries)
+                        addAll(localArtistEntries)
+                        addAll(localSongEntries)
+                    }
+                }
+                LocalFilesSubView.PLAYLISTS -> localPlaylistEntries
+                LocalFilesSubView.SONGS -> filteredLocalFiles.map {
+                    LibraryEntry.SongEntry(track = it, queue = filteredLocalFiles)
+                }
+                LocalFilesSubView.ALBUMS -> localAlbumEntries
+                LocalFilesSubView.ARTISTS -> localArtistEntries
+            }
         }
         sortEntries(raw)
     }
@@ -974,7 +1115,8 @@ private fun LibraryMainContent(
             (uiState.selectedTab == LibraryTab.DOWNLOADS &&
                 (uiState.selectedDownloadsSubView == DownloadsSubView.ALL_SONGS ||
                     uiState.selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS)) ||
-            uiState.selectedTab == LibraryTab.LOCAL_FILES
+            (uiState.selectedTab == LibraryTab.LOCAL_FILES &&
+                uiState.selectedLocalFilesSubView == LocalFilesSubView.SONGS)
         when (option) {
             LibrarySortOrder.RECENTLY_ADDED -> strings.sortRecentlyAdded
             LibrarySortOrder.LAST_LISTENED -> strings.sortLastListened
@@ -984,460 +1126,31 @@ private fun LibraryMainContent(
         }
     }
 
-    Column(
+    val isDarkLib = LocalIsDarkTheme.current
+    val liquidGlassLib = LocalLiquidGlassEnabled.current
+    val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val libraryBackdrop = rememberLiquidGlassBackdropState()
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var topHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val topHeaderHeightDp = if (topHeaderHeightPx > 0) {
+        with(density) { topHeaderHeightPx.toDp() }
+    } else {
+        statusBarTop + 148.dp
+    }
+
+    val isPlaylistsFilterActive = uiState.selectedTab == null ||
+        uiState.selectedTab == LibraryTab.PLAYLISTS ||
+        (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS) ||
+        (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS)
+
+    RegisterLiquidGlassModalBlur(active = showSortMenu)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background)
-            .statusBarsPadding()
     ) {
-        // 1. Top Header Bar: Username + [+] [History] [Search] (morphs into inline Search bar)
-        AnimatedContent(
-            targetState = uiState.isLibrarySearchOpen,
-            transitionSpec = {
-                if (reducedMotion) {
-                    fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                } else {
-                    fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
-                }
-            },
-            label = "library_header_search_morph"
-        ) { searching ->
-            if (searching) {
-                val isDarkLibSearch = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-                val liquidGlassLibSearch = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onCloseSearchClick,
-                        modifier = if (liquidGlassLibSearch) {
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkLibSearch))
-                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLibSearch), CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.ArrowBack,
-                            contentDescription = "Close search",
-                            tint = cs.onSurface
-                        )
-                    }
-                    if (liquidGlassLibSearch) Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (liquidGlassLibSearch) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkLibSearch)
-                        } else {
-                            cs.surfaceContainerHigh
-                        },
-                        border = if (liquidGlassLibSearch) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLibSearch)
-                        } else {
-                            null
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .padding(end = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Search,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (uiState.librarySearchQuery.isEmpty()) {
-                                    Text(
-                                        text = strings.searchLibraryPlaceholder,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = uiState.librarySearchQuery,
-                                    onValueChange = onSearchQueryChange,
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
-                                    cursorBrush = SolidColor(cs.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = {
-                                            focusManager.clearFocus()
-                                            keyboardController?.hide()
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(searchFocusRequester)
-                                )
-                            }
-                            if (uiState.librarySearchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchQueryChange("") },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Close,
-                                        contentDescription = strings.actionClear,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val headerTitle = when (val state = authState) {
-                        is AuthState.SignedIn -> {
-                            state.accountName
-                                .substringBefore(" (")
-                                .trim()
-                                .ifEmpty { state.accountName }
-                        }
-                        AuthState.SignedOut -> strings.libraryTitle
-                    }
-                    Text(
-                        text = headerTitle,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    IconButton(onClick = onCreatePlaylistClick) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Add,
-                            contentDescription = strings.actionNewPlaylist,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    IconButton(onClick = onOpenHistoryClick) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.History,
-                            contentDescription = strings.historyTitle,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(23.dp)
-                        )
-                    }
-                    IconButton(onClick = onOpenSearchClick) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Search,
-                            contentDescription = strings.searchLibraryPlaceholder,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(23.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Single Horizontal Filter Chip Bar: Downloads | Playlists | Songs | Albums | Artists | Local files
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val isDarkLib = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-            val liquidGlassLib = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-            LibraryTab.entries.forEach { tab ->
-                val tabTitle = when (tab) {
-                    LibraryTab.DOWNLOADS -> strings.tabDownloads
-                    LibraryTab.PLAYLISTS -> strings.tabPlaylists
-                    LibraryTab.SONGS -> strings.tabSongs
-                    LibraryTab.ALBUMS -> strings.tabAlbums
-                    LibraryTab.ARTISTS -> strings.tabArtists
-                    LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
-                }
-                val isSelected = uiState.selectedTab == tab
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectTab(tab) },
-                    label = {
-                        Text(
-                            text = tabTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    shape = CircleShape,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = if (liquidGlassLib) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkLib, selected = false)
-                        } else {
-                            cs.surfaceContainerLow
-                        },
-                        labelColor = cs.onSurfaceVariant,
-                        selectedContainerColor = if (liquidGlassLib) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkLib, selected = true)
-                        } else {
-                            cs.primaryContainer
-                        },
-                        selectedLabelColor = cs.onPrimaryContainer
-                    ),
-                    border = if (liquidGlassLib) {
-                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
-                            isDark = isDarkLib,
-                            width = 0.9.dp,
-                            strength = if (isSelected) 1.15f else 0.85f
-                        )
-                    } else {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                            selectedBorderColor = Color.Transparent
-                        )
-                    }
-                )
-            }
-        }
-
-        // 3. Conditional Downloads Sub-Filter Bar: Playlists | Songs | Albums | Artists | Cached files
-        AnimatedVisibility(
-            visible = uiState.selectedTab == LibraryTab.DOWNLOADS,
-            enter = fadeIn(tween(150)) + expandVertically(),
-            exit = fadeOut(tween(120)) + shrinkVertically()
-        ) {
-            val isDarkSub = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-            val liquidGlassSub = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DownloadsSubView.entries.forEach { subView ->
-                    val isSelected = uiState.selectedDownloadsSubView == subView
-                    val subLabel = when (subView) {
-                        DownloadsSubView.PLAYLISTS -> strings.tabPlaylists
-                        DownloadsSubView.ALL_SONGS -> strings.tabSongs
-                        DownloadsSubView.ALBUMS -> strings.tabAlbums
-                        DownloadsSubView.ARTISTS -> strings.tabArtists
-                        DownloadsSubView.CACHED_SONGS -> strings.subViewCachedFiles
-                    }
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectDownloadsSubView(subView) },
-                        label = {
-                            Text(
-                                text = subLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = if (liquidGlassSub) {
-                                com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkSub, selected = false)
-                            } else {
-                                cs.surfaceContainerLow
-                            },
-                            labelColor = cs.onSurfaceVariant,
-                            selectedContainerColor = if (liquidGlassSub) {
-                                com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkSub, selected = true)
-                            } else {
-                                cs.tertiaryContainer
-                            },
-                            selectedLabelColor = cs.onTertiaryContainer
-                        ),
-                        border = if (liquidGlassSub) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
-                                isDark = isDarkSub,
-                                width = 0.9.dp,
-                                strength = if (isSelected) 1.15f else 0.85f
-                            )
-                        } else {
-                            FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = cs.outlineVariant.copy(alpha = 0.5f),
-                                selectedBorderColor = Color.Transparent
-                            )
-                        }
-                    )
-                }
-            }
-        }
-
-        val isPlaylistsFilterActive = uiState.selectedTab == null ||
-            uiState.selectedTab == LibraryTab.PLAYLISTS ||
-            (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS)
-
-        // 4. Subheader Utility Row: Sort dropdown on left + List/Grid view toggle on right (Playlists only)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { showSortMenu = true }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Sort,
-                        contentDescription = "Sort library",
-                        tint = cs.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = sortOptionLabel(sortOrder),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                val isDarkLib = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-                val liquidGlassLib = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-                DropdownMenu(
-                    expanded = showSortMenu,
-                    onDismissRequest = { showSortMenu = false },
-                    containerColor = if (liquidGlassLib) {
-                        com.amil.treblewave.ui.theme.LiquidGlassStyle.menuFill(cs, isDarkLib)
-                    } else {
-                        cs.surfaceContainerHigh
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    border = if (liquidGlassLib) {
-                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLib)
-                    } else {
-                        null
-                    }
-                ) {
-                    LibrarySortOrder.entries.forEach { option ->
-                        val isActive = option == sortOrder
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = sortOptionLabel(option),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isActive) cs.primary else cs.onSurface
-                                )
-                            },
-                            trailingIcon = if (isActive) {
-                                {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Check,
-                                        contentDescription = "Selected",
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                showSortMenu = false
-                                onSelectSortOrder(option)
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (isPlaylistsFilterActive) {
-                IconButton(
-                    onClick = onToggleViewMode,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (uiState.isGridView) {
-                            MaterialSymbolsRounded.List
-                        } else {
-                            MaterialSymbolsRounded.GridView
-                        },
-                        contentDescription = if (uiState.isGridView) strings.viewList else strings.viewGrid,
-                        tint = cs.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
-
-        // Guest mode subtle sign-in banner when signed out and not filtering Downloads/Local
-        if (authState !is AuthState.SignedIn &&
-            uiState.selectedTab != LibraryTab.DOWNLOADS &&
-            uiState.selectedTab != LibraryTab.LOCAL_FILES
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.guestModeSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                FilledTonalButton(
-                    onClick = onNavigateToAccount,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text(
-                        text = strings.actionSignInWithGoogle,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
         val pullRefreshState = rememberPullToRefreshState()
 
         PullToRefreshBox(
@@ -1463,20 +1176,41 @@ private fun LibraryMainContent(
                     isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
                     containerColor = cs.surfaceContainerHigh,
                     color = cs.primary,
-                    modifier = Modifier.align(Alignment.TopCenter)
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topHeaderHeightDp)
                 )
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(
+                    libraryBackdrop,
+                    enabled = liquidGlassLib || progressiveBlurTopBar
+                )
         ) {
             if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
                 LocalFilesSection(
                     tracks = filteredLocalFiles,
+                    entries = displayedEntries,
+                    isGridView = isPlaylistsFilterActive && uiState.isGridView,
                     isScanning = uiState.isScanningLocalFiles,
                     currentPlayingVideoId = currentPlayingVideoId,
+                    downloadProgressMap = downloadProgressMap,
+                    pinnedCanonicalIds = activePinnedCanonicalIds,
                     listState = localFilesListState,
+                    gridState = mainGridState,
+                    topContentPadding = topHeaderHeightDp,
+                    isSearchActive = query.isNotEmpty(),
+                    selectedSubView = uiState.selectedLocalFilesSubView,
+                    animatedVisibilityScope = animatedVisibilityScope,
                     onScanLocalFiles = onScanLocalFiles,
-                    onTrackClick = { track -> onPlayTrack(track, filteredLocalFiles) },
-                    onShuffleAll = { onShuffleTracks(filteredLocalFiles) }
+                    onOpenPlaylist = onOpenPlaylist,
+                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
+                    onOpenArtist = onOpenArtist,
+                    onPlayTrack = onPlayTrack,
+                    onShuffleTracks = onShuffleTracks,
+                    onToggleLike = onToggleLike,
+                    onToggleDownload = onToggleDownload
                 )
             } else {
                 val trackActionQueue: List<Track>? = when {
@@ -1497,6 +1231,7 @@ private fun LibraryMainContent(
                     pinnedCanonicalIds = activePinnedCanonicalIds,
                     listState = mainListState,
                     gridState = mainGridState,
+                    topContentPadding = topHeaderHeightDp,
                     isSearchActive = query.isNotEmpty(),
                     selectedTab = uiState.selectedTab,
                     selectedDownloadsSubView = uiState.selectedDownloadsSubView,
@@ -1509,6 +1244,540 @@ private fun LibraryMainContent(
                     onToggleLike = onToggleLike,
                     onToggleDownload = onToggleDownload
                 )
+            }
+        }
+
+        // Progressive Blur Top App Bar overlay wrapping Library header, filter chips, sub-filters, and sort row
+        ProgressiveBlurTopBarOverlay(
+            backdrop = libraryBackdrop,
+            enabled = progressiveBlurTopBar,
+            solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            scrimTopAlpha = if (isDarkLib) 0.68f else 0.56f,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topHeaderHeightPx = it.height }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                // 1. Top Header Bar: Username + [+] [History] [Search] (morphs into inline Search bar)
+                AnimatedContent(
+                    targetState = uiState.isLibrarySearchOpen,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                        } else {
+                            fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+                        }
+                    },
+                    label = "library_header_search_morph"
+                ) { searching ->
+                    if (searching) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .then(
+                                        if (liquidGlassLib) {
+                                            Modifier.liquidGlassPill(
+                                                shape = CircleShape,
+                                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkLib),
+                                                isDark = isDarkLib,
+                                                backdrop = libraryBackdrop,
+                                                cornerRadius = 21.dp,
+                                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
+                                            )
+                                        } else {
+                                            Modifier.clip(CircleShape)
+                                        }
+                                    )
+                                    .clickable(onClick = onCloseSearchClick),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.ArrowBack,
+                                    contentDescription = "Close search",
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .then(
+                                        if (liquidGlassLib) {
+                                            Modifier.liquidGlassPill(
+                                                shape = RoundedCornerShape(50),
+                                                fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkLib),
+                                                isDark = isDarkLib,
+                                                backdrop = libraryBackdrop,
+                                                cornerRadius = 21.dp,
+                                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(cs.surfaceContainerHigh)
+                                        }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Search,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (uiState.librarySearchQuery.isEmpty()) {
+                                            Text(
+                                                text = strings.searchLibraryPlaceholder,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = uiState.librarySearchQuery,
+                                            onValueChange = onSearchQueryChange,
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                            cursorBrush = SolidColor(cs.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(searchFocusRequester)
+                                        )
+                                    }
+                                    if (uiState.librarySearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { onSearchQueryChange("") },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Close,
+                                                contentDescription = strings.actionClear,
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val headerTitle = when (val state = authState) {
+                                is AuthState.SignedIn -> {
+                                    state.accountName
+                                        .substringBefore(" (")
+                                        .trim()
+                                        .ifEmpty { state.accountName }
+                                }
+                                AuthState.SignedOut -> strings.libraryTitle
+                            }
+                            Text(
+                                text = headerTitle,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            IconButton(onClick = onCreatePlaylistClick) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Add,
+                                    contentDescription = strings.actionNewPlaylist,
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            IconButton(onClick = onOpenHistoryClick) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.History,
+                                    contentDescription = strings.historyTitle,
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+                            IconButton(onClick = onOpenSearchClick) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Search,
+                                    contentDescription = strings.searchLibraryPlaceholder,
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. Single Horizontal Filter Chip Bar: Downloads | Playlists | Songs | Albums | Artists | Local files
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LibraryTab.entries.forEach { tab ->
+                        val tabTitle = when (tab) {
+                            LibraryTab.DOWNLOADS -> strings.tabDownloads
+                            LibraryTab.PLAYLISTS -> strings.tabPlaylists
+                            LibraryTab.SONGS -> strings.tabSongs
+                            LibraryTab.ALBUMS -> strings.tabAlbums
+                            LibraryTab.ARTISTS -> strings.tabArtists
+                            LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
+                        }
+                        val isSelected = uiState.selectedTab == tab
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectTab(tab) },
+                            label = {
+                                Text(
+                                    text = tabTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = if (liquidGlassLib) {
+                                    LiquidGlassStyle.chipFill(cs, isDarkLib, selected = false)
+                                } else {
+                                    cs.surfaceContainerLow
+                                },
+                                labelColor = cs.onSurfaceVariant,
+                                selectedContainerColor = if (liquidGlassLib) {
+                                    LiquidGlassStyle.chipFill(cs, isDarkLib, selected = true)
+                                } else {
+                                    cs.primaryContainer
+                                },
+                                selectedLabelColor = cs.onPrimaryContainer
+                            ),
+                            border = if (liquidGlassLib) {
+                                LiquidGlassStyle.rimBorder(
+                                    isDark = isDarkLib,
+                                    width = 0.9.dp,
+                                    strength = if (isSelected) 1.15f else 0.85f
+                                )
+                            } else {
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                                    selectedBorderColor = Color.Transparent
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // 3. Conditional Downloads Sub-Filter Bar: Playlists | Songs | Albums | Artists | Cached files
+                AnimatedVisibility(
+                    visible = uiState.selectedTab == LibraryTab.DOWNLOADS,
+                    enter = fadeIn(tween(150)) + expandVertically(),
+                    exit = fadeOut(tween(120)) + shrinkVertically()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DownloadsSubView.entries.forEach { subView ->
+                            val isSelected = uiState.selectedDownloadsSubView == subView
+                            val subLabel = when (subView) {
+                                DownloadsSubView.PLAYLISTS -> strings.tabPlaylists
+                                DownloadsSubView.ALL_SONGS -> strings.tabSongs
+                                DownloadsSubView.ALBUMS -> strings.tabAlbums
+                                DownloadsSubView.ARTISTS -> strings.tabArtists
+                                DownloadsSubView.CACHED_SONGS -> strings.subViewCachedFiles
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectDownloadsSubView(subView) },
+                                label = {
+                                    Text(
+                                        text = subLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = if (liquidGlassLib) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkLib, selected = false)
+                                    } else {
+                                        cs.surfaceContainerLow
+                                    },
+                                    labelColor = cs.onSurfaceVariant,
+                                    selectedContainerColor = if (liquidGlassLib) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkLib, selected = true)
+                                    } else {
+                                        cs.tertiaryContainer
+                                    },
+                                    selectedLabelColor = cs.onTertiaryContainer
+                                ),
+                                border = if (liquidGlassLib) {
+                                    LiquidGlassStyle.rimBorder(
+                                        isDark = isDarkLib,
+                                        width = 0.9.dp,
+                                        strength = if (isSelected) 1.15f else 0.85f
+                                    )
+                                } else {
+                                    FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                                        selectedBorderColor = Color.Transparent
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 3b. Conditional Local Files Sub-Filter Bar: Playlists | Songs | Albums | Artists
+                AnimatedVisibility(
+                    visible = uiState.selectedTab == LibraryTab.LOCAL_FILES,
+                    enter = fadeIn(tween(150)) + expandVertically(),
+                    exit = fadeOut(tween(120)) + shrinkVertically()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LocalFilesSubView.entries.forEach { subView ->
+                            val isSelected = uiState.selectedLocalFilesSubView == subView
+                            val subLabel = when (subView) {
+                                LocalFilesSubView.PLAYLISTS -> strings.tabPlaylists
+                                LocalFilesSubView.SONGS -> strings.tabSongs
+                                LocalFilesSubView.ALBUMS -> strings.tabAlbums
+                                LocalFilesSubView.ARTISTS -> strings.tabArtists
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectLocalFilesSubView(subView) },
+                                label = {
+                                    Text(
+                                        text = subLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = if (liquidGlassLib) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkLib, selected = false)
+                                    } else {
+                                        cs.surfaceContainerLow
+                                    },
+                                    labelColor = cs.onSurfaceVariant,
+                                    selectedContainerColor = if (liquidGlassLib) {
+                                        LiquidGlassStyle.chipFill(cs, isDarkLib, selected = true)
+                                    } else {
+                                        cs.tertiaryContainer
+                                    },
+                                    selectedLabelColor = cs.onTertiaryContainer
+                                ),
+                                border = if (liquidGlassLib) {
+                                    LiquidGlassStyle.rimBorder(
+                                        isDark = isDarkLib,
+                                        width = 0.9.dp,
+                                        strength = if (isSelected) 1.15f else 0.85f
+                                    )
+                                } else {
+                                    FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = cs.outlineVariant.copy(alpha = 0.5f),
+                                        selectedBorderColor = Color.Transparent
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 4. Subheader Utility Row: Sort dropdown on left + List/Grid view toggle on right (Playlists only)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showSortMenu = true }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Sort,
+                                contentDescription = "Sort library",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = sortOptionLabel(sortOrder),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+                            containerColor = if (liquidGlassLib) {
+                                LiquidGlassStyle.menuFill(cs, isDarkLib)
+                            } else {
+                                cs.surfaceContainerHigh
+                            },
+                            shape = MaterialTheme.shapes.large,
+                            border = if (liquidGlassLib) {
+                                LiquidGlassStyle.rimBorder(isDark = isDarkLib)
+                            } else {
+                                null
+                            }
+                        ) {
+                            LibrarySortOrder.entries.forEach { option ->
+                                val isActive = option == sortOrder
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = sortOptionLabel(option),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isActive) cs.primary else cs.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (isActive) {
+                                        {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Check,
+                                                contentDescription = "Selected",
+                                                tint = cs.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        showSortMenu = false
+                                        onSelectSortOrder(option)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (isPlaylistsFilterActive) {
+                        IconButton(
+                            onClick = onToggleViewMode,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isGridView) {
+                                    MaterialSymbolsRounded.List
+                                } else {
+                                    MaterialSymbolsRounded.GridView
+                                },
+                                contentDescription = if (uiState.isGridView) strings.viewList else strings.viewGrid,
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Guest mode subtle sign-in banner when signed out and not filtering Downloads/Local
+                if (authState !is AuthState.SignedIn &&
+                    uiState.selectedTab != LibraryTab.DOWNLOADS &&
+                    uiState.selectedTab != LibraryTab.LOCAL_FILES
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.guestModeSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = onNavigateToAccount,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(
+                                text = strings.actionSignInWithGoogle,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1524,6 +1793,7 @@ private fun LibraryContentView(
     pinnedCanonicalIds: Set<String>,
     listState: LazyListState,
     gridState: LazyGridState,
+    topContentPadding: Dp = 0.dp,
     isSearchActive: Boolean,
     selectedTab: LibraryTab?,
     selectedDownloadsSubView: DownloadsSubView?,
@@ -1546,6 +1816,7 @@ private fun LibraryContentView(
         val (icon, titleText) = when {
             isSearchActive -> MaterialSymbolsRounded.Search to strings.searchNoResults
             selectedTab == LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone to strings.emptyDownloadsTitle
+            selectedTab == LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen to strings.emptyLocalFilesTitle
             selectedTab == LibraryTab.SONGS -> MaterialSymbolsRounded.Favorite to strings.emptyLikedSongsTitle
             selectedTab == LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
             selectedTab == LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album to strings.tabAlbums
@@ -1555,7 +1826,7 @@ private fun LibraryContentView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(28.dp),
+                .padding(top = topContentPadding, start = 28.dp, end = 28.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1592,7 +1863,7 @@ private fun LibraryContentView(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
+                top = topContentPadding + 8.dp,
                 bottom = floatingBottomInset + 24.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1640,7 +1911,9 @@ private fun LibraryContentView(
                     onOpenCollectionMenu = { pl, tracks ->
                         val isPinEligiblePlaylist = !pl.isAlbum &&
                             !pl.playlistId.startsWith("DL_ARTIST_") &&
-                            !pl.playlistId.startsWith("DL_ALBUM_")
+                            !pl.playlistId.startsWith("DL_ALBUM_") &&
+                            !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
+                            !pl.playlistId.startsWith("LOCAL_ARTIST_")
                         if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
                             contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
                         } else {
@@ -1655,7 +1928,10 @@ private fun LibraryContentView(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
+            contentPadding = PaddingValues(
+                top = topContentPadding,
+                bottom = floatingBottomInset + 24.dp
+            )
         ) {
             if (!trackShuffleQueue.isNullOrEmpty()) {
                 item(key = "list_shuffle_header", contentType = "shuffle_header") {
@@ -1698,7 +1974,9 @@ private fun LibraryContentView(
                     onOpenCollectionMenu = { pl, tracks ->
                         val isPinEligiblePlaylist = !pl.isAlbum &&
                             !pl.playlistId.startsWith("DL_ARTIST_") &&
-                            !pl.playlistId.startsWith("DL_ALBUM_")
+                            !pl.playlistId.startsWith("DL_ALBUM_") &&
+                            !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
+                            !pl.playlistId.startsWith("LOCAL_ARTIST_")
                         if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
                             contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
                         } else {
@@ -2385,12 +2663,26 @@ fun CreatePlaylistDialog(
 @Composable
 private fun LocalFilesSection(
     tracks: List<Track>,
+    entries: List<LibraryEntry>,
+    isGridView: Boolean,
     isScanning: Boolean,
     currentPlayingVideoId: String?,
+    downloadProgressMap: Map<String, TrackDownloadProgress>,
+    pinnedCanonicalIds: Set<String>,
     listState: LazyListState,
+    gridState: LazyGridState,
+    topContentPadding: Dp,
+    isSearchActive: Boolean,
+    selectedSubView: LocalFilesSubView?,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
     onScanLocalFiles: () -> Unit,
-    onTrackClick: (Track) -> Unit,
-    onShuffleAll: () -> Unit
+    onOpenPlaylist: (Playlist) -> Unit,
+    onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onShuffleTracks: (List<Track>) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onToggleDownload: (Track) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
@@ -2431,7 +2723,7 @@ private fun LocalFilesSection(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(top = topContentPadding, start = 24.dp, end = 24.dp, bottom = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -2475,7 +2767,7 @@ private fun LocalFilesSection(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(top = topContentPadding, start = 24.dp, end = 24.dp, bottom = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(
@@ -2486,164 +2778,26 @@ private fun LocalFilesSection(
         return
     }
 
-    if (tracks.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.FolderOpen,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = strings.emptyLocalFilesTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                FilledTonalButton(onClick = onScanLocalFiles) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.actionRescan,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = LocalFloatingBottomInset.current + 24.dp)
-    ) {
-        item(key = "local_files_header", contentType = "header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${tracks.size} ${strings.labelLocalFilesUnit}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                    FilledTonalButton(
-                        onClick = onScanLocalFiles,
-                        enabled = !isScanning,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Refresh,
-                            contentDescription = strings.actionRescan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.actionRescan,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { onTrackClick(tracks.first()) },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.actionPlayAll,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onShuffleAll,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Shuffle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.actionShuffle,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-
-        items(
-            items = tracks,
-            key = { "local_${it.videoId}" },
-            contentType = { "track_row" }
-        ) { track ->
-            val reducedMotion = LocalReducedMotion.current
-            TrackListItem(
-                track = track,
-                isCurrentTrack = currentPlayingVideoId == track.videoId,
-                onTrackClick = onTrackClick,
-                modifier = Modifier.animateItem(
-                    fadeInSpec = tween(if (reducedMotion) 0 else 170),
-                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
-                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
-                )
-            )
-        }
-    }
+    LibraryContentView(
+        entries = entries,
+        isGridView = isGridView,
+        trackShuffleQueue = null,
+        currentPlayingVideoId = currentPlayingVideoId,
+        downloadProgressMap = downloadProgressMap,
+        pinnedCanonicalIds = pinnedCanonicalIds,
+        listState = listState,
+        gridState = gridState,
+        topContentPadding = topContentPadding,
+        isSearchActive = isSearchActive || (selectedSubView != null && tracks.isNotEmpty() && entries.isEmpty()),
+        selectedTab = LibraryTab.LOCAL_FILES,
+        selectedDownloadsSubView = null,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onOpenPlaylist = onOpenPlaylist,
+        onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
+        onOpenArtist = onOpenArtist,
+        onPlayTrack = onPlayTrack,
+        onShuffleTracks = onShuffleTracks,
+        onToggleLike = onToggleLike,
+        onToggleDownload = onToggleDownload
+    )
 }

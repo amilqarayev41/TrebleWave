@@ -36,7 +36,9 @@ import com.amil.treblewave.media.ArtworkLoader
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -1607,7 +1609,36 @@ class MusicRepository(
                 root = response,
                 fallbackArtist = fallbackArtist
             )
-            val mergedTopSongs = mergeWithLocalState(parsedPage.topSongs)
+            val expandedTopSongs = if (
+                parsedPage.topSongs.size < 20 &&
+                !parsedPage.topSongsBrowseId.isNullOrBlank()
+            ) {
+                val extra = runCatchingCancellable {
+                    val songsResp = runCatchingCancellable {
+                        innerTubeClient.browse(
+                            browseId = parsedPage.topSongsBrowseId,
+                            params = parsedPage.topSongsParams,
+                            includeAuth = false
+                        )
+                    }.getOrElse {
+                        innerTubeClient.browse(
+                            browseId = parsedPage.topSongsBrowseId,
+                            params = parsedPage.topSongsParams,
+                            includeAuth = true
+                        )
+                    }
+                    InnerTubeParser.extractAllResponsiveTrackItems(
+                        element = songsResp["contents"],
+                        fallbackArtist = parsedPage.name
+                    )
+                }.getOrDefault(emptyList())
+                (parsedPage.topSongs + extra)
+                    .distinctBy { it.videoId }
+                    .take(20)
+            } else {
+                parsedPage.topSongs.take(20)
+            }
+            val mergedTopSongs = mergeWithLocalState(expandedTopSongs)
             if (mergedTopSongs.isNotEmpty()) {
                 upsertTracksPreservingTimestamps(mergedTopSongs)
             }
@@ -1800,16 +1831,16 @@ class MusicRepository(
             val (artistsFetchSucceeded, remoteArtists) = artistsDeferred.await()
 
             val now = System.currentTimeMillis()
-            recentlyUnlikedAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
-            recentlyRemovedAlbumAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
-            recentlyUnsubscribedArtistAtMs.entries.removeIf { (_, ts) -> (now - ts) > 45_000L }
+            recentlyUnlikedAtMs.entries.removeIf { (_, ts) -> (now - ts) > 120_000L }
+            recentlyRemovedAlbumAtMs.entries.removeIf { (_, ts) -> (now - ts) > 120_000L }
+            recentlyUnsubscribedArtistAtMs.entries.removeIf { (_, ts) -> (now - ts) > 120_000L }
 
             // Reconcile liked/library songs cleanly so unsaving an album or unliking songs
             // never leaves orphaned stale tracks in Library -> Songs.
             if (likedFetchSucceeded) {
                 val effectiveRemoteLiked = remoteLiked.filter { track ->
                     val unlikedTs = recentlyUnlikedAtMs[track.videoId]
-                    if (unlikedTs != null && (now - unlikedTs) <= 45_000L) {
+                    if (unlikedTs != null && (now - unlikedTs) <= 120_000L) {
                         // YouTube's read replica may lag briefly; re-confirm removal server-side
                         runCatchingCancellable {
                             innerTubeClient.setTrackLikeRemote(track.videoId, false)
@@ -2325,6 +2356,7 @@ class MusicRepository(
         trackDao.upsertTracks(entities)
     }
 
+    private val mutationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val recentlyUnlikedAtMs = ConcurrentHashMap<String, Long>()
     private val recentlyRemovedAlbumAtMs = ConcurrentHashMap<String, Long>()
     private val recentlyUnsubscribedArtistAtMs = ConcurrentHashMap<String, Long>()
@@ -2345,151 +2377,185 @@ class MusicRepository(
         }
 
         if (authManager.isSignedIn && !track.isLocalFile) {
-            val remoteIds = linkedSetOf(track.videoId)
-            var removeLikeParams: String? = null
-            var removeFeedbackToken: String? = null
+            // Execute remote mutation on an independent non-cancellable IO scope so UI navigation,
+            // sheet dismissal, or app switching NEVER aborts an in-flight unlike sync!
+            mutationScope.launch {
+                val remoteIds = linkedSetOf(track.videoId)
+                var removeLikeParams: String? = null
+                val removeFeedbackTokens = linkedSetOf<String>()
+                val setVideoIdByTrack = linkedMapOf<String, String>()
+                val alreadyUnlikedIds = linkedSetOf<String>()
 
-            runCatchingCancellable {
-                innerTubeClient.syncAuthenticatedSessionConfig()
-            }
-
-            val removeFeedbackTokens = linkedSetOf<String>()
-            val setVideoIdByTrack = linkedMapOf<String, String>()
-
-            if (!newLiked) {
-                // Include resolved ATV/OMV counterpart IDs so un-liking removes whichever variant is in LM
-                streamResolver?.getEffectiveCacheKey(track.videoId)
-                    ?.takeIf { it.isNotBlank() && !it.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) }
-                    ?.let { remoteIds.add(it) }
-                streamResolver?.getMatchingVideoIdsForCacheKey(track.videoId)
-                    ?.filter { it.isNotBlank() && !it.startsWith(Track.LOCAL_TRACK_PREFIX) }
-                    ?.let { remoteIds.addAll(it) }
-
-                // 1. Query authenticated /next to extract exact server removeLikeParams, feedbackToken,
-                // and any linked OMV/ATV counterpart videoId for this track.
                 runCatchingCancellable {
-                    val authNextRoot = innerTubeClient.next(
-                        videoId = track.videoId,
-                        playlistId = "RDAMVM${track.videoId}",
-                        includeAuth = true
-                    )
-                    val meta = InnerTubeParser.extractTrackUnlikeMetaFromNext(authNextRoot, track.videoId)
-                    remoteIds.addAll(meta.candidateVideoIds)
-                    removeLikeParams = meta.removeLikeParams
-                    meta.removeFeedbackToken?.takeIf { it.isNotBlank() }?.let { removeFeedbackTokens.add(it) }
-                    InnerTubeParser.extractCounterpartAtvVideoId(authNextRoot, track.videoId)
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { remoteIds.add(it) }
+                    innerTubeClient.syncAuthenticatedSessionConfig()
                 }
 
-                // 2. Scan FEmusic_liked_videos and VLLM to extract authoritative LIBRARY_REMOVE
-                // feedbackTokens and playlistSetVideoId so the song is removed from BOTH Liked Music
-                // and YouTube Music Library -> Songs.
-                coroutineScope {
-                    val likedBrowseDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS, includeAuth = true)
-                            InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(root, remoteIds)
-                        }.getOrNull()
-                    }
-                    val vllmBrowseDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK, includeAuth = true)
-                            InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(root, remoteIds)
-                        }.getOrNull()
-                    }
-                    listOfNotNull(likedBrowseDeferred.await(), vllmBrowseDeferred.await()).forEach { (tokens, setIds) ->
-                        removeFeedbackTokens.addAll(tokens)
-                        setVideoIdByTrack.putAll(setIds)
-                    }
-                }
-
-                for (id in remoteIds) {
-                    if (id != track.videoId) {
-                        runCatching { trackDao.updateLikedState(id, false) }
-                    }
-                    recentlyUnlikedAtMs[id] = System.currentTimeMillis()
-                }
-            }
-
-            var anySucceeded = false
-            var lastError: Throwable? = null
-
-            if (!newLiked && removeFeedbackTokens.isNotEmpty()) {
-                val fbRes = runCatchingCancellable {
-                    innerTubeClient.sendFeedback(removeFeedbackTokens.toList())
-                }
-                if (fbRes.isSuccess) {
-                    anySucceeded = true
-                } else {
-                    lastError = fbRes.exceptionOrNull()
-                }
-            }
-
-            for (vid in remoteIds) {
-                val res = runCatchingCancellable {
-                    innerTubeClient.setTrackLikeRemote(
-                        videoId = vid,
-                        isLiked = newLiked,
-                        removeLikeParams = if (!newLiked) removeLikeParams else null
-                    )
-                }
-                if (res.isSuccess) {
-                    anySucceeded = true
-                    if (!newLiked) {
-                        recentlyUnlikedAtMs[vid] = System.currentTimeMillis()
-                    } else {
-                        recentlyUnlikedAtMs.remove(vid)
-                    }
-                } else {
-                    lastError = res.exceptionOrNull()
-                }
-
-                // Secondary backup: explicitly remove from Liked Music playlist ("LM") using exact setVideoId when available
+                // Include any cached ATV/OMV counterpart IDs immediately
                 if (!newLiked) {
-                    val setId = setVideoIdByTrack[vid]
-                    val lmRes = runCatchingCancellable {
-                        innerTubeClient.removeTrackFromPlaylistRemote("LM", vid, setVideoId = setId)
+                    streamResolver?.getEffectiveCacheKey(track.videoId)
+                        ?.takeIf { it.isNotBlank() && !it.startsWith(StreamResolver.RAW_VIDEO_CACHE_PREFIX) }
+                        ?.let { remoteIds.add(it) }
+                    streamResolver?.getMatchingVideoIdsForCacheKey(track.videoId)
+                        ?.filter { it.isNotBlank() && !it.startsWith(Track.LOCAL_TRACK_PREFIX) }
+                        ?.let { remoteIds.addAll(it) }
+                }
+
+                var anySucceeded = false
+                var lastError: Throwable? = null
+
+                // Step 1 (IMMEDIATE, 0ms pre-fetch delay!): Fire like/like or like/removelike right away
+                for (vid in remoteIds.toList()) {
+                    val res = runCatchingCancellable {
+                        innerTubeClient.setTrackLikeRemote(
+                            videoId = vid,
+                            isLiked = newLiked,
+                            removeLikeParams = null
+                        )
                     }
-                    if (lmRes.isSuccess) {
+                    if (res.isSuccess) {
                         anySucceeded = true
+                        if (!newLiked) {
+                            alreadyUnlikedIds.add(vid)
+                            recentlyUnlikedAtMs[vid] = System.currentTimeMillis()
+                        } else {
+                            recentlyUnlikedAtMs.remove(vid)
+                        }
+                    } else {
+                        lastError = res.exceptionOrNull()
                     }
                 }
-            }
 
-            // When unliking a song, if NO other liked songs remain from this track's artist,
-            // also remove the artist from local & YouTube Music library so orphaned artist entries don't linger.
-            if (!newLiked) {
-                runCatchingCancellable {
-                    val remainingLiked = trackDao.getLikedTrackEntities().map(TrackEntity::toDomain)
-                    val targetArtistId = track.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotBlank() }
-                    val primaryArtistLower = track.cleanArtist
-                        .split(",", "&", "feat.", "ft.", "•")
-                        .firstOrNull()?.trim()?.lowercase().orEmpty()
-                    val stillHasLikedSongForArtist = remainingLiked.any { other ->
-                        val otherAid = other.artistId?.removePrefix("MPLA")?.trim()
-                        val matchesId = targetArtistId != null && otherAid == targetArtistId
-                        val matchesName = primaryArtistLower.isNotBlank() &&
-                            other.cleanArtist.lowercase().contains(primaryArtistLower)
-                        matchesId || matchesName
+                // Step 2 (UNLIKE ONLY): Authoritative counterpart discovery + LM playlist removal
+                // Catches OMV vs ATV videoId mismatches, server removeLikeParams, library feedback tokens,
+                // and exact playlistSetVideoId entries in Liked Music ("LM").
+                if (!newLiked) {
+                    coroutineScope {
+                        val nextDeferred = async {
+                            runCatchingCancellable {
+                                val authNextRoot = innerTubeClient.next(
+                                    videoId = track.videoId,
+                                    playlistId = "RDAMVM${track.videoId}",
+                                    includeAuth = true
+                                )
+                                val meta = InnerTubeParser.extractTrackUnlikeMetaFromNext(authNextRoot, track.videoId)
+                                val atvId = InnerTubeParser.extractCounterpartAtvVideoId(authNextRoot, track.videoId)
+                                meta to atvId
+                            }.getOrNull()
+                        }
+                        val likedBrowseDeferred = async {
+                            runCatchingCancellable {
+                                val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS, includeAuth = true)
+                                InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(
+                                    root = root,
+                                    targetVideoIds = remoteIds,
+                                    matchTitle = track.title,
+                                    matchArtist = track.cleanArtist
+                                )
+                            }.getOrNull()
+                        }
+                        val vllmBrowseDeferred = async {
+                            runCatchingCancellable {
+                                val root = innerTubeClient.browse(InnerTubeClient.BROWSE_LIKED_SONGS_FALLBACK, includeAuth = true)
+                                InnerTubeParser.extractTrackRemoveMetaFromLibraryBrowse(
+                                    root = root,
+                                    targetVideoIds = remoteIds,
+                                    matchTitle = track.title,
+                                    matchArtist = track.cleanArtist
+                                )
+                            }.getOrNull()
+                        }
+
+                        nextDeferred.await()?.let { (meta, atvId) ->
+                            remoteIds.addAll(meta.candidateVideoIds)
+                            if (removeLikeParams == null) removeLikeParams = meta.removeLikeParams
+                            meta.removeFeedbackToken?.takeIf { it.isNotBlank() }?.let { removeFeedbackTokens.add(it) }
+                            atvId?.takeIf { it.isNotBlank() }?.let { remoteIds.add(it) }
+                        }
+                        listOfNotNull(likedBrowseDeferred.await(), vllmBrowseDeferred.await()).forEach { meta ->
+                            remoteIds.addAll(meta.matchedVideoIds)
+                            removeFeedbackTokens.addAll(meta.feedbackTokens)
+                            setVideoIdByTrack.putAll(meta.setVideoIds)
+                        }
                     }
-                    if (!stillHasLikedSongForArtist && targetArtistId != null) {
-                        val subscribed = artistDao.getArtistById(targetArtistId)
-                        if (subscribed != null) {
-                            recentlyUnsubscribedArtistAtMs[targetArtistId] = System.currentTimeMillis()
-                            artistDao.deleteArtistById(targetArtistId)
-                            unsubscribeArtistRemoteBestEffort(targetArtistId)
+
+                    for (id in remoteIds) {
+                        if (id != track.videoId) {
+                            runCatching { trackDao.updateLikedState(id, false) }
+                        }
+                        recentlyUnlikedAtMs[id] = System.currentTimeMillis()
+                    }
+
+                    if (removeFeedbackTokens.isNotEmpty()) {
+                        val fbRes = runCatchingCancellable {
+                            innerTubeClient.sendFeedback(removeFeedbackTokens.toList())
+                        }
+                        if (fbRes.isSuccess) {
+                            anySucceeded = true
+                        } else {
+                            lastError = fbRes.exceptionOrNull()
+                        }
+                    }
+
+                    // Send like/removelike for any newly discovered counterpart IDs OR with server removeLikeParams
+                    for (vid in remoteIds) {
+                        val needsParamsOrNewId = (vid !in alreadyUnlikedIds) || !removeLikeParams.isNullOrBlank()
+                        if (needsParamsOrNewId) {
+                            val res = runCatchingCancellable {
+                                innerTubeClient.setTrackLikeRemote(
+                                    videoId = vid,
+                                    isLiked = false,
+                                    removeLikeParams = removeLikeParams
+                                )
+                            }
+                            if (res.isSuccess) {
+                                anySucceeded = true
+                                recentlyUnlikedAtMs[vid] = System.currentTimeMillis()
+                            } else {
+                                lastError = res.exceptionOrNull()
+                            }
+                        }
+
+                        val setId = setVideoIdByTrack[vid]
+                        val lmRes = runCatchingCancellable {
+                            innerTubeClient.removeTrackFromPlaylistRemote("LM", vid, setVideoId = setId)
+                        }
+                        if (lmRes.isSuccess) {
+                            anySucceeded = true
+                        }
+                    }
+
+                    // If NO other liked songs remain from this track's artist, clean up orphaned artist subscription
+                    runCatchingCancellable {
+                        val remainingLiked = trackDao.getLikedTrackEntities().map(TrackEntity::toDomain)
+                        val targetArtistId = track.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotBlank() }
+                        val primaryArtistLower = track.cleanArtist
+                            .split(",", "&", "feat.", "ft.", "•")
+                            .firstOrNull()?.trim()?.lowercase().orEmpty()
+                        val stillHasLikedSongForArtist = remainingLiked.any { other ->
+                            val otherAid = other.artistId?.removePrefix("MPLA")?.trim()
+                            val matchesId = targetArtistId != null && otherAid == targetArtistId
+                            val matchesName = primaryArtistLower.isNotBlank() &&
+                                other.cleanArtist.lowercase().contains(primaryArtistLower)
+                            matchesId || matchesName
+                        }
+                        if (!stillHasLikedSongForArtist && targetArtistId != null) {
+                            val subscribed = artistDao.getArtistById(targetArtistId)
+                            if (subscribed != null) {
+                                recentlyUnsubscribedArtistAtMs[targetArtistId] = System.currentTimeMillis()
+                                artistDao.deleteArtistById(targetArtistId)
+                                unsubscribeArtistRemoteBestEffort(targetArtistId)
+                            }
                         }
                     }
                 }
-            }
 
-            if (anySucceeded) {
-                val action = if (newLiked) "Liked" else "Removed like on"
-                appPreferences.addSyncLog("$action ${track.title} (${remoteIds.joinToString()})")
-            } else {
-                val action = if (newLiked) "Like" else "Unlike"
-                appPreferences.addSyncLog("$action failed for ${track.title}: ${lastError?.localizedMessage}")
+                if (anySucceeded) {
+                    val action = if (newLiked) "Liked" else "Removed like on"
+                    appPreferences.addSyncLog("$action ${track.title} (${remoteIds.joinToString()})")
+                } else {
+                    val action = if (newLiked) "Like" else "Unlike"
+                    appPreferences.addSyncLog("$action failed for ${track.title}: ${lastError?.localizedMessage}")
+                }
             }
         }
         return newLiked

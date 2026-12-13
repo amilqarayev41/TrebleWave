@@ -66,13 +66,12 @@ fun OpaqueModalDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.apply {
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.55f)
-            }
-        }
+        com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlass,
+            isDark = isDark,
+            blurRadiusPx = 64,
+            dimAmount = if (liquidGlass) (if (isDark) 0.46f else 0.34f) else 0.55f
+        )
 
         val backdropInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
@@ -80,7 +79,7 @@ fun OpaqueModalDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(M3DialogScrimColor)
+                .background(if (liquidGlass) Color.Black.copy(alpha = if (isDark) 0.34f else 0.20f) else M3DialogScrimColor)
                 .clickable(
                     interactionSource = backdropInteraction,
                     indication = null,

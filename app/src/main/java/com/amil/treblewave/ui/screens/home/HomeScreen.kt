@@ -80,6 +80,7 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.FullDiscographyView
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.components.pressableLongClickable
@@ -120,6 +121,8 @@ fun HomeScreen(
             when (detail) {
                 is SearchDetailDestination.Artist -> "artist_${detail.artistItem.artistId}"
                 is SearchDetailDestination.Album -> "album_${detail.albumItem.playlistId}"
+                is SearchDetailDestination.Discography ->
+                    "home_disco_${detail.artistName}_${detail.request.title}_${detail.request.browseId}"
                 null -> "home_feed"
             }
         },
@@ -162,6 +165,7 @@ fun HomeScreen(
                         thumbnailUrl = page.bannerUrl ?: activeDetail.artistItem.thumbnailUrl
                     )
                 } ?: activeDetail.artistItem
+                val artistId = activeDetail.artistItem.artistId
                 ArtistDetailPage(
                     artistPage = activeDetail.page,
                     isLoading = activeDetail.isLoading,
@@ -178,10 +182,50 @@ fun HomeScreen(
                     onToggleSubscribe = { viewModel.toggleSubscribeArtist(currentArtistItem) },
                     onAlbumClick = viewModel::openAlbumOrPlaylist,
                     onArtistClick = viewModel::openArtist,
+                    onOpenFullDiscography = { request ->
+                        viewModel.openDiscography(
+                            artistName = currentArtistItem.name,
+                            request = request
+                        )
+                    },
                     onToggleLike = viewModel::onToggleLike,
                     onToggleDownload = viewModel::onToggleDownload,
-                    sharedArtworkKey = "artwork_${activeDetail.artistItem.artistId}",
+                    sharedArtworkKey = "artwork_$artistId",
                     animatedVisibilityScope = animatedVisibilityScope,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateArtistScroll(artistId, idx, off)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            is SearchDetailDestination.Discography -> {
+                FullDiscographyView(
+                    artistName = activeDetail.artistName,
+                    request = activeDetail.request,
+                    onClose = viewModel::navigateBackFromDetail,
+                    onAlbumClick = viewModel::openAlbumOrPlaylist,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateDiscographyScroll(
+                            artistName = activeDetail.artistName,
+                            requestTitle = activeDetail.request.title,
+                            browseId = activeDetail.request.browseId,
+                            index = idx,
+                            offset = off
+                        )
+                    },
+                    onItemsLoaded = { loadedItems ->
+                        viewModel.updateDiscographyItems(
+                            artistName = activeDetail.artistName,
+                            requestTitle = activeDetail.request.title,
+                            browseId = activeDetail.request.browseId,
+                            items = loadedItems
+                        )
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -274,6 +318,11 @@ fun HomeScreen(
                     suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
                     sharedArtworkKey = "artwork_$albumId",
                     animatedVisibilityScope = animatedVisibilityScope,
+                    initialScrollIndex = activeDetail.savedScrollIndex,
+                    initialScrollOffset = activeDetail.savedScrollOffset,
+                    onScrollPositionChanged = { idx, off ->
+                        viewModel.updateAlbumScroll(albumId, idx, off)
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
