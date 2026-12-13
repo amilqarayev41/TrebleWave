@@ -958,7 +958,9 @@ private fun LiveSuggestionsPanel(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .then(
                 if (liquidGlass) {
-                    Modifier.liquidGlassSheen(shape = panelShape, isDark = isDark)
+                    Modifier
+                        .clip(panelShape)
+                        .liquidGlassSheen(isDark = isDark, strength = 0.85f)
                 } else {
                     Modifier
                 }
