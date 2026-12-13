@@ -293,8 +293,6 @@ internal fun SyllableLyricsView(
                 .fillMaxSize()
                 .then(verticalEdgeFadeModifier),
             contentPadding = PaddingValues(
-                start = 24.dp,
-                end = 24.dp,
                 top = 24.dp,
                 bottom = 220.dp
             ),
@@ -314,7 +312,7 @@ internal fun SyllableLyricsView(
                         isPlaying = isPlaying,
                         playbackSpeed = playbackSpeed,
                         color = onBackdrop,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -425,7 +423,7 @@ internal fun SyllableLyricsView(
                                 isPlaying = isPlaying,
                                 playbackSpeed = playbackSpeed,
                                 color = onBackdrop,
-                                modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)
+                                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 4.dp)
                             )
                         }
                     }
@@ -438,7 +436,8 @@ internal fun SyllableLyricsView(
                     Text(
                         text = src,
                         style = MaterialTheme.typography.labelSmall.copy(shadow = baseShadow),
-                        color = onBackdropMuted
+                        color = onBackdropMuted,
+                        modifier = Modifier.padding(horizontal = 24.dp)
                     )
                 }
             }
@@ -585,20 +584,20 @@ private fun LyricLineItem(
         modifier = Modifier
             .fillMaxWidth()
             .pressScale(interactionSource = interactionSource, pressedScale = 0.97f)
-            .clip(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClickLine
             )
             .then(blurModifier)
+            .padding(horizontal = 24.dp, vertical = 3.dp)
             .graphicsLayer {
                 scaleX = animatedScale
                 scaleY = animatedScale
                 alpha = animatedAlpha
+                clip = false
                 transformOrigin = TransformOrigin(if (rightAlign) 1f else 0f, 0.5f)
-            }
-            .padding(vertical = 3.dp),
+            },
         horizontalAlignment = if (rightAlign) Alignment.End else Alignment.Start
     ) {
         // Main vocal line (27.sp Bold, tight 33.sp lineHeight, -0.3.sp letter spacing)

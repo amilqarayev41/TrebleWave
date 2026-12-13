@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -58,6 +60,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -1083,11 +1086,14 @@ class LiquidGlassMenuOverlayState {
     internal var activeEntry: LiquidGlassMenuOverlayEntry? by mutableStateOf(null)
         private set
 
+    internal var isOverlayVisible: Boolean by mutableStateOf(false)
+
     val hasActiveMenu: Boolean
         get() = activeEntry != null
 
     internal fun show(entry: LiquidGlassMenuOverlayEntry) {
         activeEntry = entry
+        isOverlayVisible = true
     }
 
     internal fun dismiss(token: Any) {
@@ -1102,7 +1108,8 @@ val LocalLiquidGlassMenuOverlay = compositionLocalOf<LiquidGlassMenuOverlayState
 /**
  * Root-level overlay rendered in-window above both the main [Scaffold] and the expandable player
  * so every anchored dropdown menu and floating dropdown card samples [backdrop] live via
- * [liquidGlassPill].
+ * [liquidGlassPill] and expands/collapses smoothly from its trigger button with a fluid
+ * Liquid Glass spring animation.
  */
 @Composable
 fun LiquidGlassMenuHostOverlay(
@@ -1110,13 +1117,56 @@ fun LiquidGlassMenuHostOverlay(
     backdrop: LiquidGlassBackdropState?,
     modifier: Modifier = Modifier
 ) {
-    val entry = state.activeEntry ?: return
+    val activeEntry = state.activeEntry
+    var renderedEntry by remember { mutableStateOf<LiquidGlassMenuOverlayEntry?>(null) }
+    val openProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(activeEntry?.token) {
+        if (activeEntry != null) {
+            val isSwitching = renderedEntry != null && renderedEntry?.token !== activeEntry.token
+            renderedEntry = activeEntry
+            state.isOverlayVisible = true
+            if (isSwitching) {
+                openProgress.snapTo(0f)
+            }
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 460f
+                )
+            )
+        } else if (renderedEntry != null) {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 165,
+                    easing = FastOutSlowInEasing
+                )
+            )
+            renderedEntry = null
+            state.isOverlayVisible = false
+        }
+    }
+
+    // Keep entry content fresh while open (e.g. live Like / Download state toggles)
+    SideEffect {
+        if (activeEntry != null && renderedEntry?.token === activeEntry.token) {
+            renderedEntry = activeEntry
+        }
+    }
+
+    val entry = renderedEntry ?: return
+    val p = openProgress.value
+    val pClamped = p.coerceIn(0f, 1f)
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val density = LocalDensity.current
 
-    BackHandler(onBack = entry.onDismissRequest)
+    if (activeEntry != null) {
+        BackHandler(onBack = entry.onDismissRequest)
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
@@ -1131,22 +1181,28 @@ fun LiquidGlassMenuHostOverlay(
         var hostOriginInWindow by remember { mutableStateOf(Offset.Zero) }
         var cardSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
 
-        // Transparent (or gently dimmed for centered pickers) tap-to-dismiss scrim
+        // Transparent (or smoothly animated dimmed) tap-to-dismiss scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
                 .background(
                     if (entry.dimBackdrop) {
-                        Color.Black.copy(alpha = if (isDark) 0.34f else 0.20f)
+                        Color.Black.copy(alpha = (if (isDark) 0.36f else 0.22f) * pClamped)
                     } else {
                         Color.Transparent
                     }
                 )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = entry.onDismissRequest
+                .then(
+                    if (activeEntry != null) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = entry.onDismissRequest
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
         )
 
@@ -1170,20 +1226,39 @@ fun LiquidGlassMenuHostOverlay(
             val aboveY = relTop - estimatedH - anchorGapPx
             val maxBottomY = screenH - navBottomPx - marginPx
             val minTopY = statusTopPx + marginPx
+            val opensAbove = belowY + estimatedH > maxBottomY && aboveY >= minTopY
             val clampedY = when {
-                belowY + estimatedH <= maxBottomY -> belowY
-                aboveY >= minTopY -> aboveY
+                !opensAbove && belowY + estimatedH <= maxBottomY -> belowY
+                opensAbove -> aboveY
                 else -> belowY.coerceIn(minTopY, (maxBottomY - estimatedH).coerceAtLeast(minTopY))
             }
+
+            // Pivot right on the 3-dot / trigger corner so the glass menu blooms smoothly out of the button
+            val anchorCenterX = (relLeft + relRight) * 0.5f
+            val originX = if (estimatedW > 1f) {
+                ((anchorCenterX - clampedX) / estimatedW).coerceIn(0.06f, 0.94f)
+            } else {
+                if (preferRightAlign) 0.92f else 0.08f
+            }
+            val originY = if (opensAbove) 0.96f else 0.04f
+            val emergenceShiftPx = with(density) { 10.dp.toPx() }
 
             Column(
                 modifier = Modifier
                     .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
                     .onSizeChanged { cardSize = it }
+                    .graphicsLayer {
+                        val safeP = p.coerceAtLeast(0f)
+                        scaleX = 0.28f + 0.72f * safeP
+                        scaleY = 0.22f + 0.78f * safeP
+                        alpha = (safeP / 0.52f).coerceIn(0f, 1f)
+                        translationY = (1f - pClamped) * if (opensAbove) emergenceShiftPx else -emergenceShiftPx
+                        transformOrigin = TransformOrigin(originX, originY)
+                    }
                     .widthIn(min = entry.minWidth, max = entry.maxWidth)
                     .heightIn(max = entry.maxHeight)
                     .shadow(
-                        elevation = if (liquidGlass) 16.dp else 10.dp,
+                        elevation = if (liquidGlass) 16.dp * pClamped else 10.dp * pClamped,
                         shape = entry.shape,
                         clip = false
                     )
@@ -1224,10 +1299,18 @@ fun LiquidGlassMenuHostOverlay(
             ) {
                 Column(
                     modifier = Modifier
+                        .graphicsLayer {
+                            val safeP = p.coerceAtLeast(0f)
+                            val scale = 0.80f + 0.20f * safeP
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (safeP / 0.55f).coerceIn(0f, 1f)
+                            transformOrigin = TransformOrigin.Center
+                        }
                         .widthIn(min = entry.minWidth, max = entry.maxWidth)
                         .fillMaxWidth()
                         .shadow(
-                            elevation = if (liquidGlass) 18.dp else 10.dp,
+                            elevation = if (liquidGlass) 18.dp * pClamped else 10.dp * pClamped,
                             shape = entry.shape,
                             clip = false
                         )
@@ -1638,14 +1721,17 @@ fun LiquidGlassInWindowOverflowMenu(
         AnimatedVisibility(
             visible = expanded,
             enter = fadeIn(tween(130)) + scaleIn(
-                initialScale = 0.92f,
-                transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = tween(150)
+                initialScale = 0.34f,
+                transformOrigin = TransformOrigin(0.92f, 0.04f),
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 460f
+                )
             ),
-            exit = fadeOut(tween(100)) + scaleOut(
-                targetScale = 0.94f,
-                transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = tween(100)
+            exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) + scaleOut(
+                targetScale = 0.42f,
+                transformOrigin = TransformOrigin(0.92f, 0.04f),
+                animationSpec = tween(160, easing = FastOutSlowInEasing)
             ),
             modifier = Modifier
                 .align(Alignment.TopEnd)

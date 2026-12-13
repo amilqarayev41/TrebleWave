@@ -1103,7 +1103,7 @@ fun YtmNavHost(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = overlayMenuBackdrop,
-                            enabled = userSettings.liquidGlassEnabled && menuOverlayState.hasActiveMenu
+                            enabled = userSettings.liquidGlassEnabled && menuOverlayState.isOverlayVisible
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
