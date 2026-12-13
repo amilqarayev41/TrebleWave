@@ -23,27 +23,40 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -60,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,16 +88,19 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.amil.treblewave.ui.motion.pressScale
 import kotlin.math.roundToInt
 
 /**
@@ -1041,13 +1058,264 @@ fun ProgressiveBlurTopBarOverlay(
     }
 }
 
+internal data class LiquidGlassMenuOverlayEntry(
+    val token: Any,
+    val anchorBoundsInWindow: Rect?,
+    val minWidth: Dp,
+    val maxWidth: Dp,
+    val maxHeight: Dp,
+    val alignment: Alignment,
+    val dimBackdrop: Boolean,
+    val shape: Shape,
+    val cornerRadius: Dp,
+    val onDismissRequest: () -> Unit,
+    val content: @Composable ColumnScope.() -> Unit
+)
+
+/**
+ * In-window host state allowing any dropdown menu or floating context card anywhere in the
+ * composable tree to render inside the main Activity window directly over the live
+ * [LiquidGlassBackdropState], giving EVERY dropdown menu the exact same optical AGSL Liquid Glass
+ * refraction, chromatic bezel, and real-time backdrop blur as the playlist 3-dot overflow menu.
+ */
+@Stable
+class LiquidGlassMenuOverlayState {
+    internal var activeEntry: LiquidGlassMenuOverlayEntry? by mutableStateOf(null)
+        private set
+
+    val hasActiveMenu: Boolean
+        get() = activeEntry != null
+
+    internal fun show(entry: LiquidGlassMenuOverlayEntry) {
+        activeEntry = entry
+    }
+
+    internal fun dismiss(token: Any) {
+        if (activeEntry?.token === token) {
+            activeEntry = null
+        }
+    }
+}
+
+val LocalLiquidGlassMenuOverlay = compositionLocalOf<LiquidGlassMenuOverlayState?> { null }
+
+/**
+ * Root-level overlay rendered in-window above both the main [Scaffold] and the expandable player
+ * so every anchored dropdown menu and floating dropdown card samples [backdrop] live via
+ * [liquidGlassPill].
+ */
+@Composable
+fun LiquidGlassMenuHostOverlay(
+    state: LiquidGlassMenuOverlayState,
+    backdrop: LiquidGlassBackdropState?,
+    modifier: Modifier = Modifier
+) {
+    val entry = state.activeEntry ?: return
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val density = LocalDensity.current
+
+    BackHandler(onBack = entry.onDismissRequest)
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+    ) {
+        val screenW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val screenH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+        val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+        val marginPx = with(density) { 12.dp.toPx() }
+        val anchorGapPx = with(density) { 6.dp.toPx() }
+
+        var hostOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+        var cardSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
+
+        // Transparent (or gently dimmed for centered pickers) tap-to-dismiss scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
+                .background(
+                    if (entry.dimBackdrop) {
+                        Color.Black.copy(alpha = if (isDark) 0.34f else 0.20f)
+                    } else {
+                        Color.Transparent
+                    }
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = entry.onDismissRequest
+                )
+        )
+
+        val anchor = entry.anchorBoundsInWindow
+        if (anchor != null) {
+            val relLeft = anchor.left - hostOriginInWindow.x
+            val relRight = anchor.right - hostOriginInWindow.x
+            val relTop = anchor.top - hostOriginInWindow.y
+            val relBottom = anchor.bottom - hostOriginInWindow.y
+
+            val estimatedW = if (cardSize.width > 0) cardSize.width.toFloat() else with(density) { entry.minWidth.toPx() }
+            val estimatedH = if (cardSize.height > 0) cardSize.height.toFloat() else with(density) { 220.dp.toPx() }
+
+            // Align right edge when anchor is on right half (e.g. 3-dot buttons), left edge otherwise (e.g. Sort button)
+            val preferRightAlign = (relLeft + relRight) * 0.5f > screenW * 0.52f
+            val rawX = if (preferRightAlign) relRight - estimatedW else relLeft
+            val clampedX = rawX.coerceIn(marginPx, (screenW - estimatedW - marginPx).coerceAtLeast(marginPx))
+
+            // Open cleanly below anchor when space fits; flip above if near bottom edge
+            val belowY = relBottom + anchorGapPx
+            val aboveY = relTop - estimatedH - anchorGapPx
+            val maxBottomY = screenH - navBottomPx - marginPx
+            val minTopY = statusTopPx + marginPx
+            val clampedY = when {
+                belowY + estimatedH <= maxBottomY -> belowY
+                aboveY >= minTopY -> aboveY
+                else -> belowY.coerceIn(minTopY, (maxBottomY - estimatedH).coerceAtLeast(minTopY))
+            }
+
+            Column(
+                modifier = Modifier
+                    .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
+                    .onSizeChanged { cardSize = it }
+                    .widthIn(min = entry.minWidth, max = entry.maxWidth)
+                    .heightIn(max = entry.maxHeight)
+                    .shadow(
+                        elevation = if (liquidGlass) 16.dp else 10.dp,
+                        shape = entry.shape,
+                        clip = false
+                    )
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = entry.shape,
+                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                isDark = isDark,
+                                backdrop = backdrop,
+                                cornerRadius = entry.cornerRadius,
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                            )
+                        } else {
+                            Modifier
+                                .clip(entry.shape)
+                                .background(cs.surfaceContainerHigh)
+                        }
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { /* consume taps inside menu */ }
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+                content = entry.content
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                contentAlignment = entry.alignment
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = entry.minWidth, max = entry.maxWidth)
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = if (liquidGlass) 18.dp else 10.dp,
+                            shape = entry.shape,
+                            clip = false
+                        )
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = entry.shape,
+                                    fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                    isDark = isDark,
+                                    backdrop = backdrop,
+                                    cornerRadius = entry.cornerRadius,
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                )
+                            } else {
+                                Modifier
+                                    .clip(entry.shape)
+                                    .background(cs.surfaceContainerHigh)
+                            }
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { /* consume taps inside menu */ }
+                        ),
+                    content = entry.content
+                )
+            }
+        }
+    }
+}
+
+/**
+ * In-window anchored optical Liquid Glass dropdown menu replacing Material 3's separate-window
+ * `DropdownMenu`. Samples the live app scene directly through the AGSL optical glass shader so
+ * song 3-dot menus, sort menus, and provider menus match the playlist 3-dot Liquid Glass menu.
+ */
+@Composable
+fun LiquidGlassAnchoredDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    anchorBoundsInWindow: Rect?,
+    minWidth: Dp = 200.dp,
+    maxWidth: Dp = 280.dp,
+    maxHeight: Dp = 440.dp,
+    cornerRadius: Dp = 18.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val host = LocalLiquidGlassMenuOverlay.current
+    val token = remember { Any() }
+
+    SideEffect {
+        if (host != null) {
+            if (expanded) {
+                host.show(
+                    LiquidGlassMenuOverlayEntry(
+                        token = token,
+                        anchorBoundsInWindow = anchorBoundsInWindow,
+                        minWidth = minWidth,
+                        maxWidth = maxWidth,
+                        maxHeight = maxHeight,
+                        alignment = Alignment.Center,
+                        dimBackdrop = false,
+                        shape = RoundedCornerShape(cornerRadius),
+                        cornerRadius = cornerRadius,
+                        onDismissRequest = onDismissRequest,
+                        content = content
+                    )
+                )
+            } else {
+                host.dismiss(token)
+            }
+        }
+    }
+
+    DisposableEffect(host) {
+        onDispose {
+            host?.dismiss(token)
+        }
+    }
+}
+
 /**
  * Crash-free floating Liquid Glass dropdown menu card used for context menus, options menus,
  * playlist pickers, sleep timer, and audio output pickers (replacing all modal bottom sheets).
  *
- * Renders inside a lightweight Compose [Dialog] with native Android 12+ backdrop blur + root
- * blur coordination, clean rounded dropdown card geometry, full status/navigation/IME clearance,
- * and outside-tap dismissal.
+ * When rendered inside [LocalLiquidGlassMenuOverlay], uses the exact same live in-window optical
+ * AGSL Liquid Glass refraction shader as the playlist 3-dot menu; otherwise falls back to a clean
+ * Compose [Dialog].
  */
 @Composable
 fun LiquidGlassDropdownMenuCard(
@@ -1059,6 +1327,34 @@ fun LiquidGlassDropdownMenuCard(
     shape: Shape = RoundedCornerShape(22.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val host = LocalLiquidGlassMenuOverlay.current
+    if (host != null) {
+        val token = remember { Any() }
+        SideEffect {
+            host.show(
+                LiquidGlassMenuOverlayEntry(
+                    token = token,
+                    anchorBoundsInWindow = null,
+                    minWidth = minWidth,
+                    maxWidth = maxWidth,
+                    maxHeight = 600.dp,
+                    alignment = alignment,
+                    dimBackdrop = true,
+                    shape = shape,
+                    cornerRadius = 22.dp,
+                    onDismissRequest = onDismissRequest,
+                    content = content
+                )
+            )
+        }
+        DisposableEffect(host) {
+            onDispose {
+                host.dismiss(token)
+            }
+        }
+        return
+    }
+
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
@@ -1127,6 +1423,139 @@ fun LiquidGlassDropdownMenuCard(
                     ),
                 content = content
             )
+        }
+    }
+}
+
+/**
+ * Reusable Liquid Glass pill action button matching the top-corner back / 3-dot optical glass look
+ * for secondary action buttons (Shuffle, Subscribe, Switch Account, Sign Out, Add Folder, etc.).
+ * Solid white Play buttons intentionally stay opaque for primary CTA emphasis.
+ */
+@Composable
+fun LiquidGlassActionPillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    backdrop: LiquidGlassBackdropState? = null,
+    height: Dp = 44.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+    contentColor: Color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+    content: @Composable RowScope.() -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = CircleShape
+    val cornerRad = height * 0.5f
+
+    val fill = when {
+        liquidGlass && selected -> LiquidGlassStyle.chipFill(cs, isDark, selected = true)
+        liquidGlass -> LiquidGlassStyle.floatingCornerButtonFill(cs, isDark)
+        selected -> cs.secondaryContainer
+        else -> cs.surfaceContainerHigh
+    }
+    val tint = if (selected) lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f) else LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .pressScale(interactionSource)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = pillShape,
+                        fillColor = fill,
+                        isDark = isDark,
+                        borderWidth = 1.dp,
+                        strength = if (selected) 1.15f else 0.95f,
+                        backdrop = backdrop,
+                        cornerRadius = cornerRad,
+                        tintColor = tint
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(fill, pillShape)
+                }
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) contentColor else contentColor.copy(alpha = 0.45f)) {
+            content()
+        }
+    }
+}
+
+/**
+ * Reusable circular Liquid Glass icon button matching the top-corner back / 3-dot optical glass look
+ * for circular action buttons (Edit, Download, Save, Shuffle icon, Radio icon, etc.).
+ */
+@Composable
+fun LiquidGlassCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    backdrop: LiquidGlassBackdropState? = null,
+    contentColor: Color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val fill = when {
+        liquidGlass && selected -> LiquidGlassStyle.chipFill(cs, isDark, selected = true)
+        liquidGlass -> LiquidGlassStyle.floatingCornerButtonFill(cs, isDark)
+        selected -> cs.secondaryContainer
+        else -> cs.surfaceContainerHigh
+    }
+    val tint = if (selected) lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f) else LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .pressScale(interactionSource, pressedScale = 0.92f)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = CircleShape,
+                        fillColor = fill,
+                        isDark = isDark,
+                        borderWidth = 1.dp,
+                        strength = if (selected) 1.15f else 0.95f,
+                        backdrop = backdrop,
+                        cornerRadius = size * 0.5f,
+                        tintColor = tint
+                    )
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(fill, CircleShape)
+                }
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) contentColor else contentColor.copy(alpha = 0.45f)) {
+            content()
         }
     }
 }

@@ -194,7 +194,6 @@ data class UserSettings(
     val downloadOverWifiOnly: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val volumeNormalization: Boolean = false,
-    val spatialAudioEnabled: Boolean = false,
     val skipSilence: Boolean = false,
     val autoResumeBluetooth: Boolean = false,
     val stopPlaybackOnTaskRemoved: Boolean = false,
@@ -394,7 +393,6 @@ class AppPreferences(context: Context) {
             downloadOverWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, true),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
             volumeNormalization = prefs.getBoolean(KEY_VOLUME_NORMALIZATION, false),
-            spatialAudioEnabled = prefs.getBoolean(KEY_SPATIAL_AUDIO_ENABLED, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
             stopPlaybackOnTaskRemoved = prefs.getBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, false),
@@ -458,7 +456,6 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, enforced.downloadOverWifiOnly)
             .putBoolean(KEY_GAPLESS_PLAYBACK, enforced.gaplessPlayback)
             .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
-            .putBoolean(KEY_SPATIAL_AUDIO_ENABLED, enforced.spatialAudioEnabled)
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
             .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
             .putBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, enforced.stopPlaybackOnTaskRemoved)
@@ -497,7 +494,6 @@ class AppPreferences(context: Context) {
     fun setDownloadOverWifiOnly(enabled: Boolean) = updateSettings { it.copy(downloadOverWifiOnly = enabled) }
     fun setGaplessPlayback(enabled: Boolean) = updateSettings { it.copy(gaplessPlayback = enabled) }
     fun setVolumeNormalization(enabled: Boolean) = updateSettings { it.copy(volumeNormalization = enabled) }
-    fun setSpatialAudioEnabled(enabled: Boolean) = updateSettings { it.copy(spatialAudioEnabled = enabled) }
     fun setSkipSilence(enabled: Boolean) = updateSettings { it.copy(skipSilence = enabled) }
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
     fun setStopPlaybackOnTaskRemoved(enabled: Boolean) =
@@ -631,7 +627,6 @@ class AppPreferences(context: Context) {
                 put("downloadOverWifiOnly", s.downloadOverWifiOnly)
                 put("gaplessPlayback", s.gaplessPlayback)
                 put("volumeNormalization", s.volumeNormalization)
-                put("spatialAudioEnabled", s.spatialAudioEnabled)
                 put("skipSilence", s.skipSilence)
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
                 put("stopPlaybackOnTaskRemoved", s.stopPlaybackOnTaskRemoved)
@@ -715,8 +710,6 @@ class AppPreferences(context: Context) {
                 ?: current.gaplessPlayback,
             volumeNormalization = settingsObj["volumeNormalization"]?.jsonPrimitive?.booleanOrNull
                 ?: current.volumeNormalization,
-            spatialAudioEnabled = settingsObj["spatialAudioEnabled"]?.jsonPrimitive?.booleanOrNull
-                ?: current.spatialAudioEnabled,
             skipSilence = settingsObj["skipSilence"]?.jsonPrimitive?.booleanOrNull
                 ?: current.skipSilence,
             autoResumeBluetooth = settingsObj["autoResumeBluetooth"]?.jsonPrimitive?.booleanOrNull
@@ -796,7 +789,6 @@ class AppPreferences(context: Context) {
         private const val KEY_DOWNLOAD_OVER_WIFI_ONLY = "download_over_wifi_only"
         private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
         private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
-        private const val KEY_SPATIAL_AUDIO_ENABLED = "spatial_audio_enabled"
         private const val KEY_SKIP_SILENCE = "skip_silence"
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
         private const val KEY_STOP_PLAYBACK_ON_TASK_REMOVED = "stop_playback_on_task_removed"

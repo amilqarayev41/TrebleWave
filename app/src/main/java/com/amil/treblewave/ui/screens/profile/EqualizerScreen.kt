@@ -63,6 +63,7 @@ import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -70,6 +71,7 @@ import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.horizontalEdgeFade
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import java.util.Locale
@@ -95,6 +97,10 @@ fun EqualizerScreen(
     val topBarClearance = statusBarTop + 62.dp
     val bands = settings.eqBandGainsDb
     val enabled = settings.eqEnabled
+    val eqScrollState = rememberScrollState()
+    val eqDensity = androidx.compose.ui.platform.LocalDensity.current
+    val eqBlurRampPx = with(eqDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+    val eqScrollBlurStrength = (eqScrollState.value.toFloat() / eqBlurRampPx).coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
@@ -105,7 +111,7 @@ fun EqualizerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(eqScrollState)
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
@@ -171,10 +177,12 @@ fun EqualizerScreen(
                     color = cs.primary,
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
+                val presetsScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalEdgeFade(presetsScrollState)
+                        .horizontalScroll(presetsScrollState),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (settings.eqPresetName == TenBandEqPreset.CUSTOM_PRESET_NAME) {
@@ -273,11 +281,14 @@ fun EqualizerScreen(
             }
         }
 
-        // Progressive Blur Top App Bar overlay
+        // Progressive Blur Top App Bar overlay (ramps from 0 at scroll 0 so Enable Equalizer stays sharp)
         ProgressiveBlurTopBarOverlay(
             backdrop = eqBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
+            blurStrength = if (progressiveBlurTopBar) eqScrollBlurStrength else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Column(
@@ -326,7 +337,13 @@ fun EqualizerScreen(
                         color = cs.onSurface,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = appPreferences::resetEqualizerToFlat) {
+                    LiquidGlassActionPillButton(
+                        onClick = appPreferences::resetEqualizerToFlat,
+                        backdrop = eqBackdrop,
+                        height = 36.dp,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        contentColor = cs.primary
+                    ) {
                         Text(
                             text = strings.actionReset,
                             style = MaterialTheme.typography.labelLarge,

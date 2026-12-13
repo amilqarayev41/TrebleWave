@@ -35,9 +35,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +51,7 @@ import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
+import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -260,7 +264,10 @@ fun TrackListItem(
                 }
             }
 
-            Box {
+            var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+            Box(
+                modifier = Modifier.onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+            ) {
                 IconButton(
                     onClick = { showMenuDropdown = true },
                     modifier = Modifier.size(40.dp)
@@ -273,15 +280,13 @@ fun TrackListItem(
                     )
                 }
 
-                DropdownMenu(
+                LiquidGlassAnchoredDropdownMenu(
                     expanded = showMenuDropdown,
                     onDismissRequest = { showMenuDropdown = false },
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = if (liquidGlass) LiquidGlassStyle.menuFill(cs, isDark) else cs.surfaceContainerHigh,
-                    border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.85f) else null,
-                    modifier = Modifier
-                        .widthIn(min = 232.dp, max = 280.dp)
-                        .heightIn(max = 440.dp)
+                    anchorBoundsInWindow = menuAnchorBounds,
+                    minWidth = 236.dp,
+                    maxWidth = 284.dp,
+                    maxHeight = 450.dp
                 ) {
                     TrackOptionsDropdownItems(
                         track = track,

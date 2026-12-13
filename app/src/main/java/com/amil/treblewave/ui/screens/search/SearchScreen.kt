@@ -1002,13 +1002,22 @@ fun SearchScreen(
         }
                     }
 
+                    val searchDensity = androidx.compose.ui.platform.LocalDensity.current
+                    val searchBlurRampPx = with(searchDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+                    val searchScrollBlur by remember(resultsListState, searchBlurRampPx) {
+                        androidx.compose.runtime.derivedStateOf {
+                            if (resultsListState.firstVisibleItemIndex > 0) 1f
+                            else (resultsListState.firstVisibleItemScrollOffset / searchBlurRampPx).coerceIn(0f, 1f)
+                        }
+                    }
                     ProgressiveBlurTopBarOverlay(
                         backdrop = searchBackdrop,
                         enabled = progressiveBlurTopBar,
                         solidFallbackColor = cs.background.copy(alpha = 0.96f),
                         scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
-                        extraFadeHeight = 36.dp,
-                        blurRadius = 28.dp,
+                        extraFadeHeight = 20.dp,
+                        blurRadius = 26.dp,
+                        blurStrength = if (progressiveBlurTopBar) searchScrollBlur else 1f,
                         modifier = Modifier.align(Alignment.TopCenter)
                     ) {
                         floatingSearchHeader()

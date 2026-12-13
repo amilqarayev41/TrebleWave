@@ -115,6 +115,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -1351,7 +1353,10 @@ private fun LyricsProviderChipDropdown(
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     fun providerLabel(p: LyricsProvider): String =
         if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
-    Box(modifier = modifier) {
+    var anchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    Box(
+        modifier = modifier.onGloballyPositioned { anchorBounds = it.boundsInWindow() }
+    ) {
         Surface(
             onClick = { expanded = true },
             shape = RoundedCornerShape(50),
@@ -1406,12 +1411,13 @@ private fun LyricsProviderChipDropdown(
             }
         }
 
-        DropdownMenu(
+        com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = if (liquidGlass) LiquidGlassStyle.dialogFill(cs, isDark) else cs.surfaceContainerHigh,
-            shape = MaterialTheme.shapes.large,
-            border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark) else null
+            anchorBoundsInWindow = anchorBounds,
+            minWidth = 224.dp,
+            maxWidth = 280.dp,
+            maxHeight = 420.dp
         ) {
             LyricsProvider.entries.forEach { provider ->
                 val isSelected = provider == activeProvider

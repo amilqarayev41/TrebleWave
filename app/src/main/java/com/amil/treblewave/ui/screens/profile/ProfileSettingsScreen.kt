@@ -5,8 +5,14 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +97,7 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -98,6 +106,7 @@ import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.CancellationException
@@ -106,6 +115,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private enum class SettingsGroup {
+    APPEARANCE_LANGUAGE,
+    AUDIO_PLAYBACK,
+    DOWNLOADS_STORAGE,
+    LOCAL_FILES,
+    SYSTEM_UPDATES
+}
 
 private enum class SettingsPickerDialog {
     WIFI_QUALITY,
@@ -180,11 +197,17 @@ fun ProfileSettingsScreen(
         }
     }
 
+    var activeSettingsGroup by remember { mutableStateOf<SettingsGroup?>(null) }
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
 
+    BackHandler(enabled = activeSettingsGroup != null && !showEqualizerScreen && !showSpotifyScreen && !showWebViewLogin) {
+        activeSettingsGroup = null
+    }
+
     LaunchedEffect(retapTrigger) {
         if (retapTrigger > 0) {
+            activeSettingsGroup = null
             showEqualizerScreen = false
             showWebViewLogin = false
             showSpotifyScreen = false
@@ -461,440 +484,576 @@ fun ProfileSettingsScreen(
         )
     }
 
-    // --- Main Scrollable Material Design 3 Profile & Settings UI ---
+    // --- Redesigned Grouped Profile & Settings UI ---
     val isDarkProfile = LocalIsDarkTheme.current
+    val liquidGlassProfile = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
     val profileBackdrop = rememberLiquidGlassBackdropState()
+    val density = LocalDensity.current
+    val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTopPadding + 62.dp
+    val updateState by appContainer.appUpdateManager.state.collectAsStateWithLifecycle()
+    val installedVersion = appContainer.appUpdateManager.currentVersionName
 
-    Box(
+    AnimatedContent(
+        targetState = activeSettingsGroup,
+        transitionSpec = {
+            fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
+        },
         modifier = modifier
             .fillMaxSize()
-            .background(cs.background)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .captureLiquidGlassBackdrop(profileBackdrop, enabled = progressiveBlurTopBar)
-                .verticalScroll(scrollState)
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = topBarClearance + 10.dp,
-                    bottom = floatingBottomInset + 28.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            // 1. Account Summary Header
-            AccountSummaryCard(
-                authState = authState,
-                isSyncing = isSyncing,
-                statusFeedback = statusFeedback,
-                onSignInClick = {
-                    statusFeedback = null
-                    switchAccountMode = false
-                    showWebViewLogin = true
-                },
-                onSwitchAccountClick = {
-                    if (isSyncing) return@AccountSummaryCard
-                    statusFeedback = null
-                    switchAccountMode = true
-                    showWebViewLogin = true
-                },
-                onSignOutClick = {
-                    authManager.signOut()
-                    appPreferences.addSyncLog("Signed out of Google account")
-                    statusFeedback = null
-                }
-            )
-
-        // 1b. Integrations Section (Spotify Playlist Transfer)
-        SettingsSectionCard(title = "Integrations") {
-            val spotifySubtitle = when (val st = spotifyAuthState) {
-                is SpotifyAuthState.Connected -> "Connected as ${st.displayName} • Transfer playlists & Liked Songs"
-                SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
-            }
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Sync,
-                title = "Spotify Playlist Transfer",
-                subtitle = spotifySubtitle,
-                valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) "Connected" else null,
-                onClick = { showSpotifyScreen = true }
-            )
-        }
-
-        // 2. Audio & Playback Section
-        SettingsSectionCard(title = strings.sectionAudioPlayback) {
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.GraphicEq,
-                title = strings.wifiQualityTitle,
-                subtitle = settings.wifiQuality.subtitle,
-                valueLabel = localizedQualityLabel(settings.wifiQuality),
-                onClick = { activePickerDialog = SettingsPickerDialog.WIFI_QUALITY }
-            )
-            SettingsRowDivider()
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Radio,
-                title = strings.mobileQualityTitle,
-                subtitle = settings.mobileQuality.subtitle,
-                valueLabel = localizedQualityLabel(settings.mobileQuality),
-                onClick = { activePickerDialog = SettingsPickerDialog.MOBILE_QUALITY }
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.QueueMusic,
-                title = strings.gaplessTitle,
-                subtitle = strings.gaplessSubtitle,
-                checked = settings.gaplessPlayback,
-                onCheckedChange = appPreferences::setGaplessPlayback
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Speaker,
-                title = strings.volumeNormTitle,
-                subtitle = strings.volumeNormSubtitle,
-                checked = settings.volumeNormalization,
-                onCheckedChange = appPreferences::setVolumeNormalization
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.FastForward,
-                title = strings.skipSilenceTitle,
-                subtitle = strings.skipSilenceSubtitle,
-                checked = settings.skipSilence,
-                onCheckedChange = appPreferences::setSkipSilence
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Headphones,
-                title = strings.autoResumeBtTitle,
-                subtitle = strings.autoResumeBtSubtitle,
-                checked = settings.autoResumeBluetooth,
-                onCheckedChange = appPreferences::setAutoResumeBluetooth
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Close,
-                title = "Stop playback on app close",
-                subtitle = "Stop playing music when TrebleWave is swiped away from recents",
-                checked = settings.stopPlaybackOnTaskRemoved,
-                onCheckedChange = appPreferences::setStopPlaybackOnTaskRemoved
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Headphones,
-                title = strings.spatialAudioTitle,
-                subtitle = strings.spatialAudioSubtitle,
-                checked = settings.spatialAudioEnabled,
-                onCheckedChange = appPreferences::setSpatialAudioEnabled
-            )
-            SettingsRowDivider()
-            val eqSubtitle = if (settings.eqEnabled) {
-                settings.eqPresetName
-            } else {
-                strings.equalizerSubtitleOff
-            }
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.GraphicEq,
-                title = strings.equalizerTitle,
-                subtitle = eqSubtitle,
-                valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
-                onClick = { showEqualizerScreen = true }
-            )
-        }
-
-        // 3. Downloads & Storage Section
-        SettingsSectionCard(title = strings.sectionDownloadsStorage) {
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Download,
-                title = strings.downloadQualityTitle,
-                subtitle = settings.downloadQuality.subtitle,
-                valueLabel = localizedQualityLabel(settings.downloadQuality),
-                onClick = { activePickerDialog = SettingsPickerDialog.DOWNLOAD_QUALITY }
-            )
-            SettingsRowDivider()
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Wifi,
-                title = strings.downloadWifiOnlyTitle,
-                subtitle = strings.downloadWifiOnlySubtitle,
-                checked = settings.downloadOverWifiOnly,
-                onCheckedChange = appPreferences::setDownloadOverWifiOnly
-            )
-            SettingsRowDivider()
-            CacheSizeLimitSliderBlock(
-                currentLimitMb = settings.totalCacheLimitMb,
-                onSelectLimitMb = { selectedMb ->
-                    appPreferences.setTotalCacheLimitMb(selectedMb)
-                    val updated = appPreferences.settings.value
-                    downloadRepository.applyAudioCacheLimit(updated.audioCacheLimitBytes)
-                    downloadRepository.applyImageCacheLimit(updated.imageCacheLimitBytes)
-                }
-            )
-            SettingsRowDivider()
-
-            // Live Storage Usage Breakdown
-            StorageBreakdownBlock(
-                breakdown = storageBreakdown,
-                onRefreshClick = {
-                    scope.launch(Dispatchers.IO) { downloadRepository.refreshCacheSize() }
-                },
-                onClearAudioCacheClick = {
-                    clearCacheTarget = ClearCacheConfirmTarget.AUDIO_CACHE
-                },
-                onClearImageCacheClick = {
-                    clearCacheTarget = ClearCacheConfirmTarget.IMAGE_CACHE
-                }
-            )
-        }
-
-        // 3b. Local Files Section (Hide < 30s toggle + Multi-directory selector)
-        SettingsSectionCard(title = "Local Files") {
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.MusicNote,
-                title = "Hide tracks under 30 seconds",
-                subtitle = "Exclude short audio files and clips shorter than 30 seconds from Local files",
-                checked = settings.hideShortLocalAudio,
-                onCheckedChange = appPreferences::setHideShortLocalAudio
-            )
-            SettingsRowDivider()
-            LocalAudioDirectoriesBlock(
-                directories = settings.localAudioDirectories,
-                onAddFolderClick = {
-                    runCatching { folderPickerLauncher.launch(null) }
-                        .onFailure {
-                            Toast.makeText(context, "Unable to open folder picker", Toast.LENGTH_SHORT).show()
-                        }
-                },
-                onRemoveDirectory = appPreferences::removeLocalAudioDirectory,
-                onResetAll = appPreferences::clearLocalAudioDirectories
-            )
-        }
-
-        // 4. Appearance & Language Section
-        SettingsSectionCard(title = strings.sectionAppearance) {
-            // Inline M3 SingleChoiceSegmentedButtonRow for Appearance Mode (System / Dark / Light)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+            .background(cs.background),
+        label = "settings_group_transition"
+    ) { selectedGroup ->
+        if (selectedGroup == null) {
+            // Main Hub: Profile Card at top + Grouped Settings Categories below
+            val hubBlurStrength = (scrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .captureLiquidGlassBackdrop(profileBackdrop, enabled = liquidGlassProfile || progressiveBlurTopBar)
+                        .verticalScroll(scrollState)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topBarClearance + 10.dp,
+                            bottom = floatingBottomInset + 28.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    SettingsIconBadge(icon = MaterialSymbolsRounded.Bedtime)
-                    Text(
-                        text = strings.appearanceModeTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface
+                    // 1. Profile Card at the top
+                    AccountSummaryCard(
+                        authState = authState,
+                        isSyncing = isSyncing,
+                        statusFeedback = statusFeedback,
+                        onSignInClick = {
+                            statusFeedback = null
+                            switchAccountMode = false
+                            showWebViewLogin = true
+                        },
+                        onSwitchAccountClick = {
+                            if (isSyncing) return@AccountSummaryCard
+                            statusFeedback = null
+                            switchAccountMode = true
+                            showWebViewLogin = true
+                        },
+                        onSignOutClick = {
+                            authManager.signOut()
+                            appPreferences.addSyncLog("Signed out of Google account")
+                            statusFeedback = null
+                        }
                     )
+
+                    // 2. Grouped Settings Categories
+                    SettingsSectionCard(title = "Settings") {
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.Bedtime,
+                            title = strings.sectionAppearance,
+                            subtitle = "App theme, dark/light mode, language, Now Playing, Liquid Glass, top bar blur",
+                            valueLabel = null,
+                            onClick = { activeSettingsGroup = SettingsGroup.APPEARANCE_LANGUAGE }
+                        )
+                        SettingsRowDivider()
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.GraphicEq,
+                            title = strings.sectionAudioPlayback,
+                            subtitle = "Streaming quality, 10-band equalizer, gapless, normalization, Bluetooth",
+                            valueLabel = null,
+                            onClick = { activeSettingsGroup = SettingsGroup.AUDIO_PLAYBACK }
+                        )
+                        SettingsRowDivider()
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.Download,
+                            title = strings.sectionDownloadsStorage,
+                            subtitle = "Download quality, Wi-Fi only, cache limit, storage usage",
+                            valueLabel = null,
+                            onClick = { activeSettingsGroup = SettingsGroup.DOWNLOADS_STORAGE }
+                        )
+                        SettingsRowDivider()
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.MusicNote,
+                            title = "Local Files",
+                            subtitle = "Music folders, filter short clips under 30 seconds",
+                            valueLabel = null,
+                            onClick = { activeSettingsGroup = SettingsGroup.LOCAL_FILES }
+                        )
+                        SettingsRowDivider()
+                        val spotifySubtitle = when (val st = spotifyAuthState) {
+                            is SpotifyAuthState.Connected -> "Connected as ${st.displayName} • Transfer playlists & Liked Songs"
+                            SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
+                        }
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.Sync,
+                            title = "Spotify Playlist Transfer",
+                            subtitle = spotifySubtitle,
+                            valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) "Connected" else null,
+                            onClick = { showSpotifyScreen = true }
+                        )
+                        SettingsRowDivider()
+                        val updateBadge = when (val st = updateState) {
+                            is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
+                            else -> "v$installedVersion"
+                        }
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.Share,
+                            title = strings.sectionSystemIntegration,
+                            subtitle = "Open supported links, check for updates & version info",
+                            valueLabel = updateBadge,
+                            onClick = { activeSettingsGroup = SettingsGroup.SYSTEM_UPDATES }
+                        )
+                    }
                 }
 
-                val modes = AppAppearanceMode.entries
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { index, mode ->
-                        val isSelected = settings.appearanceMode == mode
-                        SegmentedButton(
-                            selected = isSelected,
-                            onClick = { appPreferences.setAppearanceMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = modes.size
-                            ),
-                            label = {
-                                Text(
-                                    text = localizedAppearanceLabel(mode),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                // Scroll-ramped Progressive Blur Top App Bar (0 blur at scroll 0 so Profile Card stays razor-sharp)
+                ProgressiveBlurTopBarOverlay(
+                    backdrop = profileBackdrop,
+                    enabled = progressiveBlurTopBar,
+                    solidFallbackColor = cs.background.copy(alpha = 0.96f),
+                    scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
+                    extraFadeHeight = 20.dp,
+                    blurRadius = 26.dp,
+                    blurStrength = if (progressiveBlurTopBar) hubBlurStrength else 1f,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = strings.profileSettingsTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
-            SettingsRowDivider()
+        } else {
+            // Dedicated Category Sub-Screen with circular Liquid Glass Back button & scroll-ramped blur
+            val subScrollState = rememberScrollState()
+            val subBackdrop = rememberLiquidGlassBackdropState()
+            val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
+            val groupTitle = when (selectedGroup) {
+                SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
+                SettingsGroup.AUDIO_PLAYBACK -> strings.sectionAudioPlayback
+                SettingsGroup.DOWNLOADS_STORAGE -> strings.sectionDownloadsStorage
+                SettingsGroup.LOCAL_FILES -> "Local Files"
+                SettingsGroup.SYSTEM_UPDATES -> strings.sectionSystemIntegration
+            }
 
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Bedtime,
-                title = strings.themeModeTitle,
-                subtitle = localizedThemeSubtitle(settings.themeMode),
-                valueLabel = localizedThemeLabel(settings.themeMode),
-                onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
-            )
-            SettingsRowDivider()
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .captureLiquidGlassBackdrop(subBackdrop, enabled = liquidGlassProfile || progressiveBlurTopBar)
+                        .verticalScroll(subScrollState)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topBarClearance + 10.dp,
+                            bottom = floatingBottomInset + 28.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    when (selectedGroup) {
+                        SettingsGroup.APPEARANCE_LANGUAGE -> {
+                            SettingsSectionCard(title = "Theme & Language") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        SettingsIconBadge(icon = MaterialSymbolsRounded.Bedtime)
+                                        Text(
+                                            text = strings.appearanceModeTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = cs.onSurface
+                                        )
+                                    }
 
-            val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Language,
-                title = strings.appLanguageTitle,
-                subtitle = if (settings.appLanguage == AppLanguage.SYSTEM) {
-                    "${strings.systemDefaultLanguage} (${effectiveLanguage.nativeName})"
-                } else {
-                    settings.appLanguage.englishName
-                },
-                valueLabel = effectiveLanguage.nativeName,
-                onClick = { activePickerDialog = SettingsPickerDialog.APP_LANGUAGE }
-            )
-            SettingsRowDivider()
+                                    val modes = AppAppearanceMode.entries
+                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                        modes.forEachIndexed { index, mode ->
+                                            val isSelected = settings.appearanceMode == mode
+                                            SegmentedButton(
+                                                selected = isSelected,
+                                                onClick = { appPreferences.setAppearanceMode(mode) },
+                                                shape = SegmentedButtonDefaults.itemShape(
+                                                    index = index,
+                                                    count = modes.size
+                                                ),
+                                                label = {
+                                                    Text(
+                                                        text = localizedAppearanceLabel(mode),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                SettingsRowDivider()
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Bedtime,
+                                    title = strings.themeModeTitle,
+                                    subtitle = localizedThemeSubtitle(settings.themeMode),
+                                    valueLabel = localizedThemeLabel(settings.themeMode),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
+                                )
+                                SettingsRowDivider()
+                                val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Language,
+                                    title = strings.appLanguageTitle,
+                                    subtitle = if (settings.appLanguage == AppLanguage.SYSTEM) {
+                                        "${strings.systemDefaultLanguage} (${effectiveLanguage.nativeName})"
+                                    } else {
+                                        settings.appLanguage.englishName
+                                    },
+                                    valueLabel = effectiveLanguage.nativeName,
+                                    onClick = { activePickerDialog = SettingsPickerDialog.APP_LANGUAGE }
+                                )
+                            }
 
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Album,
-                title = strings.nowPlayingBgTitle,
-                subtitle = localizedBgStyleSubtitle(settings.nowPlayingBackgroundStyle),
-                valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
-                onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.Album,
-                title = strings.edgeToEdgeNowPlayingTitle,
-                subtitle = strings.edgeToEdgeNowPlayingSubtitle,
-                checked = settings.edgeToEdgeNowPlayingArt,
-                onCheckedChange = appPreferences::setEdgeToEdgeNowPlayingArt
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.QueueMusic,
-                title = strings.edgeToEdgePlaylistTitle,
-                subtitle = strings.edgeToEdgePlaylistSubtitle,
-                checked = settings.edgeToEdgePlaylistCover,
-                onCheckedChange = appPreferences::setEdgeToEdgePlaylistCover
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.GridView,
-                title = strings.liquidGlassTitle,
-                subtitle = strings.liquidGlassSubtitle,
-                checked = settings.liquidGlassEnabled,
-                onCheckedChange = appPreferences::setLiquidGlassEnabled
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.GridView,
-                title = strings.progressiveBlurTopBarTitle,
-                subtitle = strings.progressiveBlurTopBarSubtitle,
-                checked = settings.progressiveBlurTopBarEnabled,
-                onCheckedChange = appPreferences::setProgressiveBlurTopBarEnabled
-            )
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                icon = MaterialSymbolsRounded.OndemandVideo,
-                title = strings.animatedCoverArtTitle,
-                subtitle = strings.animatedCoverArtSubtitle,
-                checked = settings.animatedCoverArtEnabled,
-                onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
-            )
-        }
-
-        // System Integration (Android Default Links)
-        SettingsSectionCard(title = strings.sectionSystemIntegration) {
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Share,
-                title = strings.openSupportedLinksTitle,
-                subtitle = strings.openSupportedLinksSubtitle,
-                valueLabel = null,
-                onClick = {
-                    val pkgUri = Uri.fromParts("package", context.packageName, null)
-                    val openByDefaultIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkgUri)
-                    } else {
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
-                    }
-                    runCatching {
-                        context.startActivity(openByDefaultIntent)
-                    }.onFailure {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
-                            )
-                        }.onFailure {
-                            Toast.makeText(
-                                context,
-                                "Open Android Settings → Apps → TrebleWave → Open by default",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            SettingsSectionCard(title = "Visual Effects & Now Playing") {
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Album,
+                                    title = strings.nowPlayingBgTitle,
+                                    subtitle = localizedBgStyleSubtitle(settings.nowPlayingBackgroundStyle),
+                                    valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Album,
+                                    title = strings.edgeToEdgeNowPlayingTitle,
+                                    subtitle = strings.edgeToEdgeNowPlayingSubtitle,
+                                    checked = settings.edgeToEdgeNowPlayingArt,
+                                    onCheckedChange = appPreferences::setEdgeToEdgeNowPlayingArt
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.QueueMusic,
+                                    title = strings.edgeToEdgePlaylistTitle,
+                                    subtitle = strings.edgeToEdgePlaylistSubtitle,
+                                    checked = settings.edgeToEdgePlaylistCover,
+                                    onCheckedChange = appPreferences::setEdgeToEdgePlaylistCover
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.GridView,
+                                    title = strings.liquidGlassTitle,
+                                    subtitle = strings.liquidGlassSubtitle,
+                                    checked = settings.liquidGlassEnabled,
+                                    onCheckedChange = appPreferences::setLiquidGlassEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.GridView,
+                                    title = strings.progressiveBlurTopBarTitle,
+                                    subtitle = strings.progressiveBlurTopBarSubtitle,
+                                    checked = settings.progressiveBlurTopBarEnabled,
+                                    onCheckedChange = appPreferences::setProgressiveBlurTopBarEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.OndemandVideo,
+                                    title = strings.animatedCoverArtTitle,
+                                    subtitle = strings.animatedCoverArtSubtitle,
+                                    checked = settings.animatedCoverArtEnabled,
+                                    onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
+                                )
+                            }
                         }
-                    }
-                }
-            )
-            SettingsRowDivider()
-            val updateState by appContainer.appUpdateManager.state.collectAsStateWithLifecycle()
-            val installedVersion = appContainer.appUpdateManager.currentVersionName
-            val updateSubtitle = when (val st = updateState) {
-                is AppUpdateUiState.Checking -> strings.checkForUpdatesChecking
-                is AppUpdateUiState.UpdateAvailable ->
-                    "${strings.updateAvailableTitle}: v${st.release.versionName}"
-                is AppUpdateUiState.UpToDate ->
-                    "${strings.checkForUpdatesUpToDate} (v$installedVersion)"
-                is AppUpdateUiState.CheckFailed -> st.message
-                AppUpdateUiState.Idle -> "TrebleWave v$installedVersion"
-            }
-            val updateBadge = when (val st = updateState) {
-                is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
-                else -> "v$installedVersion"
-            }
-            SettingsChoiceRow(
-                icon = MaterialSymbolsRounded.Download,
-                title = strings.checkForUpdatesTitle,
-                subtitle = updateSubtitle,
-                valueLabel = updateBadge,
-                onClick = {
-                    if (updateState is AppUpdateUiState.UpdateAvailable) {
-                        appContainer.appUpdateManager.reopenUpdateCard()
-                    } else {
-                        scope.launch {
-                            when (val res = appContainer.appUpdateManager.checkForUpdates(manual = true)) {
-                                is AppUpdateUiState.UpToDate -> {
-                                    Toast.makeText(
-                                        context,
-                                        "${strings.checkForUpdatesUpToDate} (v${res.currentVersion})",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+
+                        SettingsGroup.AUDIO_PLAYBACK -> {
+                            SettingsSectionCard(title = "Audio Quality & Equalizer") {
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.GraphicEq,
+                                    title = strings.wifiQualityTitle,
+                                    subtitle = settings.wifiQuality.subtitle,
+                                    valueLabel = localizedQualityLabel(settings.wifiQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.WIFI_QUALITY }
+                                )
+                                SettingsRowDivider()
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Radio,
+                                    title = strings.mobileQualityTitle,
+                                    subtitle = settings.mobileQuality.subtitle,
+                                    valueLabel = localizedQualityLabel(settings.mobileQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.MOBILE_QUALITY }
+                                )
+                                SettingsRowDivider()
+                                val eqSubtitle = if (settings.eqEnabled) {
+                                    settings.eqPresetName
+                                } else {
+                                    strings.equalizerSubtitleOff
                                 }
-                                is AppUpdateUiState.CheckFailed -> {
-                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.GraphicEq,
+                                    title = strings.equalizerTitle,
+                                    subtitle = eqSubtitle,
+                                    valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
+                                    onClick = { showEqualizerScreen = true }
+                                )
+                            }
+
+                            SettingsSectionCard(title = "Playback Behavior") {
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.QueueMusic,
+                                    title = strings.gaplessTitle,
+                                    subtitle = strings.gaplessSubtitle,
+                                    checked = settings.gaplessPlayback,
+                                    onCheckedChange = appPreferences::setGaplessPlayback
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Speaker,
+                                    title = strings.volumeNormTitle,
+                                    subtitle = strings.volumeNormSubtitle,
+                                    checked = settings.volumeNormalization,
+                                    onCheckedChange = appPreferences::setVolumeNormalization
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.FastForward,
+                                    title = strings.skipSilenceTitle,
+                                    subtitle = strings.skipSilenceSubtitle,
+                                    checked = settings.skipSilence,
+                                    onCheckedChange = appPreferences::setSkipSilence
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Headphones,
+                                    title = strings.autoResumeBtTitle,
+                                    subtitle = strings.autoResumeBtSubtitle,
+                                    checked = settings.autoResumeBluetooth,
+                                    onCheckedChange = appPreferences::setAutoResumeBluetooth
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Close,
+                                    title = "Stop playback on app close",
+                                    subtitle = "Stop playing music when TrebleWave is swiped away from recents",
+                                    checked = settings.stopPlaybackOnTaskRemoved,
+                                    onCheckedChange = appPreferences::setStopPlaybackOnTaskRemoved
+                                )
+                            }
+                        }
+
+                        SettingsGroup.DOWNLOADS_STORAGE -> {
+                            SettingsSectionCard(title = strings.sectionDownloadsStorage) {
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Download,
+                                    title = strings.downloadQualityTitle,
+                                    subtitle = settings.downloadQuality.subtitle,
+                                    valueLabel = localizedQualityLabel(settings.downloadQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.DOWNLOAD_QUALITY }
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Wifi,
+                                    title = strings.downloadWifiOnlyTitle,
+                                    subtitle = strings.downloadWifiOnlySubtitle,
+                                    checked = settings.downloadOverWifiOnly,
+                                    onCheckedChange = appPreferences::setDownloadOverWifiOnly
+                                )
+                                SettingsRowDivider()
+                                CacheSizeLimitSliderBlock(
+                                    currentLimitMb = settings.totalCacheLimitMb,
+                                    onSelectLimitMb = { selectedMb ->
+                                        appPreferences.setTotalCacheLimitMb(selectedMb)
+                                        val updated = appPreferences.settings.value
+                                        downloadRepository.applyAudioCacheLimit(updated.audioCacheLimitBytes)
+                                        downloadRepository.applyImageCacheLimit(updated.imageCacheLimitBytes)
+                                    }
+                                )
+                                SettingsRowDivider()
+                                StorageBreakdownBlock(
+                                    breakdown = storageBreakdown,
+                                    onRefreshClick = {
+                                        scope.launch(Dispatchers.IO) { downloadRepository.refreshCacheSize() }
+                                    },
+                                    onClearAudioCacheClick = {
+                                        clearCacheTarget = ClearCacheConfirmTarget.AUDIO_CACHE
+                                    },
+                                    onClearImageCacheClick = {
+                                        clearCacheTarget = ClearCacheConfirmTarget.IMAGE_CACHE
+                                    }
+                                )
+                            }
+                        }
+
+                        SettingsGroup.LOCAL_FILES -> {
+                            SettingsSectionCard(title = "Local Audio Library") {
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.MusicNote,
+                                    title = "Hide tracks under 30 seconds",
+                                    subtitle = "Exclude short audio files and clips shorter than 30 seconds from Local files",
+                                    checked = settings.hideShortLocalAudio,
+                                    onCheckedChange = appPreferences::setHideShortLocalAudio
+                                )
+                                SettingsRowDivider()
+                                LocalAudioDirectoriesBlock(
+                                    directories = settings.localAudioDirectories,
+                                    onAddFolderClick = {
+                                        runCatching { folderPickerLauncher.launch(null) }
+                                            .onFailure {
+                                                Toast.makeText(context, "Unable to open folder picker", Toast.LENGTH_SHORT).show()
+                                            }
+                                    },
+                                    onRemoveDirectory = appPreferences::removeLocalAudioDirectory,
+                                    onResetAll = appPreferences::clearLocalAudioDirectories
+                                )
+                            }
+                        }
+
+                        SettingsGroup.SYSTEM_UPDATES -> {
+                            SettingsSectionCard(title = strings.sectionSystemIntegration) {
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Share,
+                                    title = strings.openSupportedLinksTitle,
+                                    subtitle = strings.openSupportedLinksSubtitle,
+                                    valueLabel = null,
+                                    onClick = {
+                                        val pkgUri = Uri.fromParts("package", context.packageName, null)
+                                        val openByDefaultIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkgUri)
+                                        } else {
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                                        }
+                                        runCatching {
+                                            context.startActivity(openByDefaultIntent)
+                                        }.onFailure {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Open Android Settings → Apps → TrebleWave → Open by default",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                )
+                                SettingsRowDivider()
+                                val updateSubtitle = when (val st = updateState) {
+                                    is AppUpdateUiState.Checking -> strings.checkForUpdatesChecking
+                                    is AppUpdateUiState.UpdateAvailable ->
+                                        "${strings.updateAvailableTitle}: v${st.release.versionName}"
+                                    is AppUpdateUiState.UpToDate ->
+                                        "${strings.checkForUpdatesUpToDate} (v$installedVersion)"
+                                    is AppUpdateUiState.CheckFailed -> st.message
+                                    AppUpdateUiState.Idle -> "TrebleWave v$installedVersion"
                                 }
-                                else -> Unit
+                                val updateBadge = when (val st = updateState) {
+                                    is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
+                                    else -> "v$installedVersion"
+                                }
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Download,
+                                    title = strings.checkForUpdatesTitle,
+                                    subtitle = updateSubtitle,
+                                    valueLabel = updateBadge,
+                                    onClick = {
+                                        if (updateState is AppUpdateUiState.UpdateAvailable) {
+                                            appContainer.appUpdateManager.reopenUpdateCard()
+                                        } else {
+                                            scope.launch {
+                                                when (val res = appContainer.appUpdateManager.checkForUpdates(manual = true)) {
+                                                    is AppUpdateUiState.UpToDate -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "${strings.checkForUpdatesUpToDate} (v${res.currentVersion})",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                    is AppUpdateUiState.CheckFailed -> {
+                                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    else -> Unit
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
                 }
-            )
-        }
-        }
 
-        // Progressive Blur Top App Bar overlay for Profile & Settings
-        ProgressiveBlurTopBarOverlay(
-            backdrop = profileBackdrop,
-            enabled = progressiveBlurTopBar,
-            solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
-            extraFadeHeight = 38.dp,
-            blurRadius = 28.dp,
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Text(
-                    text = strings.profileSettingsTitle,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                ProgressiveBlurTopBarOverlay(
+                    backdrop = subBackdrop,
+                    enabled = progressiveBlurTopBar,
+                    solidFallbackColor = cs.background.copy(alpha = 0.96f),
+                    scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
+                    extraFadeHeight = 20.dp,
+                    blurRadius = 26.dp,
+                    blurStrength = if (progressiveBlurTopBar) subBlurStrength else 1f,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .then(
+                                    if (liquidGlassProfile) {
+                                        Modifier.liquidGlassPill(
+                                            shape = CircleShape,
+                                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkProfile),
+                                            isDark = isDarkProfile,
+                                            backdrop = subBackdrop,
+                                            cornerRadius = 21.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkProfile)
+                                        )
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
+                                .clickable { activeSettingsGroup = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = groupTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1014,22 +1173,20 @@ private fun AccountSummaryCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val switchInteraction = remember { MutableInteractionSource() }
-                        Button(
+                        LiquidGlassActionPillButton(
                             onClick = onSwitchAccountClick,
                             enabled = !isSyncing,
-                            interactionSource = switchInteraction,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .pressScale(switchInteraction),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            selected = true,
+                            height = 42.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            contentColor = cs.primary,
+                            modifier = Modifier.weight(1f)
                         ) {
                             if (isSyncing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = cs.onPrimary
+                                    color = cs.primary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -1054,16 +1211,12 @@ private fun AccountSummaryCard(
                             }
                         }
 
-                        val signOutInteraction = remember { MutableInteractionSource() }
-                        OutlinedButton(
+                        LiquidGlassActionPillButton(
                             onClick = onSignOutClick,
                             enabled = !isSyncing,
-                            interactionSource = signOutInteraction,
-                            border = BorderStroke(1.dp, cs.outline),
-                            modifier = Modifier
-                                .height(42.dp)
-                                .pressScale(signOutInteraction),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                            height = 42.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            contentColor = cs.onSurface
                         ) {
                             Text(
                                 text = strings.actionSignOut,
@@ -1110,14 +1263,12 @@ private fun AccountSummaryCard(
                         }
                     }
 
-                    val signInInteraction = remember { MutableInteractionSource() }
-                    Button(
+                    LiquidGlassActionPillButton(
                         onClick = onSignInClick,
-                        interactionSource = signInInteraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .pressScale(signInInteraction)
+                        selected = true,
+                        height = 44.dp,
+                        contentColor = cs.primary,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = strings.actionSignInWithGoogle,
@@ -1501,15 +1652,12 @@ private fun StorageBreakdownBlock(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val clearAudioInteraction = remember { MutableInteractionSource() }
-            FilledTonalButton(
+            LiquidGlassActionPillButton(
                 onClick = onClearAudioCacheClick,
-                interactionSource = clearAudioInteraction,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .pressScale(clearAudioInteraction),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                height = 40.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                contentColor = cs.onSurface,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.Delete,
@@ -1525,15 +1673,12 @@ private fun StorageBreakdownBlock(
                 )
             }
 
-            val clearImageInteraction = remember { MutableInteractionSource() }
-            FilledTonalButton(
+            LiquidGlassActionPillButton(
                 onClick = onClearImageCacheClick,
-                interactionSource = clearImageInteraction,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .pressScale(clearImageInteraction),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                height = 40.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                contentColor = cs.onSurface,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.ClearAll,
@@ -1875,10 +2020,12 @@ private fun LocalAudioDirectoriesBlock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilledTonalButton(
+            LiquidGlassActionPillButton(
                 onClick = onAddFolderClick,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                height = 40.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                contentColor = cs.onSurface,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.Add,
@@ -1894,9 +2041,11 @@ private fun LocalAudioDirectoriesBlock(
                 )
             }
             if (directories.isNotEmpty()) {
-                OutlinedButton(
+                LiquidGlassActionPillButton(
                     onClick = onResetAll,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    height = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentColor = cs.onSurface
                 ) {
                     Text(
                         text = "Scan all",

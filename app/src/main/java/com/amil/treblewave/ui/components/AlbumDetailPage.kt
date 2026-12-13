@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -97,6 +99,9 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
+import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
+import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
@@ -824,8 +829,7 @@ fun AlbumDetailPage(
                                             )
                                         }
 
-                                        val shuffleInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalButton(
+                                        LiquidGlassActionPillButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 if (onShuffleAll != null) {
@@ -834,16 +838,9 @@ fun AlbumDetailPage(
                                                     onPlayAll(activeQueue.shuffled())
                                                 }
                                             },
-                                            interactionSource = shuffleInteraction,
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = cs.surfaceContainerHigh,
-                                                contentColor = cs.onSurface
-                                            ),
+                                            height = 46.dp,
                                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .height(46.dp)
-                                                .pressScale(shuffleInteraction)
+                                            contentColor = cs.onSurface
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Shuffle,
@@ -864,22 +861,15 @@ fun AlbumDetailPage(
 
                                     Spacer(modifier = Modifier.weight(1f))
 
-                                    // Circular Edit (pen) button on editable Playlists
+                                    // Circular Liquid Glass Edit (pen) button on editable Playlists
                                     if (canEditPlaylist) {
-                                        val editInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalIconButton(
+                                        LiquidGlassCircleButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 showRenameDialog = true
                                             },
-                                            interactionSource = editInteraction,
-                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                containerColor = cs.surfaceContainerHigh,
-                                                contentColor = cs.onSurface
-                                            ),
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .pressScale(editInteraction, pressedScale = 0.92f)
+                                            size = 46.dp,
+                                            contentColor = cs.onSurface
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Edit,
@@ -889,22 +879,16 @@ fun AlbumDetailPage(
                                         }
                                     }
 
-                                    // Circular Save-to-Library button on Album screens
+                                    // Circular Liquid Glass Save-to-Library button on Album screens
                                     if (!isPlaylist && onToggleSaveAlbum != null) {
-                                        val saveInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalIconButton(
+                                        LiquidGlassCircleButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onToggleSaveAlbum()
                                             },
-                                            interactionSource = saveInteraction,
-                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                containerColor = if (isSaved) cs.secondaryContainer else cs.surfaceContainerHigh,
-                                                contentColor = if (isSaved) cs.onSecondaryContainer else cs.onSurface
-                                            ),
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .pressScale(saveInteraction, pressedScale = 0.92f)
+                                            size = 46.dp,
+                                            selected = isSaved,
+                                            contentColor = if (isSaved) cs.primary else cs.onSurface
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
@@ -918,10 +902,9 @@ fun AlbumDetailPage(
                                         }
                                     }
 
-                                    // Circular Download button
+                                    // Circular Liquid Glass Download button
                                     if (tracks.isNotEmpty()) {
-                                        val downloadInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalIconButton(
+                                        LiquidGlassCircleButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 if (isAllDownloaded && onDeleteDownloadedCollection != null) {
@@ -930,22 +913,9 @@ fun AlbumDetailPage(
                                                     onDownloadAll(tracks)
                                                 }
                                             },
-                                            interactionSource = downloadInteraction,
-                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                containerColor = if (isAllDownloaded || isPartiallyDownloaded) {
-                                                    cs.secondaryContainer
-                                                } else {
-                                                    cs.surfaceContainerHigh
-                                                },
-                                                contentColor = if (isAllDownloaded || isPartiallyDownloaded) {
-                                                    cs.onSecondaryContainer
-                                                } else {
-                                                    cs.onSurface
-                                                }
-                                            ),
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .pressScale(downloadInteraction, pressedScale = 0.92f)
+                                            size = 46.dp,
+                                            selected = isAllDownloaded || isPartiallyDownloaded,
+                                            contentColor = if (isAllDownloaded || isPartiallyDownloaded) cs.primary else cs.onSurface
                                         ) {
                                             when {
                                                 isBatchDownloading -> {
@@ -1080,7 +1050,10 @@ fun AlbumDetailPage(
                                                 .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Box {
+                                            var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                                            Box(
+                                                modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                                            ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(10.dp))
@@ -1103,24 +1076,13 @@ fun AlbumDetailPage(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                DropdownMenu(
+                                                LiquidGlassAnchoredDropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
-                                                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
-                                                    modifier = Modifier
-                                                        .widthIn(min = 196.dp, max = 250.dp)
-                                                        .heightIn(max = 260.dp),
-                                                    containerColor = if (liquidGlass) {
-                                                        LiquidGlassStyle.menuFill(cs, isDarkTheme)
-                                                    } else {
-                                                        cs.surfaceContainerHigh
-                                                    },
-                                                    shape = MaterialTheme.shapes.large,
-                                                    border = if (liquidGlass) {
-                                                        LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
-                                                    } else {
-                                                        null
-                                                    }
+                                                    anchorBoundsInWindow = sortAnchorBounds,
+                                                    minWidth = 200.dp,
+                                                    maxWidth = 254.dp,
+                                                    maxHeight = 280.dp
                                                 ) {
                                                     val sortOptions = listOf(
                                                         PlaylistTrackSortOrder.DEFAULT,
@@ -1295,14 +1257,12 @@ fun AlbumDetailPage(
 
         // Floating circular Back & Overflow controls transitioning smoothly into a strong progressive blur sticky top bar
         val blurRampPx = with(density) { 140.dp.toPx() }.coerceAtLeast(1f)
-        val liveTopBarBlurStrength by remember(listState, blurRampPx, edgeToEdgeCover) {
+        val liveTopBarBlurStrength by remember(listState, blurRampPx) {
             derivedStateOf {
-                val baseFloor = if (edgeToEdgeCover) 0.36f else 0.25f
                 if (listState.firstVisibleItemIndex > 0) {
                     1f
                 } else {
-                    (baseFloor + (listState.firstVisibleItemScrollOffset / blurRampPx) * (1f - baseFloor))
-                        .coerceIn(0f, 1f)
+                    (listState.firstVisibleItemScrollOffset / blurRampPx).coerceIn(0f, 1f)
                 }
             }
         }
@@ -1324,8 +1284,8 @@ fun AlbumDetailPage(
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
             scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
-            extraFadeHeight = 40.dp,
-            blurRadius = 28.dp,
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
             blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {

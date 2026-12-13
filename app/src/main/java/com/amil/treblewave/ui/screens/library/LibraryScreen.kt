@@ -93,6 +93,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1677,7 +1679,10 @@ private fun LibraryMainContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box {
+                    var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -1701,21 +1706,13 @@ private fun LibraryMainContent(
                             )
                         }
 
-                        DropdownMenu(
+                        com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false },
-                            offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
-                            containerColor = if (liquidGlassLib) {
-                                LiquidGlassStyle.menuFill(cs, isDarkLib)
-                            } else {
-                                cs.surfaceContainerHigh
-                            },
-                            shape = MaterialTheme.shapes.large,
-                            border = if (liquidGlassLib) {
-                                LiquidGlassStyle.rimBorder(isDark = isDarkLib)
-                            } else {
-                                null
-                            }
+                            anchorBoundsInWindow = sortAnchorBounds,
+                            minWidth = 200.dp,
+                            maxWidth = 250.dp,
+                            maxHeight = 300.dp
                         ) {
                             LibrarySortOrder.entries.forEach { option ->
                                 val isActive = option == sortOrder
@@ -2036,10 +2033,11 @@ private fun CompactTrackActionHeader(
             color = cs.onSurfaceVariant,
             maxLines = 1
         )
-        FilledTonalButton(
+        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
             onClick = onShuffleAll,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            modifier = Modifier.height(34.dp)
+            height = 36.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            contentColor = cs.onSurface
         ) {
             Icon(
                 imageVector = MaterialSymbolsRounded.Shuffle,

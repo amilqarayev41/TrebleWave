@@ -451,11 +451,11 @@ fun EditPlaylistDetailsDialog(
                     }
                 }
 
-                FilledTonalButton(
+                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                     onClick = { imagePickerLauncher.launch("image/*") },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp)
+                    height = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = cs.onSurface
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.AddPhotoAlternate,

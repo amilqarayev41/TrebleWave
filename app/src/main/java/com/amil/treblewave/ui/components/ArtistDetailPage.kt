@@ -409,8 +409,7 @@ fun ArtistDetailPage(
                                         )
                                     }
 
-                                    val shuffleInteraction = remember { MutableInteractionSource() }
-                                    FilledTonalIconButton(
+                                    com.amil.treblewave.ui.theme.LiquidGlassCircleButton(
                                         onClick = {
                                             if (onShuffleTopSongs != null) {
                                                 onShuffleTopSongs(topSongs)
@@ -418,14 +417,8 @@ fun ArtistDetailPage(
                                                 onPlayTopSongs(topSongs.shuffled())
                                             }
                                         },
-                                        interactionSource = shuffleInteraction,
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = cs.surfaceContainerHigh,
-                                            contentColor = cs.onSurface
-                                        ),
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .pressScale(shuffleInteraction, pressedScale = 0.92f)
+                                        size = 44.dp,
+                                        contentColor = cs.onSurface
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Shuffle,
@@ -434,24 +427,17 @@ fun ArtistDetailPage(
                                         )
                                     }
 
-                                    val radioInteraction = remember { MutableInteractionSource() }
-                                    FilledTonalIconButton(
+                                    com.amil.treblewave.ui.theme.LiquidGlassCircleButton(
                                         onClick = {
-                                            val seed = topSongs.firstOrNull() ?: return@FilledTonalIconButton
+                                            val seed = topSongs.firstOrNull() ?: return@LiquidGlassCircleButton
                                             if (onStartArtistRadio != null) {
                                                 onStartArtistRadio(seed)
                                             } else {
                                                 onPlayTopSongs(topSongs)
                                             }
                                         },
-                                        interactionSource = radioInteraction,
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = cs.surfaceContainerHigh,
-                                            contentColor = cs.onSurface
-                                        ),
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .pressScale(radioInteraction, pressedScale = 0.92f)
+                                        size = 44.dp,
+                                        contentColor = cs.onSurface
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Radio,
@@ -464,26 +450,12 @@ fun ArtistDetailPage(
                                 Spacer(modifier = Modifier.weight(1f))
 
                                 if (onToggleSubscribe != null) {
-                                    val subInteraction = remember { MutableInteractionSource() }
-                                    FilledTonalButton(
+                                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                         onClick = onToggleSubscribe,
-                                        interactionSource = subInteraction,
-                                        shape = CircleShape,
-                                        colors = if (isSubscribed) {
-                                            ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = cs.secondaryContainer,
-                                                contentColor = cs.onSecondaryContainer
-                                            )
-                                        } else {
-                                            ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = cs.surfaceContainerHigh,
-                                                contentColor = cs.onSurface
-                                            )
-                                        },
+                                        height = 44.dp,
+                                        selected = isSubscribed,
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                        modifier = Modifier
-                                            .height(44.dp)
-                                            .pressScale(subInteraction)
+                                        contentColor = if (isSubscribed) cs.primary else cs.onSurface
                                     ) {
                                         Icon(
                                             imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
@@ -684,12 +656,10 @@ fun ArtistDetailPage(
         val blurRampPx = with(density) { 140.dp.toPx() }.coerceAtLeast(1f)
         val liveTopBarBlurStrength by remember(listState, blurRampPx) {
             derivedStateOf {
-                val baseFloor = 0.36f
                 if (listState.firstVisibleItemIndex > 0) {
                     1f
                 } else {
-                    (baseFloor + (listState.firstVisibleItemScrollOffset / blurRampPx) * (1f - baseFloor))
-                        .coerceIn(0f, 1f)
+                    (listState.firstVisibleItemScrollOffset / blurRampPx).coerceIn(0f, 1f)
                 }
             }
         }
@@ -711,8 +681,8 @@ fun ArtistDetailPage(
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
             scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
-            extraFadeHeight = 40.dp,
-            blurRadius = 28.dp,
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
             blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -1115,11 +1085,22 @@ fun FullDiscographyView(
             }
         }
 
+        val discoDensity = LocalDensity.current
+        val discoBlurRampPx = with(discoDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+        val discoScrollBlur by remember(gridState, discoBlurRampPx) {
+            derivedStateOf {
+                if (gridState.firstVisibleItemIndex > 0) 1f
+                else (gridState.firstVisibleItemScrollOffset / discoBlurRampPx).coerceIn(0f, 1f)
+            }
+        }
         ProgressiveBlurTopBarOverlay(
             backdrop = discoBackdrop,
             enabled = progressiveBlurTopBar,
             isDark = discographyDark,
             solidBackgroundColor = cs.background,
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
+            blurStrength = if (progressiveBlurTopBar) discoScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Column(

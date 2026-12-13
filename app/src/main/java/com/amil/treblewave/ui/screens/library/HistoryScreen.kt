@@ -169,6 +169,8 @@ fun HistoryScreen(
         filteredEntries.map { it.track }.distinctBy { it.videoId }
     }
 
+    val historyListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -243,6 +245,7 @@ fun HistoryScreen(
 
                 else -> {
                     LazyColumn(
+                        state = historyListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = topBarClearance,
@@ -333,11 +336,23 @@ fun HistoryScreen(
             }
         }
 
+        val historyDensity = androidx.compose.ui.platform.LocalDensity.current
+        val historyBlurRampPx = with(historyDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+        val historyScrollBlur by remember(historyListState, historyBlurRampPx) {
+            androidx.compose.runtime.derivedStateOf {
+                if (historyListState.firstVisibleItemIndex > 0) 1f
+                else (historyListState.firstVisibleItemScrollOffset / historyBlurRampPx).coerceIn(0f, 1f)
+            }
+        }
+
         // Progressive Blur Top App Bar overlay: Back + "History" + Search circular glass button (or inline Liquid Glass search bar)
         ProgressiveBlurTopBarOverlay(
             backdrop = historyBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
+            blurStrength = if (progressiveBlurTopBar) historyScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             AnimatedContent(

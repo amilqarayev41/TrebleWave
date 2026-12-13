@@ -220,6 +220,7 @@ fun SpotifyTransferScreen(
             )
         }
 
+        val transferScrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -227,7 +228,7 @@ fun SpotifyTransferScreen(
                     transferBackdrop,
                     enabled = transferLiquidGlass || progressiveBlurTopBar
                 )
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(transferScrollState)
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
@@ -395,11 +396,11 @@ fun SpotifyTransferScreen(
 
                     when (spotifyAuthState) {
                         SpotifyAuthState.Disconnected -> {
-                            FilledTonalButton(
+                            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                 onClick = { showSpotifyLoginWebView = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
+                                height = 44.dp,
+                                contentColor = cs.onSurface,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.AccountCircle,
@@ -407,7 +408,7 @@ fun SpotifyTransferScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Connect Spotify Account")
+                                Text("Connect Spotify Account", style = MaterialTheme.typography.labelLarge)
                             }
                         }
 
@@ -416,20 +417,24 @@ fun SpotifyTransferScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                     onClick = { showSpotifyLoginWebView = true },
+                                    height = 40.dp,
+                                    contentColor = cs.onSurface,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Reconnect")
+                                    Text("Reconnect", style = MaterialTheme.typography.labelLarge)
                                 }
-                                OutlinedButton(
+                                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                     onClick = {
                                         spotifyAuthManager.disconnect()
                                         Toast.makeText(context, "Disconnected Spotify", Toast.LENGTH_SHORT).show()
                                     },
+                                    height = 40.dp,
+                                    contentColor = cs.onSurface,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Disconnect")
+                                    Text("Disconnect", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
 
@@ -540,11 +545,17 @@ fun SpotifyTransferScreen(
             }
         }
 
-        // Progressive Blur Top App Bar overlay
+        // Progressive Blur Top App Bar overlay (ramps from 0 at scroll 0 so top cards stay sharp)
+        val transferDensity = androidx.compose.ui.platform.LocalDensity.current
+        val transferBlurRampPx = with(transferDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+        val transferScrollBlur = (transferScrollState.value.toFloat() / transferBlurRampPx).coerceIn(0f, 1f)
         ProgressiveBlurTopBarOverlay(
             backdrop = transferBackdrop,
             enabled = progressiveBlurTopBar,
             solidFallbackColor = cs.background.copy(alpha = 0.96f),
+            extraFadeHeight = 20.dp,
+            blurRadius = 26.dp,
+            blurStrength = if (progressiveBlurTopBar) transferScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(

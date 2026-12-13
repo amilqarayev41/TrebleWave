@@ -159,10 +159,13 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassMenuHostOverlay
+import com.amil.treblewave.ui.theme.LiquidGlassMenuOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalLiquidGlassMenuOverlay
 import com.amil.treblewave.ui.theme.LocalModalBackdropBlurController
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ModalBlurController
@@ -623,7 +626,9 @@ fun YtmNavHost(
 
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
     val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
+    val overlayMenuBackdrop = rememberLiquidGlassBackdropState()
     val modalBlurController = remember { ModalBlurController() }
+    val menuOverlayState = remember { LiquidGlassMenuOverlayState() }
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -646,7 +651,8 @@ fun YtmNavHost(
             LocalLiquidGlassEnabled provides userSettings.liquidGlassEnabled,
             LocalProgressiveBlurTopBarEnabled provides userSettings.progressiveBlurTopBarEnabled,
             LocalLiquidGlassBackdrop provides liquidGlassBackdrop,
-            LocalModalBackdropBlurController provides modalBlurController
+            LocalModalBackdropBlurController provides modalBlurController,
+            LocalLiquidGlassMenuOverlay provides menuOverlayState
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
@@ -1095,6 +1101,10 @@ fun YtmNavHost(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
+                        .captureLiquidGlassBackdrop(
+                            state = overlayMenuBackdrop,
+                            enabled = userSettings.liquidGlassEnabled && menuOverlayState.hasActiveMenu
+                        )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
                                 Modifier.blur(radius = modalBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
@@ -1266,6 +1276,13 @@ fun YtmNavHost(
                     )
                 }
                 }
+
+                // In-window optical Liquid Glass menu host so every dropdown menu refracts live pixels
+                LiquidGlassMenuHostOverlay(
+                    state = menuOverlayState,
+                    backdrop = overlayMenuBackdrop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
@@ -1900,9 +1917,11 @@ private fun AddToPlaylistBottomSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                FilledTonalButton(
+                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                     onClick = onCreateNewPlaylist,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    height = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentColor = cs.onSurface
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Add,
@@ -1912,6 +1931,7 @@ private fun AddToPlaylistBottomSheet(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "New",
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
                     )

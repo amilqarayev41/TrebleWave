@@ -745,13 +745,22 @@ fun HomeScreen(
 
                             // Subtle status-bar progressive blur & readability scrim over scrolled artwork
                             if (progressiveBlurTopBar) {
+                                val homeDensity = androidx.compose.ui.platform.LocalDensity.current
+                                val homeBlurRampPx = with(homeDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+                                val homeScrollBlur by remember(homeListState, homeBlurRampPx) {
+                                    androidx.compose.runtime.derivedStateOf {
+                                        if (homeListState.firstVisibleItemIndex > 0) 1f
+                                        else (homeListState.firstVisibleItemScrollOffset / homeBlurRampPx).coerceIn(0f, 1f)
+                                    }
+                                }
                                 ProgressiveBlurTopBarOverlay(
                                     backdrop = homeBackdrop,
                                     enabled = true,
                                     isDark = isDarkHome,
                                     scrimTopAlpha = if (isDarkHome) 0.74f else 0.78f,
-                                    extraFadeHeight = 26.dp,
+                                    extraFadeHeight = 18.dp,
                                     blurRadius = 22.dp,
+                                    blurStrength = homeScrollBlur,
                                     modifier = Modifier.align(Alignment.TopCenter)
                                 ) {
                                     Spacer(
