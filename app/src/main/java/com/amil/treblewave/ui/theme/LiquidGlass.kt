@@ -357,9 +357,9 @@ half4 main(float2 fragCoord) {
     float3 rgb = float3(sR.r, sG.g, sB.b);
     float alpha = max(sG.a, max(sR.a, sB.a));
 
-    // Clean translucent glass capsule fill with deeper dark tint for crisp contrast over bright artwork
-    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.11, 0.13, 0.19), isDark);
-    float centerTintAlpha = mix(0.24, 0.40, isDark) * (1.0 - interactionBoost * 0.28);
+    // Crystal-clear glass lens highlight so the selected white icon/label stays bright white (never dimmed to gray)
+    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.88, 0.92, 1.0), isDark);
+    float centerTintAlpha = mix(0.20, 0.08, isDark) * (1.0 - interactionBoost * 0.25);
     rgb = mix(rgb, glassTint, centerTintAlpha);
 
     // Crisp studio specular rim highlight along top-left & subtle bottom-right bounce
@@ -543,7 +543,8 @@ fun Modifier.liquidGlassBackdropSurface(
     refractionAmount: Dp = 15.dp,
     dispersionAmount: Dp = 2.4.dp,
     tintAlpha: Float = if (isDark) 0.44f else 0.28f,
-    vibrancy: Float = if (isDark) 1.18f else 1.26f
+    vibrancy: Float = if (isDark) 1.18f else 1.26f,
+    explicitOriginInWindow: Offset? = null
 ): Modifier = composed {
     if (!enabled || backdrop == null || strength <= 0.01f) {
         return@composed this
@@ -568,14 +569,17 @@ fun Modifier.liquidGlassBackdropSurface(
 
     this
         .onGloballyPositioned { coords ->
-            myOriginInWindow = coords.positionInWindow()
+            if (explicitOriginInWindow == null) {
+                myOriginInWindow = coords.positionInWindow()
+            }
         }
         .drawWithContent {
             val w = size.width
             val h = size.height
             if (backdrop.hasRecordedContent && w >= 2f && h >= 2f && strength > 0.01f) {
-                val relX = myOriginInWindow.x - backdrop.originInWindow.x
-                val relY = myOriginInWindow.y - backdrop.originInWindow.y
+                val origin = explicitOriginInWindow ?: myOriginInWindow
+                val relX = origin.x - backdrop.originInWindow.x
+                val relY = origin.y - backdrop.originInWindow.y
 
                 surfaceLayer.record(
                     size = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
@@ -787,7 +791,8 @@ fun Modifier.liquidGlassPill(
     strength: Float = 1f,
     backdrop: LiquidGlassBackdropState? = null,
     cornerRadius: Dp = 24.dp,
-    tintColor: Color = fillColor.copy(alpha = 1f)
+    tintColor: Color = fillColor.copy(alpha = 1f),
+    explicitOriginInWindow: Offset? = null
 ): Modifier {
     val useOptical = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (useOptical) {
@@ -805,7 +810,8 @@ fun Modifier.liquidGlassPill(
                 refractionAmount = 10.dp,
                 dispersionAmount = 1.6.dp,
                 tintAlpha = if (isDark) 0.44f else 0.30f,
-                vibrancy = if (isDark) 1.16f else 1.22f
+                vibrancy = if (isDark) 1.16f else 1.22f,
+                explicitOriginInWindow = explicitOriginInWindow
             )
             .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
     } else {
@@ -1243,7 +1249,12 @@ fun LiquidGlassMenuHostOverlay(
             val originY = if (opensAbove) 0.96f else 0.04f
             val emergenceShiftPx = with(density) { 10.dp.toPx() }
 
-            Column(
+            val exactCardOriginInWindow = Offset(
+                x = hostOriginInWindow.x + clampedX,
+                y = hostOriginInWindow.y + clampedY
+            )
+
+            Box(
                 modifier = Modifier
                     .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
                     .onSizeChanged { cardSize = it }
@@ -1270,7 +1281,8 @@ fun LiquidGlassMenuHostOverlay(
                                 isDark = isDark,
                                 backdrop = backdrop,
                                 cornerRadius = entry.cornerRadius,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                explicitOriginInWindow = exactCardOriginInWindow
                             )
                         } else {
                             Modifier
@@ -1283,11 +1295,16 @@ fun LiquidGlassMenuHostOverlay(
                         indication = null,
                         onClick = { /* consume taps inside menu */ }
                     )
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 6.dp),
-                content = entry.content
-            )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp),
+                    content = entry.content
+                )
+            }
         } else {
+            var centeredCardOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1297,46 +1314,56 @@ fun LiquidGlassMenuHostOverlay(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 contentAlignment = entry.alignment
             ) {
-                Column(
+                // Measure unscaled slot coordinates outside the animated graphicsLayer
+                Box(
                     modifier = Modifier
-                        .graphicsLayer {
-                            val safeP = p.coerceAtLeast(0f)
-                            val scale = 0.80f + 0.20f * safeP
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = (safeP / 0.55f).coerceIn(0f, 1f)
-                            transformOrigin = TransformOrigin.Center
-                        }
                         .widthIn(min = entry.minWidth, max = entry.maxWidth)
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = if (liquidGlass) 18.dp * pClamped else 10.dp * pClamped,
-                            shape = entry.shape,
-                            clip = false
-                        )
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.liquidGlassPill(
-                                    shape = entry.shape,
-                                    fillColor = LiquidGlassStyle.menuFill(cs, isDark),
-                                    isDark = isDark,
-                                    backdrop = backdrop,
-                                    cornerRadius = entry.cornerRadius,
-                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
-                                )
-                            } else {
-                                Modifier
-                                    .clip(entry.shape)
-                                    .background(cs.surfaceContainerHigh)
+                        .onGloballyPositioned { coords ->
+                            centeredCardOriginInWindow = coords.positionInWindow()
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val safeP = p.coerceAtLeast(0f)
+                                val scale = 0.80f + 0.20f * safeP
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = (safeP / 0.55f).coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin.Center
                             }
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { /* consume taps inside menu */ }
-                        ),
-                    content = entry.content
-                )
+                            .shadow(
+                                elevation = if (liquidGlass) 18.dp * pClamped else 10.dp * pClamped,
+                                shape = entry.shape,
+                                clip = false
+                            )
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = entry.shape,
+                                        fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                        isDark = isDark,
+                                        backdrop = backdrop,
+                                        cornerRadius = entry.cornerRadius,
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                        explicitOriginInWindow = centeredCardOriginInWindow
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(entry.shape)
+                                        .background(cs.surfaceContainerHigh)
+                                }
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { /* consume taps inside menu */ }
+                            ),
+                        content = entry.content
+                    )
+                }
             }
         }
     }
@@ -1718,53 +1745,59 @@ fun LiquidGlassInWindowOverflowMenu(
             )
         }
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(130)) + scaleIn(
-                initialScale = 0.34f,
-                transformOrigin = TransformOrigin(0.92f, 0.04f),
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 460f
-                )
-            ),
-            exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) + scaleOut(
-                targetScale = 0.42f,
-                transformOrigin = TransformOrigin(0.92f, 0.04f),
-                animationSpec = tween(160, easing = FastOutSlowInEasing)
-            ),
+        var slotOriginInWindow by remember { mutableStateOf<Offset?>(null) }
+        Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = topPadding, end = endPadding)
+                .onGloballyPositioned { slotOriginInWindow = it.positionInWindow() }
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 200.dp, max = 272.dp)
-                    .shadow(
-                        elevation = if (liquidGlass) 14.dp else 8.dp,
-                        shape = menuShape,
-                        clip = false
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(130)) + scaleIn(
+                    initialScale = 0.34f,
+                    transformOrigin = TransformOrigin(0.92f, 0.04f),
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 460f
                     )
-                    .then(
-                        if (liquidGlass) {
-                            Modifier.liquidGlassPill(
-                                shape = menuShape,
-                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
-                                isDark = isDark,
-                                backdrop = backdrop,
-                                cornerRadius = 18.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
-                            )
-                        } else {
-                            Modifier
-                                .clip(menuShape)
-                                .background(cs.surfaceContainerHigh)
-                        }
-                    )
-                    .padding(vertical = 6.dp),
-                content = content
-            )
+                ),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) + scaleOut(
+                    targetScale = 0.42f,
+                    transformOrigin = TransformOrigin(0.92f, 0.04f),
+                    animationSpec = tween(160, easing = FastOutSlowInEasing)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 200.dp, max = 272.dp)
+                        .shadow(
+                            elevation = if (liquidGlass) 14.dp else 8.dp,
+                            shape = menuShape,
+                            clip = false
+                        )
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = menuShape,
+                                    fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                    isDark = isDark,
+                                    backdrop = backdrop,
+                                    cornerRadius = 18.dp,
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                    explicitOriginInWindow = slotOriginInWindow
+                                )
+                            } else {
+                                Modifier
+                                    .clip(menuShape)
+                                    .background(cs.surfaceContainerHigh)
+                            }
+                        )
+                        .padding(vertical = 6.dp),
+                    content = content
+                )
+            }
         }
     }
 }

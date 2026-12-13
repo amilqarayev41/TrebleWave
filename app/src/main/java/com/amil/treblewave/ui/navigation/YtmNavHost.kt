@@ -1774,11 +1774,11 @@ private fun LiquidGlassFloatingNavBar(
                     val isActive = index == activeDisplayIndex
                     val tabLabel = localizedTabLabel(screen)
                     val inactiveColor = if (isDark) {
-                        Color.White.copy(alpha = 0.88f)
+                        Color.White.copy(alpha = 0.52f)
                     } else {
-                        Color(0xFF2B2C32)
+                        Color(0xFF2B2C32).copy(alpha = 0.52f)
                     }
-                    val activeColor = cs.primary
+                    val activeColor = if (isDark) Color.White else cs.primary
                     val contentColor by animateColorAsState(
                         targetValue = if (isActive) activeColor else inactiveColor,
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
