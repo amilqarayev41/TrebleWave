@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -169,6 +170,8 @@ fun HistoryScreen(
             },
             label = "history_header_search_morph"
         ) { searching ->
+            val isDarkHist = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+            val liquidGlassHist = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
             if (searching) {
                 Row(
                     modifier = Modifier
@@ -176,16 +179,37 @@ fun HistoryScreen(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = ::closeSearch) {
+                    IconButton(
+                        onClick = ::closeSearch,
+                        modifier = if (liquidGlassHist) {
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist))
+                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist), CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.ArrowBack,
                             contentDescription = "Close search",
                             tint = cs.onSurface
                         )
                     }
+                    if (liquidGlassHist) Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = cs.surfaceContainerHigh,
+                        color = if (liquidGlassHist) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkHist)
+                        } else {
+                            cs.surfaceContainerHigh
+                        },
+                        border = if (liquidGlassHist) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist)
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -258,12 +282,24 @@ fun HistoryScreen(
                         .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = if (liquidGlassHist) {
+                            Modifier
+                                .padding(start = 6.dp)
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkHist))
+                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkHist), CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.ArrowBack,
                             contentDescription = "Back",
                             tint = cs.onSurface,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))

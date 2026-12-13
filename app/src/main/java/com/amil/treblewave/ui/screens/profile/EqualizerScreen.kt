@@ -59,6 +59,10 @@ import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -71,6 +75,8 @@ fun EqualizerScreen(
     BackHandler(onBack = onBack)
 
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val strings = LocalAppStrings.current
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val floatingBottomInset = LocalFloatingBottomInset.current
@@ -90,12 +96,28 @@ fun EqualizerScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = if (liquidGlass) {
+                    Modifier
+                        .size(40.dp)
+                        .liquidGlassPill(
+                            shape = CircleShape,
+                            fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark),
+                            isDark = isDark
+                        )
+                } else {
+                    Modifier
+                }
+            ) {
                 Icon(
                     imageVector = MaterialSymbolsRounded.ArrowBack,
                     contentDescription = "Back",
                     tint = cs.onSurface
                 )
+            }
+            if (liquidGlass) {
+                Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = strings.equalizer10BandTitle,

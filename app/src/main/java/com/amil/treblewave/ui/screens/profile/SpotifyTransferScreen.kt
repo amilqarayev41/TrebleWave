@@ -66,9 +66,14 @@ import com.amil.treblewave.data.spotify.SpotifyPlaylistSummary
 import com.amil.treblewave.data.spotify.SpotifySessionExpiredException
 import com.amil.treblewave.data.spotify.SpotifyTransferManager
 import com.amil.treblewave.data.spotify.SpotifyTransferState
+import androidx.compose.foundation.shape.CircleShape
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import kotlinx.coroutines.launch
 
 @Composable
@@ -215,14 +220,29 @@ fun SpotifyTransferScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                val transferLiquidGlass = LocalLiquidGlassEnabled.current
+                val transferDark = LocalIsDarkTheme.current
+                IconButton(
+                    onClick = onBack,
+                    modifier = if (transferLiquidGlass) {
+                        Modifier
+                            .size(40.dp)
+                            .liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, transferDark),
+                                isDark = transferDark
+                            )
+                    } else {
+                        Modifier
+                    }
+                ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.ArrowBack,
                         contentDescription = "Back",
                         tint = cs.onSurface
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(if (transferLiquidGlass) 10.dp else 4.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Spotify Transfer",

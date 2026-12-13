@@ -128,6 +128,9 @@ fun CollectionOptionsBottomSheet(
     onDeletePlaylist: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cs = MaterialTheme.colorScheme
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val isAlbum = collection.isAlbum &&
         !collection.playlistId.startsWith("VL") &&
@@ -138,8 +141,12 @@ fun CollectionOptionsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = if (liquidGlass) {
+            com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
+        } else {
+            cs.surfaceContainerLow
+        },
+        contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
@@ -274,13 +281,20 @@ fun ArtistOptionsBottomSheet(
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cs = MaterialTheme.colorScheme
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = if (liquidGlass) {
+            com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
+        } else {
+            cs.surfaceContainerLow
+        },
+        contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(

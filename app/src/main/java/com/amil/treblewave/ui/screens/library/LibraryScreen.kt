@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1002,22 +1003,45 @@ private fun LibraryMainContent(
             label = "library_header_search_morph"
         ) { searching ->
             if (searching) {
+                val isDarkLibSearch = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+                val liquidGlassLibSearch = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onCloseSearchClick) {
+                    IconButton(
+                        onClick = onCloseSearchClick,
+                        modifier = if (liquidGlassLibSearch) {
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkLibSearch))
+                                .border(com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLibSearch), CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.ArrowBack,
                             contentDescription = "Close search",
                             tint = cs.onSurface
                         )
                     }
+                    if (liquidGlassLibSearch) Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = cs.surfaceContainerHigh,
+                        color = if (liquidGlassLibSearch) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkLibSearch)
+                        } else {
+                            cs.surfaceContainerHigh
+                        },
+                        border = if (liquidGlassLibSearch) {
+                            com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLibSearch)
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -1310,11 +1334,22 @@ private fun LibraryMainContent(
                     )
                 }
 
+                val isDarkLib = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+                val liquidGlassLib = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
                 DropdownMenu(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false },
-                    containerColor = cs.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.large
+                    containerColor = if (liquidGlassLib) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.menuFill(cs, isDarkLib)
+                    } else {
+                        cs.surfaceContainerHigh
+                    },
+                    shape = MaterialTheme.shapes.large,
+                    border = if (liquidGlassLib) {
+                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkLib)
+                    } else {
+                        null
+                    }
                 ) {
                     LibrarySortOrder.entries.forEach { option ->
                         val isActive = option == sortOrder

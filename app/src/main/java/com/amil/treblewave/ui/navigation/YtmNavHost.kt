@@ -1803,16 +1803,16 @@ private fun LiquidGlassFloatingNavBar(
                         offsetInSourceY = lensTopPx,
                         isDark = isDark,
                         interactionBoost = lensBoost,
-                        bezelWidth = 15.dp,
-                        refractionAmount = 16.dp,
-                        dispersionAmount = 4.5.dp,
-                        magnification = 1.06f + lensBoost * 0.04f
+                        bezelWidth = 8.dp,
+                        refractionAmount = 8.dp,
+                        dispersionAmount = 1.6.dp,
+                        magnification = 1.045f
                     )
                     .border(
                         border = LiquidGlassStyle.rimBorder(
                             isDark = isDark,
                             width = 0.9.dp,
-                            strength = 1.0f + lensBoost * 0.35f
+                            strength = 0.95f + lensBoost * 0.25f
                         ),
                         shape = lensShape
                     )
@@ -1832,11 +1832,14 @@ private fun AddToPlaylistBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = cs.surfaceContainerLow,
+        shape = sheetShape,
+        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {

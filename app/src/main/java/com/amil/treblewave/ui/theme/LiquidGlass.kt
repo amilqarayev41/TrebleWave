@@ -192,12 +192,11 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * AGSL shader for an interactive magnifying Liquid Glass droplet lens (such as the
- * sliding active tab indicator on the floating bottom navigation bar):
- * - Crystal-clear slight center magnification (loupe effect)
- * - Strong convex bezel refraction bending icons/labels around the curved perimeter
- * - Pronounced prismatic RGB chromatic dispersion along the droplet rim
- * - Crisp luminous specular edge glint
+ * AGSL shader for the interactive Liquid Glass active tab lens capsule:
+ * - Razor-sharp, 100% readable icon & label inside the center window (zero vertical smearing!)
+ * - Crisp, delicate curved glass rim with subtle specular highlight at rest
+ * - Tasteful optical rim bending & subtle chromatic edge glint ONLY along the outer bevel
+ *   while sliding/dragging across tabs (`interactionBoost`)
  */
 private const val LIQUID_GLASS_LENS_DROPLET_AGSL = """
 uniform shader content;
@@ -232,24 +231,28 @@ half4 main(float2 fragCoord) {
 
     float edgeDist = max(-sdf, 0.0);
     float bw = max(bezelWidth, 1.0);
+    // Keep distortion strictly on the outer curved rim; center stays optically flat & razor-sharp
     float u = clamp(1.0 - edgeDist / bw, 0.0, 1.0);
+    float rimCurve = u * u * u;
 
-    // Center magnification + strong curved droplet rim refraction
-    float2 zoomCoord = halfSize + p / max(magnification, 1.0);
-    float u2 = u * u;
-    float domeSlope = (u * u) / sqrt(max(1.0 - u2 * 0.90, 0.07));
-    float2 refractVec = -n * (refractionPx * domeSlope * 0.62);
+    // Gentle magnification only during active glide/drag
+    float effMag = mix(1.0, max(magnification, 1.0), interactionBoost);
+    float2 zoomCoord = halfSize + p / effMag;
 
-    // Pronounced prismatic rainbow dispersion along the droplet rim
-    float dispCurve = pow(u, 1.65) * (1.0 + interactionBoost * 0.45);
-    float2 chromaVec = -n * (dispersionPx * dispCurve);
+    // Refined refraction: near-zero at rest so text/icons stay crystal clear; smooth optical bend on drag
+    float activeRefract = refractionPx * (0.14 + 0.86 * interactionBoost);
+    float2 refractVec = -n * (activeRefract * rimCurve * 0.55);
+
+    // Delicate chromatic edge sheen only at the extreme rim (never bleeds across letters)
+    float activeDisp = dispersionPx * (0.12 + 0.88 * interactionBoost);
+    float2 chromaVec = -n * (activeDisp * rimCurve * u);
 
     float2 minPt = float2(0.5);
     float2 maxPt = safeSize - float2(0.5);
 
-    float2 posR = clamp(zoomCoord + refractVec + chromaVec * 1.15, minPt, maxPt);
-    float2 posG = clamp(zoomCoord + refractVec,                    minPt, maxPt);
-    float2 posB = clamp(zoomCoord + refractVec - chromaVec * 1.15, minPt, maxPt);
+    float2 posR = clamp(zoomCoord + refractVec + chromaVec, minPt, maxPt);
+    float2 posG = clamp(zoomCoord + refractVec,             minPt, maxPt);
+    float2 posB = clamp(zoomCoord + refractVec - chromaVec, minPt, maxPt);
 
     half4 sR = content.eval(posR);
     half4 sG = content.eval(posG);
@@ -258,40 +261,29 @@ half4 main(float2 fragCoord) {
     float3 rgb = float3(sR.r, sG.g, sB.b);
     float alpha = max(sG.a, max(sR.a, sB.a));
 
-    // Boost chroma slightly inside the liquid droplet
-    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    rgb = clamp(mix(float3(luma), rgb, 1.20), 0.0, 1.0);
-
-    // Subtle translucent glass body highlight (bright clear dome in light, smoky glass dome in dark)
-    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.18, 0.20, 0.26), isDark);
-    float centerTintAlpha = mix(0.14, 0.22, isDark) * (1.0 - interactionBoost * 0.35);
+    // Clean translucent glass capsule fill so active tab reads clearly in both light & dark modes
+    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.24, 0.27, 0.34), isDark);
+    float centerTintAlpha = mix(0.22, 0.24, isDark) * (1.0 - interactionBoost * 0.30);
     rgb = mix(rgb, glassTint, centerTintAlpha);
 
-    // Crisp specular droplet rim + subtle opposing bounce
+    // Crisp studio specular rim highlight along top-left & subtle bottom-right bounce
     float topLight = clamp(dot(n, normalize(float2(-0.35, -0.94))), 0.0, 1.0);
     float bottomBounce = clamp(dot(n, normalize(float2(0.35, 0.94))), 0.0, 1.0);
-    float rimMask = smoothstep(3.6, 0.0, edgeDist);
-    float innerSheen = smoothstep(bw * 0.55, 0.0, edgeDist);
+    float rimMask = smoothstep(2.8, 0.0, edgeDist);
+    float innerSheen = smoothstep(bw * 0.65, 0.0, edgeDist);
 
-    float rimSpec = pow(topLight, 1.3) * 0.95 + pow(bottomBounce, 1.6) * 0.65 + 0.20;
-    float rimGlow = mix(0.86, 0.55, isDark) * rimSpec * rimMask;
-    float domeGlow = mix(0.18, 0.12, isDark) * (topLight * 0.65 + bottomBounce * 0.35) * innerSheen;
+    float rimSpec = pow(topLight, 1.4) * 0.90 + pow(bottomBounce, 1.8) * 0.50 + 0.16;
+    float rimGlow = mix(0.80, 0.44, isDark) * rimSpec * rimMask;
+    float domeGlow = mix(0.14, 0.09, isDark) * (topLight * 0.70 + bottomBounce * 0.30) * innerSheen;
 
-    // Subtle rainbow spectral edge glint when active/dragging
-    float specBand = smoothstep(6.0, 0.5, edgeDist) * (0.35 + interactionBoost * 0.65);
-    float3 spectralRim = float3(
-        max(0.0, dot(n, float2(-0.8, -0.6))) * 0.16,
-        max(0.0, dot(n, float2(0.2, -0.98))) * 0.10,
-        max(0.0, dot(n, float2(0.8, 0.6))) * 0.20
-    ) * specBand;
-
-    float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow) + spectralRim, 0.0, 1.0);
+    float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow), 0.0, 1.0);
     return half4(finalRgb, max(alpha, 0.94));
 }
 """
 
 /**
- * Optical Liquid Glass styling tokens & helpers.
+ * Optical Liquid Glass styling tokens & helpers across the entire app (bars, menus, bottom sheets,
+ * search bars, top-corner floating buttons, chips, cards, and dialogs).
  */
 object LiquidGlassStyle {
 
@@ -311,6 +303,30 @@ object LiquidGlassStyle {
         }
     }
 
+    fun floatingCornerButtonFill(cs: ColorScheme, isDark: Boolean): Color {
+        return if (isDark) {
+            Color(0xFF161922).copy(alpha = 0.62f)
+        } else {
+            Color.White.copy(alpha = 0.72f)
+        }
+    }
+
+    fun menuFill(cs: ColorScheme, isDark: Boolean): Color {
+        return if (isDark) {
+            lerp(cs.surfaceContainerHigh, Color(0xFF141720), 0.42f).copy(alpha = 0.88f)
+        } else {
+            lerp(cs.surfaceContainerHigh, Color.White, 0.60f).copy(alpha = 0.90f)
+        }
+    }
+
+    fun sheetFill(cs: ColorScheme, isDark: Boolean): Color {
+        return if (isDark) {
+            lerp(cs.surfaceContainerLow, Color(0xFF13161E), 0.44f).copy(alpha = 0.90f)
+        } else {
+            lerp(cs.surfaceContainerLow, Color.White, 0.58f).copy(alpha = 0.92f)
+        }
+    }
+
     fun cardFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
             lerp(cs.surfaceContainerLow, Color(0xFF161922), 0.34f).copy(alpha = 0.66f)
@@ -321,9 +337,9 @@ object LiquidGlassStyle {
 
     fun dialogFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerHigh, Color(0xFF141720), 0.36f).copy(alpha = 0.84f)
+            lerp(cs.surfaceContainerHigh, Color(0xFF141720), 0.36f).copy(alpha = 0.86f)
         } else {
-            lerp(cs.surfaceContainerHigh, Color.White, 0.50f).copy(alpha = 0.88f)
+            lerp(cs.surfaceContainerHigh, Color.White, 0.50f).copy(alpha = 0.90f)
         }
     }
 
@@ -552,8 +568,8 @@ private fun applySurfaceLiquidGlassEffect(
 /**
  * Interactive magnifying & refracting Liquid Glass lens droplet modifier.
  * Samples [sourceLayer] (for example, the bottom navigation bar's icon & label layer) at
- * `(offsetInSourceX, offsetInSourceY)` and bends + magnifies + prismatically disperses it
- * inside a curved crystal droplet at 60/120fps.
+ * `(offsetInSourceX, offsetInSourceY)` and renders a crystal-clear optical glass capsule
+ * with refined outer-bezel refraction during drags/glides.
  */
 fun Modifier.liquidGlassLensDroplet(
     sourceLayer: GraphicsLayer,
@@ -561,10 +577,10 @@ fun Modifier.liquidGlassLensDroplet(
     offsetInSourceY: Float,
     isDark: Boolean,
     interactionBoost: Float = 0f,
-    bezelWidth: Dp = 15.dp,
-    refractionAmount: Dp = 16.dp,
-    dispersionAmount: Dp = 4.2.dp,
-    magnification: Float = 1.07f
+    bezelWidth: Dp = 8.dp,
+    refractionAmount: Dp = 8.dp,
+    dispersionAmount: Dp = 1.6.dp,
+    magnification: Float = 1.04f
 ): Modifier = composed {
     val density = LocalDensity.current
     val lensLayer = rememberGraphicsLayer()
@@ -661,7 +677,9 @@ fun Modifier.liquidGlassSheen(
 }
 
 /**
- * Full Liquid Glass modifier for pill controls, buttons, and floating containers.
+ * Full Liquid Glass modifier for pill controls, buttons, search bars, and floating containers.
+ * When [backdrop] is provided on API 31+, uses live GPU optical backdrop refraction; otherwise
+ * applies clean translucent glass fill + specular sheen + directional rim border.
  */
 @Composable
 fun Modifier.liquidGlassPill(
@@ -669,11 +687,51 @@ fun Modifier.liquidGlassPill(
     fillColor: Color,
     isDark: Boolean,
     borderWidth: Dp = 1.dp,
-    strength: Float = 1f
+    strength: Float = 1f,
+    backdrop: LiquidGlassBackdropState? = null,
+    cornerRadius: Dp = 24.dp,
+    tintColor: Color = fillColor.copy(alpha = 1f)
 ): Modifier {
+    val useOptical = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    return if (useOptical) {
+        this
+            .clip(shape)
+            .liquidGlassBackdropSurface(
+                backdrop = backdrop,
+                isDark = isDark,
+                tintColor = tintColor,
+                cornerRadius = cornerRadius,
+                enabled = true,
+                strength = strength,
+                blurRadius = if (isDark) 6.dp else 4.5.dp,
+                bezelWidth = 12.dp,
+                refractionAmount = 10.dp,
+                dispersionAmount = 1.6.dp,
+                tintAlpha = if (isDark) 0.44f else 0.30f,
+                vibrancy = if (isDark) 1.16f else 1.22f
+            )
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+    } else {
+        this
+            .clip(shape)
+            .background(fillColor, shape)
+            .liquidGlassSheen(isDark = isDark, strength = strength)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+    }
+}
+
+/**
+ * Optical Liquid Glass chrome for ModalBottomSheet body content (subtle upper specular gleam
+ * and luminous rim over translucent sheet container).
+ */
+fun Modifier.liquidGlassSheetChrome(
+    enabled: Boolean,
+    isDark: Boolean,
+    shape: Shape
+): Modifier {
+    if (!enabled) return this
     return this
         .clip(shape)
-        .background(fillColor, shape)
-        .liquidGlassSheen(isDark = isDark, strength = strength)
-        .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+        .liquidGlassSheen(isDark = isDark, strength = 0.78f)
+        .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.85f), shape)
 }

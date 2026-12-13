@@ -87,7 +87,10 @@ import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 
 private const val INITIAL_SECTION_LIMIT = 5
 
@@ -267,182 +270,201 @@ fun SearchScreen(
 
             null -> {
                 val cs = MaterialTheme.colorScheme
-                Column(
+                val isDarkTheme = LocalIsDarkTheme.current
+                val liquidGlass = LocalLiquidGlassEnabled.current
+                val searchBackdrop = rememberLiquidGlassBackdropState()
+                val headerClearanceDp = 122.dp
+
+                val floatingSearchHeader: @Composable () -> Unit = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                    ) {
+                        // 1. Floating Pill Search Bar (56dp height; real live optical Liquid Glass when enabled)
+                        val searchBarShape = MaterialTheme.shapes.extraLarge
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+                                .height(56.dp)
+                                .then(
+                                    if (liquidGlass) {
+                                        Modifier.liquidGlassPill(
+                                            shape = searchBarShape,
+                                            fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkTheme),
+                                            isDark = isDarkTheme,
+                                            backdrop = searchBackdrop,
+                                            cornerRadius = 28.dp,
+                                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
+                                        )
+                                    } else {
+                                        Modifier
+                                            .clip(searchBarShape)
+                                            .background(cs.surfaceContainerHigh)
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 16.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Search,
+                                    contentDescription = "Search",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (uiState.query.isEmpty()) {
+                                        Text(
+                                            text = strings.searchPlaceholder,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = uiState.query,
+                                        onValueChange = viewModel::onQueryChange,
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                                        cursorBrush = SolidColor(cs.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                                viewModel.performSearch(recordInHistory = true, hideSuggestions = true)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester)
+                                    )
+                                }
+
+                                if (uiState.query.isNotEmpty()) {
+                                    IconButton(onClick = viewModel::clearQuery) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Close,
+                                            contentDescription = "Clear search",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Scrollable FilterChip Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SearchFilter.entries.forEach { filter ->
+                                val isSelected = uiState.selectedFilter == filter
+                                val filterLabel = when (filter) {
+                                    SearchFilter.ALL -> strings.filterAll
+                                    SearchFilter.SONGS -> strings.filterSongs
+                                    SearchFilter.ARTISTS -> strings.filterArtists
+                                    SearchFilter.ALBUMS -> strings.filterAlbums
+                                    SearchFilter.COMMUNITY_PLAYLISTS -> strings.filterCommunityPlaylists
+                                    SearchFilter.FEATURED_PLAYLISTS -> strings.filterFeaturedPlaylists
+                                    SearchFilter.VIDEOS -> strings.filterVideos
+                                    SearchFilter.PODCASTS -> strings.filterPodcasts
+                                }
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        viewModel.onFilterSelected(filter)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = filterLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = if (liquidGlass) {
+                                            LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = false)
+                                        } else {
+                                            cs.surfaceContainerLow
+                                        },
+                                        labelColor = cs.onSurfaceVariant,
+                                        selectedContainerColor = if (liquidGlass) {
+                                            LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = true)
+                                        } else {
+                                            cs.primaryContainer
+                                        },
+                                        selectedLabelColor = cs.onPrimaryContainer
+                                    ),
+                                    border = if (liquidGlass) {
+                                        LiquidGlassStyle.rimBorder(
+                                            isDark = isDarkTheme,
+                                            width = 0.9.dp,
+                                            strength = if (isSelected) 1.15f else 0.85f
+                                        )
+                                    } else {
+                                        FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = isSelected,
+                                            borderColor = cs.outlineVariant,
+                                            selectedBorderColor = Color.Transparent
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 3. Live Autocomplete Search Suggestions while typing
+                        if (uiState.showSuggestions && uiState.suggestions.isNotEmpty() && uiState.query.isNotBlank()) {
+                            LiveSuggestionsPanel(
+                                suggestions = uiState.suggestions.take(6),
+                                onSuggestionClick = { suggestion ->
+                                    keyboardController?.hide()
+                                    viewModel.onSuggestionSelected(suggestion)
+                                },
+                                onFillClick = viewModel::onFillSuggestion
+                            )
+                        }
+                    }
+                }
+
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(cs.background)
-                        .statusBarsPadding()
                 ) {
-        // 1. Docked Pill Search Bar (56dp height, 28dp shape; Liquid Glass when enabled)
-        val isDarkTheme = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
-        val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-                .height(56.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = if (liquidGlass) {
-                com.amil.treblewave.ui.theme.LiquidGlassStyle.floatingBarFill(cs, isDarkTheme)
-            } else {
-                cs.surfaceContainerHigh
-            },
-            contentColor = cs.onSurface,
-            tonalElevation = if (liquidGlass) 0.dp else 2.dp,
-            border = if (liquidGlass) {
-                com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
-            } else {
-                null
-            }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (liquidGlass) {
-                            Modifier.liquidGlassSheen(isDark = isDarkTheme)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .padding(start = 16.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.Search,
-                    contentDescription = "Search",
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Box(modifier = Modifier.weight(1f)) {
-                    if (uiState.query.isEmpty()) {
-                        Text(
-                            text = strings.searchPlaceholder,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = uiState.query,
-                        onValueChange = viewModel::onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
-                        cursorBrush = SolidColor(cs.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                viewModel.performSearch(recordInHistory = true, hideSuggestions = true)
-                            }
-                        ),
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(searchFocusRequester)
-                    )
-                }
+                            .fillMaxSize()
+                            .captureLiquidGlassBackdrop(searchBackdrop, enabled = liquidGlass)
+                            .statusBarsPadding()
+                    ) {
+                        val isResultsListMode = !uiState.query.isBlank() &&
+                            !uiState.isLoading &&
+                            uiState.errorMessage == null &&
+                            !uiState.searchResults.isEmpty
+                        if (!isResultsListMode) {
+                            Spacer(modifier = Modifier.height(headerClearanceDp))
+                        }
 
-                if (uiState.query.isNotEmpty()) {
-                    IconButton(onClick = viewModel::clearQuery) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Close,
-                            contentDescription = "Clear search",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Scrollable FilterChip Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SearchFilter.entries.forEach { filter ->
-                val isSelected = uiState.selectedFilter == filter
-                val filterLabel = when (filter) {
-                    SearchFilter.ALL -> strings.filterAll
-                    SearchFilter.SONGS -> strings.filterSongs
-                    SearchFilter.ARTISTS -> strings.filterArtists
-                    SearchFilter.ALBUMS -> strings.filterAlbums
-                    SearchFilter.COMMUNITY_PLAYLISTS -> strings.filterCommunityPlaylists
-                    SearchFilter.FEATURED_PLAYLISTS -> strings.filterFeaturedPlaylists
-                    SearchFilter.VIDEOS -> strings.filterVideos
-                    SearchFilter.PODCASTS -> strings.filterPodcasts
-                }
-                FilterChip(
-                    selected = isSelected,
-                    onClick = {
-                        keyboardController?.hide()
-                        viewModel.onFilterSelected(filter)
-                    },
-                    label = {
-                        Text(
-                            text = filterLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    shape = CircleShape,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = if (liquidGlass) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = false)
-                        } else {
-                            cs.surfaceContainerLow
-                        },
-                        labelColor = cs.onSurfaceVariant,
-                        selectedContainerColor = if (liquidGlass) {
-                            com.amil.treblewave.ui.theme.LiquidGlassStyle.chipFill(cs, isDarkTheme, selected = true)
-                        } else {
-                            cs.primaryContainer
-                        },
-                        selectedLabelColor = cs.onPrimaryContainer
-                    ),
-                    border = if (liquidGlass) {
-                        com.amil.treblewave.ui.theme.LiquidGlassStyle.rimBorder(
-                            isDark = isDarkTheme,
-                            width = 0.9.dp,
-                            strength = if (isSelected) 1.15f else 0.85f
-                        )
-                    } else {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = cs.outlineVariant,
-                            selectedBorderColor = Color.Transparent
-                        )
-                    }
-                )
-            }
-        }
-
-        // 3. Live Autocomplete Search Suggestions while typing
-        if (uiState.showSuggestions && uiState.suggestions.isNotEmpty() && uiState.query.isNotBlank()) {
-            LiveSuggestionsPanel(
-                suggestions = uiState.suggestions.take(6),
-                onSuggestionClick = { suggestion ->
-                    keyboardController?.hide()
-                    viewModel.onSuggestionSelected(suggestion)
-                },
-                onFillClick = viewModel::onFillSuggestion
-            )
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        when {
+                        when {
             uiState.query.isBlank() -> {
                 if (recentSearches.isNotEmpty()) {
                     RecentSearchesList(
@@ -546,7 +568,10 @@ fun SearchScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
+                    contentPadding = PaddingValues(
+                        top = headerClearanceDp,
+                        bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp
+                    )
                 ) {
                     // Section 0: Top Result (musicCardShelfRenderer) in All tab framed in an M3 tonal Card
                     val topResult = results.topResult
@@ -906,7 +931,12 @@ fun SearchScreen(
                 }
             }
         }
-    }
+                    }
+
+                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                        floatingSearchHeader()
+                    }
+                }
             }
         }
     }
@@ -919,13 +949,24 @@ private fun LiveSuggestionsPanel(
     onFillClick: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val panelShape = RoundedCornerShape(20.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = cs.surfaceContainer,
-        tonalElevation = 2.dp
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassSheen(shape = panelShape, isDark = isDark)
+                } else {
+                    Modifier
+                }
+            ),
+        shape = panelShape,
+        color = if (liquidGlass) LiquidGlassStyle.menuFill(cs, isDark) else cs.surfaceContainer,
+        border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp) else null,
+        tonalElevation = if (liquidGlass) 0.dp else 2.dp
     ) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
             suggestions.forEachIndexed { index, suggestion ->

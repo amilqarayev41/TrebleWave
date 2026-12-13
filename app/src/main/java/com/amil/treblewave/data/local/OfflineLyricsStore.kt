@@ -76,6 +76,9 @@ class OfflineLyricsStore(context: Context) {
                             line.backgroundText?.takeIf { it.isNotBlank() }?.let { put("bgText", it) }
                             line.backgroundStartTimeMs?.let { put("bgStart", it) }
                             line.backgroundEndTimeMs?.let { put("bgEnd", it) }
+                            if (line.isOppositeVoice) {
+                                put("oppositeVoice", true)
+                            }
                             if (line.backgroundWords.isNotEmpty()) {
                                 putJsonArray("bgWords") {
                                     for (word in line.backgroundWords) {
@@ -140,6 +143,7 @@ class OfflineLyricsStore(context: Context) {
                 val bgText = lineObj["bgText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 val bgStart = lineObj["bgStart"]?.jsonPrimitive?.longOrNull
                 val bgEnd = lineObj["bgEnd"]?.jsonPrimitive?.longOrNull
+                val isOppositeVoice = lineObj["oppositeVoice"]?.jsonPrimitive?.booleanOrNull == true
                 SyncedLyricLine(
                     timeMs = timeMs,
                     text = text,
@@ -149,7 +153,8 @@ class OfflineLyricsStore(context: Context) {
                     backgroundText = bgText,
                     backgroundWords = bgWords,
                     backgroundStartTimeMs = bgStart,
-                    backgroundEndTimeMs = bgEnd
+                    backgroundEndTimeMs = bgEnd,
+                    isOppositeVoice = isOppositeVoice
                 )
             }.orEmpty()
             TrackLyrics(

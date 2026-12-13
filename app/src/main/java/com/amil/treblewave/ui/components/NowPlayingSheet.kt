@@ -206,33 +206,43 @@ internal fun CompactPlayingHeader(
     onOpenTrackMenu: () -> Unit,
     onDragDownDelta: (Float) -> Unit,
     onDragDownRelease: (Float) -> Unit,
-    renderOwnArtwork: Boolean = false
+    renderOwnArtwork: Boolean = false,
+    contentAlpha: Float = 1f
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = contentAlpha }
+    ) {
+        val headerDragModifier = if (renderOwnArtwork) {
+            Modifier.pointerInput(track.videoId) {
+                val velocityTracker = VelocityTracker()
+                detectVerticalDragGestures(
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onDragCancel = {
+                        velocityTracker.resetTracking()
+                        onDragDownRelease(0f)
+                    },
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        velocityTracker.resetTracking()
+                        onDragDownRelease(vy)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        onDragDownDelta(dragAmount)
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(track.videoId) {
-                    val velocityTracker = VelocityTracker()
-                    detectVerticalDragGestures(
-                        onDragStart = { velocityTracker.resetTracking() },
-                        onDragCancel = {
-                            velocityTracker.resetTracking()
-                            onDragDownRelease(0f)
-                        },
-                        onDragEnd = {
-                            val vy = velocityTracker.calculateVelocity().y
-                            velocityTracker.resetTracking()
-                            onDragDownRelease(vy)
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            onDragDownDelta(dragAmount)
-                        }
-                    )
-                }
-                .clickable(onClick = onClickHeader)
+                .then(headerDragModifier)
+                .clickable(enabled = contentAlpha > 0.4f, onClick = onClickHeader)
                 .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -791,13 +801,15 @@ internal fun AudioOutputBottomSheet(
     onOpenSystemAudioSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle() },
-        containerColor = cs.surfaceContainerLow,
+        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface
     ) {
         Column(
@@ -1464,6 +1476,24 @@ internal fun LyricsPanel(
     onSeekTo: (Long) -> Unit
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val reducedMotion = LocalReducedMotion.current
+    var chromeInteractionNonce by remember(trackKey) { mutableStateOf(0) }
+    var isProviderBarDimmed by remember(trackKey) { mutableStateOf(false) }
+
+    LaunchedEffect(trackKey, isPlaying, isLoading, chromeInteractionNonce, lyrics?.hasSyncedLyrics) {
+        isProviderBarDimmed = false
+        if (isPlaying && !isLoading && lyrics?.hasSyncedLyrics == true) {
+            delay(3_000L)
+            isProviderBarDimmed = true
+        }
+    }
+
+    val providerBarAlpha by animateFloatAsState(
+        targetValue = if (isProviderBarDimmed) 0.36f else 1.0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (isProviderBarDimmed) 420 else 160),
+        label = "lyrics_provider_bar_dim"
+    )
+
     val verticalEdgeFadeModifier = Modifier
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
@@ -1484,11 +1514,12 @@ internal fun LyricsPanel(
         }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact M3 Lyrics Header Bar with inline Lyrics Provider Switcher
+        // Compact M3 Lyrics Header Bar with inline Lyrics Provider Switcher (auto-dims during playback)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+                .graphicsLayer { alpha = providerBarAlpha }
+                .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1496,7 +1527,10 @@ internal fun LyricsPanel(
                 activeProvider = activeProvider,
                 isLoading = isLoading,
                 palette = palette,
-                onSelectProvider = onSelectProvider
+                onSelectProvider = { chosen ->
+                    chromeInteractionNonce++
+                    onSelectProvider(chosen)
+                }
             )
 
             lyrics?.source?.takeIf { it.isNotBlank() && !isLoading }?.let { src ->
@@ -1603,6 +1637,7 @@ internal fun LyricsPanel(
                         chipSelectedContainer = palette.chipSelectedContainer,
                         useTextShadow = palette.useTextShadow,
                         onSeekTo = onSeekTo,
+                        onUserInteraction = { chromeInteractionNonce++ },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1863,6 +1898,8 @@ internal fun SleepTimerBottomSheet(
     onCancelTimer: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetMinutes = listOf(5, 15, 30, 45, 60)
@@ -1872,7 +1909,7 @@ internal fun SleepTimerBottomSheet(
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle() },
-        containerColor = cs.surfaceContainerLow,
+        containerColor = if (liquidGlass) LiquidGlassStyle.sheetFill(cs, isDark) else cs.surfaceContainerLow,
         contentColor = cs.onSurface
     ) {
         Column(

@@ -48,6 +48,7 @@ import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
 
 data class TrackActionHandler(
@@ -373,19 +374,33 @@ fun TrackOptionsBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cs = MaterialTheme.colorScheme
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val liquidGlass = com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = cs.surfaceContainerLow,
+        shape = sheetShape,
+        containerColor = if (liquidGlass) {
+            com.amil.treblewave.ui.theme.LiquidGlassStyle.sheetFill(cs, isDark)
+        } else {
+            cs.surfaceContainerLow
+        },
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (liquidGlass) {
+                        Modifier.liquidGlassSheen(isDark = isDark, strength = 0.65f)
+                    } else {
+                        Modifier
+                    }
+                )
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 28.dp)
         ) {

@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -707,7 +708,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         animationSpec = if (reducedMotion) {
             tween(0)
         } else {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+            tween(durationMillis = 320, easing = FastOutSlowInEasing)
         },
         label = "unified_art_subtab_morph"
     )
@@ -715,7 +716,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     // Effective progress incorporating subtle predictive back gesture preview
     val effectiveProgress = (expansionProgress * (1f - predictiveBackProgress * 0.14f)).coerceIn(0f, 1f)
     val miniControlsInteractive by remember {
-        derivedStateOf { expansionProgress <= 0.10f }
+        derivedStateOf { expansionProgress <= 0.08f }
     }
     val expandedControlsInteractive by remember {
         derivedStateOf { expansionProgress >= 0.55f }
@@ -746,15 +747,19 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val collapsedGlassStrength = if (liquidGlass) (1f - effectiveProgress / 0.28f).coerceIn(0f, 1f) else 0f
     val collapsedBorderAlpha = (1f - effectiveProgress / 0.30f).coerceIn(0f, 1f) * 0.55f
     val collapsedShadowDp = lerp(6.dp, 0.dp, (effectiveProgress / 0.35f).coerceIn(0f, 1f))
+    val subTabHeaderHeightPx = statusBarInsetTopPx + with(density) { 116.dp.toPx() }
 
     // Strict axis-locked gesture detector in SCREEN coordinates (zero self-feedback while container moves!)
+    // Also handles swipe-down from the CompactPlayingHeader when in Lyrics/Queue/Related and guarantees
+    // `anchoredState.settle(...)` via try/finally so the sheet can NEVER freeze half-collapsed.
     val unifiedGestureModifier = Modifier.pointerInput(
         track.videoId,
         travelPx,
         swipePageSpacingPx,
         edgeArtworkHeightPx,
         classicArtSizePx,
-        classicArtTopPx
+        classicArtTopPx,
+        subTabHeaderHeightPx
     ) {
         val touchSlop = viewConfiguration.touchSlop
         val velocityTracker = VelocityTracker()
@@ -768,6 +773,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
             val startedCollapsed = expansionProgress < 0.08f
             val startedOnPlayerTab = latestSelectedTab == NowPlayingTab.PLAYER
+            val startedOnSubTabHeader = !startedCollapsed && !startedOnPlayerTab &&
+                startLocalPos.y <= subTabHeaderHeightPx
             val startedInArtworkRegion = if (!startedCollapsed && startedOnPlayerTab) {
                 if (latestEdgeToEdge) {
                     startLocalPos.y <= edgeArtworkHeightPx
@@ -779,228 +786,237 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             }
 
             var axis = UnifiedDragAxis.NONE
+            var didSettleVertical = false
             var totalDx = 0f
             var totalDy = 0f
             velocityTracker.resetTracking()
             velocityTracker.addPosition(down.uptimeMillis, lastScreenPos)
 
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id }
-                    ?: event.changes.firstOrNull()
-                    ?: break
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
 
-                val currentScreenPos = Offset(
-                    x = change.position.x + latestContainerLeftPx,
-                    y = change.position.y + latestContainerTopPx
-                )
-                val screenDelta = currentScreenPos - lastScreenPos
+                    val currentScreenPos = Offset(
+                        x = change.position.x + latestContainerLeftPx,
+                        y = change.position.y + latestContainerTopPx
+                    )
+                    val screenDelta = currentScreenPos - lastScreenPos
 
-                if (!change.pressed) {
-                    when (axis) {
-                        UnifiedDragAxis.VERTICAL -> {
-                            val vy = velocityTracker.calculateVelocity().y
-                            scope.launch {
-                                anchoredState.settle(vy)
+                    if (!change.pressed) {
+                        when (axis) {
+                            UnifiedDragAxis.VERTICAL -> {
+                                didSettleVertical = true
+                                val vy = velocityTracker.calculateVelocity().y
+                                scope.launch {
+                                    anchoredState.settle(vy)
+                                }
                             }
-                        }
-                        UnifiedDragAxis.HORIZONTAL -> {
-                            if (startedCollapsed) {
-                                val vx = velocityTracker.calculateVelocity().x
-                                val pageW = latestMiniTextPageWidthPx
-                                val offset = miniTextSwipeAnim.value
-                                val triggerThreshold = pageW * 0.28f
-                                val goNext = (offset < -triggerThreshold || (vx < -650f && offset < -18f)) && latestHasNext
-                                val goPrev = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && latestHasPrev
-                                val goPrevRestart = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && !latestHasPrev
-                                when {
-                                    goNext -> {
-                                        scope.launch {
-                                            miniTextSwipeAnim.animateTo(
-                                                targetValue = -pageW,
-                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
-                                            )
-                                            actions.onSkipNext()
-                                            miniTextSwipeAnim.snapTo(0f)
+                            UnifiedDragAxis.HORIZONTAL -> {
+                                if (startedCollapsed) {
+                                    val vx = velocityTracker.calculateVelocity().x
+                                    val pageW = latestMiniTextPageWidthPx
+                                    val offset = miniTextSwipeAnim.value
+                                    val triggerThreshold = pageW * 0.28f
+                                    val goNext = (offset < -triggerThreshold || (vx < -650f && offset < -18f)) && latestHasNext
+                                    val goPrev = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && latestHasPrev
+                                    val goPrevRestart = (offset > triggerThreshold || (vx > 650f && offset > 18f)) && !latestHasPrev
+                                    when {
+                                        goNext -> {
+                                            scope.launch {
+                                                miniTextSwipeAnim.animateTo(
+                                                    targetValue = -pageW,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
+                                                )
+                                                actions.onSkipNext()
+                                                miniTextSwipeAnim.snapTo(0f)
+                                            }
                                         }
-                                    }
-                                    goPrev -> {
-                                        scope.launch {
-                                            miniTextSwipeAnim.animateTo(
-                                                targetValue = pageW,
-                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
-                                            )
+                                        goPrev -> {
+                                            scope.launch {
+                                                miniTextSwipeAnim.animateTo(
+                                                    targetValue = pageW,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130)
+                                                )
+                                                actions.onSkipPrevious()
+                                                miniTextSwipeAnim.snapTo(0f)
+                                            }
+                                        }
+                                        goPrevRestart -> {
                                             actions.onSkipPrevious()
-                                            miniTextSwipeAnim.snapTo(0f)
+                                            scope.launch {
+                                                miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
+                                        }
+                                        else -> {
+                                            scope.launch {
+                                                miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
                                         }
                                     }
-                                    goPrevRestart -> {
-                                        actions.onSkipPrevious()
-                                        scope.launch {
-                                            miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                } else {
+                                    val vx = velocityTracker.calculateVelocity().x
+                                    val offset = artworkSwipeAnim.value
+                                    val triggerThreshold = swipePageSpacingPx * 0.24f
+                                    val goNext = (offset < -triggerThreshold || (vx < -750f && offset < -24f)) && latestHasNext
+                                    val goPrev = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && latestHasPrev
+                                    val goPrevRestart = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && !latestHasPrev
+                                    when {
+                                        goNext -> {
+                                            scope.launch {
+                                                artworkSwipeAnim.animateTo(
+                                                    targetValue = -swipePageSpacingPx,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
+                                                )
+                                                actions.onSkipNext()
+                                                artworkSwipeAnim.snapTo(0f)
+                                            }
                                         }
+                                        goPrev -> {
+                                            scope.launch {
+                                                artworkSwipeAnim.animateTo(
+                                                    targetValue = swipePageSpacingPx,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
+                                                )
+                                                actions.onSkipPrevious()
+                                                artworkSwipeAnim.snapTo(0f)
+                                            }
+                                        }
+                                        goPrevRestart -> {
+                                            actions.onSkipPrevious()
+                                            scope.launch {
+                                                artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
+                                        }
+                                        else -> {
+                                            scope.launch {
+                                                artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            UnifiedDragAxis.NONE, UnifiedDragAxis.IGNORED -> Unit
+                        }
+                        break
+                    }
+
+                    // Respect children that already claimed the gesture (PillSeekBar horizontal scrub, LazyColumn scroll)
+                    if (axis == UnifiedDragAxis.NONE && change.isConsumed) {
+                        axis = UnifiedDragAxis.IGNORED
+                        lastScreenPos = currentScreenPos
+                        continue
+                    }
+                    if (axis == UnifiedDragAxis.IGNORED) {
+                        lastScreenPos = currentScreenPos
+                        continue
+                    }
+
+                    lastScreenPos = currentScreenPos
+                    if (screenDelta == Offset.Zero) continue
+
+                    totalDx += screenDelta.x
+                    totalDy += screenDelta.y
+
+                    if (axis == UnifiedDragAxis.NONE) {
+                        val dist = hypot(totalDx, totalDy)
+                        if (dist >= touchSlop) {
+                            if (startedCollapsed) {
+                                when {
+                                    abs(totalDx) > abs(totalDy) -> {
+                                        axis = UnifiedDragAxis.HORIZONTAL
+                                        val pageW = latestMiniTextPageWidthPx
+                                        val resistance = when {
+                                            totalDx > 0f && !latestHasPrev -> 0.25f
+                                            totalDx < 0f && !latestHasNext -> 0.25f
+                                            else -> 1f
+                                        }
+                                        val initialVal = (totalDx * resistance).coerceIn(-pageW, pageW)
+                                        scope.launch {
+                                            miniTextSwipeAnim.stop()
+                                            miniTextSwipeAnim.snapTo(initialVal)
+                                        }
+                                        velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                        change.consume()
+                                    }
+                                    totalDy < 0f -> {
+                                        // Upward drag on collapsed mini-player -> expand 1:1
+                                        axis = UnifiedDragAxis.VERTICAL
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        anchoredState.dispatchRawDelta(screenDelta.y)
+                                        velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                        change.consume()
                                     }
                                     else -> {
-                                        scope.launch {
-                                            miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
-                                        }
+                                        // Floor clamp: ignore downward drags on collapsed mini-player
+                                        axis = UnifiedDragAxis.IGNORED
                                     }
                                 }
                             } else {
-                                val vx = velocityTracker.calculateVelocity().x
-                                val offset = artworkSwipeAnim.value
-                                val triggerThreshold = swipePageSpacingPx * 0.24f
-                                val goNext = (offset < -triggerThreshold || (vx < -750f && offset < -24f)) && latestHasNext
-                                val goPrev = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && latestHasPrev
-                                val goPrevRestart = (offset > triggerThreshold || (vx > 750f && offset > 24f)) && !latestHasPrev
+                                // Expanded state (Player tab anywhere, or compact header when on Lyrics/Queue/Related)
                                 when {
-                                    goNext -> {
-                                        scope.launch {
-                                            artworkSwipeAnim.animateTo(
-                                                targetValue = -swipePageSpacingPx,
-                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
-                                            )
-                                            actions.onSkipNext()
-                                            artworkSwipeAnim.snapTo(0f)
-                                        }
+                                    startedInArtworkRegion && abs(totalDx) > abs(totalDy) -> {
+                                        axis = UnifiedDragAxis.HORIZONTAL
+                                        scope.launch { artworkSwipeAnim.stop() }
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
                                     }
-                                    goPrev -> {
-                                        scope.launch {
-                                            artworkSwipeAnim.animateTo(
-                                                targetValue = swipePageSpacingPx,
-                                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)
-                                            )
-                                            actions.onSkipPrevious()
-                                            artworkSwipeAnim.snapTo(0f)
-                                        }
-                                    }
-                                    goPrevRestart -> {
-                                        actions.onSkipPrevious()
-                                        scope.launch {
-                                            artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
-                                        }
+                                    (startedOnPlayerTab || startedOnSubTabHeader) && abs(totalDy) >= abs(totalDx) -> {
+                                        axis = UnifiedDragAxis.VERTICAL
+                                        anchoredState.dispatchRawDelta(screenDelta.y)
+                                        velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                        change.consume()
                                     }
                                     else -> {
-                                        scope.launch {
-                                            artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
-                                        }
+                                        axis = UnifiedDragAxis.IGNORED
                                     }
                                 }
                             }
                         }
-                        UnifiedDragAxis.NONE, UnifiedDragAxis.IGNORED -> Unit
-                    }
-                    break
-                }
-
-                // Respect children that already claimed the gesture (PillSeekBar horizontal scrub, LazyColumn scroll)
-                if (axis == UnifiedDragAxis.NONE && change.isConsumed) {
-                    axis = UnifiedDragAxis.IGNORED
-                    lastScreenPos = currentScreenPos
-                    continue
-                }
-                if (axis == UnifiedDragAxis.IGNORED) {
-                    lastScreenPos = currentScreenPos
-                    continue
-                }
-
-                lastScreenPos = currentScreenPos
-                if (screenDelta == Offset.Zero) continue
-
-                totalDx += screenDelta.x
-                totalDy += screenDelta.y
-
-                if (axis == UnifiedDragAxis.NONE) {
-                    val dist = hypot(totalDx, totalDy)
-                    if (dist >= touchSlop) {
-                        if (startedCollapsed) {
-                            when {
-                                abs(totalDx) > abs(totalDy) -> {
-                                    axis = UnifiedDragAxis.HORIZONTAL
+                    } else {
+                        when (axis) {
+                            UnifiedDragAxis.VERTICAL -> {
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                anchoredState.dispatchRawDelta(screenDelta.y)
+                            }
+                            UnifiedDragAxis.HORIZONTAL -> {
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                if (startedCollapsed) {
                                     val pageW = latestMiniTextPageWidthPx
+                                    val cur = miniTextSwipeAnim.value
                                     val resistance = when {
-                                        totalDx > 0f && !latestHasPrev -> 0.25f
-                                        totalDx < 0f && !latestHasNext -> 0.25f
+                                        (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
+                                        (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
                                         else -> 1f
                                     }
-                                    val initialVal = (totalDx * resistance).coerceIn(-pageW, pageW)
-                                    scope.launch {
-                                        miniTextSwipeAnim.stop()
-                                        miniTextSwipeAnim.snapTo(initialVal)
+                                    val nextVal = (cur + screenDelta.x * resistance).coerceIn(-pageW, pageW)
+                                    scope.launch { miniTextSwipeAnim.snapTo(nextVal) }
+                                } else {
+                                    val cur = artworkSwipeAnim.value
+                                    val resistance = when {
+                                        (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
+                                        (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
+                                        else -> 1f
                                     }
-                                    velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                                    change.consume()
-                                }
-                                totalDy < 0f -> {
-                                    // Upward drag on collapsed mini-player -> expand 1:1
-                                    axis = UnifiedDragAxis.VERTICAL
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    anchoredState.dispatchRawDelta(screenDelta.y)
-                                    velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                                    change.consume()
-                                }
-                                else -> {
-                                    // Floor clamp: ignore downward drags on collapsed mini-player
-                                    axis = UnifiedDragAxis.IGNORED
+                                    val nextVal = (cur + screenDelta.x * resistance)
+                                        .coerceIn(-swipePageSpacingPx, swipePageSpacingPx)
+                                    scope.launch { artworkSwipeAnim.snapTo(nextVal) }
                                 }
                             }
-                        } else {
-                            // Expanded state
-                            when {
-                                startedInArtworkRegion && abs(totalDx) > abs(totalDy) -> {
-                                    axis = UnifiedDragAxis.HORIZONTAL
-                                    scope.launch { artworkSwipeAnim.stop() }
-                                    change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                                }
-                                startedOnPlayerTab && abs(totalDy) >= abs(totalDx) -> {
-                                    // Vertical drag anywhere on Now Playing -> collapse 1:1 immediately
-                                    axis = UnifiedDragAxis.VERTICAL
-                                    anchoredState.dispatchRawDelta(screenDelta.y)
-                                    velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                                    change.consume()
-                                }
-                                else -> {
-                                    axis = UnifiedDragAxis.IGNORED
-                                }
-                            }
+                            UnifiedDragAxis.NONE, UnifiedDragAxis.IGNORED -> Unit
                         }
                     }
-                } else {
-                    when (axis) {
-                        UnifiedDragAxis.VERTICAL -> {
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                            anchoredState.dispatchRawDelta(screenDelta.y)
-                        }
-                        UnifiedDragAxis.HORIZONTAL -> {
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
-                            if (startedCollapsed) {
-                                val pageW = latestMiniTextPageWidthPx
-                                val cur = miniTextSwipeAnim.value
-                                val resistance = when {
-                                    (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
-                                    (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
-                                    else -> 1f
-                                }
-                                val nextVal = (cur + screenDelta.x * resistance).coerceIn(-pageW, pageW)
-                                scope.launch { miniTextSwipeAnim.snapTo(nextVal) }
-                            } else {
-                                val cur = artworkSwipeAnim.value
-                                val resistance = when {
-                                    (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
-                                    (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
-                                    else -> 1f
-                                }
-                                val nextVal = (cur + screenDelta.x * resistance)
-                                    .coerceIn(-swipePageSpacingPx, swipePageSpacingPx)
-                                scope.launch { artworkSwipeAnim.snapTo(nextVal) }
-                            }
-                        }
-                        UnifiedDragAxis.NONE, UnifiedDragAxis.IGNORED -> Unit
-                    }
+                }
+            } finally {
+                // Guarantee settle even if pointer stream is interrupted/cancelled mid-drag
+                if (axis == UnifiedDragAxis.VERTICAL && !didSettleVertical) {
+                    val vy = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                    scope.launch { anchoredState.settle(vy) }
                 }
             }
         }
@@ -1009,6 +1025,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val useHardwareLiquidGlass = liquidGlass &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         liquidGlassBackdrop != null
+    val touchShieldSource = remember { MutableInteractionSource() }
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -1085,6 +1102,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         )
                 }
             )
+            // Absorb unhandled taps while expanded or animating so touches NEVER pass through to screens below
+            .clickable(
+                enabled = effectiveProgress > 0.05f,
+                interactionSource = touchShieldSource,
+                indication = null,
+                onClick = {}
+            )
             .then(unifiedGestureModifier)
     ) {
         // --- Layer 1: Expanded Opaque Now Playing Backdrop (crossfades cleanly over opaque base) ---
@@ -1099,14 +1123,15 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 2: Full-Screen Now Playing Controls (alpha ramps 0.62 -> 1.0) ---
-        if (effectiveProgress > 0.20f) {
+        // --- Layer 2: Full-Screen Now Playing Controls (mounted down to 0.01f for uninterrupted drags) ---
+        if (effectiveProgress > 0.01f) {
             ExpandedNowPlayingLayer(
                 state = ExpandedNowPlayingState(
                     track = track,
                     playerState = playerState,
                     durationMs = durationMs,
                     effectiveProgress = effectiveProgress,
+                    compactSubTabProgress = compactSubTabProgress,
                     expandedControlsInteractive = expandedControlsInteractive,
                     controlsTopPaddingDp = controlsTopPaddingDp,
                     selectedTab = selectedTab,
@@ -1140,8 +1165,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 3: Mini-Player Controls Layer (alpha fades 1 -> 0 across progress 0..0.22) ---
-        val miniAlpha = (1f - effectiveProgress / 0.22f).coerceIn(0f, 1f)
+        // --- Layer 3: Mini-Player Controls Layer (delayed fade-in below 0.14f so artwork never overlaps title) ---
+        val miniAlpha = (1f - effectiveProgress / 0.14f).coerceIn(0f, 1f)
         if (miniAlpha > 0.005f) {
             CollapsedMiniPlayerLayer(
                 track = track,
@@ -1150,6 +1175,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 isPlaying = playerState.isPlaying,
                 isBuffering = playerState.isBuffering,
                 miniAlpha = miniAlpha,
+                effectiveProgress = effectiveProgress,
                 interactive = miniControlsInteractive,
                 miniTextSwipePx = miniTextSwipeAnim.value,
                 miniTextPageWidthPx = miniTextPageWidthPx,
@@ -1197,6 +1223,7 @@ private class ExpandedNowPlayingState(
     val playerState: PlayerUiState,
     val durationMs: Long,
     val effectiveProgress: Float,
+    val compactSubTabProgress: Float,
     val expandedControlsInteractive: Boolean,
     val controlsTopPaddingDp: Dp,
     val selectedTab: NowPlayingTab,
@@ -1523,7 +1550,24 @@ private fun ExpandedNowPlayingLayer(
         }
     }
 
-    val expandedAlpha = ((state.effectiveProgress - 0.62f) / 0.38f).coerceIn(0f, 1f)
+    // Gradual smooth fade-out as user drags down (never snaps invisible immediately on drag start)
+    val expandedAlpha = FastOutSlowInEasing.transform(
+        ((state.effectiveProgress - 0.34f) / 0.66f).coerceIn(0f, 1f)
+    )
+
+    // Stage transitions cleanly from compactSubTabProgress (0 = PLAYER, 1 = LYRICS/UP_NEXT/RELATED):
+    // - Outgoing PLAYER controls fade out across 0.0 -> 0.36 BEFORE sub-tab content appears
+    // - Compact header title, Up Next/Related pill, and sub-tab panel fade in ONLY across 0.46 -> 1.0
+    //   after the shrinking artwork has cleared the title and top pills!
+    val subTabProgress = state.compactSubTabProgress
+    val playerControlsAlpha = (1f - subTabProgress / 0.36f).coerceIn(0f, 1f)
+    val subTabAlpha = ((subTabProgress - 0.46f) / 0.54f).coerceIn(0f, 1f)
+    var lastSubTab by remember { mutableStateOf(NowPlayingTab.LYRICS) }
+    if (selectedTab != NowPlayingTab.PLAYER) {
+        lastSubTab = selectedTab
+    }
+    val showSubTabLayer = selectedTab != NowPlayingTab.PLAYER || subTabProgress > 0.46f
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1531,7 +1575,8 @@ private fun ExpandedNowPlayingLayer(
             .navigationBarsPadding()
     ) {
         // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
-        if (selectedTab != NowPlayingTab.PLAYER) {
+        // Fades in cleanly AFTER shrinking artwork has docked clear of the header title & pills!
+        if (showSubTabLayer) {
             Column(modifier = Modifier.statusBarsPadding()) {
                 CompactPlayingHeader(
                     track = track,
@@ -1539,164 +1584,174 @@ private fun ExpandedNowPlayingLayer(
                     isBuffering = playerState.isBuffering,
                     palette = npPalette,
                     onClickHeader = {
-                        if (expandedControlsInteractive) onSelectTab(NowPlayingTab.PLAYER)
+                        if (expandedControlsInteractive && subTabAlpha > 0.5f) onSelectTab(NowPlayingTab.PLAYER)
                     },
                     onTogglePlayPause = {
-                        if (expandedControlsInteractive) actions.onTogglePlayPause()
+                        if (expandedControlsInteractive && subTabAlpha > 0.5f) actions.onTogglePlayPause()
                     },
                     onOpenTrackMenu = {
-                        if (expandedControlsInteractive) onOpenTrackMenu()
+                        if (expandedControlsInteractive && subTabAlpha > 0.5f) onOpenTrackMenu()
                     },
                     onDragDownDelta = onDragDownDelta,
                     onDragDownRelease = onDragDownRelease,
-                    renderOwnArtwork = false
+                    renderOwnArtwork = false,
+                    contentAlpha = subTabAlpha
                 )
-                if (selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED) {
-                    QueueRelatedTabSwitcher(
-                        selectedTab = selectedTab,
-                        palette = npPalette,
-                        onSelectTab = {
-                            if (expandedControlsInteractive) onSelectTab(it)
-                        }
-                    )
+                if (lastSubTab == NowPlayingTab.UP_NEXT || lastSubTab == NowPlayingTab.RELATED) {
+                    Box(modifier = Modifier.graphicsLayer { alpha = subTabAlpha }) {
+                        QueueRelatedTabSwitcher(
+                            selectedTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab,
+                            palette = npPalette,
+                            onSelectTab = {
+                                if (expandedControlsInteractive && subTabAlpha > 0.5f) onSelectTab(it)
+                            }
+                        )
+                    }
                 }
             }
         }
 
-        // Main Body Area (Player lower controls / Up Next / Lyrics / Related)
+        // Main Body Area (Staged Player lower controls vs Sub-Tab panels — ZERO collision mid-morph!)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            AnimatedContent(
-                targetState = selectedTab,
-                transitionSpec = {
-                    if (reducedMotion) {
-                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                    } else {
-                        val slideDir = if (targetState == NowPlayingTab.PLAYER) -1 else 1
-                        (fadeIn(tween(180)) + slideInVertically(
-                            initialOffsetY = { slideDir * (it / 18) },
-                            animationSpec = TrebleMotion.spatialFast(false)
-                        )).togetherWith(
-                            fadeOut(tween(140)) + slideOutVertically(
-                                targetOffsetY = { -slideDir * (it / 24) },
-                                animationSpec = TrebleMotion.spatialFast(false)
-                            )
-                        )
-                    }
-                },
-                label = "unified_np_tab_switch"
-            ) { activeTab ->
-                when (activeTab) {
-                    NowPlayingTab.PLAYER -> {
-                        UnifiedPlayerControlsContent(
-                            track = track,
-                            playerState = playerState,
-                            displayPositionMs = displayPositionMs,
-                            durationMs = durationMs,
-                            lyricsPreviewText = lyricsPreviewText,
-                            palette = npPalette,
-                            controlsTopPadding = state.controlsTopPaddingDp,
-                            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
-                            interactive = expandedControlsInteractive,
-                            onCollapse = onCollapsePlayer,
-                            onOpenLyrics = { onSelectTab(NowPlayingTab.LYRICS) },
-                            onOpenTrackMenu = onOpenTrackMenu,
-                            onSliderDragChange = { newVal ->
-                                isDraggingSlider = true
-                                sliderPositionMs = newVal
-                            },
-                            onSliderDragFinished = {
-                                val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
-                                pendingSeekTargetMs = targetMs
-                                isDraggingSlider = false
-                                actions.onSeekTo(targetMs)
-                            },
-                            onSeekDirect = { targetMs ->
-                                val clamped = targetMs.coerceIn(0L, durationMs)
-                                pendingSeekTargetMs = clamped
-                                isDraggingSlider = false
-                                actions.onSeekTo(clamped)
-                            },
-                            onTogglePlayPause = actions.onTogglePlayPause,
-                            onSkipPrevious = actions.onSkipPrevious,
-                            onSkipNext = actions.onSkipNext,
-                            onToggleLike = { actions.onToggleLike(track) },
-                            onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
-                                { goToArtist(track) }
-                            },
-                            onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
-                                { artistName ->
-                                    onCollapsePlayer()
-                                    goToSpecific(track, artistName)
-                                }
-                            },
-                            onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
-                                {
-                                    onCollapsePlayer()
-                                    goToAlbum(track)
+            // Stage A: Full-screen PLAYER controls (fade out cleanly during 0.0 -> 0.36)
+            if (playerControlsAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = playerControlsAlpha }
+                ) {
+                    UnifiedPlayerControlsContent(
+                        track = track,
+                        playerState = playerState,
+                        displayPositionMs = displayPositionMs,
+                        durationMs = durationMs,
+                        lyricsPreviewText = lyricsPreviewText,
+                        palette = npPalette,
+                        controlsTopPadding = state.controlsTopPaddingDp,
+                        edgeToEdgeArtwork = config.edgeToEdgeArtwork,
+                        interactive = expandedControlsInteractive && selectedTab == NowPlayingTab.PLAYER,
+                        onCollapse = onCollapsePlayer,
+                        onOpenLyrics = { onSelectTab(NowPlayingTab.LYRICS) },
+                        onOpenTrackMenu = onOpenTrackMenu,
+                        onSliderDragChange = { newVal ->
+                            isDraggingSlider = true
+                            sliderPositionMs = newVal
+                        },
+                        onSliderDragFinished = {
+                            val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
+                            pendingSeekTargetMs = targetMs
+                            isDraggingSlider = false
+                            actions.onSeekTo(targetMs)
+                        },
+                        onSeekDirect = { targetMs ->
+                            val clamped = targetMs.coerceIn(0L, durationMs)
+                            pendingSeekTargetMs = clamped
+                            isDraggingSlider = false
+                            actions.onSeekTo(clamped)
+                        },
+                        onTogglePlayPause = actions.onTogglePlayPause,
+                        onSkipPrevious = actions.onSkipPrevious,
+                        onSkipNext = actions.onSkipNext,
+                        onToggleLike = { actions.onToggleLike(track) },
+                        onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
+                            { goToArtist(track) }
+                        },
+                        onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
+                            { artistName ->
+                                onCollapsePlayer()
+                                goToSpecific(track, artistName)
+                            }
+                        },
+                        onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
+                            {
+                                onCollapsePlayer()
+                                goToAlbum(track)
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Stage B: Sub-Tab Panels (Up Next / Lyrics / Related — fade in ONLY after 0.46)
+            if (subTabAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = subTabAlpha }
+                ) {
+                    val activeSubTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab
+                    AnimatedContent(
+                        targetState = activeSubTab,
+                        transitionSpec = {
+                            val dur = if (reducedMotion) 0 else 160
+                            fadeIn(tween(dur)).togetherWith(fadeOut(tween(dur)))
+                        },
+                        label = "unified_np_subtab_switch"
+                    ) { tabToRender ->
+                        when (tabToRender) {
+                            NowPlayingTab.UP_NEXT -> {
+                                UpNextQueuePanel(
+                                    queue = playerState.queue,
+                                    currentQueueIndex = playerState.currentQueueIndex,
+                                    shuffleEnabled = playerState.shuffleEnabled,
+                                    repeatMode = playerState.repeatMode,
+                                    autoplayEnabled = playerState.autoplayEnabled,
+                                    isFetchingRadio = playerState.isFetchingRadio,
+                                    palette = npPalette,
+                                    onToggleShuffle = actions.onToggleShuffle,
+                                    onCycleRepeatMode = actions.onCycleRepeatMode,
+                                    onToggleAutoplay = actions.onToggleAutoplay,
+                                    onClearQueue = actions.onClearQueue,
+                                    onSelectQueueIndex = actions.onSelectQueueIndex,
+                                    onMoveQueueItem = actions.onMoveQueueItem,
+                                    onRemoveQueueItem = actions.onRemoveQueueItem
+                                )
+                            }
+
+                            NowPlayingTab.LYRICS -> {
+                                LyricsPanel(
+                                    trackKey = track.videoId,
+                                    lyrics = state.trackLyrics,
+                                    isLoading = state.isLoadingLyrics,
+                                    currentPositionMs = displayPositionMs,
+                                    isPlaying = playerState.isPlaying,
+                                    activeProvider = state.activeLyricsProvider,
+                                    palette = npPalette,
+                                    onSelectProvider = onSelectLyricsProvider,
+                                    onSeekTo = actions.onSeekTo
+                                )
+                            }
+
+                            NowPlayingTab.RELATED -> {
+                                MaterialTheme(
+                                    colorScheme = if (state.isDarkBackdrop && !isDarkTheme) state.darkBackdropScheme else cs
+                                ) {
+                                    RelatedPanel(
+                                        relatedContent = state.relatedContent,
+                                        isLoading = state.isLoadingRelated,
+                                        currentPlayingVideoId = track.videoId,
+                                        downloadProgressMap = state.downloadProgressMap,
+                                        palette = npPalette,
+                                        onTrackClick = actions.onPlayTrackFromRelated,
+                                        onAlbumOrPlaylistClick = { item ->
+                                            onCollapsePlayer()
+                                            actions.onOpenAlbumOrPlaylistFromRelated(item)
+                                        },
+                                        onArtistClick = { artist ->
+                                            onCollapsePlayer()
+                                            actions.onOpenArtistFromRelated(artist)
+                                        },
+                                        onToggleLike = actions.onToggleLike,
+                                        onToggleDownload = actions.onToggleDownload
+                                    )
                                 }
                             }
-                        )
-                    }
 
-                    NowPlayingTab.UP_NEXT -> {
-                        UpNextQueuePanel(
-                            queue = playerState.queue,
-                            currentQueueIndex = playerState.currentQueueIndex,
-                            shuffleEnabled = playerState.shuffleEnabled,
-                            repeatMode = playerState.repeatMode,
-                            autoplayEnabled = playerState.autoplayEnabled,
-                            isFetchingRadio = playerState.isFetchingRadio,
-                            palette = npPalette,
-                            onToggleShuffle = actions.onToggleShuffle,
-                            onCycleRepeatMode = actions.onCycleRepeatMode,
-                            onToggleAutoplay = actions.onToggleAutoplay,
-                            onClearQueue = actions.onClearQueue,
-                            onSelectQueueIndex = actions.onSelectQueueIndex,
-                            onMoveQueueItem = actions.onMoveQueueItem,
-                            onRemoveQueueItem = actions.onRemoveQueueItem
-                        )
-                    }
-
-                    NowPlayingTab.LYRICS -> {
-                        LyricsPanel(
-                            trackKey = track.videoId,
-                            lyrics = state.trackLyrics,
-                            isLoading = state.isLoadingLyrics,
-                            currentPositionMs = displayPositionMs,
-                            isPlaying = playerState.isPlaying,
-                            activeProvider = state.activeLyricsProvider,
-                            palette = npPalette,
-                            onSelectProvider = onSelectLyricsProvider,
-                            onSeekTo = actions.onSeekTo
-                        )
-                    }
-
-                    NowPlayingTab.RELATED -> {
-                        MaterialTheme(
-                            colorScheme = if (state.isDarkBackdrop && !isDarkTheme) state.darkBackdropScheme else cs
-                        ) {
-                            RelatedPanel(
-                                relatedContent = state.relatedContent,
-                                isLoading = state.isLoadingRelated,
-                                currentPlayingVideoId = track.videoId,
-                                downloadProgressMap = state.downloadProgressMap,
-                                palette = npPalette,
-                                onTrackClick = actions.onPlayTrackFromRelated,
-                                onAlbumOrPlaylistClick = { item ->
-                                    onCollapsePlayer()
-                                    actions.onOpenAlbumOrPlaylistFromRelated(item)
-                                },
-                                onArtistClick = { artist ->
-                                    onCollapsePlayer()
-                                    actions.onOpenArtistFromRelated(artist)
-                                },
-                                onToggleLike = actions.onToggleLike,
-                                onToggleDownload = actions.onToggleDownload
-                            )
+                            NowPlayingTab.PLAYER -> Unit
                         }
                     }
                 }
@@ -1745,6 +1800,7 @@ private fun CollapsedMiniPlayerLayer(
     isPlaying: Boolean,
     isBuffering: Boolean,
     miniAlpha: Float,
+    effectiveProgress: Float,
     interactive: Boolean,
     miniTextSwipePx: Float,
     miniTextPageWidthPx: Float,
@@ -1755,9 +1811,12 @@ private fun CollapsedMiniPlayerLayer(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val miniTapSource = remember { MutableInteractionSource() }
     val miniPlaySource = remember { MutableInteractionSource() }
     val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
+    // Shift mini-player text slightly rightward as artwork shrinks in so they NEVER touch or overlap
+    val morphClearancePx = (effectiveProgress / 0.14f).coerceIn(0f, 1f) * with(density) { 26.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -1797,7 +1856,7 @@ private fun CollapsedMiniPlayerLayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationX = miniTextSwipePx - pageW
+                                translationX = miniTextSwipePx - pageW + morphClearancePx
                                 alpha = (miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
                             },
                         verticalArrangement = Arrangement.Center
@@ -1823,7 +1882,7 @@ private fun CollapsedMiniPlayerLayer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            translationX = miniTextSwipePx
+                            translationX = miniTextSwipePx + morphClearancePx
                             alpha = (1f - (abs(miniTextSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
                         },
                     verticalArrangement = Arrangement.Center
@@ -1849,7 +1908,7 @@ private fun CollapsedMiniPlayerLayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationX = miniTextSwipePx + pageW
+                                translationX = miniTextSwipePx + pageW + morphClearancePx
                                 alpha = (-miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
                             },
                         verticalArrangement = Arrangement.Center
@@ -2043,6 +2102,8 @@ private fun SharedMorphingArtworkLayer(
     }
 
     // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
+    // Interpolates center-X smoothly so the cover stays balanced & centered mid-morph (no huge right blank gap!)
+    // before gliding cleanly into its left 34.dp mini-player dock in the final phase.
     val classicShadowElevation = if (!edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
         lerp(0.dp, 14.dp, effectiveProgress) * (1f - compactSubTabProgress * 4f).coerceIn(0f, 1f)
     } else {
@@ -2052,10 +2113,16 @@ private fun SharedMorphingArtworkLayer(
         modifier = Modifier
             .layout { measurable, _ ->
                 val p = effectiveProgress
-                val w = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p).roundToInt().coerceAtLeast(1)
-                val h = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p).roundToInt().coerceAtLeast(1)
-                val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).roundToInt()
+                val wPx = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p)
+                val hPx = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p)
+                val collapsedCenterX = collapsedArtXPx + collapsedArtSizePx * 0.5f
+                val expandedCenterX = expandedArtXPx + expandedArtWidthPx * 0.5f
+                val centerFrac = FastOutSlowInEasing.transform(((p - 0.04f) / 0.62f).coerceIn(0f, 1f))
+                val centerX = lerpFloat(collapsedCenterX, expandedCenterX, centerFrac)
+                val x = (centerX - wPx * 0.5f).coerceAtLeast(0f).roundToInt()
                 val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
+                val w = wPx.roundToInt().coerceAtLeast(1)
+                val h = hPx.roundToInt().coerceAtLeast(1)
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(w, h) {
                     placeable.placeRelative(x, y)
@@ -2231,17 +2298,36 @@ private fun UnifiedPlayerControlsContent(
                     ).size.width.toFloat()
                 }
 
-                fun rightEdgeOnlyFade(textWidthPx: Float): Modifier = Modifier
+                var titleMarqueeScrolling by remember(track.videoId, track.title) { mutableStateOf(false) }
+                LaunchedEffect(track.videoId, track.title) {
+                    titleMarqueeScrolling = false
+                    delay(1_550L)
+                    titleMarqueeScrolling = true
+                }
+                val leadingMarqueeFade by animateFloatAsState(
+                    targetValue = if (titleMarqueeScrolling) 1f else 0f,
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 240),
+                    label = "np_title_marquee_leading_fade"
+                )
+
+                fun rightEdgeOnlyFade(
+                    textWidthPx: Float,
+                    leadingFadeStrength: Float = 0f
+                ): Modifier = Modifier
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
                         if (textWidthPx > size.width + 2f && size.width > 0f) {
-                            val fadePx = 18.dp.toPx().coerceAtMost(size.width * 0.18f)
-                            val edgeFrac = (fadePx / size.width).coerceIn(0.02f, 0.18f)
+                            val trailFadePx = 24.dp.toPx().coerceAtMost(size.width * 0.22f)
+                            val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.22f)
+                            val leadFadePx = 14.dp.toPx().coerceAtMost(size.width * 0.14f)
+                            val leadFrac = (leadFadePx / size.width).coerceIn(0.02f, 0.14f)
+                            val leadStartColor = Color.Black.copy(alpha = (1f - leadingFadeStrength).coerceIn(0f, 1f))
                             drawRect(
                                 brush = Brush.horizontalGradient(
-                                    0.0f to Color.Black,
-                                    (1f - edgeFrac) to Color.Black,
+                                    0.0f to leadStartColor,
+                                    leadFrac to Color.Black,
+                                    (1f - trailFrac) to Color.Black,
                                     1.0f to Color.Transparent
                                 ),
                                 blendMode = BlendMode.DstIn
@@ -2250,7 +2336,9 @@ private fun UnifiedPlayerControlsContent(
                     }
 
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
                     horizontalAlignment = Alignment.Start
                 ) {
                     Text(
@@ -2273,7 +2361,7 @@ private fun UnifiedPlayerControlsContent(
                                     Modifier
                                 }
                             )
-                            .then(rightEdgeOnlyFade(measuredTitleWidthPx))
+                            .then(rightEdgeOnlyFade(measuredTitleWidthPx, leadingFadeStrength = leadingMarqueeFade))
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 initialDelayMillis = 1500,

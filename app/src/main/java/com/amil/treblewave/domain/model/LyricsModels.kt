@@ -16,7 +16,8 @@ data class SyncedLyricLine(
     val backgroundText: String? = null,
     val backgroundWords: List<SyncedLyricWord> = emptyList(),
     val backgroundStartTimeMs: Long? = null,
-    val backgroundEndTimeMs: Long? = null
+    val backgroundEndTimeMs: Long? = null,
+    val isOppositeVoice: Boolean = false
 ) {
     val hasSyllableTimings: Boolean
         get() = words.isNotEmpty()

@@ -77,6 +77,12 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -142,6 +148,9 @@ fun ArtistDetailPage(
         mutableStateOf(false)
     }
 
+    val isDarkTheme = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val pageBackdrop = rememberLiquidGlassBackdropState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val collapseThresholdPx = with(density) { 230.dp.toPx() }
@@ -234,7 +243,9 @@ fun ArtistDetailPage(
                 val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     item(key = "artist_banner_header", contentType = "header") {
@@ -590,12 +601,17 @@ fun ArtistDetailPage(
 
         // Floating circular Back & Share controls transitioning smoothly into a collapsible sticky top bar
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        val buttonIconTint = if (liquidGlass) {
+            if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
+        } else {
+            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        }
+        val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(cs.background.copy(alpha = 0.94f * collapsedBarAlpha))
+                .background(cs.background.copy(alpha = (if (liquidGlass) 0.72f else 0.94f) * collapsedBarAlpha))
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -604,8 +620,22 @@ fun ArtistDetailPage(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                isDark = isDarkTheme,
+                                backdrop = pageBackdrop,
+                                cornerRadius = 21.dp,
+                                tintColor = cornerBtnTint
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = buttonBgAlpha))
+                        }
+                    )
                     .clickable(onClick = onBack)
             ) {
                 Icon(
@@ -634,8 +664,22 @@ fun ArtistDetailPage(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = buttonBgAlpha))
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                    isDark = isDarkTheme,
+                                    backdrop = pageBackdrop,
+                                    cornerRadius = 21.dp,
+                                    tintColor = cornerBtnTint
+                                )
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                            }
+                        )
                         .clickable { shareArtist() }
                 ) {
                     Icon(
@@ -869,11 +913,23 @@ private fun FullDiscographyView(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val discographyLiquidGlass = LocalLiquidGlassEnabled.current
+            val discographyDark = LocalIsDarkTheme.current
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(CircleShape)
+                    .then(
+                        if (discographyLiquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, discographyDark),
+                                isDark = discographyDark
+                            )
+                        } else {
+                            Modifier.clip(CircleShape)
+                        }
+                    )
                     .clickable(onClick = onClose)
             ) {
                 Icon(

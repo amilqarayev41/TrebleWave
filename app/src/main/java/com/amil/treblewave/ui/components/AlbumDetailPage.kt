@@ -98,6 +98,12 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -328,6 +334,9 @@ fun AlbumDetailPage(
     val backScale = 1f - (predictiveBackProgress * 0.05f)
     val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
 
+    val isDarkTheme = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val pageBackdrop = rememberLiquidGlassBackdropState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val collapseThresholdPx = with(density) { 270.dp.toPx() }
@@ -507,7 +516,9 @@ fun AlbumDetailPage(
 
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     // 1. Hero cover art (edge-to-edge full-bleed or optional classic rounded square) + title + metadata + actions
@@ -1043,8 +1054,17 @@ fun AlbumDetailPage(
                                                 DropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
-                                                    containerColor = cs.surfaceContainerHigh,
-                                                    shape = MaterialTheme.shapes.large
+                                                    containerColor = if (liquidGlass) {
+                                                        LiquidGlassStyle.menuFill(cs, isDarkTheme)
+                                                    } else {
+                                                        cs.surfaceContainerHigh
+                                                    },
+                                                    shape = MaterialTheme.shapes.large,
+                                                    border = if (liquidGlass) {
+                                                        LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
+                                                    } else {
+                                                        null
+                                                    }
                                                 ) {
                                                     val sortOptions = listOf(
                                                         PlaylistTrackSortOrder.DEFAULT,
@@ -1219,12 +1239,17 @@ fun AlbumDetailPage(
 
         // Floating circular Back & Overflow controls transitioning smoothly into a collapsible sticky top bar
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        val buttonIconTint = if (liquidGlass) {
+            if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
+        } else {
+            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        }
+        val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(cs.background.copy(alpha = 0.94f * collapsedBarAlpha))
+                .background(cs.background.copy(alpha = (if (liquidGlass) 0.72f else 0.94f) * collapsedBarAlpha))
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1233,8 +1258,22 @@ fun AlbumDetailPage(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                isDark = isDarkTheme,
+                                backdrop = pageBackdrop,
+                                cornerRadius = 21.dp,
+                                tintColor = cornerBtnTint
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = buttonBgAlpha))
+                        }
+                    )
                     .clickable {
                         dismissSearchKeyboardAndFocus()
                         onBack()
@@ -1266,8 +1305,22 @@ fun AlbumDetailPage(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = buttonBgAlpha))
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
+                                    isDark = isDarkTheme,
+                                    backdrop = pageBackdrop,
+                                    cornerRadius = 21.dp,
+                                    tintColor = cornerBtnTint
+                                )
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                            }
+                        )
                         .clickable { showOverflowMenu = true }
                 ) {
                     Icon(
@@ -1281,8 +1334,17 @@ fun AlbumDetailPage(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
-                    containerColor = cs.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.large
+                    containerColor = if (liquidGlass) {
+                        LiquidGlassStyle.menuFill(cs, isDarkTheme)
+                    } else {
+                        cs.surfaceContainerHigh
+                    },
+                    shape = MaterialTheme.shapes.large,
+                    border = if (liquidGlass) {
+                        LiquidGlassStyle.rimBorder(isDark = isDarkTheme)
+                    } else {
+                        null
+                    }
                 ) {
                     if (isPlaylist && onAddTrackToPlaylist != null) {
                         DropdownMenuItem(
@@ -1483,10 +1545,12 @@ private fun AddSongToPlaylistBottomSheet(
         isSearching = false
     }
 
+    val isDarkSheet = LocalIsDarkTheme.current
+    val liquidGlassSheet = LocalLiquidGlassEnabled.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow,
+        containerColor = if (liquidGlassSheet) LiquidGlassStyle.sheetFill(cs, isDarkSheet) else cs.surfaceContainerLow,
         contentColor = cs.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = cs.outlineVariant) }
     ) {

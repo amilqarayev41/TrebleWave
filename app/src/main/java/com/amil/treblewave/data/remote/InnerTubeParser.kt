@@ -3833,6 +3833,7 @@ object InnerTubeParser {
     )
     private val TTML_ATTR_BEGIN_REGEX = Regex("""\bbegin\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val TTML_ATTR_END_REGEX = Regex("""\bend\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val TTML_ATTR_AGENT_REGEX = Regex("""\b(?:ttm:)?agent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val TTML_XML_TAG_REGEX = Regex("""<[^>]+>""")
     private val VOWEL_CLUSTER_REGEX = Regex("""[aeiouyáéíóúàèìòùäëïöüâêîôûãõøåæœ]+""", RegexOption.IGNORE_CASE)
 
@@ -4169,11 +4170,24 @@ object InnerTubeParser {
     fun parseTtmlSyllableLyrics(ttmlXml: String?): List<SyncedLyricLine> {
         if (ttmlXml.isNullOrBlank() || !ttmlXml.contains("<p", ignoreCase = true)) return emptyList()
         val lines = mutableListOf<SyncedLyricLine>()
+        var primaryAgent: String? = null
         for (pMatch in TTML_P_REGEX.findAll(ttmlXml)) {
             val pAttrs = pMatch.groupValues[1]
             val pInner = pMatch.groupValues[2]
             val pStart = parseTtmlClockMs(TTML_ATTR_BEGIN_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
             val pEnd = parseTtmlClockMs(TTML_ATTR_END_REGEX.find(pAttrs)?.groupValues?.getOrNull(1))
+            val rawAgent = TTML_ATTR_AGENT_REGEX.find(pAttrs)?.groupValues?.getOrNull(1)?.trim()
+                ?.lowercase(Locale.US)
+            if (primaryAgent == null && !rawAgent.isNullOrEmpty() && rawAgent != "v1000") {
+                primaryAgent = rawAgent
+            }
+            val isOppositeVoice = when {
+                rawAgent.isNullOrEmpty() -> false
+                rawAgent == "v1" || rawAgent == "v1000" -> false
+                rawAgent == "v2" || rawAgent == "v3" || rawAgent == "v4" -> true
+                primaryAgent != null && rawAgent != primaryAgent -> true
+                else -> false
+            }
 
             val (mainInner, bgBlocks) = extractTtmlBackgroundBlocks(pInner)
             val words = parseTtmlLeafSpans(mainInner)
@@ -4199,6 +4213,8 @@ object InnerTubeParser {
             }
             stripOuterParenthesesFromWords(bgWords)
             val bgText = joinSyncedWords(bgWords).ifBlank { bgPlainParts.joinToString(" ").trim() }
+                .removePrefix("[bg:").removeSuffix("]").trim()
+                .removeSurrounding("(", ")").trim()
                 .takeIf { it.isNotBlank() }
             val bgStartMs = bgWords.firstOrNull()?.startTimeMs
             val bgEndMs = bgWords.lastOrNull()?.endTimeMs
@@ -4224,7 +4240,8 @@ object InnerTubeParser {
                             backgroundText = bgText,
                             backgroundWords = bgWords,
                             backgroundStartTimeMs = bgStartMs,
-                            backgroundEndTimeMs = bgEndMs
+                            backgroundEndTimeMs = bgEndMs,
+                            isOppositeVoice = isOppositeVoice
                         )
                     )
                 }
@@ -4240,7 +4257,8 @@ object InnerTubeParser {
                             text = joinedBg,
                             endTimeMs = lineEnd,
                             words = bgWords,
-                            isNativeSyllableSynced = true
+                            isNativeSyllableSynced = true,
+                            isOppositeVoice = isOppositeVoice
                         )
                     )
                 }
@@ -4257,7 +4275,8 @@ object InnerTubeParser {
                             backgroundText = bgText,
                             backgroundWords = bgWords,
                             backgroundStartTimeMs = bgStartMs,
-                            backgroundEndTimeMs = bgEndMs
+                            backgroundEndTimeMs = bgEndMs,
+                            isOppositeVoice = isOppositeVoice
                         )
                     )
                 }
@@ -4269,7 +4288,7 @@ object InnerTubeParser {
     /**
      * Parses LyricsPlus v2 JSON (`{"type":"Word"|"Line","lyrics":[{"time":...,"duration":...,"text":...,"syllabus":[...],"element":{...}}]}`)
      * into authentic syllable-synced or line-synced [SyncedLyricLine] items with full support for
-     * simultaneous background vocals (`isBackground: true`).
+     * simultaneous background vocals (`isBackground: true`) and duet vocalist roles.
      */
     fun parseLyricsPlusJson(rawJson: String?): List<SyncedLyricLine> {
         val raw = rawJson?.trim()?.takeIf { it.startsWith("{") } ?: return emptyList()
@@ -4286,6 +4305,13 @@ object InnerTubeParser {
             val rawLineText = obj["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val elementObj = obj["element"] as? JsonObject
             val wholeLineIsBg = elementObj?.get("isBackground")?.jsonPrimitive?.booleanOrNull == true
+            val singerTag = (elementObj?.get("singer")?.jsonPrimitive?.contentOrNull
+                ?: elementObj?.get("agent")?.jsonPrimitive?.contentOrNull
+                ?: obj["singer"]?.jsonPrimitive?.contentOrNull)
+                ?.trim()?.lowercase(Locale.US)
+            val isOppositeVoice = (elementObj?.get("oppositeTurn")?.jsonPrimitive?.booleanOrNull == true) ||
+                (obj["oppositeTurn"]?.jsonPrimitive?.booleanOrNull == true) ||
+                singerTag == "v2" || singerTag == "v3" || singerTag == "v4"
             val syllabusArr = obj["syllabus"] as? JsonArray
 
             val mainWords = mutableListOf<SyncedLyricWord>()
@@ -4336,7 +4362,7 @@ object InnerTubeParser {
                 if (!prev.hasBackgroundVocal && lineStartMs <= prevEnd + 450L) {
                     val bgText = joinSyncedWords(bgWords).ifBlank {
                         rawLineText.removeSurrounding("(", ")").trim()
-                    }
+                    }.removePrefix("[bg:").removeSuffix("]").trim().removeSurrounding("(", ")").trim()
                     val bgStart = bgWords.first().startTimeMs
                     val bgEnd = bgWords.last().endTimeMs
                     lines[lines.lastIndex] = prev.copy(
@@ -4364,7 +4390,10 @@ object InnerTubeParser {
             }
             val effectiveBgWords = if (mainWords.isNotEmpty()) bgWords else emptyList()
             val effectiveBgText = if (effectiveBgWords.isNotEmpty()) {
-                joinSyncedWords(effectiveBgWords).takeIf { it.isNotBlank() }
+                joinSyncedWords(effectiveBgWords)
+                    .removePrefix("[bg:").removeSuffix("]").trim()
+                    .removeSurrounding("(", ")").trim()
+                    .takeIf { it.isNotBlank() }
             } else {
                 null
             }
@@ -4384,7 +4413,8 @@ object InnerTubeParser {
                     backgroundText = effectiveBgText,
                     backgroundWords = effectiveBgWords,
                     backgroundStartTimeMs = effectiveBgWords.firstOrNull()?.startTimeMs,
-                    backgroundEndTimeMs = effectiveBgWords.lastOrNull()?.endTimeMs
+                    backgroundEndTimeMs = effectiveBgWords.lastOrNull()?.endTimeMs,
+                    isOppositeVoice = isOppositeVoice
                 )
             )
         }
