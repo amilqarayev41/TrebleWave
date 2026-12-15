@@ -546,6 +546,7 @@ fun AlbumDetailPage(
                     }
                 }
 
+                val trackActionHandler = LocalTrackActionHandler.current
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -1220,7 +1221,6 @@ fun AlbumDetailPage(
                                 "collection_track_${track.videoId}_$occ" to track
                             }
                         }
-                        val trackActionHandler = LocalTrackActionHandler.current
                         val canSwipeRemove = isPlaylist && onRemoveTrackFromPlaylist != null
                         itemsIndexed(
                             items = keyedTracks,
