@@ -246,17 +246,18 @@ internal fun SyllableLyricsView(
     // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
     val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
-    // Tall smooth top + bottom vertical alpha fade mask so exiting lines dissolve softly under the Auto pill
+    // Tall smooth top alpha fade mask so exiting lines dissolve softly under the Auto pill
+    // (dynamic bottom dissolve behind persistent controls is applied by the parent viewport layer)
     val verticalEdgeFadeModifier = remember {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
                 val topFadePx = 96.dp.toPx().coerceAtMost(size.height * 0.25f)
-                val bottomFadePx = 76.dp.toPx().coerceAtMost(size.height * 0.20f)
+                val bottomFadePx = 28.dp.toPx().coerceAtMost(size.height * 0.10f)
                 if (size.height > topFadePx + bottomFadePx + 4f) {
                     val topFrac = (topFadePx / size.height).coerceIn(0.06f, 0.26f)
-                    val bottomFrac = (bottomFadePx / size.height).coerceIn(0.05f, 0.22f)
+                    val bottomFrac = (bottomFadePx / size.height).coerceIn(0.03f, 0.10f)
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Transparent,
@@ -264,7 +265,6 @@ internal fun SyllableLyricsView(
                             (topFrac * 0.72f) to Color.Black.copy(alpha = 0.68f),
                             topFrac to Color.Black,
                             (1f - bottomFrac) to Color.Black,
-                            (1f - bottomFrac * 0.38f) to Color.Black.copy(alpha = 0.45f),
                             1.00f to Color.Transparent
                         ),
                         blendMode = BlendMode.DstIn
@@ -275,25 +275,44 @@ internal fun SyllableLyricsView(
 
     val latestIsProgrammatic by rememberUpdatedState(isProgrammaticScroll)
     val latestOnScrollDir by rememberUpdatedState(onScrollDirectionChange)
-    val scrollAccumPx = remember { mutableFloatStateOf(0f) }
-    val hideThresholdPx = with(density) { 18.dp.toPx() }
-    val showThresholdPx = with(density) { 12.dp.toPx() }
-    val nestedScrollConnection = remember(hideThresholdPx, showThresholdPx) {
+    val hideThresholdPx = with(density) { 30.dp.toPx() }
+    val showThresholdPx = with(density) { 44.dp.toPx() }
+    val minDeltaDeadzonePx = with(density) { 1.25.dp.toPx() }
+    val nestedScrollConnection = remember(trackKey, hideThresholdPx, showThresholdPx, minDeltaDeadzonePx) {
         object : NestedScrollConnection {
+            private var accumulatedDy = 0f
+            private var lastEmittedHidden: Boolean? = null
+            private var lastToggleElapsedMs = 0L
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && !latestIsProgrammatic && abs(available.y) > 0.5f) {
-                    if ((available.y < 0f && scrollAccumPx.floatValue > 0f) ||
-                        (available.y > 0f && scrollAccumPx.floatValue < 0f)
-                    ) {
-                        scrollAccumPx.floatValue = 0f
-                    }
-                    scrollAccumPx.floatValue += available.y
-                    if (scrollAccumPx.floatValue <= -hideThresholdPx) {
-                        latestOnScrollDir(true)
-                        scrollAccumPx.floatValue = 0f
-                    } else if (scrollAccumPx.floatValue >= showThresholdPx) {
-                        latestOnScrollDir(false)
-                        scrollAccumPx.floatValue = 0f
+                if (source == NestedScrollSource.UserInput && !latestIsProgrammatic) {
+                    val dy = available.y
+                    if (abs(dy) < minDeltaDeadzonePx) return Offset.Zero
+                    if (dy < 0f) {
+                        // Scrolling down (content moves up): accumulate downward intent
+                        accumulatedDy = if (accumulatedDy > 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy <= -hideThresholdPx) {
+                            val now = SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != false || now - lastToggleElapsedMs >= 260L) {
+                                lastEmittedHidden = true
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDir(true)
+                            }
+                        }
+                    } else if (dy > 0f) {
+                        // Scrolling up (content moves down): require sustained upward drag so
+                        // thumb wobble or lift-off jitter never flickers bottom controls back in
+                        accumulatedDy = if (accumulatedDy < 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy >= showThresholdPx) {
+                            val now = SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != true || now - lastToggleElapsedMs >= 280L) {
+                                lastEmittedHidden = false
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDir(false)
+                            }
+                        }
                     }
                 }
                 return Offset.Zero

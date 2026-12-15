@@ -158,8 +158,54 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private val SHARED_SKIP_BOX_SIZE = 58.dp
+private val SHARED_SKIP_ICON_SIZE = 44.dp
+private val SHARED_PODCAST_SKIP_ICON_SIZE = 38.dp
+private val SHARED_PLAY_BOX_SIZE = 72.dp
+private val SHARED_PLAY_ICON_SIZE = 60.dp
+private val SHARED_BUFFERING_ICON_SIZE = 38.dp
+
+private fun smoothstep(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+private data class SharedBottomControlGaps(
+    val scrubberToTransportGapDp: Dp,
+    val transportBottomGapDp: Dp,
+    val estimatedPlayCenterYPx: Float
+)
+
+private fun computeSharedBottomControlGaps(
+    screenHeightPx: Float,
+    navBarInsetBottomPx: Float,
+    unifiedControlsTopPx: Float,
+    density: androidx.compose.ui.unit.Density
+): SharedBottomControlGaps = with(density) {
+    val availableBelowLyricDp = (screenHeightPx - navBarInsetBottomPx - unifiedControlsTopPx).toDp() - 104.dp
+    // Scrubber+timestamps (~48dp) + min gap (10dp) + transport (72dp) + action bar (~72dp) = 202dp
+    val excessDp = (availableBelowLyricDp - 202.dp).coerceAtLeast(0.dp)
+    val transportBottomGapDp = (14.dp + excessDp * 0.44f).coerceIn(14.dp, 52.dp)
+    val scrubberToTransportGapDp = (10.dp + excessDp * 0.10f).coerceIn(10.dp, 18.dp)
+    // Exact fallback center Y of Play/Pause button inside the full-screen ExpandedNowPlayingLayer
+    val actionBarEstimatePx = 72.dp.toPx()
+    val estimatedPlayCenterYPx = (
+        screenHeightPx -
+            navBarInsetBottomPx -
+            actionBarEstimatePx -
+            transportBottomGapDp.toPx() -
+            (SHARED_PLAY_BOX_SIZE.toPx() * 0.5f)
+        ).coerceAtLeast(unifiedControlsTopPx + 140.dp.toPx())
+    SharedBottomControlGaps(
+        scrubberToTransportGapDp = scrubberToTransportGapDp,
+        transportBottomGapDp = transportBottomGapDp,
+        estimatedPlayCenterYPx = estimatedPlayCenterYPx
+    )
+}
 
 enum class PlayerSheetAnchor {
     Collapsed,
@@ -1050,13 +1096,50 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         liquidGlassBackdrop != null
     val touchShieldSource = remember { MutableInteractionSource() }
 
-    // Continuous morph handoff flag: active while dragging/animating between mini-player & full PLAYER
+    val sharedBottomGaps = remember(screenHeightPx, navBarInsetBottomPx, unifiedControlsTopPx, density) {
+        computeSharedBottomControlGaps(
+            screenHeightPx = screenHeightPx,
+            navBarInsetBottomPx = navBarInsetBottomPx,
+            unifiedControlsTopPx = unifiedControlsTopPx,
+            density = density
+        )
+    }
+    var measuredExpandedPlayCenterYPx by remember(screenHeightPx, navBarInsetBottomPx) {
+        mutableFloatStateOf(0f)
+    }
+    val resolvedExpandedPlayCenterYPx = if (measuredExpandedPlayCenterYPx > 1f) {
+        measuredExpandedPlayCenterYPx
+    } else {
+        sharedBottomGaps.estimatedPlayCenterYPx
+    }
+
+    val sharedArtworkGeometry = remember(
+        miniPlayerHeightPx,
+        statusBarInsetTopPx,
+        screenWidthPx,
+        edgeArtworkHeightPx,
+        classicArtSizePx,
+        classicArtTopPx,
+        swipePageSpacingPx
+    ) {
+        SharedArtworkGeometry(
+            miniPlayerHeightPx = miniPlayerHeightPx,
+            statusBarInsetTopPx = statusBarInsetTopPx,
+            screenWidthPx = screenWidthPx,
+            edgeArtworkHeightPx = edgeArtworkHeightPx,
+            classicArtSizePx = classicArtSizePx,
+            classicArtTopPx = classicArtTopPx,
+            swipePageSpacingPx = swipePageSpacingPx
+        )
+    }
+
+    // Strictly mutually exclusive morph flag (ZERO opacity overlap between mini, morph, and expanded):
+    // - Collapsed rest (p <= 0.002): CollapsedMiniPlayerLayer ONLY
+    // - Active drag/animation (0.002 < p < 0.998 on PLAYER tab): ContinuousPlayerMorphOverlay ONLY
+    // - Expanded rest (p >= 0.998): ExpandedNowPlayingLayer Title/Artist & Play/Pause ONLY
     val isContinuousPlayerMorphing = selectedTab == NowPlayingTab.PLAYER &&
-        effectiveProgress > 0.005f &&
-        effectiveProgress < 0.995f
-    val defaultExpandedPlayCenterYPx = (
-        screenHeightPx - bottomActionBarReservePx - with(density) { 58.dp.toPx() }
-    ).coerceAtLeast(unifiedControlsTopPx + with(density) { 140.dp.toPx() })
+        effectiveProgress > 0.002f &&
+        effectiveProgress < 0.998f
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -1156,56 +1239,74 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 2: Full-Screen Now Playing Controls (persistent bottom transport + sub-tabs) ---
+        // --- Layer 2: Fixed Full-Screen Now Playing Controls (NEVER compressed inside the shrinking card!) ---
         if (effectiveProgress > 0.01f) {
-            ExpandedNowPlayingLayer(
-                state = ExpandedNowPlayingState(
-                    track = track,
-                    playerState = playerState,
-                    durationMs = durationMs,
-                    effectiveProgress = effectiveProgress,
-                    compactSubTabProgress = compactSubTabProgress,
-                    expandedControlsInteractive = expandedControlsInteractive,
-                    controlsTopPaddingDp = controlsTopPaddingDp,
-                    selectedTab = selectedTab,
-                    npPalette = npPalette,
-                    isDarkBackdrop = isDarkBackdrop,
-                    darkBackdropScheme = darkBackdropScheme,
-                    audioOutputState = audioOutputState,
-                    trackLyrics = trackLyrics,
-                    isLoadingLyrics = isLoadingLyrics,
-                    activeLyricsProvider = activeLyricsProvider,
-                    relatedContent = relatedContent,
-                    isLoadingRelated = isLoadingRelated,
-                    downloadProgressMap = downloadProgressMap
-                ),
-                config = config,
-                actions = actions,
-                positionMsFlow = positionMsFlow,
-                resolvedGoToArtist = resolvedGoToArtist,
-                resolvedGoToAlbum = resolvedGoToAlbum,
-                onSelectTab = { selectedTab = it },
-                onSelectLyricsProvider = { chosen ->
-                    activeLyricsProvider = chosen
-                    explicitProviderPick = true
-                    actions.onSelectLyricsProvider(chosen)
-                },
-                onOpenTrackMenu = { anchor ->
-                    trackMenuAnchorBounds = anchor
-                    showTrackOptionsSheet = true
-                },
-                onOpenAudioOutput = { showAudioOutputSheet = true },
-                onCollapsePlayer = ::collapsePlayer,
-                onDragDownDelta = { dy -> anchoredState.dispatchRawDelta(dy) },
-                onDragDownRelease = { vy -> scope.launch { anchoredState.settle(vy) } }
-            )
+            Box(
+                modifier = Modifier.layout { measurable, _ ->
+                    val w = screenWidthPx.roundToInt().coerceAtLeast(1)
+                    val h = screenHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    val xOff = ((currentContainerWPx - screenWidthPx) * 0.5f).roundToInt()
+                    layout(w, h) {
+                        placeable.placeRelative(xOff, 0)
+                    }
+                }
+            ) {
+                ExpandedNowPlayingLayer(
+                    state = ExpandedNowPlayingState(
+                        track = track,
+                        playerState = playerState,
+                        durationMs = durationMs,
+                        effectiveProgress = effectiveProgress,
+                        compactSubTabProgress = compactSubTabProgress,
+                        isMorphingPlayer = isContinuousPlayerMorphing,
+                        expandedControlsInteractive = expandedControlsInteractive,
+                        controlsTopPaddingDp = controlsTopPaddingDp,
+                        scrubberToTransportGapDp = sharedBottomGaps.scrubberToTransportGapDp,
+                        transportBottomGapDp = sharedBottomGaps.transportBottomGapDp,
+                        selectedTab = selectedTab,
+                        npPalette = npPalette,
+                        isDarkBackdrop = isDarkBackdrop,
+                        darkBackdropScheme = darkBackdropScheme,
+                        audioOutputState = audioOutputState,
+                        trackLyrics = trackLyrics,
+                        isLoadingLyrics = isLoadingLyrics,
+                        activeLyricsProvider = activeLyricsProvider,
+                        relatedContent = relatedContent,
+                        isLoadingRelated = isLoadingRelated,
+                        downloadProgressMap = downloadProgressMap
+                    ),
+                    config = config,
+                    actions = actions,
+                    positionMsFlow = positionMsFlow,
+                    resolvedGoToArtist = resolvedGoToArtist,
+                    resolvedGoToAlbum = resolvedGoToAlbum,
+                    onSelectTab = { selectedTab = it },
+                    onSelectLyricsProvider = { chosen ->
+                        activeLyricsProvider = chosen
+                        explicitProviderPick = true
+                        actions.onSelectLyricsProvider(chosen)
+                    },
+                    onOpenTrackMenu = { anchor ->
+                        trackMenuAnchorBounds = anchor
+                        showTrackOptionsSheet = true
+                    },
+                    onOpenAudioOutput = { showAudioOutputSheet = true },
+                    onCollapsePlayer = ::collapsePlayer,
+                    onDragDownDelta = { dy -> anchoredState.dispatchRawDelta(dy) },
+                    onDragDownRelease = { vy -> scope.launch { anchoredState.settle(vy) } },
+                    onExpandedPlayCenterYMeasured = { yPx ->
+                        if (yPx > 1f) measuredExpandedPlayCenterYPx = yPx
+                    }
+                )
+            }
         }
 
-        // --- Layer 3: Collapsed Mini-Player Controls Layer (at rest, hands off seamlessly to morph overlay) ---
-        val miniAlpha = if (selectedTab == NowPlayingTab.PLAYER) {
-            (1f - effectiveProgress / 0.06f).coerceIn(0f, 1f)
-        } else {
-            (1f - effectiveProgress / 0.14f).coerceIn(0f, 1f)
+        // --- Layer 3: Collapsed Mini-Player Controls Layer (strictly hidden during PLAYER morph -> zero ghost text) ---
+        val miniAlpha = when {
+            isContinuousPlayerMorphing -> 0f
+            selectedTab == NowPlayingTab.PLAYER -> if (effectiveProgress <= 0.002f) 1f else 0f
+            else -> (1f - effectiveProgress / 0.16f).coerceIn(0f, 1f)
         }
         if (miniAlpha > 0.005f) {
             CollapsedMiniPlayerLayer(
@@ -1215,7 +1316,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 isPlaying = playerState.isPlaying,
                 isBuffering = playerState.isBuffering,
                 miniAlpha = miniAlpha,
-                effectiveProgress = effectiveProgress,
                 interactive = miniControlsInteractive,
                 miniTextSwipePx = miniTextSwipeAnim.value,
                 miniTextPageWidthPx = miniTextPageWidthPx,
@@ -1227,17 +1327,19 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 3B: Continuous Title/Artist + Play/Pause Morph during active expand/collapse ---
+        // --- Layer 3B: Single-Source-of-Truth Continuous Title/Artist + Play/Pause Morph ---
         if (isContinuousPlayerMorphing) {
             ContinuousPlayerMorphOverlay(
                 track = track,
                 isPlaying = playerState.isPlaying,
                 isBuffering = playerState.isBuffering,
                 effectiveProgress = effectiveProgress,
-                miniPlayerHeightPx = miniPlayerHeightPx,
+                geometry = sharedArtworkGeometry,
+                edgeToEdgeArtwork = config.edgeToEdgeArtwork,
                 containerWidthPx = currentContainerWPx,
+                containerHeightPx = currentContainerHPx,
                 expandedControlsTopPx = unifiedControlsTopPx,
-                expandedPlayCenterYPx = defaultExpandedPlayCenterYPx,
+                expandedPlayCenterYPx = resolvedExpandedPlayCenterYPx,
                 collapsedTitleColor = cs.onSurface,
                 collapsedArtistColor = cs.onSurfaceVariant,
                 expandedTitleColor = npPalette.onBackdrop,
@@ -1255,15 +1357,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             track = track,
             prevTrack = prevTrack,
             nextTrack = nextTrack,
-            geometry = SharedArtworkGeometry(
-                miniPlayerHeightPx = miniPlayerHeightPx,
-                statusBarInsetTopPx = statusBarInsetTopPx,
-                screenWidthPx = screenWidthPx,
-                edgeArtworkHeightPx = edgeArtworkHeightPx,
-                classicArtSizePx = classicArtSizePx,
-                classicArtTopPx = classicArtTopPx,
-                swipePageSpacingPx = swipePageSpacingPx
-            ),
+            geometry = sharedArtworkGeometry,
             effectiveProgress = effectiveProgress,
             compactSubTabProgress = compactSubTabProgress,
             currentSwipePx = currentSwipePx,
@@ -1282,8 +1376,11 @@ private class ExpandedNowPlayingState(
     val durationMs: Long,
     val effectiveProgress: Float,
     val compactSubTabProgress: Float,
+    val isMorphingPlayer: Boolean,
     val expandedControlsInteractive: Boolean,
     val controlsTopPaddingDp: Dp,
+    val scrubberToTransportGapDp: Dp,
+    val transportBottomGapDp: Dp,
     val selectedTab: NowPlayingTab,
     val npPalette: NowPlayingPalette,
     val isDarkBackdrop: Boolean,
@@ -1561,7 +1658,8 @@ private fun ExpandedNowPlayingLayer(
     onOpenAudioOutput: () -> Unit,
     onCollapsePlayer: () -> Unit,
     onDragDownDelta: (Float) -> Unit,
-    onDragDownRelease: (Float) -> Unit
+    onDragDownRelease: (Float) -> Unit,
+    onExpandedPlayCenterYMeasured: (Float) -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
@@ -1575,6 +1673,7 @@ private fun ExpandedNowPlayingLayer(
     val selectedTab = state.selectedTab
     val npPalette = state.npPalette
     val expandedControlsInteractive = state.expandedControlsInteractive
+    val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
 
     // Collect playback position ONLY while ExpandedNowPlayingLayer is mounted so collapsed
     // Home/Search/Library scrolling experiences ZERO 120ms recompositions.
@@ -1642,22 +1741,19 @@ private fun ExpandedNowPlayingLayer(
         label = "np_bottom_chrome_auto_hide"
     )
 
-    // Smooth fade-in of secondary expanded chrome during expand/collapse drag;
-    // Title/Artist & Play button hand off seamlessly from ContinuousPlayerMorphOverlay at 0.90..0.98.
+    // Secondary full-player controls stay anchored to their fixed full-screen layout and fade out
+    // smoothly once progress drops below ~0.68..0.64 so they never linger or collide during drags.
     val secondaryExpandedAlpha = FastOutSlowInEasing.transform(
-        ((state.effectiveProgress - 0.22f) / 0.62f).coerceIn(0f, 1f)
+        ((state.effectiveProgress - 0.64f) / 0.30f).coerceIn(0f, 1f)
     )
-    val morphHandoffAlpha = if (selectedTab == NowPlayingTab.PLAYER) {
-        ((state.effectiveProgress - 0.88f) / 0.10f).coerceIn(0f, 1f)
-    } else {
-        secondaryExpandedAlpha
+    // Mutually exclusive handoff for Title/Artist & Play/Pause: strictly 0f while morph overlay is active
+    val morphHandoffAlpha = when {
+        state.isMorphingPlayer -> 0f
+        selectedTab == NowPlayingTab.PLAYER -> if (state.effectiveProgress >= 0.998f) 1f else 0f
+        else -> secondaryExpandedAlpha
     }
 
     // Gapless continuous sub-tab transitions (ZERO dark empty gap between PLAYER and Lyrics/Queue):
-    // - Bottom playback controls remain persistently anchored in place across all tabs.
-    // - Full-player metadata rides up & fades smoothly across 0.0 -> 0.50 as artwork docks top-left.
-    // - Compact header rides up into place (0.18 -> 0.78) clearing the shrinking artwork cleanly.
-    // - Sub-tab content (Lyrics/Queue/Related) fades in continuously across 0.12 -> 0.72.
     val subTabProgress = state.compactSubTabProgress
     val playerMetaAlpha = (1f - subTabProgress / 0.50f).coerceIn(0f, 1f)
     val subTabHeaderAlpha = ((subTabProgress - 0.18f) / 0.60f).coerceIn(0f, 1f)
@@ -1670,15 +1766,28 @@ private fun ExpandedNowPlayingLayer(
         lastSubTab = selectedTab
     }
     val showSubTabLayer = selectedTab != NowPlayingTab.PLAYER || subTabProgress > 0.05f
+    var rootTopInWindowY by remember { mutableFloatStateOf(0f) }
     var measuredCompactHeaderHeightPx by remember { mutableFloatStateOf(0f) }
-    var measuredBottomChromeHeightPx by remember { mutableFloatStateOf(with(density) { 210.dp.toPx() }) }
+    var measuredBottomChromeHeightPx by remember { mutableFloatStateOf(with(density) { 244.dp.toPx() }) }
     val compactHeaderTopPaddingDp = with(density) { measuredCompactHeaderHeightPx.toDp() }
-    val subTabBottomPaddingDp = if (lastSubTab == NowPlayingTab.UP_NEXT) 244.dp else 206.dp
+    val sharedBaseChromeDp = 48.dp + state.scrubberToTransportGapDp + SHARED_PLAY_BOX_SIZE +
+        state.transportBottomGapDp + 74.dp
+    val subTabBottomPaddingDp = if (lastSubTab == NowPlayingTab.UP_NEXT) {
+        sharedBaseChromeDp + 64.dp
+    } else {
+        sharedBaseChromeDp + 20.dp
+    }
+    val scrimColor = if (npPalette.isDarkBackdrop) Color.Black else cs.background
+    val subTabScrimAlpha = subTabProgress.coerceIn(0f, 1f) *
+        (1f - chromeHideProgress).coerceIn(0f, 1f) *
+        secondaryExpandedAlpha
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .navigationBarsPadding()
+            .onGloballyPositioned { coords ->
+                rootTopInWindowY = coords.boundsInWindow().top
+            }
     ) {
         // --- Layer A: Full-screen PLAYER metadata + live lyrics preview (fades & rides upward cleanly) ---
         if (playerMetaAlpha > 0.01f) {
@@ -1720,13 +1829,42 @@ private fun ExpandedNowPlayingLayer(
             }
         }
 
-        // --- Layer B: Sub-Tab Viewport (Lyrics / Up Next / Related) extending full-bleed behind bottom chrome ---
+        // --- Layer B: Sub-Tab Viewport (Lyrics / Up Next / Related) with smooth bottom alpha fade mask ---
         if (showSubTabLayer && subTabBodyAlpha > 0.01f) {
+            val chromeVisibleFraction = (1f - chromeHideProgress).coerceIn(0f, 1f) * subTabProgress.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = compactHeaderTopPaddingDp)
-                    .graphicsLayer { alpha = subTabBodyAlpha * secondaryExpandedAlpha }
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) {
+                        alpha = subTabBodyAlpha * secondaryExpandedAlpha
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val h = size.height
+                        if (h > 8f) {
+                            val hiddenFadePx = 36.dp.toPx()
+                            val visibleFadePx = (measuredBottomChromeHeightPx + navBarInsetBottomPx + 42.dp.toPx())
+                                .coerceAtMost(h * 0.56f)
+                            val activeFadePx = lerpFloat(hiddenFadePx, visibleFadePx, chromeVisibleFraction)
+                            val fadeStart = (1f - activeFadePx / h).coerceIn(0.38f, 0.96f)
+                            val fadeSpan = (1f - fadeStart).coerceAtLeast(0.02f)
+                            // Dissolve list items cleanly ABOVE the persistent controls so text/art never clash
+                            val midDissolveStop = (fadeStart + fadeSpan * 0.28f).coerceAtMost(0.98f)
+                            val fullClearStop = (fadeStart + fadeSpan * 0.56f).coerceAtMost(0.995f)
+                            val endAlpha = lerpFloat(0.18f, 0f, chromeVisibleFraction)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Black,
+                                    fadeStart to Color.Black,
+                                    midDissolveStop to Color.Black.copy(alpha = lerpFloat(0.65f, 0.34f, chromeVisibleFraction)),
+                                    fullClearStop to Color.Black.copy(alpha = endAlpha),
+                                    1.00f to Color.Black.copy(alpha = endAlpha)
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
             ) {
                 val activeSubTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab
                 AnimatedContent(
@@ -1846,7 +1984,32 @@ private fun ExpandedNowPlayingLayer(
             }
         }
 
-        // --- Layer D: Persistent Anchored Bottom Playback Chrome (Scrubber + Transport + Queue Toggles + Action Bar) ---
+        // --- Layer D0: Dedicated Smooth Bottom Fade Scrim Behind Queue & Lyrics Controls ---
+        // Extends generously above the scrubber/Queue toggles and fades out smoothly when controls auto-hide.
+        if (subTabScrimAlpha > 0.01f) {
+            val scrimHeightDp = with(density) {
+                (measuredBottomChromeHeightPx + navBarInsetBottomPx).toDp()
+            } + 56.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(scrimHeightDp)
+                    .graphicsLayer { alpha = subTabScrimAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.18f to scrimColor.copy(alpha = 0.24f),
+                            0.38f to scrimColor.copy(alpha = 0.62f),
+                            0.62f to scrimColor.copy(alpha = 0.86f),
+                            0.84f to scrimColor.copy(alpha = 0.94f),
+                            1.00f to scrimColor.copy(alpha = 0.97f)
+                        )
+                    )
+            )
+        }
+
+        // --- Layer D: Shared Persistent Bottom Playback Chrome (Locked to exact same Y across all views) ---
         PersistentPlaybackChrome(
             track = track,
             playerState = playerState,
@@ -1855,13 +2018,22 @@ private fun ExpandedNowPlayingLayer(
             selectedTab = selectedTab,
             audioOutputState = state.audioOutputState,
             palette = npPalette,
-            subTabProgress = subTabProgress,
+            scrubberToTransportGapDp = state.scrubberToTransportGapDp,
+            transportBottomGapDp = state.transportBottomGapDp,
             secondaryAlpha = secondaryExpandedAlpha,
             playButtonAlpha = morphHandoffAlpha,
             chromeHideProgress = chromeHideProgress,
             measuredHeightPx = measuredBottomChromeHeightPx,
             interactive = expandedControlsInteractive && chromeHideProgress < 0.35f,
             onMeasuredHeight = { h -> if (h > 0f) measuredBottomChromeHeightPx = h },
+            onPlayCenterYInWindow = { centerYInWindow ->
+                if (state.effectiveProgress >= 0.98f && chromeHideProgress < 0.01f) {
+                    val relativeY = centerYInWindow - rootTopInWindowY
+                    if (relativeY > 1f) {
+                        onExpandedPlayCenterYMeasured(relativeY)
+                    }
+                }
+            },
             onSliderDragChange = { newVal ->
                 isDraggingSlider = true
                 sliderPositionMs = newVal
@@ -1901,7 +2073,9 @@ private fun ExpandedNowPlayingLayer(
                     )
                 }
             },
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
         )
     }
 }
@@ -1915,13 +2089,15 @@ private fun PersistentPlaybackChrome(
     selectedTab: NowPlayingTab,
     audioOutputState: AudioOutputState,
     palette: NowPlayingPalette,
-    subTabProgress: Float,
+    scrubberToTransportGapDp: Dp,
+    transportBottomGapDp: Dp,
     secondaryAlpha: Float,
     playButtonAlpha: Float,
     chromeHideProgress: Float,
     measuredHeightPx: Float,
     interactive: Boolean,
     onMeasuredHeight: (Float) -> Unit,
+    onPlayCenterYInWindow: (Float) -> Unit,
     onSliderDragChange: (Float) -> Unit,
     onSliderDragFinished: () -> Unit,
     onSeekDirect: (Long) -> Unit,
@@ -1949,8 +2125,6 @@ private fun PersistentPlaybackChrome(
         }
     }
 
-    val scrimColor = if (palette.isDarkBackdrop) Color.Black else MaterialTheme.colorScheme.background
-    val subTabScrimStrength = subTabProgress.coerceIn(0f, 1f)
     val chromeAlpha = (1f - chromeHideProgress).coerceIn(0f, 1f)
 
     Column(
@@ -1958,25 +2132,12 @@ private fun PersistentPlaybackChrome(
             .fillMaxWidth()
             .onSizeChanged { onMeasuredHeight(it.height.toFloat()) }
             .graphicsLayer {
-                translationY = chromeHideProgress * (measuredHeightPx + 48f)
+                translationY = chromeHideProgress * (measuredHeightPx + 64f)
                 alpha = chromeAlpha
             }
-            .then(
-                if (subTabScrimStrength > 0.01f) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            0.00f to Color.Transparent,
-                            0.22f to scrimColor.copy(alpha = 0.56f * subTabScrimStrength),
-                            0.55f to scrimColor.copy(alpha = 0.80f * subTabScrimStrength),
-                            1.00f to scrimColor.copy(alpha = 0.92f * subTabScrimStrength)
-                        )
-                    )
-                } else {
-                    Modifier
-                }
-            )
     ) {
-        // Inline thumb-zone Queue toggles (Shuffle, Repeat, Autoplay) visible when Queue is active
+        // Inline thumb-zone Queue toggles expand UPWARD above the scrubber so scrubber & transport
+        // remain locked at the exact same vertical offset across Now Playing, Lyrics, and Queue.
         AnimatedVisibility(
             visible = selectedTab == NowPlayingTab.UP_NEXT,
             enter = fadeIn(tween(if (reducedMotion) 0 else 180)) + expandVertically(tween(if (reducedMotion) 0 else 200)),
@@ -1995,17 +2156,16 @@ private fun PersistentPlaybackChrome(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = secondaryAlpha }
-                    .padding(horizontal = 24.dp, vertical = 6.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 10.dp)
             )
         }
 
-        // Persistent PillSeekBar + Timestamps
+        // Shared Persistent PillSeekBar + Timestamps (locked vertical offset on all tabs)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { alpha = secondaryAlpha }
                 .padding(horizontal = 24.dp)
-                .padding(top = if (selectedTab == NowPlayingTab.PLAYER) 4.dp else 10.dp)
         ) {
             PillSeekBar(
                 positionMs = displayPositionMs,
@@ -2032,32 +2192,25 @@ private fun PersistentPlaybackChrome(
             }
         }
 
-        Spacer(modifier = Modifier.height(if (selectedTab == NowPlayingTab.PLAYER) 10.dp else 2.dp))
+        Spacer(modifier = Modifier.height(scrubberToTransportGapDp))
 
-        // Persistent Transport Controls (Prev / Play-Pause / Next)
+        // Shared Persistent Transport Controls (identical size & vertical centering across Now Playing, Lyrics, Queue)
         val isPodcastEpisode = track.isPodcastEpisode
-        val isCompactTransport = selectedTab != NowPlayingTab.PLAYER
-        val skipBoxSize = if (isCompactTransport) 52.dp else 66.dp
-        val skipIconSize = if (isCompactTransport) {
-            if (isPodcastEpisode) 34.dp else 40.dp
-        } else {
-            if (isPodcastEpisode) 44.dp else 52.dp
-        }
-        val playBoxSize = if (isCompactTransport) 64.dp else 84.dp
-        val playIconSize = if (isCompactTransport) 52.dp else 70.dp
+        val skipIconSize = if (isPodcastEpisode) SHARED_PODCAST_SKIP_ICON_SIZE else SHARED_SKIP_ICON_SIZE
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(SHARED_PLAY_BOX_SIZE)
                 .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val prevInteractionSource = remember { MutableInteractionSource() }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(skipBoxSize)
+                    .size(SHARED_SKIP_BOX_SIZE)
                     .graphicsLayer { alpha = secondaryAlpha }
                     .clip(CircleShape)
                     .clickable(
@@ -2093,7 +2246,10 @@ private fun PersistentPlaybackChrome(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(playBoxSize)
+                    .size(SHARED_PLAY_BOX_SIZE)
+                    .onGloballyPositioned { coords ->
+                        onPlayCenterYInWindow(coords.boundsInWindow().center.y)
+                    }
                     .graphicsLayer { alpha = playButtonAlpha }
                     .clip(CircleShape)
                     .clickable(
@@ -2109,7 +2265,7 @@ private fun PersistentPlaybackChrome(
             ) {
                 if (playerState.isBuffering) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(if (isCompactTransport) 32.dp else 42.dp),
+                        modifier = Modifier.size(SHARED_BUFFERING_ICON_SIZE),
                         color = palette.onBackdrop,
                         trackColor = palette.onBackdrop.copy(alpha = 0.22f),
                         strokeWidth = 3.5.dp
@@ -2134,7 +2290,7 @@ private fun PersistentPlaybackChrome(
                             },
                             contentDescription = if (playing) "Pause" else "Play",
                             tint = palette.onBackdrop,
-                            modifier = Modifier.size(playIconSize)
+                            modifier = Modifier.size(SHARED_PLAY_ICON_SIZE)
                         )
                     }
                 }
@@ -2145,7 +2301,7 @@ private fun PersistentPlaybackChrome(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(skipBoxSize)
+                    .size(SHARED_SKIP_BOX_SIZE)
                     .graphicsLayer { alpha = secondaryAlpha }
                     .clip(CircleShape)
                     .clickable(
@@ -2180,7 +2336,7 @@ private fun PersistentPlaybackChrome(
             }
         }
 
-        Spacer(modifier = Modifier.height(if (selectedTab == NowPlayingTab.PLAYER) 8.dp else 0.dp))
+        Spacer(modifier = Modifier.height(transportBottomGapDp))
 
         // Bottom 3-Icon Action Row: Lyrics | Audio Output Device | Queue/Related
         Box(modifier = Modifier.graphicsLayer { alpha = secondaryAlpha }) {
@@ -2211,7 +2367,7 @@ private fun QueueThumbZoneTogglesRow(
 ) {
     val strings = LocalAppStrings.current
     val liquidGlass = LocalLiquidGlassEnabled.current
-    val pillShape = RoundedCornerShape(50)
+    val outerCapsuleShape = RoundedCornerShape(percent = 50)
     val isRepeatActive = repeatMode != Player.REPEAT_MODE_OFF
     val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
         MaterialSymbolsRounded.RepeatOne
@@ -2219,132 +2375,164 @@ private fun QueueThumbZoneTogglesRow(
         MaterialSymbolsRounded.Repeat
     }
 
+    val outerFill = if (liquidGlass) {
+        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+    } else {
+        palette.chipContainer
+    }
+    val outerBorderColor = if (palette.isDarkBackdrop) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        Color.Black.copy(alpha = 0.10f)
+    }
+
     Row(
         modifier = modifier
-            .height(38.dp)
-            .then(
-                if (liquidGlass) {
-                    Modifier.liquidGlassPill(
-                        shape = pillShape,
-                        fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
-                        isDark = palette.isDarkBackdrop,
-                        borderWidth = 0.85.dp
-                    )
-                } else {
-                    Modifier
-                        .clip(pillShape)
-                        .background(palette.chipContainer)
-                }
-            )
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .height(40.dp)
+            .clip(outerCapsuleShape)
+            .background(outerFill, outerCapsuleShape)
+            .border(width = 0.85.dp, color = outerBorderColor, shape = outerCapsuleShape)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Shuffle pill
-        Row(
+        QueueToggleCapsule(
+            icon = MaterialSymbolsRounded.Shuffle,
+            label = strings.actionShuffle,
+            contentDescription = strings.actionShuffle,
+            isActive = shuffleEnabled,
+            isLoading = false,
+            palette = palette,
+            interactive = interactive,
+            onClick = onToggleShuffle,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(pillShape)
-                .background(if (shuffleEnabled) palette.chipSelectedContainer else Color.Transparent)
-                .clickable(enabled = interactive, onClick = onToggleShuffle)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = MaterialSymbolsRounded.Shuffle,
-                contentDescription = strings.actionShuffle,
-                tint = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = strings.actionShuffle,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (shuffleEnabled) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        )
 
-        // Repeat pill
-        Row(
+        QueueToggleCapsule(
+            icon = repeatIcon,
+            label = when (repeatMode) {
+                Player.REPEAT_MODE_ONE -> "1"
+                Player.REPEAT_MODE_ALL -> "All"
+                else -> "Repeat"
+            },
+            contentDescription = "Repeat",
+            isActive = isRepeatActive,
+            isLoading = false,
+            palette = palette,
+            interactive = interactive,
+            onClick = onCycleRepeatMode,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(pillShape)
-                .background(if (isRepeatActive) palette.chipSelectedContainer else Color.Transparent)
-                .clickable(enabled = interactive, onClick = onCycleRepeatMode)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = repeatIcon,
-                contentDescription = "Repeat",
-                tint = if (isRepeatActive) palette.onBackdrop else palette.onBackdropVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = when (repeatMode) {
-                    Player.REPEAT_MODE_ONE -> "1"
-                    Player.REPEAT_MODE_ALL -> "All"
-                    else -> "Repeat"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (isRepeatActive) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isRepeatActive) palette.onBackdrop else palette.onBackdropVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        )
 
-        // Autoplay pill
-        Row(
+        QueueToggleCapsule(
+            icon = MaterialSymbolsRounded.Radio,
+            label = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
+            contentDescription = null,
+            isActive = autoplayEnabled,
+            isLoading = isFetchingRadio,
+            palette = palette,
+            interactive = interactive,
+            onClick = onToggleAutoplay,
             modifier = Modifier
                 .weight(1.25f)
                 .fillMaxHeight()
-                .clip(pillShape)
-                .background(if (autoplayEnabled) palette.chipSelectedContainer else Color.Transparent)
-                .clickable(enabled = interactive, onClick = onToggleAutoplay)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = MaterialSymbolsRounded.Radio,
-                contentDescription = null,
-                tint = if (autoplayEnabled) palette.onBackdrop else palette.onBackdropVariant,
-                modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
+@Composable
+private fun QueueToggleCapsule(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentDescription: String?,
+    isActive: Boolean,
+    isLoading: Boolean,
+    palette: NowPlayingPalette,
+    interactive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val capsuleShape = RoundedCornerShape(percent = 50)
+    val interactionSource = remember { MutableInteractionSource() }
+    val activeFill = if (palette.isDarkBackdrop) {
+        Color.White.copy(alpha = 0.24f)
+    } else {
+        Color.Black.copy(alpha = 0.14f)
+    }
+    val activeBorder = if (palette.isDarkBackdrop) {
+        Color.White.copy(alpha = 0.24f)
+    } else {
+        Color.Black.copy(alpha = 0.12f)
+    }
+    val bgColor by animateColorAsState(
+        targetValue = if (isActive) activeFill else Color.Transparent,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160),
+        label = "queue_toggle_capsule_bg"
+    )
+    val contentTint = if (isActive) palette.onBackdrop else palette.onBackdropVariant
+
+    Row(
+        modifier = modifier
+            .clip(capsuleShape)
+            .background(color = bgColor, shape = capsuleShape)
+            .then(
+                if (isActive) {
+                    Modifier.border(width = 0.75.dp, color = activeBorder, shape = capsuleShape)
+                } else {
+                    Modifier
+                }
             )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (autoplayEnabled) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (autoplayEnabled) palette.onBackdrop else palette.onBackdropVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            .clickable(
+                enabled = interactive,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
             )
-            if (isFetchingRadio) {
-                Spacer(modifier = Modifier.width(4.dp))
-                CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    strokeWidth = 1.5.dp,
-                    color = palette.onBackdrop
-                )
-            }
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.94f, enabled = interactive)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = contentTint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+            color = contentTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (isLoading) {
+            Spacer(modifier = Modifier.width(4.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                strokeWidth = 1.5.dp,
+                color = palette.onBackdrop
+            )
         }
     }
 }
 
 /**
- * Continuously interpolates Track Title/Artist and Play/Pause button along a direct path
- * between their exact mini-player slots (0f) and full-player slots (1f) during drags,
- * eliminating mid-drag text/button disappearances and empty voids.
+ * Single-source-of-truth morph overlay for Track Title/Artist and Play/Pause during drags
+ * (`0.002f < effectiveProgress < 0.998f` on PLAYER tab):
+ * - Drawn at solid `alpha = 1f` with strictly mutually exclusive visibility against both
+ *   [CollapsedMiniPlayerLayer] and [ExpandedNowPlayingLayer] (zero ghost text, zero 4-bar Pause).
+ * - Keeps the title/artist rect strictly clear of the diagonal album art rect and the morphing
+ *   Play/Pause button at every progress value.
+ * - Matches exact mini-player typography/bounds at `0f` and exact full-player typography/bounds
+ *   and Play/Pause center Y (aligned with Prev/Next) at `1f`.
  */
 @Composable
 private fun ContinuousPlayerMorphOverlay(
@@ -2352,8 +2540,10 @@ private fun ContinuousPlayerMorphOverlay(
     isPlaying: Boolean,
     isBuffering: Boolean,
     effectiveProgress: Float,
-    miniPlayerHeightPx: Float,
+    geometry: SharedArtworkGeometry,
+    edgeToEdgeArtwork: Boolean,
     containerWidthPx: Float,
+    containerHeightPx: Float,
     expandedControlsTopPx: Float,
     expandedPlayCenterYPx: Float,
     collapsedTitleColor: Color,
@@ -2363,65 +2553,122 @@ private fun ContinuousPlayerMorphOverlay(
 ) {
     val density = LocalDensity.current
     val p = effectiveProgress.coerceIn(0f, 1f)
-    // Seamless handoff fade at very start (0.00..0.05) and very end (0.88..0.98)
-    val startAlpha = (p / 0.05f).coerceIn(0f, 1f)
-    val endAlpha = (1f - ((p - 0.88f) / 0.10f).coerceIn(0f, 1f))
-    val overlayAlpha = (startAlpha * endAlpha).coerceIn(0f, 1f)
-    if (overlayAlpha <= 0.005f) return
-
     val titleColor = lerp(collapsedTitleColor, expandedTitleColor, p)
     val artistColor = lerp(collapsedArtistColor, expandedArtistColor, p)
 
-    // Title & Artist geometry: mini-player (56dp, centered) -> full-player (24dp, expandedControlsTopPx)
-    val startTitleXPx = with(density) { 56.dp.toPx() }
-    val endTitleXPx = with(density) { 24.dp.toPx() }
-    val startTitleYPx = ((miniPlayerHeightPx - with(density) { 36.dp.toPx() }) * 0.5f).coerceAtLeast(2f)
-    val endTitleYPx = expandedControlsTopPx
-    val startTextWidthPx = (containerWidthPx - with(density) { 112.dp.toPx() }).coerceAtLeast(100f)
-    val endTextWidthPx = (containerWidthPx - with(density) { 144.dp.toPx() }).coerceAtLeast(120f)
+    // Compute the exact diagonal album art rect at progress `p` (identical to SharedMorphingArtworkLayer)
+    val collapsedArtSizePx = with(density) { 34.dp.toPx() }
+    val collapsedArtXPx = with(density) { 12.dp.toPx() }
+    val collapsedArtYPx = ((geometry.miniPlayerHeightPx - collapsedArtSizePx) / 2f).coerceAtLeast(0f)
 
-    val curTitleXPx = lerpFloat(startTitleXPx, endTitleXPx, p)
-    val curTitleYPx = lerpFloat(startTitleYPx, endTitleYPx, p)
-    val curTextWidthDp = with(density) { lerpFloat(startTextWidthPx, endTextWidthPx, p).toDp() }
-    val titleScale = lerpFloat(1f, 1.32f, p)
+    val heroArtWidthPx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
+    val heroArtHeightPx = if (edgeToEdgeArtwork) geometry.edgeArtworkHeightPx else geometry.classicArtSizePx
+    val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
+    val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
 
-    // Play/Pause button geometry: mini-player right -> full-player transport center
+    val artLeftPx = lerpFloat(collapsedArtXPx, heroArtXPx, p).coerceAtLeast(0f)
+    val artTopPx = lerpFloat(collapsedArtYPx, heroArtYPx, p)
+    val artWidthPx = lerpFloat(collapsedArtSizePx, heroArtWidthPx, p)
+    val artHeightPx = lerpFloat(collapsedArtSizePx, heroArtHeightPx, p)
+    val artRightPx = artLeftPx + artWidthPx
+    val artBottomPx = artTopPx + artHeightPx
+
+    // Play/Pause button geometry: mini-player trailing center -> exact full-player Prev/Play/Next center
     val startPlayCenterXPx = containerWidthPx - with(density) { 28.dp.toPx() }
     val endPlayCenterXPx = containerWidthPx * 0.5f
-    val startPlayCenterYPx = miniPlayerHeightPx * 0.5f
+    val startPlayCenterYPx = geometry.miniPlayerHeightPx * 0.5f
+    val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
+    val playScale = lerpFloat(26f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
+    val curPlayHalfPx = playBoxPx * playScale * 0.5f
     val curPlayCenterXPx = lerpFloat(startPlayCenterXPx, endPlayCenterXPx, p)
     val curPlayCenterYPx = lerpFloat(startPlayCenterYPx, expandedPlayCenterYPx, p)
-    val playIconSizePx = with(density) { 26.dp.toPx() }
-    val playScale = lerpFloat(1f, 2.55f, p)
+        .coerceIn(startPlayCenterYPx, (containerHeightPx - curPlayHalfPx - with(density) { 4.dp.toPx() }).coerceAtLeast(startPlayCenterYPx))
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = overlayAlpha }
-    ) {
+    // Title & Artist geometry: strictly clear of [artLeft..artRight, artTop..artBottom] and Play button
+    val startTitleXPx = with(density) { 56.dp.toPx() }
+    val endTitleXPx = with(density) { 24.dp.toPx() }
+    val startTitleYPx = ((geometry.miniPlayerHeightPx - with(density) { 36.dp.toPx() }) * 0.5f).coerceAtLeast(2f)
+    val endTitleYPx = expandedControlsTopPx
+    val startTextWidthPx = (containerWidthPx - with(density) { 108.dp.toPx() }).coerceAtLeast(with(density) { 80.dp.toPx() })
+    val endTextWidthPx = (geometry.screenWidthPx - with(density) { 154.dp.toPx() }).coerceAtLeast(with(density) { 100.dp.toPx() })
+
+    val endGapBelowArtPx = endTitleYPx - (heroArtYPx + heroArtHeightPx)
+    val minBelowArtGapPx = lerpFloat(
+        with(density) { 10.dp.toPx() },
+        endGapBelowArtPx,
+        smoothstep((p - 0.55f) / 0.45f)
+    )
+    val belowArtYPx = artBottomPx + minBelowArtGapPx
+    val linearTitleYPx = lerpFloat(startTitleYPx, endTitleYPx, p)
+    val targetClearYPx = max(linearTitleYPx, belowArtYPx)
+    val dropBlend = smoothstep((p - 0.06f) / 0.18f)
+    val estBlockHeightPx = with(density) { lerpFloat(36f, 52f, p).dp.toPx() }
+    val maxSafeTitleYPx = (containerHeightPx - estBlockHeightPx - with(density) { 6.dp.toPx() })
+        .coerceAtLeast(startTitleYPx)
+    val curTitleYPx = lerpFloat(startTitleYPx, targetClearYPx.coerceAtMost(maxSafeTitleYPx), dropBlend)
+
+    // Keep text strictly to the right of art while vertically beside it; once below art, glide cleanly left
+    val baseTitleXPx = lerpFloat(startTitleXPx, endTitleXPx, p)
+    val artClearXPx = artRightPx + with(density) { 10.dp.toPx() }
+    val isVerticallyClearOfArt = curTitleYPx >= artBottomPx + with(density) { 2.dp.toPx() }
+    val rightAvoidBlend = if (!isVerticallyClearOfArt) {
+        1f
+    } else {
+        1f - smoothstep((p - 0.24f) / 0.20f)
+    }
+    val curTitleXPx = lerpFloat(baseTitleXPx, max(baseTitleXPx, artClearXPx), rightAvoidBlend)
+
+    // Constrain width so long titles never collide with the container edge or the morphing Play/Pause icon
+    val playOverlapsTitleRow = (curPlayCenterYPx - curPlayHalfPx) < (curTitleYPx + estBlockHeightPx + with(density) { 4.dp.toPx() }) &&
+        (curPlayCenterYPx + curPlayHalfPx) > (curTitleYPx - with(density) { 4.dp.toPx() })
+    val maxTextRightPx = if (playOverlapsTitleRow) {
+        min(
+            containerWidthPx - with(density) { 16.dp.toPx() },
+            curPlayCenterXPx - curPlayHalfPx - with(density) { 10.dp.toPx() }
+        )
+    } else {
+        containerWidthPx - with(density) { 24.dp.toPx() }
+    }
+    val curTextWidthPx = min(
+        lerpFloat(startTextWidthPx, endTextWidthPx, p),
+        (maxTextRightPx - curTitleXPx).coerceAtLeast(with(density) { 64.dp.toPx() })
+    )
+    val curTextWidthDp = with(density) { curTextWidthPx.toDp() }
+
+    val titleFontSizeSp = lerpFloat(14f, 21f, p).sp
+    val titleLineHeightSp = lerpFloat(20f, 27f, p).sp
+    val artistFontSizeSp = lerpFloat(12f, 16f, p).sp
+    val artistLineHeightSp = lerpFloat(16f, 22f, p).sp
+    val titleArtistGapDp = lerp(0.dp, 2.dp, p)
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .offset { IntOffset(curTitleXPx.roundToInt(), curTitleYPx.roundToInt()) }
-                .width(curTextWidthDp)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = titleScale
-                    scaleY = titleScale
-                },
+                .width(curTextWidthDp),
             verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (p > 0.5f) FontWeight.Bold else FontWeight.Medium
+                    fontSize = titleFontSizeSp,
+                    lineHeight = titleLineHeightSp,
+                    fontWeight = if (p > 0.45f) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (titleArtistGapDp > 0.2.dp) {
+                Spacer(modifier = Modifier.height(titleArtistGapDp))
+            }
             Text(
                 text = track.cleanArtist,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = artistFontSizeSp,
+                    lineHeight = artistLineHeightSp,
+                    fontWeight = FontWeight.Normal
+                ),
                 color = artistColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2432,11 +2679,11 @@ private fun ContinuousPlayerMorphOverlay(
             modifier = Modifier
                 .offset {
                     IntOffset(
-                        x = (curPlayCenterXPx - playIconSizePx * 0.5f).roundToInt(),
-                        y = (curPlayCenterYPx - playIconSizePx * 0.5f).roundToInt()
+                        x = (curPlayCenterXPx - playBoxPx * 0.5f).roundToInt(),
+                        y = (curPlayCenterYPx - playBoxPx * 0.5f).roundToInt()
                     )
                 }
-                .size(26.dp)
+                .size(SHARED_PLAY_ICON_SIZE)
                 .graphicsLayer {
                     scaleX = playScale
                     scaleY = playScale
@@ -2445,8 +2692,8 @@ private fun ContinuousPlayerMorphOverlay(
         ) {
             if (isBuffering) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(SHARED_BUFFERING_ICON_SIZE),
+                    strokeWidth = 3.5.dp,
                     color = titleColor
                 )
             } else {
@@ -2458,7 +2705,7 @@ private fun ContinuousPlayerMorphOverlay(
                     },
                     contentDescription = null,
                     tint = titleColor,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(SHARED_PLAY_ICON_SIZE)
                 )
             }
         }
@@ -2473,7 +2720,6 @@ private fun CollapsedMiniPlayerLayer(
     isPlaying: Boolean,
     isBuffering: Boolean,
     miniAlpha: Float,
-    effectiveProgress: Float,
     interactive: Boolean,
     miniTextSwipePx: Float,
     miniTextPageWidthPx: Float,
@@ -2484,12 +2730,9 @@ private fun CollapsedMiniPlayerLayer(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val density = LocalDensity.current
     val miniTapSource = remember { MutableInteractionSource() }
     val miniPlaySource = remember { MutableInteractionSource() }
     val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
-    // Shift mini-player text slightly rightward as artwork shrinks in so they NEVER touch or overlap
-    val morphClearancePx = (effectiveProgress / 0.14f).coerceIn(0f, 1f) * with(density) { 26.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -2529,7 +2772,7 @@ private fun CollapsedMiniPlayerLayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationX = miniTextSwipePx - pageW + morphClearancePx
+                                translationX = miniTextSwipePx - pageW
                                 alpha = (miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
                             },
                         verticalArrangement = Arrangement.Center
@@ -2555,7 +2798,7 @@ private fun CollapsedMiniPlayerLayer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            translationX = miniTextSwipePx + morphClearancePx
+                            translationX = miniTextSwipePx
                             alpha = (1f - (abs(miniTextSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
                         },
                     verticalArrangement = Arrangement.Center
@@ -2581,7 +2824,7 @@ private fun CollapsedMiniPlayerLayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationX = miniTextSwipePx + pageW + morphClearancePx
+                                translationX = miniTextSwipePx + pageW
                                 alpha = (-miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
                             },
                         verticalArrangement = Arrangement.Center

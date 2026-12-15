@@ -1630,6 +1630,8 @@ internal fun LyricsPanel(
     )
 
     // Taller soft top fade so plain lyrics dissolve smoothly underneath the floating Auto pill
+    // (dynamic bottom dissolve behind persistent controls is applied by the parent viewport layer)
+    val density = LocalDensity.current
     val plainVerticalEdgeFadeModifier = Modifier
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
@@ -1637,9 +1639,9 @@ internal fun LyricsPanel(
             val h = size.height
             if (h > 4f) {
                 val topFadePx = 96.dp.toPx().coerceAtMost(h * 0.25f)
-                val bottomFadePx = 76.dp.toPx().coerceAtMost(h * 0.20f)
+                val bottomFadePx = 28.dp.toPx().coerceAtMost(h * 0.10f)
                 val topFrac = (topFadePx / h).coerceIn(0.05f, 0.26f)
-                val bottomFrac = (1f - bottomFadePx / h).coerceIn(topFrac + 0.10f, 0.96f)
+                val bottomFrac = (1f - bottomFadePx / h).coerceIn(topFrac + 0.10f, 0.97f)
                 drawRect(
                     brush = Brush.verticalGradient(
                         0.00f to Color.Transparent,
@@ -1653,23 +1655,40 @@ internal fun LyricsPanel(
             }
         }
 
-    val plainScrollChromeConnection = remember {
+    val plainHideThresholdPx = with(density) { 30.dp.toPx() }
+    val plainShowThresholdPx = with(density) { 44.dp.toPx() }
+    val plainMinDeltaPx = with(density) { 1.25.dp.toPx() }
+    val plainScrollChromeConnection = remember(trackKey, plainHideThresholdPx, plainShowThresholdPx, plainMinDeltaPx) {
         object : NestedScrollConnection {
             private var accumulatedDy = 0f
+            private var lastEmittedHidden: Boolean? = null
+            private var lastToggleElapsedMs = 0L
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput) {
                     val dy = available.y
-                    if (dy < -1.5f) {
-                        accumulatedDy = (accumulatedDy + dy).coerceAtMost(0f)
-                        if (accumulatedDy < -26f) {
-                            latestOnScrollDirectionChange(true)
-                            accumulatedDy = 0f
+                    if (abs(dy) < plainMinDeltaPx) return Offset.Zero
+                    if (dy < 0f) {
+                        accumulatedDy = if (accumulatedDy > 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy <= -plainHideThresholdPx) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != false || now - lastToggleElapsedMs >= 260L) {
+                                lastEmittedHidden = true
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDirectionChange(true)
+                            }
                         }
-                    } else if (dy > 1.5f) {
-                        accumulatedDy = (accumulatedDy + dy).coerceAtLeast(0f)
-                        if (accumulatedDy > 22f) {
-                            latestOnScrollDirectionChange(false)
-                            accumulatedDy = 0f
+                    } else if (dy > 0f) {
+                        accumulatedDy = if (accumulatedDy < 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy >= plainShowThresholdPx) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != true || now - lastToggleElapsedMs >= 280L) {
+                                lastEmittedHidden = false
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDirectionChange(false)
+                            }
                         }
                     }
                 }
