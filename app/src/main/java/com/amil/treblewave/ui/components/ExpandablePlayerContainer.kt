@@ -1836,7 +1836,8 @@ private fun ExpandedNowPlayingLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = compactHeaderTopPaddingDp)
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) {
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
                         alpha = subTabBodyAlpha * secondaryExpandedAlpha
                     }
                     .drawWithContent {
