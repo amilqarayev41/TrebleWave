@@ -246,24 +246,29 @@ internal fun SyllableLyricsView(
     // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
     val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
-    // Tall smooth top alpha fade mask so exiting lines dissolve softly under the Auto pill
-    // (dynamic bottom dissolve behind persistent controls is applied by the parent viewport layer)
+    // Full clearance over the 0..52.dp Auto/Sync pill row + taller smooth alpha dissolve below it
+    // so manually scrolled lines vanish cleanly before ever sliding behind the buttons.
     val verticalEdgeFadeModifier = remember {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
-                val topFadePx = 96.dp.toPx().coerceAtMost(size.height * 0.25f)
-                val bottomFadePx = 28.dp.toPx().coerceAtMost(size.height * 0.10f)
-                if (size.height > topFadePx + bottomFadePx + 4f) {
-                    val topFrac = (topFadePx / size.height).coerceIn(0.06f, 0.26f)
-                    val bottomFrac = (bottomFadePx / size.height).coerceIn(0.03f, 0.10f)
+                val h = size.height
+                val pillClearancePx = 52.dp.toPx().coerceAtMost(h * 0.14f)
+                val topFadeEndPx = 132.dp.toPx().coerceAtMost(h * 0.34f)
+                val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
+                if (h > topFadeEndPx + bottomFadePx + 4f) {
+                    val clearFrac = (pillClearancePx / h).coerceIn(0.04f, 0.16f)
+                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.36f)
+                    val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
+                    val bottomFrac = (bottomFadePx / h).coerceIn(0.02f, 0.08f)
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Transparent,
-                            (topFrac * 0.35f) to Color.Black.copy(alpha = 0.18f),
-                            (topFrac * 0.72f) to Color.Black.copy(alpha = 0.68f),
-                            topFrac to Color.Black,
+                            clearFrac to Color.Transparent,
+                            (clearFrac + fadeSpan * 0.30f) to Color.Black.copy(alpha = 0.24f),
+                            (clearFrac + fadeSpan * 0.68f) to Color.Black.copy(alpha = 0.72f),
+                            topEndFrac to Color.Black,
                             (1f - bottomFrac) to Color.Black,
                             1.00f to Color.Transparent
                         ),
@@ -349,8 +354,10 @@ internal fun SyllableLyricsView(
                 }
             }
     ) {
-        // Top-anchored focal position (~24% down from top, cleanly clear of the floating Auto pill)
-        val upperAnchorOffsetPx = with(density) { (maxHeight * 0.24f).toPx().roundToInt() }
+        // Focal position safely below the 0..132.dp Auto/Sync pill clearance & top alpha fade zone
+        val upperAnchorOffsetPx = with(density) {
+            (maxHeight * 0.27f).coerceAtLeast(136.dp).toPx().roundToInt()
+        }
 
         // Pre-position instantaneously BEFORE first reveal so an earlier verse NEVER flashes on open
         LaunchedEffect(trackKey, preparedLines.isNotEmpty(), upperAnchorOffsetPx) {
@@ -670,7 +677,7 @@ internal fun SyllableLyricsView(
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.90f, animationSpec = tween(160)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 16.dp)
+                .padding(top = 8.dp, end = 20.dp)
         ) {
             val pillShape = RoundedCornerShape(50)
             Surface(

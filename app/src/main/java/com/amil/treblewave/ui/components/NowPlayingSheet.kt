@@ -215,7 +215,8 @@ internal fun CompactPlayingHeader(
     onDragDownRelease: (Float) -> Unit,
     renderOwnArtwork: Boolean = false,
     contentAlpha: Float = 1f,
-    titleTranslationY: Float = 0f
+    titleTranslationY: Float = 0f,
+    hideTitleForMorph: Boolean = false
 ) {
     var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -273,7 +274,10 @@ internal fun CompactPlayingHeader(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .graphicsLayer { translationY = titleTranslationY }
+                    .graphicsLayer {
+                        translationY = titleTranslationY
+                        alpha = if (hideTitleForMorph) 0f else 1f
+                    }
             ) {
                 Text(
                     text = track.title,
@@ -948,7 +952,9 @@ internal fun UpNextQueuePanel(
     bottomContentPadding: Dp = 200.dp
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
-    val listState = rememberLazyListState()
+    val initialQueueIndex = currentQueueIndex.coerceIn(0, queue.lastIndex.coerceAtLeast(0))
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialQueueIndex)
+    var hasInitialPositioned by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -958,23 +964,40 @@ internal fun UpNextQueuePanel(
     val swipeTriggerPx = with(density) { 92.dp.toPx() }
     val latestOnScrollDirectionChange by rememberUpdatedState(onScrollDirectionChange)
 
-    val scrollChromeConnection = remember(listState) {
+    val hideThresholdPx = with(density) { 28.dp.toPx() }
+    val showThresholdPx = with(density) { 40.dp.toPx() }
+    val minDeltaPx = with(density) { 1.25.dp.toPx() }
+    val scrollChromeConnection = remember(listState, hideThresholdPx, showThresholdPx, minDeltaPx) {
         object : NestedScrollConnection {
             private var accumulatedDy = 0f
+            private var lastEmittedHidden: Boolean? = null
+            private var lastToggleElapsedMs = 0L
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput) {
                     val dy = available.y
-                    if (dy < -1.5f) {
-                        accumulatedDy = (accumulatedDy + dy).coerceAtMost(0f)
-                        if (accumulatedDy < -26f) {
-                            latestOnScrollDirectionChange(true)
-                            accumulatedDy = 0f
+                    if (abs(dy) < minDeltaPx) return Offset.Zero
+                    if (dy < 0f) {
+                        accumulatedDy = if (accumulatedDy > 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy <= -hideThresholdPx) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != false || now - lastToggleElapsedMs >= 260L) {
+                                lastEmittedHidden = true
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDirectionChange(true)
+                            }
                         }
-                    } else if (dy > 1.5f) {
-                        accumulatedDy = (accumulatedDy + dy).coerceAtLeast(0f)
-                        if (accumulatedDy > 22f) {
-                            latestOnScrollDirectionChange(false)
-                            accumulatedDy = 0f
+                    } else if (dy > 0f) {
+                        accumulatedDy = if (accumulatedDy < 0f) dy else (accumulatedDy + dy)
+                        if (accumulatedDy >= showThresholdPx) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (lastEmittedHidden != true || now - lastToggleElapsedMs >= 280L) {
+                                lastEmittedHidden = false
+                                lastToggleElapsedMs = now
+                                accumulatedDy = 0f
+                                latestOnScrollDirectionChange(false)
+                            }
                         }
                     }
                 }
@@ -1055,14 +1078,24 @@ internal fun UpNextQueuePanel(
         }
     }
 
-    LaunchedEffect(currentQueueIndex) {
-        if (draggedStableKey == null && currentQueueIndex in queue.indices) {
-            listState.animateScrollToItem((currentQueueIndex - 1).coerceAtLeast(0))
+    // Pre-position instantaneously before first reveal and immediately sync on track skips,
+    // pinning the currently playing track cleanly at the very top (never leaving index - 1 above it).
+    LaunchedEffect(currentQueueIndex, queue.size) {
+        if (draggedStableKey != null) return@LaunchedEffect
+        if (currentQueueIndex in queue.indices) {
+            if (!hasInitialPositioned) {
+                listState.scrollToItem(index = currentQueueIndex, scrollOffset = 0)
+                hasInitialPositioned = true
+            } else {
+                listState.scrollToItem(index = currentQueueIndex, scrollOffset = 0)
+            }
+        } else {
+            hasInitialPositioned = true
         }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Clean single-row header (Shuffle, Repeat & Autoplay now live in the bottom thumb-zone pill)
+        // Clean single-row header (Shuffle & Repeat live on the transport row; Autoplay lives in 3-dot menu)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1123,6 +1156,7 @@ internal fun UpNextQueuePanel(
                 userScrollEnabled = draggedStableKey == null,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = if (hasInitialPositioned) 1f else 0f }
                     .nestedScroll(scrollChromeConnection),
                 contentPadding = PaddingValues(
                     start = 8.dp,
@@ -1629,7 +1663,7 @@ internal fun LyricsPanel(
         label = "lyrics_provider_bar_dim"
     )
 
-    // Taller soft top fade so plain lyrics dissolve smoothly underneath the floating Auto pill
+    // Full clearance over the 0..52.dp Auto/Sync pill row + taller smooth top alpha dissolve below it
     // (dynamic bottom dissolve behind persistent controls is applied by the parent viewport layer)
     val density = LocalDensity.current
     val plainVerticalEdgeFadeModifier = Modifier
@@ -1637,16 +1671,21 @@ internal fun LyricsPanel(
         .drawWithContent {
             drawContent()
             val h = size.height
-            if (h > 4f) {
-                val topFadePx = 96.dp.toPx().coerceAtMost(h * 0.25f)
-                val bottomFadePx = 28.dp.toPx().coerceAtMost(h * 0.10f)
-                val topFrac = (topFadePx / h).coerceIn(0.05f, 0.26f)
-                val bottomFrac = (1f - bottomFadePx / h).coerceIn(topFrac + 0.10f, 0.97f)
+            val pillClearancePx = 52.dp.toPx().coerceAtMost(h * 0.14f)
+            val topFadeEndPx = 132.dp.toPx().coerceAtMost(h * 0.34f)
+            val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
+            if (h > topFadeEndPx + bottomFadePx + 4f) {
+                val clearFrac = (pillClearancePx / h).coerceIn(0.04f, 0.16f)
+                val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.36f)
+                val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
+                val bottomFrac = (1f - bottomFadePx / h).coerceIn(topEndFrac + 0.10f, 0.98f)
                 drawRect(
                     brush = Brush.verticalGradient(
                         0.00f to Color.Transparent,
-                        (topFrac * 0.40f) to Color.Black.copy(alpha = 0.22f),
-                        topFrac to Color.Black,
+                        clearFrac to Color.Transparent,
+                        (clearFrac + fadeSpan * 0.30f) to Color.Black.copy(alpha = 0.24f),
+                        (clearFrac + fadeSpan * 0.68f) to Color.Black.copy(alpha = 0.72f),
+                        topEndFrac to Color.Black,
                         bottomFrac to Color.Black,
                         1.00f to Color.Transparent
                     ),
@@ -1698,7 +1737,7 @@ internal fun LyricsPanel(
     }
 
     // Unified Box: lyrics viewport spans full height while the Auto provider pill floats cleanly
-    // above the soft 96.dp top alpha fade so exiting lines dissolve smoothly beneath it.
+    // above the 0..52.dp clearance + 52..132.dp top alpha dissolve so exiting lines vanish before reaching buttons.
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             isLoading && (lyrics == null || lyrics.isEmpty) -> {
@@ -1794,7 +1833,7 @@ internal fun LyricsPanel(
                     onUserInteraction = { chromeInteractionNonce++ },
                     onScrollDirectionChange = onScrollDirectionChange,
                     bottomContentPadding = bottomContentPadding,
-                    topContentPadding = 64.dp,
+                    topContentPadding = 92.dp,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1819,7 +1858,7 @@ internal fun LyricsPanel(
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
-                        top = 64.dp,
+                        top = 92.dp,
                         bottom = bottomContentPadding
                     )
                 ) {

@@ -404,6 +404,8 @@ fun TrackOptionsBottomSheet(
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
     onStartRadio: (() -> Unit)? = null,
+    autoplayEnabled: Boolean = false,
+    onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
     onShareTrack: (() -> Unit)? = null
@@ -436,6 +438,8 @@ fun TrackOptionsBottomSheet(
                 onGoToArtist = onGoToArtist,
                 onGoToAlbum = onGoToAlbum,
                 onStartRadio = onStartRadio,
+                autoplayEnabled = autoplayEnabled,
+                onToggleAutoplay = onToggleAutoplay,
                 onSleepTimerClick = onSleepTimerClick,
                 sleepTimerBadge = sleepTimerBadge,
                 onShareTrack = onShareTrack
@@ -459,6 +463,8 @@ private fun TrackOptionsDropdownItems(
     onGoToArtist: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
     onStartRadio: (() -> Unit)? = null,
+    autoplayEnabled: Boolean = false,
+    onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
     onShareTrack: (() -> Unit)? = null
@@ -597,6 +603,15 @@ private fun TrackOptionsDropdownItems(
             label = downloadLabel,
             tint = dropdownItemColor,
             onClick = onToggleDownload
+        )
+    }
+
+    if (onToggleAutoplay != null) {
+        TrackDropdownRow(
+            icon = MaterialSymbolsRounded.Radio,
+            label = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
+            tint = dropdownItemColor,
+            onClick = onToggleAutoplay
         )
     }
 

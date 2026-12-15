@@ -1254,7 +1254,7 @@ fun YtmNavHost(
                     }
                 }
 
-                // Coordinated Floating Pill Bottom Navigation Bar: slides downward off-screen 1:1 over 0f -> 0.40f
+                // Coordinated Floating Pill Bottom Navigation Bar: locked 1:1 beneath the player card's bottom edge
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1266,15 +1266,15 @@ fun YtmNavHost(
                             bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
                         .graphicsLayer {
-                            val slideFrac = (expansionProgress / 0.40f).coerceIn(0f, 1f)
-                            translationY = slideFrac * bottomNavSlidePx
-                            alpha = (1f - slideFrac).coerceIn(0f, 1f)
+                            val p = expansionProgress.coerceIn(0f, 1f)
+                            translationY = p * collapsedBottomOffsetPx
+                            alpha = (1f - (p / 0.85f).coerceIn(0f, 1f))
                         }
                 ) {
                     FloatingPillNavigationBar(
                         currentRoute = currentRoute,
                         onNavigateToTab = { screen ->
-                            if (expansionProgress <= 0.10f) {
+                            if (expansionProgress <= 0.08f) {
                                 navigateToTab(screen)
                             }
                         }
