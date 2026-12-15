@@ -83,7 +83,8 @@ fun EqualizerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = !isNowPlayingExpanded, onBack = onBack)
 
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
@@ -325,7 +326,7 @@ fun EqualizerScreen(
                         Icon(
                             imageVector = MaterialSymbolsRounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = cs.onSurface,
+                            tint = if (isDark) Color.White else Color(0xFF111111),
                             modifier = Modifier.size(22.dp)
                         )
                     }

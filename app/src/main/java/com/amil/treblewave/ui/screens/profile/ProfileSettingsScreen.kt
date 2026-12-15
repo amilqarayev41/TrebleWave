@@ -200,8 +200,15 @@ fun ProfileSettingsScreen(
     var activeSettingsGroup by remember { mutableStateOf<SettingsGroup?>(null) }
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
 
-    BackHandler(enabled = activeSettingsGroup != null && !showEqualizerScreen && !showSpotifyScreen && !showWebViewLogin) {
+    BackHandler(
+        enabled = activeSettingsGroup != null &&
+            !showEqualizerScreen &&
+            !showSpotifyScreen &&
+            !showWebViewLogin &&
+            !isNowPlayingExpanded
+    ) {
         activeSettingsGroup = null
     }
 
@@ -293,24 +300,49 @@ fun ProfileSettingsScreen(
         return
     }
 
+    val isDarkProfile = LocalIsDarkTheme.current
+
     fun localizedQualityLabel(quality: AudioQuality): String = when (quality) {
         AudioQuality.HIGH -> strings.qualityHigh
         AudioQuality.MEDIUM -> strings.qualityMedium
         AudioQuality.LOW -> strings.qualityLow
     }
 
-    fun localizedThemeLabel(mode: ThemeMode): String = when (mode) {
-        ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
-        ThemeMode.PURE_BLACK -> strings.themePureBlack
-        ThemeMode.DARK_GREY -> strings.themeDarkGrey
-        else -> mode.label
+    fun localizedThemeLabel(mode: ThemeMode): String = if (isDarkProfile) {
+        when (mode) {
+            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
+            ThemeMode.PURE_BLACK -> strings.themePureBlack
+            ThemeMode.DARK_GREY -> strings.themeDarkGrey
+            else -> mode.label
+        }
+    } else {
+        when (mode) {
+            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
+            ThemeMode.PURE_BLACK -> "Crisp Monochrome"
+            ThemeMode.DARK_GREY -> "Neutral Light"
+            else -> mode.label
+        }
     }
 
-    fun localizedThemeSubtitle(mode: ThemeMode): String = when (mode) {
-        ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
-        ThemeMode.PURE_BLACK -> strings.themePureBlackSub
-        ThemeMode.DARK_GREY -> strings.themeDarkGreySub
-        else -> mode.subtitle
+    fun localizedThemeSubtitle(mode: ThemeMode): String = if (isDarkProfile) {
+        when (mode) {
+            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
+            ThemeMode.PURE_BLACK -> strings.themePureBlackSub
+            ThemeMode.DARK_GREY -> strings.themeDarkGreySub
+            else -> mode.subtitle
+        }
+    } else {
+        when (mode) {
+            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
+            ThemeMode.PURE_BLACK -> "Clean light surfaces with crisp high-contrast accents"
+            ThemeMode.DARK_GREY -> "Cool #F2F2F7 canvas with crisp white cards"
+            ThemeMode.MIDNIGHT_BLUE -> "Light ocean-tinted surfaces with crisp sapphire accents"
+            ThemeMode.DEEP_EMERALD -> "Light sage-tinted surfaces with fresh emerald accents"
+            ThemeMode.ROYAL_AMETHYST -> "Light lavender-tinted surfaces with royal violet accents"
+            ThemeMode.CRIMSON_VELVET -> "Light rose-tinted surfaces with refined crimson accents"
+            ThemeMode.AMBER_ESPRESSO -> "Warm cream-tinted surfaces with golden amber accents"
+            ThemeMode.NORD_FROST -> "Cool frost-tinted surfaces with Arctic blue accents"
+        }
     }
 
     fun localizedBgStyleLabel(style: NowPlayingBackgroundStyle): String = when (style) {
@@ -485,7 +517,6 @@ fun ProfileSettingsScreen(
     }
 
     // --- Redesigned Grouped Profile & Settings UI ---
-    val isDarkProfile = LocalIsDarkTheme.current
     val liquidGlassProfile = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
     val profileBackdrop = rememberLiquidGlassBackdropState()
@@ -1038,7 +1069,7 @@ fun ProfileSettingsScreen(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.ArrowBack,
                                 contentDescription = "Back",
-                                tint = cs.onSurface,
+                                tint = if (isDarkProfile) Color.White else Color(0xFF111111),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1097,11 +1128,15 @@ private fun AccountSummaryCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = if (liquidGlass) LiquidGlassStyle.cardFill(cs, isDark) else cs.surfaceContainerLow,
-        border = if (liquidGlass) {
-            LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.90f)
-        } else {
-            BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
+        color = when {
+            !isDark -> cs.surfaceContainerLowest
+            liquidGlass -> LiquidGlassStyle.cardFill(cs, true)
+            else -> cs.surfaceContainerLow
+        },
+        border = when {
+            !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.08f))
+            liquidGlass -> LiquidGlassStyle.rimBorder(isDark = true, width = 1.dp, strength = 0.90f)
+            else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
         }
     ) {
         Column(
@@ -1307,11 +1342,15 @@ private fun SettingsSectionCard(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            color = if (liquidGlass) LiquidGlassStyle.cardFill(cs, isDark) else cs.surfaceContainerLow,
-            border = if (liquidGlass) {
-                LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 0.85f)
-            } else {
-                BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
+            color = when {
+                !isDark -> cs.surfaceContainerLowest
+                liquidGlass -> LiquidGlassStyle.cardFill(cs, true)
+                else -> cs.surfaceContainerLow
+            },
+            border = when {
+                !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.08f))
+                liquidGlass -> LiquidGlassStyle.rimBorder(isDark = true, width = 1.dp, strength = 0.85f)
+                else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
             }
         ) {
             Column(

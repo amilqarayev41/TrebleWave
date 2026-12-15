@@ -60,11 +60,16 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1113,18 +1118,36 @@ private fun HomeMoodChipsRow(
 @Composable
 private fun TrebleWaveBrandHeader() {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            painter = painterResource(id = R.drawable.ic_music_note),
-            contentDescription = "TrebleWave Logo",
-            tint = cs.primary,
-            modifier = Modifier.size(30.dp)
-        )
+        if (isDark) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_music_note),
+                contentDescription = "TrebleWave Logo",
+                tint = Color.White,
+                modifier = Modifier.size(30.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF111111)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_music_note),
+                    contentDescription = "TrebleWave Logo",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = "TrebleWave",
@@ -1154,12 +1177,14 @@ private fun TopPickSongCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
     Column(
         modifier = Modifier
             .width(132.dp)
+            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, cardBounds) } },
                 onClick = onClick
             )
     ) {
@@ -1218,12 +1243,14 @@ private fun FavouriteArtistCircleItem(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
     Column(
         modifier = Modifier
             .width(104.dp)
+            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, cardBounds) } },
                 onClick = onClick
             ),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1256,12 +1283,14 @@ private fun HomeAlbumCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
     Column(
         modifier = Modifier
             .width(132.dp)
+            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
                 onClick = onClick
             )
     ) {
@@ -1300,12 +1329,14 @@ private fun HomePlaylistCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
     Column(
         modifier = Modifier
             .width(132.dp)
+            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, cardBounds) } },
                 onClick = onClick
             )
     ) {

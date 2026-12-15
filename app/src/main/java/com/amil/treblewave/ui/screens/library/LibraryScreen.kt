@@ -683,7 +683,8 @@ private fun LibraryMainContent(
     val searchFocusRequester = remember { FocusRequester() }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = uiState.isLibrarySearchOpen) {
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = uiState.isLibrarySearchOpen && !isNowPlayingExpanded) {
         onCloseSearchClick()
     }
 
@@ -1325,7 +1326,7 @@ private fun LibraryMainContent(
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.ArrowBack,
                                     contentDescription = "Close search",
-                                    tint = cs.onSurface,
+                                    tint = if (isDarkLib) Color.White else Color(0xFF111111),
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -1714,6 +1715,7 @@ private fun LibraryMainContent(
                             maxWidth = 250.dp,
                             maxHeight = 300.dp
                         ) {
+                            val sortMenuItemColor = if (isDarkLib) Color.White else Color.Black
                             LibrarySortOrder.entries.forEach { option ->
                                 val isActive = option == sortOrder
                                 DropdownMenuItem(
@@ -1722,7 +1724,7 @@ private fun LibraryMainContent(
                                             text = sortOptionLabel(option),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isActive) cs.primary else cs.onSurface
+                                            color = sortMenuItemColor
                                         )
                                     },
                                     trailingIcon = if (isActive) {
@@ -1730,7 +1732,7 @@ private fun LibraryMainContent(
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Check,
                                                 contentDescription = "Selected",
-                                                tint = cs.primary,
+                                                tint = sortMenuItemColor,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -1929,20 +1931,20 @@ private fun LibraryContentView(
                     onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
                     onOpenArtist = onOpenArtist,
                     onPlayTrack = onPlayTrack,
-                    onOpenTrackMenu = { track -> contextMenu?.onOpenTrackMenu?.invoke(track) },
-                    onOpenCollectionMenu = { pl, tracks ->
+                    onOpenTrackMenu = { track, anchor -> contextMenu?.openTrack(track, anchor) },
+                    onOpenCollectionMenu = { pl, tracks, anchor ->
                         val isPinEligiblePlaylist = !pl.isAlbum &&
                             !pl.playlistId.startsWith("DL_ARTIST_") &&
                             !pl.playlistId.startsWith("DL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ARTIST_")
                         if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                            contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
+                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
                         } else {
-                            contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks)
+                            contextMenu?.openCollection(pl, tracks, anchor)
                         }
                     },
-                    onOpenArtistMenu = { artist -> contextMenu?.onOpenArtistMenu?.invoke(artist) }
+                    onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
                 )
             }
         }
@@ -1993,19 +1995,19 @@ private fun LibraryContentView(
                     onPlayTrack = onPlayTrack,
                     onToggleLike = onToggleLike,
                     onToggleDownload = onToggleDownload,
-                    onOpenCollectionMenu = { pl, tracks ->
+                    onOpenCollectionMenu = { pl, tracks, anchor ->
                         val isPinEligiblePlaylist = !pl.isAlbum &&
                             !pl.playlistId.startsWith("DL_ARTIST_") &&
                             !pl.playlistId.startsWith("DL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ARTIST_")
                         if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                            contextMenu.onOpenLibraryCollectionMenu.invoke(pl, tracks, inDownloadsContext)
+                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
                         } else {
-                            contextMenu?.onOpenCollectionMenu?.invoke(pl, tracks)
+                            contextMenu?.openCollection(pl, tracks, anchor)
                         }
                     },
-                    onOpenArtistMenu = { artist -> contextMenu?.onOpenArtistMenu?.invoke(artist) }
+                    onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
                 )
             }
         }
@@ -2065,21 +2067,23 @@ private fun LibraryGridCard(
     onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
     onOpenArtist: (ArtistItem) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
-    onOpenTrackMenu: (Track) -> Unit,
-    onOpenCollectionMenu: (Playlist, List<Track>?) -> Unit,
-    onOpenArtistMenu: (ArtistItem) -> Unit
+    onOpenTrackMenu: (Track, androidx.compose.ui.geometry.Rect?) -> Unit,
+    onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?) -> Unit,
+    onOpenArtistMenu: (ArtistItem, androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
 
     when (entry) {
         is LibraryEntry.ArtistEntry -> {
+            var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                     .pressableLongClickable(
                         pressedScale = 0.96f,
-                        onLongClick = { onOpenArtistMenu(entry.artist) },
+                        onLongClick = { onOpenArtistMenu(entry.artist, cardBounds) },
                         onClick = { onOpenArtist(entry.artist) }
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2132,12 +2136,14 @@ private fun LibraryGridCard(
                     isAlbum = false
                 )
             }
+            var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                     .pressableLongClickable(
                         pressedScale = 0.96f,
-                        onLongClick = { onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks) },
+                        onLongClick = { onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, cardBounds) },
                         onClick = { onOpenVirtualDownloadCollection(virtualPlaylist, entry.offlineTracks) }
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2198,8 +2204,8 @@ private fun LibraryGridCard(
                 isHighlighted = false,
                 isPinned = isPinned,
                 onClick = { onOpenPlaylist(pl) },
-                onLongClick = {
-                    onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() })
+                onLongClick = { anchor ->
+                    onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
                 }
             )
         }
@@ -2222,8 +2228,8 @@ private fun LibraryGridCard(
                 placeholderIcon = MaterialSymbolsRounded.Album,
                 isHighlighted = false,
                 onClick = { onOpenPlaylist(alb) },
-                onLongClick = {
-                    onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() })
+                onLongClick = { anchor ->
+                    onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
                 }
             )
         }
@@ -2242,7 +2248,7 @@ private fun LibraryGridCard(
                 isHighlighted = false,
                 isPinned = isPinned,
                 onClick = { onOpenVirtualDownloadCollection(col, entry.offlineTracks) },
-                onLongClick = { onOpenCollectionMenu(col, entry.offlineTracks) }
+                onLongClick = { anchor -> onOpenCollectionMenu(col, entry.offlineTracks, anchor) }
             )
         }
 
@@ -2257,7 +2263,7 @@ private fun LibraryGridCard(
                 placeholderIcon = MaterialSymbolsRounded.MusicNote,
                 isHighlighted = isCurrent,
                 onClick = { onPlayTrack(track, entry.queue) },
-                onLongClick = { onOpenTrackMenu(track) }
+                onLongClick = { anchor -> onOpenTrackMenu(track, anchor) }
             )
         }
     }
@@ -2273,15 +2279,17 @@ private fun SquareLibraryGridCard(
     isHighlighted: Boolean,
     isPinned: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: (androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = onLongClick,
+                onLongClick = { onLongClick(cardBounds) },
                 onClick = onClick
             )
     ) {
@@ -2366,8 +2374,8 @@ private fun LibraryListRow(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
-    onOpenCollectionMenu: (Playlist, List<Track>?) -> Unit,
-    onOpenArtistMenu: (ArtistItem) -> Unit
+    onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?) -> Unit,
+    onOpenArtistMenu: (ArtistItem, androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
@@ -2388,8 +2396,8 @@ private fun LibraryListRow(
 
         is LibraryEntry.PlaylistEntry -> {
             val pl = entry.playlist
-            val openMenu = {
-                onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() })
+            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
             }
             val subText = buildList {
                 add(strings.labelPlaylist)
@@ -2422,8 +2430,8 @@ private fun LibraryListRow(
 
         is LibraryEntry.AlbumEntry -> {
             val alb = entry.album
-            val openMenu = {
-                onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() })
+            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
             }
             val subText = buildList {
                 add(strings.labelAlbum)
@@ -2455,7 +2463,9 @@ private fun LibraryListRow(
 
         is LibraryEntry.DownloadedCollectionEntry -> {
             val col = entry.collection
-            val openMenu = { onOpenCollectionMenu(col, entry.offlineTracks) }
+            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(col, entry.offlineTracks, anchor)
+            }
             val subText = "${if (entry.isAlbum) strings.labelAlbum else strings.labelPlaylist} • ${entry.offlineTracks.size} ${strings.labelSongsUnit}"
 
             CollectionListRow(
@@ -2477,7 +2487,9 @@ private fun LibraryListRow(
 
         is LibraryEntry.ArtistEntry -> {
             val artist = entry.artist
-            val openMenu = { onOpenArtistMenu(artist) }
+            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenArtistMenu(artist, anchor)
+            }
             val formattedSubs = remember(artist.subtitle, strings.labelArtist) {
                 InnerTubeParser.formatSubscriberCount(artist.subtitle) ?: strings.labelArtist
             }
@@ -2508,7 +2520,9 @@ private fun LibraryListRow(
                     isAlbum = false
                 )
             }
-            val openMenu = { onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks) }
+            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, anchor)
+            }
             CollectionListRow(
                 artworkVideoId = entry.offlineTracks.firstOrNull()?.videoId,
                 artworkUrl = entry.thumbnailUrl,
@@ -2540,17 +2554,18 @@ private fun CollectionListRow(
     downloadPercent: Int,
     hasOfflineTracks: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onMoreClick: () -> Unit
+    onLongClick: (androidx.compose.ui.geometry.Rect?) -> Unit,
+    onMoreClick: (androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
+    var moreAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = onLongClick,
+                onLongClick = { onLongClick(moreAnchorBounds) },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -2621,8 +2636,10 @@ private fun CollectionListRow(
             )
         }
         IconButton(
-            onClick = onMoreClick,
-            modifier = Modifier.size(38.dp)
+            onClick = { onMoreClick(moreAnchorBounds) },
+            modifier = Modifier
+                .size(38.dp)
+                .onGloballyPositioned { moreAnchorBounds = it.boundsInWindow() }
         ) {
             Icon(
                 imageVector = MaterialSymbolsRounded.MoreVert,

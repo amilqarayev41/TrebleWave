@@ -169,7 +169,8 @@ fun SpotifyTransferScreen(
         }
     }
 
-    BackHandler {
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = !isNowPlayingExpanded) {
         if (showSpotifyLoginWebView) {
             showSpotifyLoginWebView = false
         } else {
@@ -588,7 +589,7 @@ fun SpotifyTransferScreen(
                     Icon(
                         imageVector = MaterialSymbolsRounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = cs.onSurface,
+                        tint = if (transferDark) Color.White else Color(0xFF111111),
                         modifier = Modifier.size(22.dp)
                     )
                 }

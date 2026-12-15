@@ -157,12 +157,14 @@ import com.amil.treblewave.ui.screens.search.SearchViewModel
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Rect
 import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LiquidGlassMenuHostOverlay
 import com.amil.treblewave.ui.theme.LiquidGlassMenuOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalLiquidGlassMenuOverlay
@@ -263,6 +265,7 @@ fun YtmNavHost(
     var contextMenuCollection by remember { mutableStateOf<Pair<Playlist, List<Track>?>?>(null) }
     var contextMenuCollectionPinContext by remember { mutableStateOf<Boolean?>(null) } // null = not from Library, false = Playlists, true = Downloads
     var contextMenuArtist by remember { mutableStateOf<ArtistItem?>(null) }
+    var contextMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
@@ -611,13 +614,21 @@ fun YtmNavHost(
 
     val itemContextMenuHandler = remember {
         ItemContextMenuHandler(
-            onOpenTrackMenu = { track -> contextMenuTrack = track },
-            onOpenCollectionMenu = { collection, knownTracks ->
+            onOpenTrackMenu = { track, anchor ->
+                contextMenuAnchorBounds = anchor
+                contextMenuTrack = track
+            },
+            onOpenCollectionMenu = { collection, knownTracks, anchor ->
+                contextMenuAnchorBounds = anchor
                 contextMenuCollectionPinContext = null
                 contextMenuCollection = collection to knownTracks
             },
-            onOpenArtistMenu = { artist -> contextMenuArtist = artist },
-            onOpenLibraryCollectionMenu = { collection, knownTracks, inDownloads ->
+            onOpenArtistMenu = { artist, anchor ->
+                contextMenuAnchorBounds = anchor
+                contextMenuArtist = artist
+            },
+            onOpenLibraryCollectionMenu = { collection, knownTracks, inDownloads, anchor ->
+                contextMenuAnchorBounds = anchor
                 contextMenuCollectionPinContext = inDownloads
                 contextMenuCollection = collection to knownTracks
             }
@@ -762,7 +773,8 @@ fun YtmNavHost(
                     onShareTrack = {
                         contextMenuTrack = null
                         trackActionHandler.onShareTrack(liveTrack)
-                    }
+                    },
+                    anchorBoundsInWindow = contextMenuAnchorBounds
                 )
             }
 
@@ -901,7 +913,8 @@ fun YtmNavHost(
                             contextMenuCollectionPinContext = null
                             deleteCollectionTarget = collection
                         }
-                    } else null
+                    } else null,
+                    anchorBoundsInWindow = contextMenuAnchorBounds
                 )
             }
 
@@ -988,7 +1001,8 @@ fun YtmNavHost(
                             putExtra(Intent.EXTRA_TEXT, "${artist.name}\n$shareUrl")
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share artist"))
-                    }
+                    },
+                    anchorBoundsInWindow = contextMenuAnchorBounds
                 )
             }
 
@@ -1135,98 +1149,107 @@ fun YtmNavHost(
                         }
                     }
                 }
+                val isNowPlayingExpanded by remember(playerAnchoredState) {
+                    derivedStateOf {
+                        expansionProgress > 0.02f || playerAnchoredState.targetValue == PlayerSheetAnchor.Expanded
+                    }
+                }
 
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .captureLiquidGlassBackdrop(
-                            state = liquidGlassBackdrop,
-                            enabled = userSettings.liquidGlassEnabled
-                        ),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
-                ) { _ ->
-                    NavHost(
-                        navController = navController,
-                        startDestination = Screen.HOME.route,
-                        enterTransition = {
-                            if (reducedMotion) {
-                                fadeIn(animationSpec = tween(durationMillis = 0))
-                            } else {
-                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
-                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
-                                val dir = if (toIdx >= fromIdx) 1 else -1
-                                slideInHorizontally(
-                                    initialOffsetX = { dir * tabSlideOffsetPx },
-                                    animationSpec = TrebleMotion.spatialFast(false)
-                                ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                CompositionLocalProvider(
+                    LocalIsNowPlayingExpanded provides isNowPlayingExpanded
+                ) {
+                    Scaffold(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .captureLiquidGlassBackdrop(
+                                state = liquidGlassBackdrop,
+                                enabled = userSettings.liquidGlassEnabled
+                            ),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                    ) { _ ->
+                        NavHost(
+                            navController = navController,
+                            startDestination = Screen.HOME.route,
+                            enterTransition = {
+                                if (reducedMotion) {
+                                    fadeIn(animationSpec = tween(durationMillis = 0))
+                                } else {
+                                    val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                    val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                    val dir = if (toIdx >= fromIdx) 1 else -1
+                                    slideInHorizontally(
+                                        initialOffsetX = { dir * tabSlideOffsetPx },
+                                        animationSpec = TrebleMotion.spatialFast(false)
+                                    ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                                }
+                            },
+                            exitTransition = {
+                                if (reducedMotion) {
+                                    fadeOut(animationSpec = tween(durationMillis = 0))
+                                } else {
+                                    val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                    val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                    val dir = if (toIdx >= fromIdx) 1 else -1
+                                    slideOutHorizontally(
+                                        targetOffsetX = { -dir * tabSlideOffsetPx },
+                                        animationSpec = TrebleMotion.spatialFast(false)
+                                    ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                                }
+                            },
+                            popEnterTransition = {
+                                if (reducedMotion) {
+                                    fadeIn(animationSpec = tween(durationMillis = 0))
+                                } else {
+                                    val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                    val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                    val dir = if (toIdx >= fromIdx) 1 else -1
+                                    slideInHorizontally(
+                                        initialOffsetX = { dir * tabSlideOffsetPx },
+                                        animationSpec = TrebleMotion.spatialFast(false)
+                                    ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                                }
+                            },
+                            popExitTransition = {
+                                if (reducedMotion) {
+                                    fadeOut(animationSpec = tween(durationMillis = 0))
+                                } else {
+                                    val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
+                                    val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
+                                    val dir = if (toIdx >= fromIdx) 1 else -1
+                                    slideOutHorizontally(
+                                        targetOffsetX = { -dir * tabSlideOffsetPx },
+                                        animationSpec = TrebleMotion.spatialFast(false)
+                                    ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            composable(Screen.HOME.route) {
+                                HomeScreen(
+                                    viewModel = homeViewModel,
+                                    retapTrigger = homeRetapTrigger
+                                )
                             }
-                        },
-                        exitTransition = {
-                            if (reducedMotion) {
-                                fadeOut(animationSpec = tween(durationMillis = 0))
-                            } else {
-                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
-                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
-                                val dir = if (toIdx >= fromIdx) 1 else -1
-                                slideOutHorizontally(
-                                    targetOffsetX = { -dir * tabSlideOffsetPx },
-                                    animationSpec = TrebleMotion.spatialFast(false)
-                                ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                            composable(Screen.SEARCH.route) {
+                                SearchScreen(
+                                    viewModel = searchViewModel,
+                                    retapTrigger = searchRetapTrigger
+                                )
                             }
-                        },
-                        popEnterTransition = {
-                            if (reducedMotion) {
-                                fadeIn(animationSpec = tween(durationMillis = 0))
-                            } else {
-                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
-                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
-                                val dir = if (toIdx >= fromIdx) 1 else -1
-                                slideInHorizontally(
-                                    initialOffsetX = { dir * tabSlideOffsetPx },
-                                    animationSpec = TrebleMotion.spatialFast(false)
-                                ) + fadeIn(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS))
+                            composable(Screen.LIBRARY.route) {
+                                LibraryScreen(
+                                    viewModel = libraryViewModel,
+                                    onNavigateToAccount = { navigateToTab(Screen.PROFILE) },
+                                    retapTrigger = libraryRetapTrigger
+                                )
                             }
-                        },
-                        popExitTransition = {
-                            if (reducedMotion) {
-                                fadeOut(animationSpec = tween(durationMillis = 0))
-                            } else {
-                                val fromIdx = Screen.entries.indexOfFirst { it.route == initialState.destination.route }
-                                val toIdx = Screen.entries.indexOfFirst { it.route == targetState.destination.route }
-                                val dir = if (toIdx >= fromIdx) 1 else -1
-                                slideOutHorizontally(
-                                    targetOffsetX = { -dir * tabSlideOffsetPx },
-                                    animationSpec = TrebleMotion.spatialFast(false)
-                                ) + fadeOut(animationSpec = tween(durationMillis = TrebleMotion.TAB_FADE_MS - 30))
+                            composable(Screen.PROFILE.route) {
+                                ProfileSettingsScreen(
+                                    appContainer = appContainer,
+                                    retapTrigger = profileRetapTrigger
+                                )
                             }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        composable(Screen.HOME.route) {
-                            HomeScreen(
-                                viewModel = homeViewModel,
-                                retapTrigger = homeRetapTrigger
-                            )
-                        }
-                        composable(Screen.SEARCH.route) {
-                            SearchScreen(
-                                viewModel = searchViewModel,
-                                retapTrigger = searchRetapTrigger
-                            )
-                        }
-                        composable(Screen.LIBRARY.route) {
-                            LibraryScreen(
-                                viewModel = libraryViewModel,
-                                onNavigateToAccount = { navigateToTab(Screen.PROFILE) },
-                                retapTrigger = libraryRetapTrigger
-                            )
-                        }
-                        composable(Screen.PROFILE.route) {
-                            ProfileSettingsScreen(
-                                appContainer = appContainer,
-                                retapTrigger = profileRetapTrigger
-                            )
                         }
                     }
                 }
@@ -1706,9 +1729,11 @@ private fun LiquidGlassFloatingNavBar(
             modifier = Modifier
                 .fillMaxSize()
                 .shadow(
-                    elevation = if (isDark) 14.dp else 10.dp,
+                    elevation = if (isDark) 14.dp else 8.dp,
                     shape = barShape,
-                    clip = false
+                    clip = false,
+                    ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.07f),
+                    spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.12f)
                 )
                 .clip(barShape)
                 .then(barGestureModifier)
@@ -1731,12 +1756,12 @@ private fun LiquidGlassFloatingNavBar(
                             cornerRadius = 34.dp,
                             enabled = true,
                             strength = 1f,
-                            blurRadius = if (isDark) 8.dp else 5.5.dp,
+                            blurRadius = if (isDark) 8.dp else 7.5.dp,
                             bezelWidth = 18.dp,
                             refractionAmount = 15.dp,
                             dispersionAmount = 2.6.dp,
-                            tintAlpha = if (isDark) 0.62f else 0.34f,
-                            vibrancy = if (isDark) 1.15f else 1.24f
+                            tintAlpha = if (isDark) 0.62f else 0.56f,
+                            vibrancy = if (isDark) 1.15f else 1.12f
                         )
                     } else {
                         Modifier
@@ -1841,9 +1866,15 @@ private fun LiquidGlassFloatingNavBar(
                         scaleY = lensScaleY
                     }
                     .shadow(
-                        elevation = if (isDraggingLens) 10.dp else 4.dp,
+                        elevation = if (isDark) {
+                            if (isDraggingLens) 10.dp else 4.dp
+                        } else {
+                            if (isDraggingLens) 6.dp else 2.dp
+                        },
                         shape = lensShape,
-                        clip = false
+                        clip = false,
+                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.06f),
+                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.10f)
                     )
                     .clip(lensShape)
                     .liquidGlassLensDroplet(

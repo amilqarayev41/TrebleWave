@@ -1,9 +1,15 @@
 package com.amil.treblewave.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,19 +34,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +71,8 @@ import com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 data class TrackActionHandler(
     val onPlayNext: (Track) -> Unit,
@@ -375,6 +392,7 @@ fun TrackOptionsBottomSheet(
     track: Track,
     effectiveDownloadState: DownloadState,
     downloadProgress: TrackDownloadProgress?,
+    anchorBoundsInWindow: Rect? = null,
     onDismiss: () -> Unit,
     onPlayClick: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
@@ -392,9 +410,10 @@ fun TrackOptionsBottomSheet(
 ) {
     LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
+        anchorBoundsInWindow = anchorBoundsInWindow,
         alignment = Alignment.Center,
-        minWidth = 264.dp,
-        maxWidth = 316.dp
+        minWidth = 248.dp,
+        maxWidth = 304.dp
     ) {
         Column(
             modifier = Modifier
@@ -445,6 +464,8 @@ private fun TrackOptionsDropdownItems(
     onShareTrack: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val dropdownItemColor = if (isDark) Color.White else Color.Black
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
 
     Row(
@@ -466,7 +487,7 @@ private fun TrackOptionsDropdownItems(
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall,
-                color = cs.onSurface,
+                color = dropdownItemColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -498,6 +519,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.PlayArrow,
             label = strings.actionPlay,
+            tint = dropdownItemColor,
             onClick = onPlayClick
         )
     }
@@ -506,6 +528,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.PlaylistPlay,
             label = strings.menuPlayNext,
+            tint = dropdownItemColor,
             onClick = onPlayNext
         )
     }
@@ -514,6 +537,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.QueueMusic,
             label = strings.menuAddToQueue,
+            tint = dropdownItemColor,
             onClick = onAddToQueue
         )
     }
@@ -522,6 +546,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Radio,
             label = strings.menuStartRadio,
+            tint = dropdownItemColor,
             onClick = onStartRadio
         )
     }
@@ -530,7 +555,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = if (track.isLiked) MaterialSymbolsRounded.FavoriteFilled else MaterialSymbolsRounded.Favorite,
             label = if (track.isLiked) strings.menuRemoveFromLiked else strings.menuAddToLiked,
-            tint = if (track.isLiked) cs.primary else cs.onSurface,
+            tint = dropdownItemColor,
             onClick = onToggleLike
         )
     }
@@ -539,6 +564,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.PlaylistAdd,
             label = strings.menuAddToPlaylist,
+            tint = dropdownItemColor,
             onClick = onAddToPlaylist
         )
     }
@@ -547,7 +573,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Delete,
             label = strings.menuRemoveFromPlaylist,
-            tint = cs.error,
+            tint = dropdownItemColor,
             onClick = onRemoveFromPlaylist
         )
     }
@@ -569,7 +595,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = downloadIcon,
             label = downloadLabel,
-            tint = if (effectiveDownloadState == DownloadState.DOWNLOADED) cs.primary else cs.onSurface,
+            tint = dropdownItemColor,
             onClick = onToggleDownload
         )
     }
@@ -583,6 +609,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Bedtime,
             label = timerText,
+            tint = dropdownItemColor,
             onClick = onSleepTimerClick
         )
     }
@@ -591,6 +618,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Person,
             label = strings.menuGoToArtist,
+            tint = dropdownItemColor,
             onClick = onGoToArtist
         )
     }
@@ -599,6 +627,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Album,
             label = strings.menuGoToAlbum,
+            tint = dropdownItemColor,
             onClick = onGoToAlbum
         )
     }
@@ -607,6 +636,7 @@ private fun TrackOptionsDropdownItems(
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Share,
             label = strings.menuShare,
+            tint = dropdownItemColor,
             onClick = onShareTrack
         )
     }
@@ -616,7 +646,7 @@ private fun TrackOptionsDropdownItems(
 private fun TrackDropdownRow(
     icon: ImageVector,
     label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color = if (LocalIsDarkTheme.current) Color.White else Color.Black,
     onClick: () -> Unit
 ) {
     DropdownMenuItem(
@@ -639,4 +669,267 @@ private fun TrackDropdownRow(
         },
         onClick = onClick
     )
+}
+
+/**
+ * Smooth axis-locked horizontal swipe wrapper for track rows inside Playlists and Albums:
+ * - Swiping right triggers [onSwipeRight] (e.g. Play next) and springs back cleanly
+ * - Swiping left triggers [onSwipeLeft] (Remove from user-owned playlist with smooth off-screen exit
+ *   when [swipeLeftIsRemove] is true, or Add to playlist with spring-back when false)
+ */
+@Composable
+fun SwipeableTrackRow(
+    itemKey: Any,
+    onSwipeRight: (() -> Unit)? = null,
+    onSwipeLeft: (() -> Unit)? = null,
+    swipeLeftIsRemove: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val reducedMotion = com.amil.treblewave.ui.motion.LocalReducedMotion.current
+
+    val offsetX = remember(itemKey) { Animatable(0f) }
+    val rowAlpha = remember(itemKey) { Animatable(1f) }
+    var rowWidthPx by remember { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
+    var isDismissing by remember(itemKey) { mutableStateOf(false) }
+
+    val triggerThresholdPx = with(density) { 82.dp.toPx() }
+    val maxSwipePx = with(density) { 136.dp.toPx() }
+    val latestOnSwipeRight by rememberUpdatedState(onSwipeRight)
+    val latestOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
+    val latestLeftIsRemove by rememberUpdatedState(swipeLeftIsRemove)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { sz ->
+                if (sz.width > 0) rowWidthPx = sz.width.toFloat()
+            }
+            .graphicsLayer { alpha = rowAlpha.value }
+            .pointerInput(itemKey, onSwipeRight != null, onSwipeLeft != null) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (isDismissing) return@awaitEachGesture
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedHorizontal = false
+                    var ignored = false
+                    var crossedThreshold = false
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+
+                            if (!change.pressed) {
+                                if (lockedHorizontal) {
+                                    val finalOffset = offsetX.value
+                                    when {
+                                        finalOffset >= triggerThresholdPx && latestOnSwipeRight != null -> {
+                                            latestOnSwipeRight?.invoke()
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.78f,
+                                                        stiffness = 440f
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        finalOffset <= -triggerThresholdPx && latestOnSwipeLeft != null -> {
+                                            if (latestLeftIsRemove) {
+                                                isDismissing = true
+                                                scope.launch {
+                                                    val dur = if (reducedMotion) 0 else 190
+                                                    launch {
+                                                        rowAlpha.animateTo(0f, tween(dur))
+                                                    }
+                                                    offsetX.animateTo(
+                                                        targetValue = -rowWidthPx,
+                                                        animationSpec = tween(
+                                                            durationMillis = dur,
+                                                            easing = FastOutSlowInEasing
+                                                        )
+                                                    )
+                                                    latestOnSwipeLeft?.invoke()
+                                                }
+                                            } else {
+                                                latestOnSwipeLeft?.invoke()
+                                                scope.launch {
+                                                    offsetX.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.78f,
+                                                            stiffness = 440f
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.80f,
+                                                        stiffness = 460f
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                break
+                            }
+
+                            val delta = change.positionChange()
+                            if (delta == Offset.Zero) continue
+
+                            if (!lockedHorizontal && !ignored) {
+                                if (change.isConsumed) {
+                                    ignored = true
+                                    continue
+                                }
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                val absDx = abs(totalDx)
+                                val absDy = abs(totalDy)
+                                if (absDx > touchSlop || absDy > touchSlop) {
+                                    val canRight = totalDx > 0f && latestOnSwipeRight != null
+                                    val canLeft = totalDx < 0f && latestOnSwipeLeft != null
+                                    if (absDx > absDy * 1.25f && (canRight || canLeft)) {
+                                        lockedHorizontal = true
+                                        change.consume()
+                                    } else {
+                                        ignored = true
+                                    }
+                                }
+                            } else if (lockedHorizontal) {
+                                change.consume()
+                                val current = offsetX.value
+                                val minX = if (latestOnSwipeLeft != null) -maxSwipePx else 0f
+                                val maxX = if (latestOnSwipeRight != null) maxSwipePx else 0f
+                                val proposed = current + delta.x
+                                val resistance = if (abs(proposed) > triggerThresholdPx) 0.38f else 1f
+                                val next = (current + delta.x * resistance).coerceIn(minX, maxX)
+                                val nowCrossed = abs(next) >= triggerThresholdPx
+                                if (nowCrossed && !crossedThreshold) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                crossedThreshold = nowCrossed
+                                scope.launch { offsetX.snapTo(next) }
+                            }
+                        }
+                    } finally {
+                        if (lockedHorizontal && !isDismissing && offsetX.value != 0f) {
+                            scope.launch {
+                                offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.80f,
+                                        stiffness = 460f
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        val currentOffset = offsetX.value
+        if (abs(currentOffset) > 1f) {
+            val isRight = currentOffset > 0f
+            val progress = (abs(currentOffset) / triggerThresholdPx).coerceIn(0f, 1f)
+            val actionBg = when {
+                isRight -> cs.primaryContainer.copy(alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f))
+                swipeLeftIsRemove -> cs.errorContainer.copy(alpha = (0.40f + 0.60f * progress).coerceIn(0f, 1f))
+                else -> cs.secondaryContainer.copy(alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f))
+            }
+            val actionTint = when {
+                isRight -> cs.onPrimaryContainer
+                swipeLeftIsRemove -> cs.onErrorContainer
+                else -> cs.onSecondaryContainer
+            }
+            val actionIcon = when {
+                isRight -> MaterialSymbolsRounded.PlaylistPlay
+                swipeLeftIsRemove -> MaterialSymbolsRounded.Delete
+                else -> MaterialSymbolsRounded.PlaylistAdd
+            }
+            val actionLabel = when {
+                isRight -> strings.menuPlayNext
+                swipeLeftIsRemove -> strings.actionDelete
+                else -> strings.menuAddToPlaylist
+            }
+            val iconScale = 0.76f + 0.28f * progress
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(actionBg)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                        alpha = (progress * 1.25f).coerceIn(0f, 1f)
+                    }
+                ) {
+                    if (isRight) {
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = actionLabel,
+                            tint = actionTint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = actionTint,
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = actionTint,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = actionLabel,
+                            tint = actionTint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = currentOffset
+                }
+        ) {
+            content()
+        }
+    }
 }

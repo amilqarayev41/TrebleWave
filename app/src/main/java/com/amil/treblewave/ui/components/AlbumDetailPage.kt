@@ -193,7 +193,8 @@ fun AlbumDetailPage(
         keyboardController?.hide()
     }
 
-    PredictiveBackHandler { backEvents ->
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    PredictiveBackHandler(enabled = !isNowPlayingExpanded) { backEvents ->
         try {
             backEvents.collect { event ->
                 predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
@@ -603,7 +604,11 @@ fun AlbumDetailPage(
                                             .background(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
-                                                        0.0f to Color.Black.copy(alpha = 0.34f),
+                                                        0.0f to if (isDarkTheme) {
+                                                            Color.Black.copy(alpha = 0.34f)
+                                                        } else {
+                                                            cs.background.copy(alpha = 0.42f)
+                                                        },
                                                         1.0f to Color.Transparent
                                                     )
                                                 )
@@ -1084,6 +1089,7 @@ fun AlbumDetailPage(
                                                     maxWidth = 254.dp,
                                                     maxHeight = 280.dp
                                                 ) {
+                                                    val sortMenuItemColor = if (isDarkTheme) Color.White else Color.Black
                                                     val sortOptions = listOf(
                                                         PlaylistTrackSortOrder.DEFAULT,
                                                         PlaylistTrackSortOrder.RECENTLY_ADDED,
@@ -1097,7 +1103,7 @@ fun AlbumDetailPage(
                                                                 Text(
                                                                     text = option.localizedLabel(strings),
                                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                                    color = if (selected) cs.primary else cs.onSurface
+                                                                    color = sortMenuItemColor
                                                                 )
                                                             },
                                                             trailingIcon = if (selected) {
@@ -1105,7 +1111,7 @@ fun AlbumDetailPage(
                                                                     Icon(
                                                                         imageVector = MaterialSymbolsRounded.Check,
                                                                         contentDescription = null,
-                                                                        tint = cs.primary,
+                                                                        tint = sortMenuItemColor,
                                                                         modifier = Modifier.size(18.dp)
                                                                     )
                                                                 }
@@ -1182,7 +1188,10 @@ fun AlbumDetailPage(
                         }
                     }
 
-                    // 3. Divider-free track list
+                    // 3. Divider-free track list with smooth swipe actions:
+                    //    - Swipe Right -> Play next
+                    //    - Swipe Left -> Remove from user-owned playlist (with smooth exit & gap fill),
+                    //                    or Add to playlist on albums & other people's playlists
                     if (displayedTracks.isEmpty()) {
                         item(key = "empty_collection_tracks") {
                             Box(
@@ -1211,31 +1220,51 @@ fun AlbumDetailPage(
                                 "collection_track_${track.videoId}_$occ" to track
                             }
                         }
+                        val trackActionHandler = LocalTrackActionHandler.current
+                        val canSwipeRemove = isPlaylist && onRemoveTrackFromPlaylist != null
                         itemsIndexed(
                             items = keyedTracks,
                             key = { _, entry -> entry.first },
                             contentType = { _, _ -> "track_row" }
                         ) { index, entry ->
                             val track = entry.second
-                            TrackListItem(
-                                track = track,
-                                trackNumber = if (isPlaylist) null else index + 1,
-                                isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                showDivider = false,
-                                onTrackClick = { clicked ->
-                                    dismissSearchKeyboardAndFocus()
-                                    onTrackClick(clicked, displayedTracks)
+                            SwipeableTrackRow(
+                                itemKey = entry.first,
+                                onSwipeRight = trackActionHandler?.let { handler ->
+                                    { handler.onPlayNext(track) }
                                 },
-                                onToggleLike = onToggleLike,
-                                onToggleDownload = onToggleDownload,
-                                onRemoveFromPlaylist = if (isPlaylist) onRemoveTrackFromPlaylist else null,
-                                downloadProgress = downloadProgressMap[track.videoId],
+                                onSwipeLeft = if (canSwipeRemove) {
+                                    { onRemoveTrackFromPlaylist?.invoke(track) }
+                                } else {
+                                    trackActionHandler?.let { handler ->
+                                        { handler.onAddToPlaylist(track) }
+                                    }
+                                },
+                                swipeLeftIsRemove = canSwipeRemove,
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(if (reducedMotion) 0 else 170),
-                                    placementSpec = TrebleMotion.spatialDefault(reducedMotion),
-                                    fadeOutSpec = tween(if (reducedMotion) 0 else 140)
+                                    placementSpec = androidx.compose.animation.core.spring(
+                                        dampingRatio = 0.86f,
+                                        stiffness = 380f
+                                    ),
+                                    fadeOutSpec = tween(if (reducedMotion) 0 else 160)
                                 )
-                            )
+                            ) {
+                                TrackListItem(
+                                    track = track,
+                                    trackNumber = if (isPlaylist) null else index + 1,
+                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                    showDivider = false,
+                                    onTrackClick = { clicked ->
+                                        dismissSearchKeyboardAndFocus()
+                                        onTrackClick(clicked, displayedTracks)
+                                    },
+                                    onToggleLike = onToggleLike,
+                                    onToggleDownload = onToggleDownload,
+                                    onRemoveFromPlaylist = if (isPlaylist) onRemoveTrackFromPlaylist else null,
+                                    downloadProgress = downloadProgressMap[track.videoId]
+                                )
+                            }
                         }
                     }
 
@@ -1272,10 +1301,11 @@ fun AlbumDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (liquidGlass) {
-            if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
+        val buttonIconTint = if (isDarkTheme) {
+            if (liquidGlass) Color.White else lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         } else {
-            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+            // Light mode: crisp high-contrast dark icon over light frosted glass pill
+            Color(0xFF111111)
         }
         val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay(
@@ -1283,7 +1313,7 @@ fun AlbumDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
-            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
+            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.88f,
             extraFadeHeight = 20.dp,
             blurRadius = 26.dp,
             blurStrength = effectiveBarBlurStrength,
@@ -1313,7 +1343,13 @@ fun AlbumDetailPage(
                             } else {
                                 Modifier
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                    .background(
+                                        if (isDarkTheme) {
+                                            Color.Black.copy(alpha = buttonBgAlpha)
+                                        } else {
+                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
+                                        }
+                                    )
                             }
                         )
                         .clickable {
@@ -1359,7 +1395,13 @@ fun AlbumDetailPage(
                             } else {
                                 Modifier
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                    .background(
+                                        if (isDarkTheme) {
+                                            Color.Black.copy(alpha = buttonBgAlpha)
+                                        } else {
+                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
+                                        }
+                                    )
                             }
                         )
                         .clickable { showOverflowMenu = true }
@@ -1374,7 +1416,8 @@ fun AlbumDetailPage(
             }
         }
 
-        // Localized in-window Liquid Glass 3-dot overflow menu (blur strictly scoped to menu card)
+        // Localized in-window Liquid Glass 3-dot overflow menu (monochrome White in dark, Black in light)
+        val overflowItemColor = if (isDarkTheme) Color.White else Color.Black
         com.amil.treblewave.ui.theme.LiquidGlassInWindowOverflowMenu(
             expanded = showOverflowMenu,
             onDismissRequest = { showOverflowMenu = false },
@@ -1382,12 +1425,12 @@ fun AlbumDetailPage(
         ) {
             if (isPlaylist && onAddTrackToPlaylist != null) {
                 DropdownMenuItem(
-                    text = { Text(strings.actionAddSong, color = cs.onSurface) },
+                    text = { Text(strings.actionAddSong, color = overflowItemColor) },
                     leadingIcon = {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Add,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -1402,14 +1445,14 @@ fun AlbumDetailPage(
                     text = {
                         Text(
                             text = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
-                            color = cs.onSurface
+                            color = overflowItemColor
                         )
                     },
                     leadingIcon = {
                         Icon(
                             imageVector = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -1423,12 +1466,12 @@ fun AlbumDetailPage(
                 val aId = albumPage!!.artistId!!
                 val aName = albumPage.artistName.ifBlank { strings.labelArtist }
                 DropdownMenuItem(
-                    text = { Text(strings.menuGoToArtist, color = cs.onSurface) },
+                    text = { Text(strings.menuGoToArtist, color = overflowItemColor) },
                     leadingIcon = {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Person,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -1440,12 +1483,12 @@ fun AlbumDetailPage(
             }
             if (canEditPlaylist) {
                 DropdownMenuItem(
-                    text = { Text("Edit playlist", color = cs.onSurface) },
+                    text = { Text("Edit playlist", color = overflowItemColor) },
                     leadingIcon = {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Edit,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -1461,14 +1504,14 @@ fun AlbumDetailPage(
                         text = {
                             Text(
                                 text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
-                                color = cs.error
+                                color = overflowItemColor
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.FileDownloadOff,
                                 contentDescription = null,
-                                tint = cs.error,
+                                tint = overflowItemColor,
                                 modifier = Modifier.size(20.dp)
                             )
                         },
@@ -1482,14 +1525,14 @@ fun AlbumDetailPage(
                         text = {
                             Text(
                                 text = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
-                                color = cs.onSurface
+                                color = overflowItemColor
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Download,
                                 contentDescription = null,
-                                tint = cs.onSurfaceVariant,
+                                tint = overflowItemColor,
                                 modifier = Modifier.size(20.dp)
                             )
                         },
@@ -1502,12 +1545,12 @@ fun AlbumDetailPage(
             }
             if (albumPage != null) {
                 DropdownMenuItem(
-                    text = { Text(strings.menuShare, color = cs.onSurface) },
+                    text = { Text(strings.menuShare, color = overflowItemColor) },
                     leadingIcon = {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Share,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -1519,12 +1562,12 @@ fun AlbumDetailPage(
             }
             if (isPlaylist && onDeletePlaylist != null) {
                 DropdownMenuItem(
-                    text = { Text(strings.actionDelete, color = cs.error) },
+                    text = { Text(strings.actionDelete, color = overflowItemColor) },
                     leadingIcon = {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Delete,
                             contentDescription = null,
-                            tint = cs.error,
+                            tint = overflowItemColor,
                             modifier = Modifier.size(20.dp)
                         )
                     },

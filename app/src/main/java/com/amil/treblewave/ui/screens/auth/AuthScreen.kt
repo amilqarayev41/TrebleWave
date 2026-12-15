@@ -263,7 +263,8 @@ internal fun WebViewLoginView(
     var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var hasCaptured by remember(initialUrl) { mutableStateOf(false) }
 
-    BackHandler(onBack = onDismiss)
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = !isNowPlayingExpanded, onBack = onDismiss)
 
     val cs = MaterialTheme.colorScheme
     Column(

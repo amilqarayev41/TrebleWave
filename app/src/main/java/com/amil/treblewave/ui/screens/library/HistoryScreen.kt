@@ -133,7 +133,8 @@ fun HistoryScreen(
         keyboardController?.hide()
     }
 
-    BackHandler {
+    val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = !isNowPlayingExpanded) {
         if (isSearchOpen) {
             closeSearch()
         } else {
@@ -399,7 +400,7 @@ fun HistoryScreen(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.ArrowBack,
                                 contentDescription = "Close search",
-                                tint = cs.onSurface,
+                                tint = if (isDarkHist) Color.White else Color(0xFF111111),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -515,7 +516,7 @@ fun HistoryScreen(
                             Icon(
                                 imageVector = MaterialSymbolsRounded.ArrowBack,
                                 contentDescription = "Back",
-                                tint = cs.onSurface,
+                                tint = if (isDarkHist) Color.White else Color(0xFF111111),
                                 modifier = Modifier.size(22.dp)
                             )
                         }

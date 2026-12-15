@@ -70,11 +70,37 @@ import com.amil.treblewave.ui.motion.pressScale
  * Global handler for long-press / 3-dot context menus across Home, Search, Library, and Detail screens.
  */
 data class ItemContextMenuHandler(
-    val onOpenTrackMenu: (Track) -> Unit,
-    val onOpenCollectionMenu: (Playlist, List<Track>?) -> Unit,
-    val onOpenArtistMenu: (ArtistItem) -> Unit,
-    val onOpenLibraryCollectionMenu: ((Playlist, List<Track>?, Boolean) -> Unit)? = null
-)
+    val onOpenTrackMenu: (Track, androidx.compose.ui.geometry.Rect?) -> Unit,
+    val onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?) -> Unit,
+    val onOpenArtistMenu: (ArtistItem, androidx.compose.ui.geometry.Rect?) -> Unit,
+    val onOpenLibraryCollectionMenu: ((Playlist, List<Track>?, Boolean, androidx.compose.ui.geometry.Rect?) -> Unit)? = null
+) {
+    fun openTrack(track: Track, anchorBounds: androidx.compose.ui.geometry.Rect? = null) =
+        onOpenTrackMenu(track, anchorBounds)
+
+    fun openCollection(
+        collection: Playlist,
+        knownTracks: List<Track>? = null,
+        anchorBounds: androidx.compose.ui.geometry.Rect? = null
+    ) = onOpenCollectionMenu(collection, knownTracks, anchorBounds)
+
+    fun openArtist(artist: ArtistItem, anchorBounds: androidx.compose.ui.geometry.Rect? = null) =
+        onOpenArtistMenu(artist, anchorBounds)
+
+    fun openLibraryCollection(
+        collection: Playlist,
+        knownTracks: List<Track>? = null,
+        inDownloads: Boolean = false,
+        anchorBounds: androidx.compose.ui.geometry.Rect? = null
+    ) {
+        val lib = onOpenLibraryCollectionMenu
+        if (lib != null) {
+            lib(collection, knownTracks, inDownloads, anchorBounds)
+        } else {
+            onOpenCollectionMenu(collection, knownTracks, anchorBounds)
+        }
+    }
+}
 
 val LocalItemContextMenuHandler = staticCompositionLocalOf<ItemContextMenuHandler?> { null }
 
@@ -113,6 +139,7 @@ fun CollectionOptionsBottomSheet(
     isSaved: Boolean,
     hasDownloadedTracks: Boolean,
     isPinned: Boolean = false,
+    anchorBoundsInWindow: androidx.compose.ui.geometry.Rect? = null,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onPlay: (() -> Unit)? = null,
@@ -126,6 +153,8 @@ fun CollectionOptionsBottomSheet(
     onDeletePlaylist: (() -> Unit)? = null
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val dropdownItemColor = if (isDark) Color.White else Color.Black
     val isAlbum = collection.isAlbum &&
         !collection.playlistId.startsWith("VL") &&
         !collection.playlistId.startsWith("PL") &&
@@ -133,8 +162,9 @@ fun CollectionOptionsBottomSheet(
 
     com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        minWidth = 260.dp,
-        maxWidth = 316.dp
+        anchorBoundsInWindow = anchorBoundsInWindow,
+        minWidth = 248.dp,
+        maxWidth = 304.dp
     ) {
         Column(
             modifier = Modifier
@@ -163,7 +193,7 @@ fun CollectionOptionsBottomSheet(
                     Text(
                         text = collection.title,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = dropdownItemColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -186,12 +216,14 @@ fun CollectionOptionsBottomSheet(
             ContextMenuActionRow(
                 icon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                 label = if (isAlbum) strings.menuOpenAlbum else strings.menuOpenPlaylist,
+                tint = dropdownItemColor,
                 onClick = onOpen
             )
             if (onPlay != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.PlayArrow,
                     label = strings.actionPlay,
+                    tint = dropdownItemColor,
                     onClick = onPlay
                 )
             }
@@ -199,6 +231,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Shuffle,
                     label = strings.actionShuffle,
+                    tint = dropdownItemColor,
                     onClick = onShuffle
                 )
             }
@@ -206,7 +239,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = if (isPinned) MaterialSymbolsRounded.KeepOff else MaterialSymbolsRounded.Keep,
                     label = if (isPinned) "Unpin playlist" else "Pin playlist",
-                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    tint = dropdownItemColor,
                     onClick = onTogglePin
                 )
             }
@@ -214,6 +247,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Download,
                     label = if (isAlbum) strings.menuDownloadAlbum else strings.menuDownloadPlaylist,
+                    tint = dropdownItemColor,
                     onClick = onDownloadAll
                 )
             }
@@ -221,7 +255,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.FileDownloadOff,
                     label = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = dropdownItemColor,
                     onClick = onDeleteDownloadedCollection
                 )
             }
@@ -229,6 +263,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
                     label = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
+                    tint = dropdownItemColor,
                     onClick = onToggleSave
                 )
             }
@@ -236,6 +271,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Edit,
                     label = "Edit playlist",
+                    tint = dropdownItemColor,
                     onClick = onRename
                 )
             }
@@ -243,6 +279,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Share,
                     label = strings.menuShare,
+                    tint = dropdownItemColor,
                     onClick = onShare
                 )
             }
@@ -250,7 +287,7 @@ fun CollectionOptionsBottomSheet(
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Delete,
                     label = strings.actionDelete,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = dropdownItemColor,
                     onClick = onDeletePlaylist
                 )
             }
@@ -262,16 +299,20 @@ fun CollectionOptionsBottomSheet(
 fun ArtistOptionsBottomSheet(
     artist: ArtistItem,
     isSubscribed: Boolean,
+    anchorBoundsInWindow: androidx.compose.ui.geometry.Rect? = null,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onToggleSubscribe: () -> Unit,
     onShare: () -> Unit
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    val isDark = com.amil.treblewave.ui.theme.LocalIsDarkTheme.current
+    val dropdownItemColor = if (isDark) Color.White else Color.Black
     com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
-        minWidth = 256.dp,
-        maxWidth = 312.dp
+        anchorBoundsInWindow = anchorBoundsInWindow,
+        minWidth = 248.dp,
+        maxWidth = 304.dp
     ) {
         Column(
             modifier = Modifier
@@ -300,7 +341,7 @@ fun ArtistOptionsBottomSheet(
                     Text(
                         text = artist.name,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = dropdownItemColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -322,16 +363,19 @@ fun ArtistOptionsBottomSheet(
             ContextMenuActionRow(
                 icon = MaterialSymbolsRounded.Person,
                 label = strings.menuGoToArtist,
+                tint = dropdownItemColor,
                 onClick = onOpen
             )
             ContextMenuActionRow(
                 icon = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
                 label = if (isSubscribed) strings.actionUnsubscribe else strings.actionSubscribe,
+                tint = dropdownItemColor,
                 onClick = onToggleSubscribe
             )
             ContextMenuActionRow(
                 icon = MaterialSymbolsRounded.Share,
                 label = strings.menuShare,
+                tint = dropdownItemColor,
                 onClick = onShare
             )
         }
@@ -342,7 +386,7 @@ fun ArtistOptionsBottomSheet(
 private fun ContextMenuActionRow(
     icon: ImageVector,
     label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color = if (com.amil.treblewave.ui.theme.LocalIsDarkTheme.current) Color.White else Color.Black,
     onClick: () -> Unit
 ) {
     DropdownMenuItem(

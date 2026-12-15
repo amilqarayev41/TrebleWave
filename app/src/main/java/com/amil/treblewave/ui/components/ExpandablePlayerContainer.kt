@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -15,11 +16,13 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -74,6 +77,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +91,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,6 +100,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -102,7 +108,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -118,6 +126,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.media3.common.Player
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.repository.TrackDownloadProgress
@@ -140,6 +149,7 @@ import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -395,6 +405,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showTrackOptionsSheet by remember { mutableStateOf(false) }
     var showAudioOutputSheet by remember { mutableStateOf(false) }
+    var trackMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
 
     // Return to main PLAYER tab automatically after fully collapsing
     LaunchedEffect(anchoredState.currentValue) {
@@ -513,7 +524,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
-    // Predictive Back / Android Back: closes open modal or sub-tab first, then smoothly collapses 1f -> 0f
+    // Predictive Back / Android Back: compose conditionally inside `if (isBackEnabled)` so
+    // the callback ALWAYS registers at the top of Android's LIFO OnBackPressedDispatcher
+    // ahead of deeper screen BackHandlers (Artist/Album/Settings/Equalizer).
     val isBackEnabled by remember(anchoredState, showSleepTimerSheet, showTrackOptionsSheet, showAudioOutputSheet) {
         derivedStateOf {
             showSleepTimerSheet ||
@@ -525,31 +538,33 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
-    PredictiveBackHandler(enabled = isBackEnabled) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                predictiveBackProgress = if (
-                    selectedTab == NowPlayingTab.PLAYER &&
-                    !showSleepTimerSheet &&
-                    !showTrackOptionsSheet &&
-                    !showAudioOutputSheet &&
-                    !reducedMotion
-                ) {
-                    event.progress.coerceIn(0f, 1f)
-                } else {
-                    0f
+    if (isBackEnabled) {
+        PredictiveBackHandler(enabled = true) { backEvents ->
+            try {
+                backEvents.collect { event ->
+                    predictiveBackProgress = if (
+                        selectedTab == NowPlayingTab.PLAYER &&
+                        !showSleepTimerSheet &&
+                        !showTrackOptionsSheet &&
+                        !showAudioOutputSheet &&
+                        !reducedMotion
+                    ) {
+                        event.progress.coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
                 }
+                predictiveBackProgress = 0f
+                when {
+                    showTrackOptionsSheet -> showTrackOptionsSheet = false
+                    showAudioOutputSheet -> showAudioOutputSheet = false
+                    showSleepTimerSheet -> showSleepTimerSheet = false
+                    selectedTab != NowPlayingTab.PLAYER -> selectedTab = NowPlayingTab.PLAYER
+                    else -> collapsePlayer()
+                }
+            } catch (_: CancellationException) {
+                predictiveBackProgress = 0f
             }
-            predictiveBackProgress = 0f
-            when {
-                showTrackOptionsSheet -> showTrackOptionsSheet = false
-                showAudioOutputSheet -> showAudioOutputSheet = false
-                showSleepTimerSheet -> showSleepTimerSheet = false
-                selectedTab != NowPlayingTab.PLAYER -> selectedTab = NowPlayingTab.PLAYER
-                else -> collapsePlayer()
-            }
-        } catch (_: CancellationException) {
-            predictiveBackProgress = 0f
         }
     }
 
@@ -563,6 +578,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         showSleepTimerSheet = showSleepTimerSheet,
         showAudioOutputSheet = showAudioOutputSheet,
         showTrackOptionsSheet = showTrackOptionsSheet,
+        trackMenuAnchorBounds = trackMenuAnchorBounds,
         actions = actions,
         actionHandler = actionHandler,
         resolvedGoToArtist = resolvedGoToArtist,
@@ -744,12 +760,16 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     } else {
         cs.surfaceContainerHigh
     }
-    // Smoothly ramp to 100% opaque within first 30% of expansion so underlying content never bleeds through
-    val opaqueProgress = (effectiveProgress / 0.30f).coerceIn(0f, 1f)
+    // Sync container opacity smoothly with expansion so no empty dark slab pops in mid-drag
+    val opaqueProgress = FastOutSlowInEasing.transform((effectiveProgress / 0.58f).coerceIn(0f, 1f))
     val containerBaseColor = lerp(collapsedBaseColor, expandedOpaqueBase, opaqueProgress)
-    val collapsedGlassStrength = if (liquidGlass) (1f - effectiveProgress / 0.28f).coerceIn(0f, 1f) else 0f
-    val collapsedBorderAlpha = (1f - effectiveProgress / 0.30f).coerceIn(0f, 1f) * 0.55f
-    val collapsedShadowDp = lerp(6.dp, 0.dp, (effectiveProgress / 0.35f).coerceIn(0f, 1f))
+    val collapsedGlassStrength = if (liquidGlass) (1f - effectiveProgress / 0.42f).coerceIn(0f, 1f) else 0f
+    val collapsedBorderAlpha = (1f - effectiveProgress / 0.36f).coerceIn(0f, 1f) * if (isDarkTheme) 0.55f else 0.32f
+    val collapsedShadowDp = lerp(
+        if (isDarkTheme) 6.dp else 4.dp,
+        0.dp,
+        (effectiveProgress / 0.38f).coerceIn(0f, 1f)
+    )
     val subTabHeaderHeightPx = statusBarInsetTopPx + with(density) { 116.dp.toPx() }
 
     // Strict axis-locked gesture detector in SCREEN coordinates (zero self-feedback while container moves!)
@@ -1030,6 +1050,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         liquidGlassBackdrop != null
     val touchShieldSource = remember { MutableInteractionSource() }
 
+    // Continuous morph handoff flag: active while dragging/animating between mini-player & full PLAYER
+    val isContinuousPlayerMorphing = selectedTab == NowPlayingTab.PLAYER &&
+        effectiveProgress > 0.005f &&
+        effectiveProgress < 0.995f
+    val defaultExpandedPlayCenterYPx = (
+        screenHeightPx - bottomActionBarReservePx - with(density) { 58.dp.toPx() }
+    ).coerceAtLeast(unifiedControlsTopPx + with(density) { 140.dp.toPx() })
+
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
         modifier = modifier
@@ -1048,7 +1076,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             .shadow(
                 elevation = collapsedShadowDp,
                 shape = containerShape,
-                clip = false
+                clip = false,
+                ambientColor = if (isDarkTheme) Color.Black else Color.Black.copy(alpha = 0.08f),
+                spotColor = if (isDarkTheme) Color.Black else Color.Black.copy(alpha = 0.14f)
             )
             .clip(containerShape)
             .then(
@@ -1061,14 +1091,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             cornerRadius = containerCornerDp,
                             enabled = true,
                             strength = collapsedGlassStrength,
-                            blurRadius = if (isDarkTheme) 6.5.dp else 4.5.dp,
+                            blurRadius = if (isDarkTheme) 6.5.dp else 7.dp,
                             bezelWidth = 17.dp,
                             refractionAmount = 15.dp,
                             dispersionAmount = 2.6.dp,
-                            tintAlpha = if (isDarkTheme) 0.42f else 0.24f,
-                            vibrancy = if (isDarkTheme) 1.18f else 1.28f
+                            tintAlpha = if (isDarkTheme) 0.42f else 0.54f,
+                            vibrancy = if (isDarkTheme) 1.18f else 1.12f
                         )
-                        // Smoothly crossfade to 100% opaque as user expands so underlying content never bleeds through
+                        // Smoothly crossfade to opaque base in sync with backdrop so no empty dark void hangs mid-drag
                         .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
                         .border(
                             border = LiquidGlassStyle.rimBorder(
@@ -1114,7 +1144,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
             .then(unifiedGestureModifier)
     ) {
-        // --- Layer 1: Expanded Opaque Now Playing Backdrop (crossfades cleanly over opaque base) ---
+        // --- Layer 1: Expanded Opaque Now Playing Backdrop (synced smoothly across 0f..1f) ---
         if (effectiveProgress > 0.01f) {
             ExpandedBackdropLayer(
                 effectiveProgress = effectiveProgress,
@@ -1126,7 +1156,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 2: Full-Screen Now Playing Controls (mounted down to 0.01f for uninterrupted drags) ---
+        // --- Layer 2: Full-Screen Now Playing Controls (persistent bottom transport + sub-tabs) ---
         if (effectiveProgress > 0.01f) {
             ExpandedNowPlayingLayer(
                 state = ExpandedNowPlayingState(
@@ -1160,7 +1190,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     explicitProviderPick = true
                     actions.onSelectLyricsProvider(chosen)
                 },
-                onOpenTrackMenu = { showTrackOptionsSheet = true },
+                onOpenTrackMenu = { anchor ->
+                    trackMenuAnchorBounds = anchor
+                    showTrackOptionsSheet = true
+                },
                 onOpenAudioOutput = { showAudioOutputSheet = true },
                 onCollapsePlayer = ::collapsePlayer,
                 onDragDownDelta = { dy -> anchoredState.dispatchRawDelta(dy) },
@@ -1168,8 +1201,12 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 3: Mini-Player Controls Layer (delayed fade-in below 0.14f so artwork never overlaps title) ---
-        val miniAlpha = (1f - effectiveProgress / 0.14f).coerceIn(0f, 1f)
+        // --- Layer 3: Collapsed Mini-Player Controls Layer (at rest, hands off seamlessly to morph overlay) ---
+        val miniAlpha = if (selectedTab == NowPlayingTab.PLAYER) {
+            (1f - effectiveProgress / 0.06f).coerceIn(0f, 1f)
+        } else {
+            (1f - effectiveProgress / 0.14f).coerceIn(0f, 1f)
+        }
         if (miniAlpha > 0.005f) {
             CollapsedMiniPlayerLayer(
                 track = track,
@@ -1190,7 +1227,25 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 4: SINGLE SHARED MORPHING ALBUM ARTWORK (Zero Duplicate Covers!) ---
+        // --- Layer 3B: Continuous Title/Artist + Play/Pause Morph during active expand/collapse ---
+        if (isContinuousPlayerMorphing) {
+            ContinuousPlayerMorphOverlay(
+                track = track,
+                isPlaying = playerState.isPlaying,
+                isBuffering = playerState.isBuffering,
+                effectiveProgress = effectiveProgress,
+                miniPlayerHeightPx = miniPlayerHeightPx,
+                containerWidthPx = currentContainerWPx,
+                expandedControlsTopPx = unifiedControlsTopPx,
+                expandedPlayCenterYPx = defaultExpandedPlayCenterYPx,
+                collapsedTitleColor = cs.onSurface,
+                collapsedArtistColor = cs.onSurfaceVariant,
+                expandedTitleColor = npPalette.onBackdrop,
+                expandedArtistColor = npPalette.onBackdropVariant
+            )
+        }
+
+        // --- Layer 4: SINGLE SHARED MORPHING ALBUM ARTWORK (Direct diagonal path!) ---
         val currentSwipePx = if (effectiveProgress > 0.85f && selectedTab == NowPlayingTab.PLAYER) {
             artworkSwipeAnim.value
         } else {
@@ -1262,6 +1317,7 @@ private fun PlayerModalSheets(
     showSleepTimerSheet: Boolean,
     showAudioOutputSheet: Boolean,
     showTrackOptionsSheet: Boolean,
+    trackMenuAnchorBounds: Rect?,
     actions: PlayerContainerActions,
     actionHandler: TrackActionHandler?,
     resolvedGoToArtist: ((Track) -> Unit)?,
@@ -1290,7 +1346,8 @@ private fun PlayerModalSheets(
             onCancelTimer = {
                 actions.onCancelSleepTimer()
                 onDismissSleepTimer()
-            }
+            },
+            anchorBoundsInWindow = trackMenuAnchorBounds
         )
     }
 
@@ -1382,7 +1439,8 @@ private fun PlayerModalSheets(
                     onDismissTrackOptions()
                     handler.onShareTrack(track)
                 }
-            }
+            },
+            anchorBoundsInWindow = trackMenuAnchorBounds
         )
     }
 }
@@ -1400,7 +1458,7 @@ private fun ExpandedBackdropLayer(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                alpha = (effectiveProgress / 0.65f).coerceIn(0f, 1f)
+                alpha = FastOutSlowInEasing.transform((effectiveProgress / 0.72f).coerceIn(0f, 1f))
             }
     ) {
         Box(
@@ -1499,7 +1557,7 @@ private fun ExpandedNowPlayingLayer(
     resolvedGoToAlbum: ((Track) -> Unit)?,
     onSelectTab: (NowPlayingTab) -> Unit,
     onSelectLyricsProvider: (LyricsProvider) -> Unit,
-    onOpenTrackMenu: () -> Unit,
+    onOpenTrackMenu: (Rect?) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onCollapsePlayer: () -> Unit,
     onDragDownDelta: (Float) -> Unit,
@@ -1507,6 +1565,7 @@ private fun ExpandedNowPlayingLayer(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
+    val density = LocalDensity.current
     val cs = MaterialTheme.colorScheme
     val isDarkTheme = LocalIsDarkTheme.current
 
@@ -1518,22 +1577,31 @@ private fun ExpandedNowPlayingLayer(
     val expandedControlsInteractive = state.expandedControlsInteractive
 
     // Collect playback position ONLY while ExpandedNowPlayingLayer is mounted so collapsed
-    // Home/Search/Library scrolling experiences ZERO 350ms recompositions.
+    // Home/Search/Library scrolling experiences ZERO 120ms recompositions.
     val livePositionMs by positionMsFlow.collectAsStateWithLifecycle(initialValue = playerState.positionMs)
     var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
     var sliderPositionMs by remember(track.videoId) { mutableFloatStateOf(0f) }
     var pendingSeekTargetMs by remember(track.videoId) { mutableStateOf<Long?>(null) }
+    var seekNonce by remember(track.videoId) { mutableLongStateOf(0L) }
 
     LaunchedEffect(livePositionMs, pendingSeekTargetMs) {
         val target = pendingSeekTargetMs ?: return@LaunchedEffect
-        if (abs(livePositionMs - target) <= 1500L) {
+        if (abs(livePositionMs - target) <= 650L) {
             pendingSeekTargetMs = null
         } else {
-            delay(850L)
+            delay(750L)
             if (pendingSeekTargetMs == target) {
                 pendingSeekTargetMs = null
             }
         }
+    }
+
+    val performSeek: (Long) -> Unit = { targetMs ->
+        val clamped = targetMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+        pendingSeekTargetMs = clamped
+        isDraggingSlider = false
+        seekNonce++
+        actions.onSeekTo(clamped)
     }
 
     val displayPositionMs = when {
@@ -1553,60 +1621,224 @@ private fun ExpandedNowPlayingLayer(
         }
     }
 
-    // Gradual smooth fade-out as user drags down (never snaps invisible immediately on drag start)
-    val expandedAlpha = FastOutSlowInEasing.transform(
-        ((state.effectiveProgress - 0.34f) / 0.66f).coerceIn(0f, 1f)
+    // Auto-hide bottom playback chrome while scrolling down through Queue / Lyrics / Related
+    var hideBottomChrome by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab, track.videoId) {
+        hideBottomChrome = false
+    }
+    LaunchedEffect(state.effectiveProgress < 0.25f) {
+        if (state.effectiveProgress < 0.25f) {
+            hideBottomChrome = false
+        }
+    }
+    val effectiveHideChrome = hideBottomChrome && selectedTab != NowPlayingTab.PLAYER
+    val chromeHideProgress by animateFloatAsState(
+        targetValue = if (effectiveHideChrome) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(0)
+        } else {
+            tween(durationMillis = 240, easing = FastOutSlowInEasing)
+        },
+        label = "np_bottom_chrome_auto_hide"
     )
 
-    // Stage transitions cleanly from compactSubTabProgress (0 = PLAYER, 1 = LYRICS/UP_NEXT/RELATED):
-    // - Outgoing PLAYER controls fade out across 0.0 -> 0.36 BEFORE sub-tab content appears
-    // - Compact header title, Up Next/Related pill, and sub-tab panel fade in ONLY across 0.46 -> 1.0
-    //   after the shrinking artwork has cleared the title and top pills!
+    // Smooth fade-in of secondary expanded chrome during expand/collapse drag;
+    // Title/Artist & Play button hand off seamlessly from ContinuousPlayerMorphOverlay at 0.90..0.98.
+    val secondaryExpandedAlpha = FastOutSlowInEasing.transform(
+        ((state.effectiveProgress - 0.22f) / 0.62f).coerceIn(0f, 1f)
+    )
+    val morphHandoffAlpha = if (selectedTab == NowPlayingTab.PLAYER) {
+        ((state.effectiveProgress - 0.88f) / 0.10f).coerceIn(0f, 1f)
+    } else {
+        secondaryExpandedAlpha
+    }
+
+    // Gapless continuous sub-tab transitions (ZERO dark empty gap between PLAYER and Lyrics/Queue):
+    // - Bottom playback controls remain persistently anchored in place across all tabs.
+    // - Full-player metadata rides up & fades smoothly across 0.0 -> 0.50 as artwork docks top-left.
+    // - Compact header rides up into place (0.18 -> 0.78) clearing the shrinking artwork cleanly.
+    // - Sub-tab content (Lyrics/Queue/Related) fades in continuously across 0.12 -> 0.72.
     val subTabProgress = state.compactSubTabProgress
-    val playerControlsAlpha = (1f - subTabProgress / 0.36f).coerceIn(0f, 1f)
-    val subTabAlpha = ((subTabProgress - 0.46f) / 0.54f).coerceIn(0f, 1f)
+    val playerMetaAlpha = (1f - subTabProgress / 0.50f).coerceIn(0f, 1f)
+    val subTabHeaderAlpha = ((subTabProgress - 0.18f) / 0.60f).coerceIn(0f, 1f)
+    val subTabBodyAlpha = ((subTabProgress - 0.12f) / 0.60f).coerceIn(0f, 1f)
+    val headerTitleSlidePx = (1f - FastOutSlowInEasing.transform(subTabProgress)) * with(density) { 36.dp.toPx() }
+    val playerMetaSlidePx = -FastOutSlowInEasing.transform(subTabProgress) * with(density) { 44.dp.toPx() }
+
     var lastSubTab by remember { mutableStateOf(NowPlayingTab.LYRICS) }
     if (selectedTab != NowPlayingTab.PLAYER) {
         lastSubTab = selectedTab
     }
-    val showSubTabLayer = selectedTab != NowPlayingTab.PLAYER || subTabProgress > 0.46f
+    val showSubTabLayer = selectedTab != NowPlayingTab.PLAYER || subTabProgress > 0.05f
+    var measuredCompactHeaderHeightPx by remember { mutableFloatStateOf(0f) }
+    var measuredBottomChromeHeightPx by remember { mutableFloatStateOf(with(density) { 210.dp.toPx() }) }
+    val compactHeaderTopPaddingDp = with(density) { measuredCompactHeaderHeightPx.toDp() }
+    val subTabBottomPaddingDp = if (lastSubTab == NowPlayingTab.UP_NEXT) 244.dp else 206.dp
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = expandedAlpha }
             .navigationBarsPadding()
     ) {
-        // Compact mini header shown ONLY when viewing Lyrics, Up Next, or Related panels
-        // Fades in cleanly AFTER shrinking artwork has docked clear of the header title & pills!
+        // --- Layer A: Full-screen PLAYER metadata + live lyrics preview (fades & rides upward cleanly) ---
+        if (playerMetaAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = playerMetaAlpha
+                        translationY = playerMetaSlidePx
+                    }
+            ) {
+                UnifiedPlayerMetadataAndPreview(
+                    track = track,
+                    lyricsPreviewText = lyricsPreviewText,
+                    palette = npPalette,
+                    controlsTopPadding = state.controlsTopPaddingDp,
+                    titleAlpha = morphHandoffAlpha,
+                    secondaryAlpha = secondaryExpandedAlpha,
+                    interactive = expandedControlsInteractive && selectedTab == NowPlayingTab.PLAYER,
+                    onOpenLyrics = { onSelectTab(NowPlayingTab.LYRICS) },
+                    onOpenTrackMenu = onOpenTrackMenu,
+                    onToggleLike = { actions.onToggleLike(track) },
+                    onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
+                        { goToArtist(track) }
+                    },
+                    onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
+                        { artistName ->
+                            onCollapsePlayer()
+                            goToSpecific(track, artistName)
+                        }
+                    },
+                    onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
+                        {
+                            onCollapsePlayer()
+                            goToAlbum(track)
+                        }
+                    }
+                )
+            }
+        }
+
+        // --- Layer B: Sub-Tab Viewport (Lyrics / Up Next / Related) extending full-bleed behind bottom chrome ---
+        if (showSubTabLayer && subTabBodyAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = compactHeaderTopPaddingDp)
+                    .graphicsLayer { alpha = subTabBodyAlpha * secondaryExpandedAlpha }
+            ) {
+                val activeSubTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab
+                AnimatedContent(
+                    targetState = activeSubTab,
+                    transitionSpec = {
+                        val dur = if (reducedMotion) 0 else 160
+                        fadeIn(tween(dur)).togetherWith(fadeOut(tween(dur)))
+                    },
+                    label = "unified_np_subtab_switch"
+                ) { tabToRender ->
+                    when (tabToRender) {
+                        NowPlayingTab.UP_NEXT -> {
+                            UpNextQueuePanel(
+                                queue = playerState.queue,
+                                currentQueueIndex = playerState.currentQueueIndex,
+                                palette = npPalette,
+                                onClearQueue = actions.onClearQueue,
+                                onSelectQueueIndex = actions.onSelectQueueIndex,
+                                onMoveQueueItem = actions.onMoveQueueItem,
+                                onRemoveQueueItem = actions.onRemoveQueueItem,
+                                onScrollDirectionChange = { hide -> hideBottomChrome = hide },
+                                bottomContentPadding = subTabBottomPaddingDp
+                            )
+                        }
+
+                        NowPlayingTab.LYRICS -> {
+                            LyricsPanel(
+                                trackKey = track.videoId,
+                                lyrics = state.trackLyrics,
+                                isLoading = state.isLoadingLyrics,
+                                currentPositionMs = displayPositionMs,
+                                isPlaying = playerState.isPlaying,
+                                isBuffering = playerState.isBuffering,
+                                isSeeking = pendingSeekTargetMs != null || isDraggingSlider,
+                                seekNonce = seekNonce,
+                                activeProvider = state.activeLyricsProvider,
+                                palette = npPalette,
+                                onSelectProvider = onSelectLyricsProvider,
+                                onSeekTo = performSeek,
+                                onScrollDirectionChange = { hide -> hideBottomChrome = hide },
+                                bottomContentPadding = subTabBottomPaddingDp
+                            )
+                        }
+
+                        NowPlayingTab.RELATED -> {
+                            MaterialTheme(
+                                colorScheme = if (state.isDarkBackdrop && !isDarkTheme) state.darkBackdropScheme else cs
+                            ) {
+                                RelatedPanel(
+                                    relatedContent = state.relatedContent,
+                                    isLoading = state.isLoadingRelated,
+                                    currentPlayingVideoId = track.videoId,
+                                    downloadProgressMap = state.downloadProgressMap,
+                                    palette = npPalette,
+                                    onTrackClick = actions.onPlayTrackFromRelated,
+                                    onAlbumOrPlaylistClick = { item ->
+                                        onCollapsePlayer()
+                                        actions.onOpenAlbumOrPlaylistFromRelated(item)
+                                    },
+                                    onArtistClick = { artist ->
+                                        onCollapsePlayer()
+                                        actions.onOpenArtistFromRelated(artist)
+                                    },
+                                    onToggleLike = actions.onToggleLike,
+                                    onToggleDownload = actions.onToggleDownload,
+                                    onScrollDirectionChange = { hide -> hideBottomChrome = hide },
+                                    bottomContentPadding = subTabBottomPaddingDp
+                                )
+                            }
+                        }
+
+                        NowPlayingTab.PLAYER -> Unit
+                    }
+                }
+            }
+        }
+
+        // --- Layer C: Top Compact Header (for Lyrics / Queue / Related) ---
         if (showSubTabLayer) {
-            Column(modifier = Modifier.statusBarsPadding()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { measuredCompactHeaderHeightPx = it.height.toFloat() }
+                    .statusBarsPadding()
+            ) {
                 CompactPlayingHeader(
                     track = track,
-                    isPlaying = playerState.isPlaying,
-                    isBuffering = playerState.isBuffering,
                     palette = npPalette,
                     onClickHeader = {
-                        if (expandedControlsInteractive && subTabAlpha > 0.5f) onSelectTab(NowPlayingTab.PLAYER)
+                        if (expandedControlsInteractive && subTabHeaderAlpha > 0.35f) {
+                            onSelectTab(NowPlayingTab.PLAYER)
+                        }
                     },
-                    onTogglePlayPause = {
-                        if (expandedControlsInteractive && subTabAlpha > 0.5f) actions.onTogglePlayPause()
-                    },
-                    onOpenTrackMenu = {
-                        if (expandedControlsInteractive && subTabAlpha > 0.5f) onOpenTrackMenu()
+                    onOpenTrackMenu = { anchor ->
+                        if (expandedControlsInteractive && subTabHeaderAlpha > 0.35f) {
+                            onOpenTrackMenu(anchor)
+                        }
                     },
                     onDragDownDelta = onDragDownDelta,
                     onDragDownRelease = onDragDownRelease,
                     renderOwnArtwork = false,
-                    contentAlpha = subTabAlpha
+                    contentAlpha = subTabHeaderAlpha * secondaryExpandedAlpha,
+                    titleTranslationY = headerTitleSlidePx
                 )
                 if (lastSubTab == NowPlayingTab.UP_NEXT || lastSubTab == NowPlayingTab.RELATED) {
-                    Box(modifier = Modifier.graphicsLayer { alpha = subTabAlpha }) {
+                    Box(modifier = Modifier.graphicsLayer { alpha = subTabHeaderAlpha * secondaryExpandedAlpha }) {
                         QueueRelatedTabSwitcher(
                             selectedTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab,
                             palette = npPalette,
                             onSelectTab = {
-                                if (expandedControlsInteractive && subTabAlpha > 0.5f) onSelectTab(it)
+                                if (expandedControlsInteractive && subTabHeaderAlpha > 0.35f) onSelectTab(it)
                             }
                         )
                     }
@@ -1614,158 +1846,36 @@ private fun ExpandedNowPlayingLayer(
             }
         }
 
-        // Main Body Area (Staged Player lower controls vs Sub-Tab panels — ZERO collision mid-morph!)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            // Stage A: Full-screen PLAYER controls (fade out cleanly during 0.0 -> 0.36)
-            if (playerControlsAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = playerControlsAlpha }
-                ) {
-                    UnifiedPlayerControlsContent(
-                        track = track,
-                        playerState = playerState,
-                        displayPositionMs = displayPositionMs,
-                        durationMs = durationMs,
-                        lyricsPreviewText = lyricsPreviewText,
-                        palette = npPalette,
-                        controlsTopPadding = state.controlsTopPaddingDp,
-                        edgeToEdgeArtwork = config.edgeToEdgeArtwork,
-                        interactive = expandedControlsInteractive && selectedTab == NowPlayingTab.PLAYER,
-                        onCollapse = onCollapsePlayer,
-                        onOpenLyrics = { onSelectTab(NowPlayingTab.LYRICS) },
-                        onOpenTrackMenu = onOpenTrackMenu,
-                        onSliderDragChange = { newVal ->
-                            isDraggingSlider = true
-                            sliderPositionMs = newVal
-                        },
-                        onSliderDragFinished = {
-                            val targetMs = sliderPositionMs.toLong().coerceIn(0L, durationMs)
-                            pendingSeekTargetMs = targetMs
-                            isDraggingSlider = false
-                            actions.onSeekTo(targetMs)
-                        },
-                        onSeekDirect = { targetMs ->
-                            val clamped = targetMs.coerceIn(0L, durationMs)
-                            pendingSeekTargetMs = clamped
-                            isDraggingSlider = false
-                            actions.onSeekTo(clamped)
-                        },
-                        onTogglePlayPause = actions.onTogglePlayPause,
-                        onSkipPrevious = actions.onSkipPrevious,
-                        onSkipNext = actions.onSkipNext,
-                        onToggleLike = { actions.onToggleLike(track) },
-                        onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
-                            { goToArtist(track) }
-                        },
-                        onGoToArtistByName = actions.onGoToArtistByName?.let { goToSpecific ->
-                            { artistName ->
-                                onCollapsePlayer()
-                                goToSpecific(track, artistName)
-                            }
-                        },
-                        onGoToAlbum = resolvedGoToAlbum?.let { goToAlbum ->
-                            {
-                                onCollapsePlayer()
-                                goToAlbum(track)
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Stage B: Sub-Tab Panels (Up Next / Lyrics / Related — fade in ONLY after 0.46)
-            if (subTabAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = subTabAlpha }
-                ) {
-                    val activeSubTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab
-                    AnimatedContent(
-                        targetState = activeSubTab,
-                        transitionSpec = {
-                            val dur = if (reducedMotion) 0 else 160
-                            fadeIn(tween(dur)).togetherWith(fadeOut(tween(dur)))
-                        },
-                        label = "unified_np_subtab_switch"
-                    ) { tabToRender ->
-                        when (tabToRender) {
-                            NowPlayingTab.UP_NEXT -> {
-                                UpNextQueuePanel(
-                                    queue = playerState.queue,
-                                    currentQueueIndex = playerState.currentQueueIndex,
-                                    shuffleEnabled = playerState.shuffleEnabled,
-                                    repeatMode = playerState.repeatMode,
-                                    autoplayEnabled = playerState.autoplayEnabled,
-                                    isFetchingRadio = playerState.isFetchingRadio,
-                                    palette = npPalette,
-                                    onToggleShuffle = actions.onToggleShuffle,
-                                    onCycleRepeatMode = actions.onCycleRepeatMode,
-                                    onToggleAutoplay = actions.onToggleAutoplay,
-                                    onClearQueue = actions.onClearQueue,
-                                    onSelectQueueIndex = actions.onSelectQueueIndex,
-                                    onMoveQueueItem = actions.onMoveQueueItem,
-                                    onRemoveQueueItem = actions.onRemoveQueueItem
-                                )
-                            }
-
-                            NowPlayingTab.LYRICS -> {
-                                LyricsPanel(
-                                    trackKey = track.videoId,
-                                    lyrics = state.trackLyrics,
-                                    isLoading = state.isLoadingLyrics,
-                                    currentPositionMs = displayPositionMs,
-                                    isPlaying = playerState.isPlaying,
-                                    activeProvider = state.activeLyricsProvider,
-                                    palette = npPalette,
-                                    onSelectProvider = onSelectLyricsProvider,
-                                    onSeekTo = actions.onSeekTo
-                                )
-                            }
-
-                            NowPlayingTab.RELATED -> {
-                                MaterialTheme(
-                                    colorScheme = if (state.isDarkBackdrop && !isDarkTheme) state.darkBackdropScheme else cs
-                                ) {
-                                    RelatedPanel(
-                                        relatedContent = state.relatedContent,
-                                        isLoading = state.isLoadingRelated,
-                                        currentPlayingVideoId = track.videoId,
-                                        downloadProgressMap = state.downloadProgressMap,
-                                        palette = npPalette,
-                                        onTrackClick = actions.onPlayTrackFromRelated,
-                                        onAlbumOrPlaylistClick = { item ->
-                                            onCollapsePlayer()
-                                            actions.onOpenAlbumOrPlaylistFromRelated(item)
-                                        },
-                                        onArtistClick = { artist ->
-                                            onCollapsePlayer()
-                                            actions.onOpenArtistFromRelated(artist)
-                                        },
-                                        onToggleLike = actions.onToggleLike,
-                                        onToggleDownload = actions.onToggleDownload
-                                    )
-                                }
-                            }
-
-                            NowPlayingTab.PLAYER -> Unit
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom 3-Icon Action Row: Lyrics | Audio Output Device | Queue/Related
-        NowPlayingBottomActionBar(
+        // --- Layer D: Persistent Anchored Bottom Playback Chrome (Scrubber + Transport + Queue Toggles + Action Bar) ---
+        PersistentPlaybackChrome(
+            track = track,
+            playerState = playerState,
+            displayPositionMs = displayPositionMs,
+            durationMs = durationMs,
             selectedTab = selectedTab,
             audioOutputState = state.audioOutputState,
             palette = npPalette,
+            subTabProgress = subTabProgress,
+            secondaryAlpha = secondaryExpandedAlpha,
+            playButtonAlpha = morphHandoffAlpha,
+            chromeHideProgress = chromeHideProgress,
+            measuredHeightPx = measuredBottomChromeHeightPx,
+            interactive = expandedControlsInteractive && chromeHideProgress < 0.35f,
+            onMeasuredHeight = { h -> if (h > 0f) measuredBottomChromeHeightPx = h },
+            onSliderDragChange = { newVal ->
+                isDraggingSlider = true
+                sliderPositionMs = newVal
+            },
+            onSliderDragFinished = {
+                performSeek(sliderPositionMs.toLong())
+            },
+            onSeekDirect = performSeek,
+            onTogglePlayPause = actions.onTogglePlayPause,
+            onSkipPrevious = actions.onSkipPrevious,
+            onSkipNext = actions.onSkipNext,
+            onToggleShuffle = actions.onToggleShuffle,
+            onCycleRepeatMode = actions.onCycleRepeatMode,
+            onToggleAutoplay = actions.onToggleAutoplay,
             onToggleLyrics = {
                 if (expandedControlsInteractive) {
                     onSelectTab(
@@ -1790,8 +1900,568 @@ private fun ExpandedNowPlayingLayer(
                         }
                     )
                 }
-            }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
+}
+
+@Composable
+private fun PersistentPlaybackChrome(
+    track: Track,
+    playerState: PlayerUiState,
+    displayPositionMs: Long,
+    durationMs: Long,
+    selectedTab: NowPlayingTab,
+    audioOutputState: AudioOutputState,
+    palette: NowPlayingPalette,
+    subTabProgress: Float,
+    secondaryAlpha: Float,
+    playButtonAlpha: Float,
+    chromeHideProgress: Float,
+    measuredHeightPx: Float,
+    interactive: Boolean,
+    onMeasuredHeight: (Float) -> Unit,
+    onSliderDragChange: (Float) -> Unit,
+    onSliderDragFinished: () -> Unit,
+    onSeekDirect: (Long) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeatMode: () -> Unit,
+    onToggleAutoplay: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onOpenAudioOutput: () -> Unit,
+    onToggleQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val subtleTextShadow = remember(palette.useTextShadow) {
+        if (palette.useTextShadow) {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.42f),
+                offset = Offset(0f, 1.5f),
+                blurRadius = 8f
+            )
+        } else {
+            null
+        }
+    }
+
+    val scrimColor = if (palette.isDarkBackdrop) Color.Black else MaterialTheme.colorScheme.background
+    val subTabScrimStrength = subTabProgress.coerceIn(0f, 1f)
+    val chromeAlpha = (1f - chromeHideProgress).coerceIn(0f, 1f)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { onMeasuredHeight(it.height.toFloat()) }
+            .graphicsLayer {
+                translationY = chromeHideProgress * (measuredHeightPx + 48f)
+                alpha = chromeAlpha
+            }
+            .then(
+                if (subTabScrimStrength > 0.01f) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.22f to scrimColor.copy(alpha = 0.56f * subTabScrimStrength),
+                            0.55f to scrimColor.copy(alpha = 0.80f * subTabScrimStrength),
+                            1.00f to scrimColor.copy(alpha = 0.92f * subTabScrimStrength)
+                        )
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        // Inline thumb-zone Queue toggles (Shuffle, Repeat, Autoplay) visible when Queue is active
+        AnimatedVisibility(
+            visible = selectedTab == NowPlayingTab.UP_NEXT,
+            enter = fadeIn(tween(if (reducedMotion) 0 else 180)) + expandVertically(tween(if (reducedMotion) 0 else 200)),
+            exit = fadeOut(tween(if (reducedMotion) 0 else 140)) + shrinkVertically(tween(if (reducedMotion) 0 else 180))
+        ) {
+            QueueThumbZoneTogglesRow(
+                shuffleEnabled = playerState.shuffleEnabled,
+                repeatMode = playerState.repeatMode,
+                autoplayEnabled = playerState.autoplayEnabled,
+                isFetchingRadio = playerState.isFetchingRadio,
+                palette = palette,
+                interactive = interactive,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeatMode = onCycleRepeatMode,
+                onToggleAutoplay = onToggleAutoplay,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = secondaryAlpha }
+                    .padding(horizontal = 24.dp, vertical = 6.dp)
+            )
+        }
+
+        // Persistent PillSeekBar + Timestamps
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = secondaryAlpha }
+                .padding(horizontal = 24.dp)
+                .padding(top = if (selectedTab == NowPlayingTab.PLAYER) 4.dp else 10.dp)
+        ) {
+            PillSeekBar(
+                positionMs = displayPositionMs,
+                durationMs = durationMs,
+                palette = palette,
+                onDragPositionMs = onSliderDragChange,
+                onDragFinished = onSliderDragFinished,
+                onTapSeekMs = onSeekDirect
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = formatMillis(displayPositionMs),
+                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
+                    color = palette.onBackdropVariant
+                )
+                Text(
+                    text = formatMillis(durationMs),
+                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
+                    color = palette.onBackdropVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (selectedTab == NowPlayingTab.PLAYER) 10.dp else 2.dp))
+
+        // Persistent Transport Controls (Prev / Play-Pause / Next)
+        val isPodcastEpisode = track.isPodcastEpisode
+        val isCompactTransport = selectedTab != NowPlayingTab.PLAYER
+        val skipBoxSize = if (isCompactTransport) 52.dp else 66.dp
+        val skipIconSize = if (isCompactTransport) {
+            if (isPodcastEpisode) 34.dp else 40.dp
+        } else {
+            if (isPodcastEpisode) 44.dp else 52.dp
+        }
+        val playBoxSize = if (isCompactTransport) 64.dp else 84.dp
+        val playIconSize = if (isCompactTransport) 52.dp else 70.dp
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val prevInteractionSource = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(skipBoxSize)
+                    .graphicsLayer { alpha = secondaryAlpha }
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = interactive,
+                        interactionSource = prevInteractionSource,
+                        indication = null,
+                        onClick = {
+                            if (isPodcastEpisode) {
+                                onSeekDirect((displayPositionMs - 10_000L).coerceAtLeast(0L))
+                            } else {
+                                onSkipPrevious()
+                            }
+                        }
+                    )
+                    .pressScale(
+                        interactionSource = prevInteractionSource,
+                        pressedScale = 0.86f
+                    )
+            ) {
+                Icon(
+                    imageVector = if (isPodcastEpisode) {
+                        MaterialSymbolsRounded.Replay10
+                    } else {
+                        MaterialSymbolsRounded.FastRewind
+                    },
+                    contentDescription = if (isPodcastEpisode) "Replay 10 seconds" else "Previous",
+                    tint = palette.onBackdrop,
+                    modifier = Modifier.size(skipIconSize)
+                )
+            }
+
+            val playInteractionSource = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(playBoxSize)
+                    .graphicsLayer { alpha = playButtonAlpha }
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = interactive,
+                        interactionSource = playInteractionSource,
+                        indication = null,
+                        onClick = onTogglePlayPause
+                    )
+                    .pressScale(
+                        interactionSource = playInteractionSource,
+                        pressedScale = 0.86f
+                    )
+            ) {
+                if (playerState.isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(if (isCompactTransport) 32.dp else 42.dp),
+                        color = palette.onBackdrop,
+                        trackColor = palette.onBackdrop.copy(alpha = 0.22f),
+                        strokeWidth = 3.5.dp
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = playerState.isPlaying,
+                        transitionSpec = {
+                            val dur = if (reducedMotion) 0 else 150
+                            (fadeIn(tween(dur)) + scaleIn(initialScale = 0.78f, animationSpec = tween(dur)))
+                                .togetherWith(
+                                    fadeOut(tween(dur)) + scaleOut(targetScale = 0.78f, animationSpec = tween(dur))
+                                )
+                        },
+                        label = "unified_play_pause_icon_morph"
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) {
+                                MaterialSymbolsRounded.Pause
+                            } else {
+                                MaterialSymbolsRounded.PlayArrow
+                            },
+                            contentDescription = if (playing) "Pause" else "Play",
+                            tint = palette.onBackdrop,
+                            modifier = Modifier.size(playIconSize)
+                        )
+                    }
+                }
+            }
+
+            val nextInteractionSource = remember { MutableInteractionSource() }
+            val rightButtonEnabled = interactive && if (isPodcastEpisode) durationMs > 0L else playerState.hasNext
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(skipBoxSize)
+                    .graphicsLayer { alpha = secondaryAlpha }
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = rightButtonEnabled,
+                        interactionSource = nextInteractionSource,
+                        indication = null,
+                        onClick = {
+                            if (isPodcastEpisode) {
+                                val target = (displayPositionMs + 30_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                onSeekDirect(target)
+                            } else {
+                                onSkipNext()
+                            }
+                        }
+                    )
+                    .pressScale(
+                        interactionSource = nextInteractionSource,
+                        pressedScale = 0.86f,
+                        enabled = rightButtonEnabled
+                    )
+            ) {
+                Icon(
+                    imageVector = if (isPodcastEpisode) {
+                        MaterialSymbolsRounded.Forward30
+                    } else {
+                        MaterialSymbolsRounded.FastForward
+                    },
+                    contentDescription = if (isPodcastEpisode) "Forward 30 seconds" else "Next",
+                    tint = if (rightButtonEnabled) palette.onBackdrop else palette.onBackdropMuted,
+                    modifier = Modifier.size(skipIconSize)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (selectedTab == NowPlayingTab.PLAYER) 8.dp else 0.dp))
+
+        // Bottom 3-Icon Action Row: Lyrics | Audio Output Device | Queue/Related
+        Box(modifier = Modifier.graphicsLayer { alpha = secondaryAlpha }) {
+            NowPlayingBottomActionBar(
+                selectedTab = selectedTab,
+                audioOutputState = audioOutputState,
+                palette = palette,
+                onToggleLyrics = onToggleLyrics,
+                onOpenAudioOutput = onOpenAudioOutput,
+                onToggleQueue = onToggleQueue
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueThumbZoneTogglesRow(
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    autoplayEnabled: Boolean,
+    isFetchingRadio: Boolean,
+    palette: NowPlayingPalette,
+    interactive: Boolean,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeatMode: () -> Unit,
+    onToggleAutoplay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val pillShape = RoundedCornerShape(50)
+    val isRepeatActive = repeatMode != Player.REPEAT_MODE_OFF
+    val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
+        MaterialSymbolsRounded.RepeatOne
+    } else {
+        MaterialSymbolsRounded.Repeat
+    }
+
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = pillShape,
+                        fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                        isDark = palette.isDarkBackdrop,
+                        borderWidth = 0.85.dp
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(palette.chipContainer)
+                }
+            )
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Shuffle pill
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(pillShape)
+                .background(if (shuffleEnabled) palette.chipSelectedContainer else Color.Transparent)
+                .clickable(enabled = interactive, onClick = onToggleShuffle)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = MaterialSymbolsRounded.Shuffle,
+                contentDescription = strings.actionShuffle,
+                tint = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = strings.actionShuffle,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (shuffleEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (shuffleEnabled) palette.onBackdrop else palette.onBackdropVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Repeat pill
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(pillShape)
+                .background(if (isRepeatActive) palette.chipSelectedContainer else Color.Transparent)
+                .clickable(enabled = interactive, onClick = onCycleRepeatMode)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = repeatIcon,
+                contentDescription = "Repeat",
+                tint = if (isRepeatActive) palette.onBackdrop else palette.onBackdropVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = when (repeatMode) {
+                    Player.REPEAT_MODE_ONE -> "1"
+                    Player.REPEAT_MODE_ALL -> "All"
+                    else -> "Repeat"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isRepeatActive) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isRepeatActive) palette.onBackdrop else palette.onBackdropVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Autoplay pill
+        Row(
+            modifier = Modifier
+                .weight(1.25f)
+                .fillMaxHeight()
+                .clip(pillShape)
+                .background(if (autoplayEnabled) palette.chipSelectedContainer else Color.Transparent)
+                .clickable(enabled = interactive, onClick = onToggleAutoplay)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = MaterialSymbolsRounded.Radio,
+                contentDescription = null,
+                tint = if (autoplayEnabled) palette.onBackdrop else palette.onBackdropVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (autoplayEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (autoplayEnabled) palette.onBackdrop else palette.onBackdropVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isFetchingRadio) {
+                Spacer(modifier = Modifier.width(4.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.5.dp,
+                    color = palette.onBackdrop
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Continuously interpolates Track Title/Artist and Play/Pause button along a direct path
+ * between their exact mini-player slots (0f) and full-player slots (1f) during drags,
+ * eliminating mid-drag text/button disappearances and empty voids.
+ */
+@Composable
+private fun ContinuousPlayerMorphOverlay(
+    track: Track,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    effectiveProgress: Float,
+    miniPlayerHeightPx: Float,
+    containerWidthPx: Float,
+    expandedControlsTopPx: Float,
+    expandedPlayCenterYPx: Float,
+    collapsedTitleColor: Color,
+    collapsedArtistColor: Color,
+    expandedTitleColor: Color,
+    expandedArtistColor: Color
+) {
+    val density = LocalDensity.current
+    val p = effectiveProgress.coerceIn(0f, 1f)
+    // Seamless handoff fade at very start (0.00..0.05) and very end (0.88..0.98)
+    val startAlpha = (p / 0.05f).coerceIn(0f, 1f)
+    val endAlpha = (1f - ((p - 0.88f) / 0.10f).coerceIn(0f, 1f))
+    val overlayAlpha = (startAlpha * endAlpha).coerceIn(0f, 1f)
+    if (overlayAlpha <= 0.005f) return
+
+    val titleColor = lerp(collapsedTitleColor, expandedTitleColor, p)
+    val artistColor = lerp(collapsedArtistColor, expandedArtistColor, p)
+
+    // Title & Artist geometry: mini-player (56dp, centered) -> full-player (24dp, expandedControlsTopPx)
+    val startTitleXPx = with(density) { 56.dp.toPx() }
+    val endTitleXPx = with(density) { 24.dp.toPx() }
+    val startTitleYPx = ((miniPlayerHeightPx - with(density) { 36.dp.toPx() }) * 0.5f).coerceAtLeast(2f)
+    val endTitleYPx = expandedControlsTopPx
+    val startTextWidthPx = (containerWidthPx - with(density) { 112.dp.toPx() }).coerceAtLeast(100f)
+    val endTextWidthPx = (containerWidthPx - with(density) { 144.dp.toPx() }).coerceAtLeast(120f)
+
+    val curTitleXPx = lerpFloat(startTitleXPx, endTitleXPx, p)
+    val curTitleYPx = lerpFloat(startTitleYPx, endTitleYPx, p)
+    val curTextWidthDp = with(density) { lerpFloat(startTextWidthPx, endTextWidthPx, p).toDp() }
+    val titleScale = lerpFloat(1f, 1.32f, p)
+
+    // Play/Pause button geometry: mini-player right -> full-player transport center
+    val startPlayCenterXPx = containerWidthPx - with(density) { 28.dp.toPx() }
+    val endPlayCenterXPx = containerWidthPx * 0.5f
+    val startPlayCenterYPx = miniPlayerHeightPx * 0.5f
+    val curPlayCenterXPx = lerpFloat(startPlayCenterXPx, endPlayCenterXPx, p)
+    val curPlayCenterYPx = lerpFloat(startPlayCenterYPx, expandedPlayCenterYPx, p)
+    val playIconSizePx = with(density) { 26.dp.toPx() }
+    val playScale = lerpFloat(1f, 2.55f, p)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha }
+    ) {
+        Column(
+            modifier = Modifier
+                .offset { IntOffset(curTitleXPx.roundToInt(), curTitleYPx.roundToInt()) }
+                .width(curTextWidthDp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = titleScale
+                    scaleY = titleScale
+                },
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (p > 0.5f) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.cleanArtist,
+                style = MaterialTheme.typography.bodySmall,
+                color = artistColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        x = (curPlayCenterXPx - playIconSizePx * 0.5f).roundToInt(),
+                        y = (curPlayCenterYPx - playIconSizePx * 0.5f).roundToInt()
+                    )
+                }
+                .size(26.dp)
+                .graphicsLayer {
+                    scaleX = playScale
+                    scaleY = playScale
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = titleColor
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) {
+                        MaterialSymbolsRounded.Pause
+                    } else {
+                        MaterialSymbolsRounded.PlayArrow
+                    },
+                    contentDescription = null,
+                    tint = titleColor,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
     }
 }
 
@@ -2105,8 +2775,8 @@ private fun SharedMorphingArtworkLayer(
     }
 
     // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
-    // Interpolates center-X smoothly so the cover stays balanced & centered mid-morph (no huge right blank gap!)
-    // before gliding cleanly into its left 34.dp mini-player dock in the final phase.
+    // Direct diagonal linear interpolation for left, top, width, height, and corner radius
+    // from the mini-player thumbnail rect straight to the full-player cover bounds.
     val classicShadowElevation = if (!edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
         lerp(0.dp, 14.dp, effectiveProgress) * (1f - compactSubTabProgress * 4f).coerceIn(0f, 1f)
     } else {
@@ -2118,11 +2788,7 @@ private fun SharedMorphingArtworkLayer(
                 val p = effectiveProgress
                 val wPx = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p)
                 val hPx = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p)
-                val collapsedCenterX = collapsedArtXPx + collapsedArtSizePx * 0.5f
-                val expandedCenterX = expandedArtXPx + expandedArtWidthPx * 0.5f
-                val centerFrac = FastOutSlowInEasing.transform(((p - 0.04f) / 0.62f).coerceIn(0f, 1f))
-                val centerX = lerpFloat(collapsedCenterX, expandedCenterX, centerFrac)
-                val x = (centerX - wPx * 0.5f).coerceAtLeast(0f).roundToInt()
+                val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f).roundToInt()
                 val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
                 val w = wPx.roundToInt().coerceAtLeast(1)
                 val h = hPx.roundToInt().coerceAtLeast(1)
@@ -2199,35 +2865,27 @@ private fun SharedMorphingArtworkLayer(
 }
 
 /**
- * Expanded Now Playing controls (top collapse affordance, marquee title/artist, Heart, overflow,
- * live inline lyrics preview, PillSeekBar, and M3 Expressive transport controls with squircle-to-circle Play/Pause morph).
+ * Full-player Title, Artist, Heart, anchored Overflow button, and live inline lyrics preview.
+ * Scrubber, timestamps, and Play/Prev/Next transport controls live persistently in [PersistentPlaybackChrome].
  */
 @Composable
-private fun UnifiedPlayerControlsContent(
+private fun UnifiedPlayerMetadataAndPreview(
     track: Track,
-    playerState: PlayerUiState,
-    displayPositionMs: Long,
-    durationMs: Long,
     lyricsPreviewText: String,
     palette: NowPlayingPalette,
     controlsTopPadding: Dp,
-    edgeToEdgeArtwork: Boolean,
+    titleAlpha: Float,
+    secondaryAlpha: Float,
     interactive: Boolean,
-    onCollapse: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenTrackMenu: () -> Unit,
-    onSliderDragChange: (Float) -> Unit,
-    onSliderDragFinished: () -> Unit,
-    onSeekDirect: (Long) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
+    onOpenTrackMenu: (Rect?) -> Unit,
     onToggleLike: () -> Unit,
     onGoToArtist: (() -> Unit)?,
     onGoToArtistByName: ((String) -> Unit)?,
     onGoToAlbum: (() -> Unit)?
 ) {
     val reducedMotion = LocalReducedMotion.current
+    var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
 
     // Crisp spring pop when toggling the Heart (Like) button
     val likeScale = remember { Animatable(1f) }
@@ -2259,112 +2917,184 @@ private fun UnifiedPlayerControlsContent(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Lower Controls Column positioned identically beneath the album artwork in both artwork modes
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = controlsTopPadding)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = controlsTopPadding)
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Title + Artist (left) and Circular Translucent Heart + More Buttons (right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Title + Artist (left) and Circular Translucent Heart + More Buttons (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            val textMeasurer = rememberTextMeasurer()
+            val titleStyle = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                shadow = subtleTextShadow
+            )
+            val artistStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Normal,
+                shadow = subtleTextShadow
+            )
+            val measuredTitleWidthPx = remember(track.title, titleStyle) {
+                textMeasurer.measure(
+                    text = track.title,
+                    style = titleStyle,
+                    maxLines = 1,
+                    softWrap = false
+                ).size.width.toFloat()
+            }
+            val measuredArtistWidthPx = remember(track.cleanArtist, artistStyle) {
+                textMeasurer.measure(
+                    text = track.cleanArtist,
+                    style = artistStyle,
+                    maxLines = 1,
+                    softWrap = false
+                ).size.width.toFloat()
+            }
+
+            var titleMarqueeScrolling by remember(track.videoId, track.title) { mutableStateOf(false) }
+            LaunchedEffect(track.videoId, track.title) {
+                titleMarqueeScrolling = false
+                delay(1_550L)
+                titleMarqueeScrolling = true
+            }
+            val leadingMarqueeFade by animateFloatAsState(
+                targetValue = if (titleMarqueeScrolling) 1f else 0f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 240),
+                label = "np_title_marquee_leading_fade"
+            )
+
+            fun rightEdgeOnlyFade(
+                textWidthPx: Float,
+                leadingFadeStrength: Float = 0f
+            ): Modifier = Modifier
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    if (textWidthPx > size.width + 2f && size.width > 0f) {
+                        val trailFadePx = 24.dp.toPx().coerceAtMost(size.width * 0.22f)
+                        val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.22f)
+                        val leadFadePx = 14.dp.toPx().coerceAtMost(size.width * 0.14f)
+                        val leadFrac = (leadFadePx / size.width).coerceIn(0.02f, 0.14f)
+                        val leadStartColor = Color.Black.copy(alpha = (1f - leadingFadeStrength).coerceIn(0f, 1f))
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0.0f to leadStartColor,
+                                leadFrac to Color.Black,
+                                (1f - trailFrac) to Color.Black,
+                                1.0f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp)
+                    .graphicsLayer { alpha = titleAlpha },
+                horizontalAlignment = Alignment.Start
             ) {
-                val textMeasurer = rememberTextMeasurer()
-                val titleStyle = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    shadow = subtleTextShadow
-                )
-                val artistStyle = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Normal,
-                    shadow = subtleTextShadow
-                )
-                val measuredTitleWidthPx = remember(track.title, titleStyle) {
-                    textMeasurer.measure(
-                        text = track.title,
-                        style = titleStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    ).size.width.toFloat()
-                }
-                val measuredArtistWidthPx = remember(track.cleanArtist, artistStyle) {
-                    textMeasurer.measure(
-                        text = track.cleanArtist,
-                        style = artistStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    ).size.width.toFloat()
-                }
-
-                var titleMarqueeScrolling by remember(track.videoId, track.title) { mutableStateOf(false) }
-                LaunchedEffect(track.videoId, track.title) {
-                    titleMarqueeScrolling = false
-                    delay(1_550L)
-                    titleMarqueeScrolling = true
-                }
-                val leadingMarqueeFade by animateFloatAsState(
-                    targetValue = if (titleMarqueeScrolling) 1f else 0f,
-                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 240),
-                    label = "np_title_marquee_leading_fade"
+                Text(
+                    text = track.title,
+                    style = titleStyle,
+                    color = palette.onBackdrop,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onGoToAlbum != null && !track.isLocalFile) {
+                                Modifier.clickable(
+                                    enabled = interactive,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onGoToAlbum
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(rightEdgeOnlyFade(measuredTitleWidthPx, leadingFadeStrength = leadingMarqueeFade))
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1500,
+                            repeatDelayMillis = 2000,
+                            velocity = 36.dp
+                        )
                 )
 
-                fun rightEdgeOnlyFade(
-                    textWidthPx: Float,
-                    leadingFadeStrength: Float = 0f
-                ): Modifier = Modifier
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        if (textWidthPx > size.width + 2f && size.width > 0f) {
-                            val trailFadePx = 24.dp.toPx().coerceAtMost(size.width * 0.22f)
-                            val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.22f)
-                            val leadFadePx = 14.dp.toPx().coerceAtMost(size.width * 0.14f)
-                            val leadFrac = (leadFadePx / size.width).coerceIn(0.02f, 0.14f)
-                            val leadStartColor = Color.Black.copy(alpha = (1f - leadingFadeStrength).coerceIn(0f, 1f))
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to leadStartColor,
-                                    leadFrac to Color.Black,
-                                    (1f - trailFrac) to Color.Black,
-                                    1.0f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
+                Spacer(modifier = Modifier.height(2.dp))
+
+                val artistSegments = remember(track.cleanArtist) {
+                    Track.parseArtistSegments(track.cleanArtist)
+                }
+                val distinctArtists = remember(track.cleanArtist) {
+                    Track.splitArtistNames(track.cleanArtist)
+                }
+
+                if (distinctArtists.size > 1 && onGoToArtistByName != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        artistSegments.forEach { segment ->
+                            if (segment.isArtist) {
+                                Text(
+                                    text = segment.text,
+                                    style = artistStyle,
+                                    color = palette.onBackdropVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.clickable(
+                                        enabled = interactive,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { onGoToArtistByName(segment.text) }
+                                    )
+                                )
+                            } else {
+                                Text(
+                                    text = segment.text,
+                                    style = artistStyle,
+                                    color = palette.onBackdropVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 10.dp),
-                    horizontalAlignment = Alignment.Start
-                ) {
+                } else {
                     Text(
-                        text = track.title,
-                        style = titleStyle,
-                        color = palette.onBackdrop,
+                        text = track.cleanArtist,
+                        style = artistStyle,
+                        color = palette.onBackdropVariant,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (onGoToAlbum != null && !track.isLocalFile) {
+                                if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
                                     Modifier.clickable(
                                         enabled = interactive,
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
-                                        onClick = onGoToAlbum
+                                        onClick = onGoToArtist
                                     )
                                 } else {
                                     Modifier
                                 }
                             )
-                            .then(rightEdgeOnlyFade(measuredTitleWidthPx, leadingFadeStrength = leadingMarqueeFade))
+                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 initialDelayMillis = 1500,
@@ -2372,388 +3102,150 @@ private fun UnifiedPlayerControlsContent(
                                 velocity = 36.dp
                             )
                     )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    val artistSegments = remember(track.cleanArtist) {
-                        Track.parseArtistSegments(track.cleanArtist)
-                    }
-                    val distinctArtists = remember(track.cleanArtist) {
-                        Track.splitArtistNames(track.cleanArtist)
-                    }
-
-                    if (distinctArtists.size > 1 && onGoToArtistByName != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            artistSegments.forEach { segment ->
-                                if (segment.isArtist) {
-                                    Text(
-                                        text = segment.text,
-                                        style = artistStyle,
-                                        color = palette.onBackdropVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.clickable(
-                                            enabled = interactive,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { onGoToArtistByName(segment.text) }
-                                        )
-                                    )
-                                } else {
-                                    Text(
-                                        text = segment.text,
-                                        style = artistStyle,
-                                        color = palette.onBackdropVariant,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = track.cleanArtist,
-                            style = artistStyle,
-                            color = palette.onBackdropVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
-                                        Modifier.clickable(
-                                            enabled = interactive,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = onGoToArtist
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                                .basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    initialDelayMillis = 1500,
-                                    repeatDelayMillis = 2000,
-                                    velocity = 36.dp
-                                )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                // Circular translucent Heart button
-                val liquidGlass = LocalLiquidGlassEnabled.current
-                val likeInteractionSource = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = { if (interactive) onToggleLike() },
-                    enabled = interactive,
-                    interactionSource = likeInteractionSource,
-                    shape = CircleShape,
-                    color = if (liquidGlass) {
-                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                    } else {
-                        palette.chipContainer
-                    },
-                    contentColor = palette.onBackdrop,
-                    border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .pressScale(
-                            interactionSource = likeInteractionSource,
-                            pressedScale = 0.88f
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Crossfade(
-                            targetState = track.isLiked,
-                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
-                            label = "unified_np_heart_crossfade"
-                        ) { liked ->
-                            Icon(
-                                imageVector = if (liked) {
-                                    MaterialSymbolsRounded.FavoriteFilled
-                                } else {
-                                    MaterialSymbolsRounded.Favorite
-                                },
-                                contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
-                                tint = palette.onBackdrop,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer {
-                                        val s = likeScale.value
-                                        scaleX = s
-                                        scaleY = s
-                                    }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Circular translucent Overflow button
-                val menuInteractionSource = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = { if (interactive) onOpenTrackMenu() },
-                    enabled = interactive,
-                    interactionSource = menuInteractionSource,
-                    shape = CircleShape,
-                    color = if (liquidGlass) {
-                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                    } else {
-                        palette.chipContainer
-                    },
-                    contentColor = palette.onBackdrop,
-                    border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .pressScale(
-                            interactionSource = menuInteractionSource,
-                            pressedScale = 0.90f
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.MoreVert,
-                            contentDescription = "Track options",
-                            tint = palette.onBackdrop,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-            // Clean Borderless Live Synced Lyrics Preview Line (tap to open full Syllable Lyrics)
-            Row(
+            // Circular translucent Heart button
+            val liquidGlass = LocalLiquidGlassEnabled.current
+            val likeInteractionSource = remember { MutableInteractionSource() }
+            Surface(
+                onClick = { if (interactive) onToggleLike() },
+                enabled = interactive,
+                interactionSource = likeInteractionSource,
+                shape = CircleShape,
+                color = if (liquidGlass) {
+                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+                } else {
+                    palette.chipContainer
+                },
+                contentColor = palette.onBackdrop,
+                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = interactive, onClick = onOpenLyrics)
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AnimatedContent(
-                    targetState = lyricsPreviewText,
-                    transitionSpec = {
-                        if (reducedMotion) {
-                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                        } else {
-                            fadeIn(animationSpec = tween(durationMillis = 320))
-                                .togetherWith(fadeOut(animationSpec = tween(durationMillis = 240)))
-                        }
-                    },
-                    label = "unified_lyrics_preview_fade",
-                    modifier = Modifier.weight(1f, fill = false)
-                ) { line ->
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                            shadow = subtleTextShadow
-                        ),
-                        color = palette.onBackdrop.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    .size(38.dp)
+                    .graphicsLayer { alpha = secondaryAlpha }
+                    .pressScale(
+                        interactionSource = likeInteractionSource,
+                        pressedScale = 0.88f
                     )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
-                    contentDescription = "Open lyrics",
-                    tint = palette.onBackdropVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Sleek Pill Progress Bar + Timestamps (exclusive horizontal scrubbing)
-            PillSeekBar(
-                positionMs = displayPositionMs,
-                durationMs = durationMs,
-                palette = palette,
-                onDragPositionMs = onSliderDragChange,
-                onDragFinished = onSliderDragFinished,
-                onTapSeekMs = onSeekDirect
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = formatMillis(displayPositionMs),
-                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
-                    color = palette.onBackdropVariant
-                )
-                Text(
-                    text = formatMillis(durationMs),
-                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
-                    color = palette.onBackdropVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Sculptural borderless floating transport controls (Podcast mode uses Replay10 / Forward30)
-            val isPodcastEpisode = track.isPodcastEpisode
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val prevInteractionSource = remember { MutableInteractionSource() }
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(66.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = interactive,
-                            interactionSource = prevInteractionSource,
-                            indication = null,
-                            onClick = {
-                                if (isPodcastEpisode) {
-                                    onSeekDirect((displayPositionMs - 10_000L).coerceAtLeast(0L))
-                                } else {
-                                    onSkipPrevious()
-                                }
-                            }
-                        )
-                        .pressScale(
-                            interactionSource = prevInteractionSource,
-                            pressedScale = 0.86f
-                        )
+                        .fillMaxSize()
+                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPodcastEpisode) {
-                            MaterialSymbolsRounded.Replay10
-                        } else {
-                            MaterialSymbolsRounded.FastRewind
-                        },
-                        contentDescription = if (isPodcastEpisode) "Replay 10 seconds" else "Previous",
-                        tint = palette.onBackdrop,
-                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
-                    )
-                }
-
-                // Clean borderless floating Play / Pause button (no background container)
-                val playInteractionSource = remember { MutableInteractionSource() }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = interactive,
-                            interactionSource = playInteractionSource,
-                            indication = null,
-                            onClick = onTogglePlayPause
-                        )
-                        .pressScale(
-                            interactionSource = playInteractionSource,
-                            pressedScale = 0.86f
-                        )
-                ) {
-                    if (playerState.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(42.dp),
-                            color = palette.onBackdrop,
-                            trackColor = palette.onBackdrop.copy(alpha = 0.22f),
-                            strokeWidth = 3.5.dp
-                        )
-                    } else {
-                        AnimatedContent(
-                            targetState = playerState.isPlaying,
-                            transitionSpec = {
-                                val dur = if (reducedMotion) 0 else 150
-                                (fadeIn(tween(dur)) + scaleIn(initialScale = 0.78f, animationSpec = tween(dur)))
-                                    .togetherWith(
-                                        fadeOut(tween(dur)) + scaleOut(targetScale = 0.78f, animationSpec = tween(dur))
-                                    )
+                    Crossfade(
+                        targetState = track.isLiked,
+                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                        label = "unified_np_heart_crossfade"
+                    ) { liked ->
+                        Icon(
+                            imageVector = if (liked) {
+                                MaterialSymbolsRounded.FavoriteFilled
+                            } else {
+                                MaterialSymbolsRounded.Favorite
                             },
-                            label = "unified_play_pause_icon_morph"
-                        ) { playing ->
-                            Icon(
-                                imageVector = if (playing) {
-                                    MaterialSymbolsRounded.Pause
-                                } else {
-                                    MaterialSymbolsRounded.PlayArrow
-                                },
-                                contentDescription = if (playing) "Pause" else "Play",
-                                tint = palette.onBackdrop,
-                                modifier = Modifier.size(70.dp)
-                            )
-                        }
+                            contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+                            tint = palette.onBackdrop,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    val s = likeScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                        )
                     }
                 }
+            }
 
-                val nextInteractionSource = remember { MutableInteractionSource() }
-                val rightButtonEnabled = interactive && if (isPodcastEpisode) durationMs > 0L else playerState.hasNext
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Circular translucent Overflow button (reports exact window anchor bounds so dropdown expands from it!)
+            val menuInteractionSource = remember { MutableInteractionSource() }
+            Surface(
+                onClick = { if (interactive) onOpenTrackMenu(menuAnchorBounds) },
+                enabled = interactive,
+                interactionSource = menuInteractionSource,
+                shape = CircleShape,
+                color = if (liquidGlass) {
+                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+                } else {
+                    palette.chipContainer
+                },
+                contentColor = palette.onBackdrop,
+                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
+                modifier = Modifier
+                    .size(38.dp)
+                    .graphicsLayer { alpha = secondaryAlpha }
+                    .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+                    .pressScale(
+                        interactionSource = menuInteractionSource,
+                        pressedScale = 0.90f
+                    )
+            ) {
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(66.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = rightButtonEnabled,
-                            interactionSource = nextInteractionSource,
-                            indication = null,
-                            onClick = {
-                                if (isPodcastEpisode) {
-                                    val target = (displayPositionMs + 30_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
-                                    onSeekDirect(target)
-                                } else {
-                                    onSkipNext()
-                                }
-                            }
-                        )
-                        .pressScale(
-                            interactionSource = nextInteractionSource,
-                            pressedScale = 0.86f,
-                            enabled = rightButtonEnabled
-                        )
+                        .fillMaxSize()
+                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isPodcastEpisode) {
-                            MaterialSymbolsRounded.Forward30
-                        } else {
-                            MaterialSymbolsRounded.FastForward
-                        },
-                        contentDescription = if (isPodcastEpisode) "Forward 30 seconds" else "Next",
-                        tint = if (rightButtonEnabled) {
-                            palette.onBackdrop
-                        } else {
-                            palette.onBackdropMuted
-                        },
-                        modifier = Modifier.size(if (isPodcastEpisode) 44.dp else 52.dp)
+                        imageVector = MaterialSymbolsRounded.MoreVert,
+                        contentDescription = "Track options",
+                        tint = palette.onBackdrop,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.weight(0.7f))
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Clean Borderless Live Synced Lyrics Preview Line (tap to open full Syllable Lyrics)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = secondaryAlpha }
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = interactive, onClick = onOpenLyrics)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AnimatedContent(
+                targetState = lyricsPreviewText,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                    } else {
+                        fadeIn(animationSpec = tween(durationMillis = 320))
+                            .togetherWith(fadeOut(animationSpec = tween(durationMillis = 240)))
+                    }
+                },
+                label = "unified_lyrics_preview_fade",
+                modifier = Modifier.weight(1f, fill = false)
+            ) { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        shadow = subtleTextShadow
+                    ),
+                    color = palette.onBackdrop.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
+                contentDescription = "Open lyrics",
+                tint = palette.onBackdropVariant,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

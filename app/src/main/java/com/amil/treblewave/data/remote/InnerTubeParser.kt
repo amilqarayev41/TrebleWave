@@ -4572,26 +4572,39 @@ object InnerTubeParser {
     fun fillLineEndTimes(lines: List<SyncedLyricLine>): List<SyncedLyricLine> {
         if (lines.isEmpty()) return emptyList()
         return lines.mapIndexed { index, line ->
-            val nextLineStart = lines.getOrNull(index + 1)?.timeMs
+            val nextLine = lines.getOrNull(index + 1)
+            val nextLineStart = nextLine?.timeMs
+            val isDuetOverlap = nextLine != null && nextLine.isOppositeVoice != line.isOppositeVoice
             if (line.isNativeSyllableSynced && line.words.isNotEmpty()) {
-                val resolvedEnd = maxOf(
+                val rawEnd = maxOf(
                     line.endTimeMs ?: 0L,
                     line.words.last().endTimeMs,
                     line.backgroundEndTimeMs ?: 0L,
                     line.backgroundWords.lastOrNull()?.endTimeMs ?: 0L
                 ).coerceAtLeast(line.timeMs + 100L)
+                // Resolve overlapping non-duet endTimeMs/startTimeMs boundaries cleanly
+                val resolvedEnd = if (!isDuetOverlap && nextLineStart != null && nextLineStart > line.timeMs + 120L && rawEnd > nextLineStart) {
+                    nextLineStart
+                } else {
+                    rawEnd
+                }
                 return@mapIndexed line.copy(endTimeMs = resolvedEnd)
             }
             val cleanText = line.text.trim()
             val estimatedMs = (cleanText.length * 75L + 700L).coerceIn(900L, 5_500L)
-            val resolvedEnd = when {
+            val rawEnd = when {
                 line.endTimeMs != null && line.endTimeMs > line.timeMs + 100L -> line.endTimeMs
                 nextLineStart != null && nextLineStart > line.timeMs + 200L -> {
                     val gap = nextLineStart - line.timeMs
-                    if (gap <= 6_000L) (nextLineStart - 80L).coerceAtLeast(line.timeMs + 200L)
+                    if (gap <= 6_000L) (nextLineStart - 40L).coerceAtLeast(line.timeMs + 200L)
                     else line.timeMs + minOf(estimatedMs, gap - 600L)
                 }
                 else -> line.timeMs + estimatedMs
+            }
+            val resolvedEnd = if (!isDuetOverlap && nextLineStart != null && nextLineStart > line.timeMs + 120L && rawEnd > nextLineStart) {
+                nextLineStart
+            } else {
+                rawEnd
             }
             line.copy(
                 endTimeMs = resolvedEnd,

@@ -135,6 +135,9 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(combinedDataSourceFactory))
             .build()
 
+        // Ensure exact seek landing without keyframe rounding jumps on lyric tap-to-seek
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+
         // Apply initial audio preferences immediately
         tenBandEqualizerProcessor.updateSettings(
             enabled = initialSettings.eqEnabled,

@@ -52,14 +52,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -1244,12 +1249,14 @@ private fun ArtistSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var rowBounds by remember { mutableStateOf<Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(artist) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, rowBounds) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1300,12 +1307,14 @@ private fun AlbumSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var rowBounds by remember { mutableStateOf<Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, rowBounds) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1363,12 +1372,14 @@ private fun PlaylistSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var rowBounds by remember { mutableStateOf<Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(playlist, null) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, rowBounds) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1418,12 +1429,14 @@ private fun VideoSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
+    var rowBounds by remember { mutableStateOf<Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.onOpenTrackMenu(track) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, rowBounds) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),

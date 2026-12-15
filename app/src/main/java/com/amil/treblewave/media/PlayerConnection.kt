@@ -609,7 +609,7 @@ class PlayerConnection(
         keepPlaying: Boolean
     ) {
         lastSeekTargetMs = 0L
-        lastSeekAtMs = System.currentTimeMillis()
+        lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
         val needsBuffer = keepPlaying && !isResolvingTrack && mediaController.playbackState != Player.STATE_READY
         _uiState.update {
             it.copy(
@@ -644,9 +644,15 @@ class PlayerConnection(
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceAtLeast(0L)
+        val dur = _uiState.value.durationMs
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        // Ignore duplicate rapid seek emissions to the exact same target within 60ms
+        if (lastSeekAtMs > 0L && (nowElapsed - lastSeekAtMs) < 60L && abs(clamped - lastSeekTargetMs) <= 25L) {
+            return
+        }
         lastSeekTargetMs = clamped
-        lastSeekAtMs = System.currentTimeMillis()
+        lastSeekAtMs = nowElapsed
         _uiState.update { it.copy(positionMs = clamped) }
         controller?.seekTo(clamped)
     }
@@ -1081,12 +1087,21 @@ class PlayerConnection(
         trackToPlaybackId[track.videoId] = playbackId
     }
 
-    private fun resolveEffectivePosition(reportedPositionMs: Long): Long {
+    private fun resolveEffectivePosition(reportedPositionMs: Long, isBufferingNow: Boolean = false): Long {
         val clamped = reportedPositionMs.coerceAtLeast(0L)
-        val elapsedSinceSeek = System.currentTimeMillis() - lastSeekAtMs
-        return if (elapsedSinceSeek in 0L..750L && abs(clamped - lastSeekTargetMs) > 1500L) {
+        val seekAt = lastSeekAtMs
+        if (seekAt <= 0L) return clamped
+        val elapsedSinceSeek = android.os.SystemClock.elapsedRealtime() - seekAt
+        val diff = abs(clamped - lastSeekTargetMs)
+        // Once ExoPlayer arrives near the seek target and is not mid-rebuffer, release seek lock immediately
+        if (!isBufferingNow && diff <= 450L) {
+            lastSeekAtMs = 0L
+            return clamped
+        }
+        return if (elapsedSinceSeek in 0L..900L) {
             lastSeekTargetMs
         } else {
+            lastSeekAtMs = 0L
             clamped
         }
     }
@@ -1159,7 +1174,10 @@ class PlayerConnection(
         }
 
         val duration = player.duration.takeIf { it > 0 } ?: 0L
-        val position = resolveEffectivePosition(player.currentPosition)
+        val position = resolveEffectivePosition(
+            reportedPositionMs = player.currentPosition,
+            isBufferingNow = playbackState == Player.STATE_BUFFERING
+        )
 
         // Opportunistically pre-resolve the next track in queue when current track starts playing
         if (activelyPlaying) {
@@ -1202,7 +1220,10 @@ class PlayerConnection(
                 val mediaController = controller
                 if (mediaController != null && mediaController.isPlaying && !isResolvingTrack) {
                     val duration = mediaController.duration.takeIf { it > 0 } ?: 0L
-                    val position = resolveEffectivePosition(mediaController.currentPosition)
+                    val position = resolveEffectivePosition(
+                        reportedPositionMs = mediaController.currentPosition,
+                        isBufferingNow = mediaController.playbackState == Player.STATE_BUFFERING
+                    )
                     _uiState.update {
                         it.copy(
                             positionMs = position,
@@ -1210,7 +1231,7 @@ class PlayerConnection(
                         )
                     }
                 }
-                delay(350L)
+                delay(120L)
             }
         }
     }

@@ -63,10 +63,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +90,7 @@ import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
@@ -145,7 +149,8 @@ fun ArtistDetailPage(
         mutableStateOf<FullDiscographyRequest?>(null)
     }
 
-    PredictiveBackHandler(enabled = fullDiscographyRequest == null) { backEvents ->
+    val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
+    PredictiveBackHandler(enabled = fullDiscographyRequest == null && !isNowPlayingExpanded) { backEvents ->
         try {
             backEvents.collect { event ->
                 predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
@@ -319,7 +324,11 @@ fun ArtistDetailPage(
                                         .background(
                                             Brush.verticalGradient(
                                                 colorStops = arrayOf(
-                                                    0.0f to Color.Black.copy(alpha = 0.34f),
+                                                    0.0f to if (isDarkTheme) {
+                                                        Color.Black.copy(alpha = 0.34f)
+                                                    } else {
+                                                        cs.background.copy(alpha = 0.42f)
+                                                    },
                                                     1.0f to Color.Transparent
                                                 )
                                             )
@@ -669,10 +678,10 @@ fun ArtistDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (liquidGlass) {
-            if (isDarkTheme) Color.White else lerp(Color.White, cs.onSurface, (collapsedBarAlpha + 0.35f).coerceAtMost(1f))
+        val buttonIconTint = if (isDarkTheme) {
+            if (liquidGlass) Color.White else lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         } else {
-            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+            Color(0xFF111111)
         }
         val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         ProgressiveBlurTopBarOverlay(
@@ -680,7 +689,7 @@ fun ArtistDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
-            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
+            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.88f,
             extraFadeHeight = 20.dp,
             blurRadius = 26.dp,
             blurStrength = effectiveBarBlurStrength,
@@ -710,7 +719,13 @@ fun ArtistDetailPage(
                             } else {
                                 Modifier
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                    .background(
+                                        if (isDarkTheme) {
+                                            Color.Black.copy(alpha = buttonBgAlpha)
+                                        } else {
+                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
+                                        }
+                                    )
                             }
                         )
                         .clickable(onClick = onBack)
@@ -754,7 +769,13 @@ fun ArtistDetailPage(
                                 } else {
                                     Modifier
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = buttonBgAlpha))
+                                        .background(
+                                            if (isDarkTheme) {
+                                                Color.Black.copy(alpha = buttonBgAlpha)
+                                            } else {
+                                                Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
+                                            }
+                                        )
                                 }
                             )
                             .clickable { shareArtist() }
@@ -835,11 +856,13 @@ private fun DiscographyCarouselSection(
                 items = items,
                 key = { it.playlistId }
             ) { album ->
+                var cardBounds by remember { mutableStateOf<Rect?>(null) }
                 Column(
                     modifier = Modifier
                         .width(146.dp)
+                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
@@ -911,12 +934,14 @@ private fun SimilarArtistsCarouselSection(
                 items = artists,
                 key = { "similar_artist_${it.artistId}" }
             ) { similar ->
+                var cardBounds by remember { mutableStateOf<Rect?>(null) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(108.dp)
+                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenArtistMenu(similar) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openArtist(similar, cardBounds) } },
                             onClick = { onArtistClick(similar) }
                         )
                 ) {
@@ -966,7 +991,8 @@ fun FullDiscographyView(
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
     val discoBackdrop = rememberLiquidGlassBackdropState()
 
-    BackHandler(onBack = onClose)
+    val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
+    BackHandler(enabled = !isNowPlayingExpanded, onBack = onClose)
 
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = initialScrollIndex,
@@ -1043,11 +1069,13 @@ fun FullDiscographyView(
                 items = items,
                 key = { "full_disco_${it.playlistId}" }
             ) { album ->
+                var cardBounds by remember { mutableStateOf<Rect?>(null) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.onOpenCollectionMenu(album, null) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
@@ -1137,7 +1165,7 @@ fun FullDiscographyView(
                         Icon(
                             imageVector = MaterialSymbolsRounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = cs.onSurface,
+                            tint = if (discographyDark) Color.White else Color(0xFF111111),
                             modifier = Modifier.size(22.dp)
                         )
                     }
