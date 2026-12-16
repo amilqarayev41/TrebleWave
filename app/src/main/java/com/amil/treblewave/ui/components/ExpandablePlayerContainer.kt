@@ -197,7 +197,7 @@ private fun computeSharedBottomControlGaps(
     val transportBottomGapDp = (16.dp + excessDp * 0.42f).coerceIn(16.dp, 46.dp)
     val scrubberToTransportGapDp = (12.dp + excessDp * 0.12f).coerceIn(12.dp, 20.dp)
     // Exact fallback center Y of Play/Pause button inside the full-screen ExpandedNowPlayingLayer
-    val actionBarEstimatePx = 72.dp.toPx()
+    val actionBarEstimatePx = 74.dp.toPx()
     val estimatedPlayCenterYPx = (
         screenHeightPx -
             navBarInsetBottomPx -
@@ -793,10 +793,15 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     }
 
     // Exact container rect in screen coordinates:
-    // - Bottom closes smoothly to 0f by progress ~0.72 so no strip of underlying screen leaks at high progress
+    // - Keep bottom tightly tucked above the nav bar at low/mid drag (zero early empty lower slab)
+    //   and smoothly seal to 0f ahead of the secondary controls fade-in (~0.80..1.0)
     // - Top glides linearly from travelPx -> 0f so height wraps moving elements tightly mid-drag
-    val currentHPadPx = lerpFloat(collapsedHorizontalPaddingPx, 0f, (effectiveProgress / 0.78f).coerceIn(0f, 1f))
-    val bottomCloseProgress = FastOutSlowInEasing.transform((effectiveProgress / 0.72f).coerceIn(0f, 1f))
+    val currentHPadPx = lerpFloat(
+        collapsedHorizontalPaddingPx,
+        0f,
+        smoothstep((effectiveProgress / 0.80f).coerceIn(0f, 1f))
+    )
+    val bottomCloseProgress = smoothstep(((effectiveProgress - 0.12f) / 0.72f).coerceIn(0f, 1f))
     val currentBottomPx = lerpFloat(collapsedBottomOffsetPx, 0f, bottomCloseProgress)
     val currentContainerWPx = (screenWidthPx - 2f * currentHPadPx).coerceAtLeast(1f)
     val currentContainerTopPx = lerpFloat(travelPx, 0f, effectiveProgress).coerceAtLeast(0f)
@@ -806,6 +811,46 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
     val latestContainerLeftPx by rememberUpdatedState(currentContainerLeftPx)
     val latestContainerTopPx by rememberUpdatedState(currentContainerTopPx)
+    val latestExpansionProgress by rememberUpdatedState(expansionProgress)
+    var isVerticalDragActive by remember { mutableStateOf(false) }
+    val settleVelocityThresholdPx = with(density) { 420.dp.toPx() }
+
+    fun settlePlayerSheet(velocityY: Float, startedFromCollapsed: Boolean) {
+        val progress = latestExpansionProgress
+        val target = when {
+            velocityY <= -settleVelocityThresholdPx -> PlayerSheetAnchor.Expanded
+            velocityY >= settleVelocityThresholdPx -> PlayerSheetAnchor.Collapsed
+            startedFromCollapsed -> if (progress >= 0.24f) PlayerSheetAnchor.Expanded else PlayerSheetAnchor.Collapsed
+            else -> if (progress <= 0.76f) PlayerSheetAnchor.Collapsed else PlayerSheetAnchor.Expanded
+        }
+        scope.launch {
+            anchoredState.animateTo(target)
+        }
+    }
+
+    // Safety guard: after any light drag or interrupted gesture, guarantee the sheet settles cleanly
+    // to Collapsed (0f) or Expanded (1f) and can NEVER stick hovering at an intermediate height.
+    LaunchedEffect(isVerticalDragActive, anchoredState.isAnimationRunning, expansionProgress) {
+        if (!isVerticalDragActive &&
+            !anchoredState.isAnimationRunning &&
+            expansionProgress > 0.005f &&
+            expansionProgress < 0.995f
+        ) {
+            delay(50L)
+            if (!isVerticalDragActive &&
+                !anchoredState.isAnimationRunning &&
+                expansionProgress > 0.005f &&
+                expansionProgress < 0.995f
+            ) {
+                val target = if (expansionProgress >= 0.45f) {
+                    PlayerSheetAnchor.Expanded
+                } else {
+                    PlayerSheetAnchor.Collapsed
+                }
+                anchoredState.animateTo(target)
+            }
+        }
+    }
 
     val containerCornerDp: Dp = lerp(MINI_PLAYER_CORNER_RADIUS, 0.dp, effectiveProgress)
     val containerShape = RoundedCornerShape(containerCornerDp)
@@ -849,10 +894,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 x = down.position.x + latestContainerLeftPx,
                 y = down.position.y + latestContainerTopPx
             )
-            val startedCollapsed = expansionProgress < 0.08f
+            val startedCollapsed = latestExpansionProgress < 0.08f
             val startedOnPlayerTab = latestSelectedTab == NowPlayingTab.PLAYER
             val startedOnSubTabHeader = !startedCollapsed && !startedOnPlayerTab &&
                 startLocalPos.y <= subTabHeaderHeightPx
+            // When expanded on Queue/Lyrics/Related outside the compact header, do not intercept vertical scrolling
+            if (!startedCollapsed && !startedOnPlayerTab && !startedOnSubTabHeader) {
+                return@awaitEachGesture
+            }
             val startedInArtworkRegion = if (!startedCollapsed && startedOnPlayerTab) {
                 if (latestEdgeToEdge) {
                     startLocalPos.y <= edgeArtworkHeightPx
@@ -887,10 +936,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         when (axis) {
                             UnifiedDragAxis.VERTICAL -> {
                                 didSettleVertical = true
+                                isVerticalDragActive = false
                                 val vy = velocityTracker.calculateVelocity().y
-                                scope.launch {
-                                    anchoredState.settle(vy)
-                                }
+                                settlePlayerSheet(vy, startedFromCollapsed = startedCollapsed)
                             }
                             UnifiedDragAxis.HORIZONTAL -> {
                                 if (startedCollapsed) {
@@ -1022,6 +1070,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                     totalDy < 0f -> {
                                         // Upward drag on collapsed mini-player -> expand 1:1
                                         axis = UnifiedDragAxis.VERTICAL
+                                        isVerticalDragActive = true
                                         focusManager.clearFocus(force = true)
                                         keyboardController?.hide()
                                         anchoredState.dispatchRawDelta(screenDelta.y)
@@ -1044,6 +1093,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                     }
                                     (startedOnPlayerTab || startedOnSubTabHeader) && abs(totalDy) >= abs(totalDx) -> {
                                         axis = UnifiedDragAxis.VERTICAL
+                                        isVerticalDragActive = true
                                         anchoredState.dispatchRawDelta(screenDelta.y)
                                         velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
                                         change.consume()
@@ -1092,9 +1142,12 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 }
             } finally {
                 // Guarantee settle even if pointer stream is interrupted/cancelled mid-drag
-                if (axis == UnifiedDragAxis.VERTICAL && !didSettleVertical) {
-                    val vy = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
-                    scope.launch { anchoredState.settle(vy) }
+                if (axis == UnifiedDragAxis.VERTICAL) {
+                    isVerticalDragActive = false
+                    if (!didSettleVertical) {
+                        val vy = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                        settlePlayerSheet(vy, startedFromCollapsed = startedCollapsed)
+                    }
                 }
             }
         }
@@ -1113,13 +1166,39 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             density = density
         )
     }
+    var measuredExpandedPlayCenterXPx by remember(screenWidthPx) {
+        mutableFloatStateOf(0f)
+    }
     var measuredExpandedPlayCenterYPx by remember(screenHeightPx, navBarInsetBottomPx) {
         mutableFloatStateOf(0f)
+    }
+    var measuredMiniPlayCenterLocalXPx by remember(screenWidthPx, collapsedHorizontalPaddingPx) {
+        mutableFloatStateOf(0f)
+    }
+    var measuredMiniPlayCenterLocalYPx by remember(miniPlayerHeightPx) {
+        mutableFloatStateOf(0f)
+    }
+    val resolvedExpandedPlayCenterXPx = if (measuredExpandedPlayCenterXPx > 1f) {
+        measuredExpandedPlayCenterXPx
+    } else {
+        screenWidthPx * 0.5f
     }
     val resolvedExpandedPlayCenterYPx = if (measuredExpandedPlayCenterYPx > 1f) {
         measuredExpandedPlayCenterYPx
     } else {
         sharedBottomGaps.estimatedPlayCenterYPx
+    }
+    val resolvedMiniPlayScreenXPx = if (measuredMiniPlayCenterLocalXPx > 1f) {
+        collapsedHorizontalPaddingPx + measuredMiniPlayCenterLocalXPx
+    } else {
+        collapsedHorizontalPaddingPx +
+            (screenWidthPx - 2f * collapsedHorizontalPaddingPx) -
+            with(density) { 28.dp.toPx() }
+    }
+    val resolvedMiniPlayScreenYPx = if (measuredMiniPlayCenterLocalYPx > 1f) {
+        travelPx + measuredMiniPlayCenterLocalYPx
+    } else {
+        travelPx + miniPlayerHeightPx * 0.5f
     }
     val titleMarqueeOffsetPx = remember(track.videoId, track.title) { Animatable(0f) }
     var isSubTabChromeHidden by remember { mutableStateOf(false) }
@@ -1254,15 +1333,18 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 2: Fixed Full-Screen Now Playing Controls anchored to screen-space (0, 0) ---
-        // Never compresses upward inside the shrinking card; secondary controls fade in smoothly near 0.78..1.0.
+        // --- Layer 2: Fixed Full-Screen Now Playing Controls anchored strictly to screen-space (0, 0) ---
+        // Returns parent constraints size (never larger!) so Compose applies ZERO centering offset,
+        // keeping lower controls & timestamps locked to fixed full-player coordinates throughout every drag.
         if (effectiveProgress > 0.01f) {
             Box(
-                modifier = Modifier.layout { measurable, _ ->
+                modifier = Modifier.layout { measurable, constraints ->
                     val w = screenWidthPx.roundToInt().coerceAtLeast(1)
                     val h = screenHeightPx.roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) {
+                    val layoutW = constraints.maxWidth.coerceAtLeast(1)
+                    val layoutH = constraints.maxHeight.coerceAtLeast(1)
+                    layout(layoutW, layoutH) {
                         placeable.placeRelative(
                             x = (-currentContainerLeftPx).roundToInt(),
                             y = (-currentContainerTopPx).roundToInt()
@@ -1312,9 +1394,16 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     },
                     onOpenAudioOutput = { showAudioOutputSheet = true },
                     onCollapsePlayer = ::collapsePlayer,
-                    onDragDownDelta = { dy -> anchoredState.dispatchRawDelta(dy) },
-                    onDragDownRelease = { vy -> scope.launch { anchoredState.settle(vy) } },
-                    onExpandedPlayCenterYMeasured = { yPx ->
+                    onDragDownDelta = { dy ->
+                        isVerticalDragActive = true
+                        anchoredState.dispatchRawDelta(dy)
+                    },
+                    onDragDownRelease = { vy ->
+                        isVerticalDragActive = false
+                        settlePlayerSheet(vy, startedFromCollapsed = false)
+                    },
+                    onExpandedPlayCenterMeasured = { xPx, yPx ->
+                        if (xPx > 1f) measuredExpandedPlayCenterXPx = xPx
                         if (yPx > 1f) measuredExpandedPlayCenterYPx = yPx
                     },
                     onBottomChromeHiddenChange = { hidden -> isSubTabChromeHidden = hidden }
@@ -1336,6 +1425,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 miniTextPageWidthPx = miniTextPageWidthPx,
                 reducedMotion = reducedMotion,
                 onPageWidthChanged = { miniTextPageWidthPx = it },
+                onMiniPlayCenterMeasured = { localX, localY ->
+                    if (localX > 1f) measuredMiniPlayCenterLocalXPx = localX
+                    if (localY > 1f) measuredMiniPlayCenterLocalYPx = localY
+                },
                 onExpand = ::expandPlayer,
                 onTogglePlayPause = actions.onTogglePlayPause,
                 modifier = Modifier.align(Alignment.TopStart)
@@ -1363,6 +1456,27 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             selectedTab = selectedTab
         )
 
+        // --- Layer 3C: Subtle Top Status-Bar Protection Scrim for Now Playing ---
+        // Keeps white status-bar icons crisp & legible over bright album covers in all display modes.
+        val statusBarScrimAlpha = FastOutSlowInEasing.transform(((effectiveProgress - 0.50f) / 0.50f).coerceIn(0f, 1f))
+        if (statusBarScrimAlpha > 0.01f && isDarkBackdrop) {
+            val statusScrimHeightDp = with(density) { statusBarInsetTopPx.toDp() } + 44.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusScrimHeightDp)
+                    .graphicsLayer { alpha = statusBarScrimAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Black.copy(alpha = 0.46f),
+                            0.55f to Color.Black.copy(alpha = 0.22f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+            )
+        }
+
         // --- Layer 4: Single-Source-of-Truth Continuous Title/Artist + Play/Pause Morph (above artwork) ---
         if (isContinuousPlayerMorphing) {
             ContinuousPlayerMorphOverlay(
@@ -1375,13 +1489,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 isBottomChromeHidden = isSubTabChromeHidden && selectedTab != NowPlayingTab.PLAYER,
                 initialMarqueeOffsetPx = titleMarqueeOffsetPx.value,
                 geometry = sharedArtworkGeometry,
-                collapsedHorizontalPaddingPx = collapsedHorizontalPaddingPx,
-                travelPx = travelPx,
                 containerLeftPx = currentContainerLeftPx,
                 containerTopPx = currentContainerTopPx,
-                containerWidthPx = currentContainerWPx,
                 containerHeightPx = currentContainerHPx,
                 expandedControlsTopPx = unifiedControlsTopPx,
+                miniPlayScreenXPx = resolvedMiniPlayScreenXPx,
+                miniPlayScreenYPx = resolvedMiniPlayScreenYPx,
+                expandedPlayCenterXPx = resolvedExpandedPlayCenterXPx,
                 expandedPlayCenterYPx = resolvedExpandedPlayCenterYPx,
                 collapsedTitleColor = cs.onSurface,
                 collapsedArtistColor = cs.onSurfaceVariant,
@@ -1687,7 +1801,7 @@ private fun ExpandedNowPlayingLayer(
     onCollapsePlayer: () -> Unit,
     onDragDownDelta: (Float) -> Unit,
     onDragDownRelease: (Float) -> Unit,
-    onExpandedPlayCenterYMeasured: (Float) -> Unit,
+    onExpandedPlayCenterMeasured: (Float, Float) -> Unit,
     onBottomChromeHiddenChange: (Boolean) -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -1703,6 +1817,7 @@ private fun ExpandedNowPlayingLayer(
     val npPalette = state.npPalette
     val expandedControlsInteractive = state.expandedControlsInteractive
     val navBarInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val statusBarInsetTopPx = WindowInsets.statusBars.getTop(density).toFloat()
 
     // Collect playback position ONLY while ExpandedNowPlayingLayer is mounted so collapsed
     // Home/Search/Library scrolling experiences ZERO 120ms recompositions.
@@ -1749,10 +1864,11 @@ private fun ExpandedNowPlayingLayer(
         }
     }
 
-    // Auto-hide bottom playback chrome on scroll-down OR after 3.6s of inactivity in Lyrics / Queue / Related;
-    // bring back smoothly on tap or scroll-up and reset the timer on every interaction.
+    // Auto-hide bottom playback chrome on scroll-down OR after 3.5s of inactivity in Lyrics / Queue / Related;
+    // bring back smoothly on tap or scroll-up and reset the timer on every touch, scroll, tap, or scrub.
     var hideBottomChrome by remember { mutableStateOf(false) }
     var chromeActivityNonce by remember { mutableLongStateOf(0L) }
+    var isAnyPointerDown by remember { mutableStateOf(false) }
     fun revealAndResetChromeTimer() {
         hideBottomChrome = false
         chromeActivityNonce++
@@ -1763,32 +1879,36 @@ private fun ExpandedNowPlayingLayer(
 
     LaunchedEffect(selectedTab, track.videoId) {
         hideBottomChrome = false
+        isAnyPointerDown = false
         chromeActivityNonce++
     }
     LaunchedEffect(state.effectiveProgress < 0.25f) {
         if (state.effectiveProgress < 0.25f) {
             hideBottomChrome = false
+            isAnyPointerDown = false
         }
     }
     LaunchedEffect(hideBottomChrome) {
         onBottomChromeHiddenChange(hideBottomChrome)
     }
-    val isSheetFullyExpanded = state.effectiveProgress >= 0.98f
+    val isSheetFullyExpanded = state.effectiveProgress >= 0.96f
     LaunchedEffect(
         selectedTab,
         track.videoId,
         hideBottomChrome,
         chromeActivityNonce,
+        isAnyPointerDown,
         isDraggingSlider,
         isSheetFullyExpanded
     ) {
         if (selectedTab != NowPlayingTab.PLAYER &&
             !hideBottomChrome &&
+            !isAnyPointerDown &&
             !isDraggingSlider &&
             isSheetFullyExpanded
         ) {
-            delay(3_600L)
-            if (selectedTab != NowPlayingTab.PLAYER && !isDraggingSlider) {
+            delay(3_500L)
+            if (selectedTab != NowPlayingTab.PLAYER && !isAnyPointerDown && !isDraggingSlider) {
                 hideBottomChrome = true
             }
         }
@@ -1805,35 +1925,49 @@ private fun ExpandedNowPlayingLayer(
         label = "np_bottom_chrome_auto_hide"
     )
 
-    // Secondary full-player controls stay anchored at fixed full-screen coordinates and fade in
-    // smoothly ONLY across the final stretch (0.78..1.0) so they never pile up against title mid-drag.
+    // Secondary full-player controls stay locked at fixed full-screen coordinates and fade in
+    // cleanly as a single unified group across the final stretch (0.80..1.0).
     val secondaryExpandedAlpha = FastOutSlowInEasing.transform(
-        ((state.effectiveProgress - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        ((state.effectiveProgress - 0.80f) / 0.20f).coerceIn(0f, 1f)
     )
     // Sub-tab body & chrome fade out cleanly when dragging down from Lyrics/Queue
     val subTabDismissFade = FastOutSlowInEasing.transform(
-        ((state.effectiveProgress - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        ((state.effectiveProgress - 0.80f) / 0.20f).coerceIn(0f, 1f)
     )
     // Mutually exclusive handoff for Title/Artist & Play/Pause: strictly 0f while morph overlay is active
     val morphHandoffAlpha = if (state.isMorphingPlayer || state.effectiveProgress < 0.998f) 0f else 1f
 
-    // Gapless continuous sub-tab transitions (ZERO dark empty gap between PLAYER and Lyrics/Queue):
+    // Gapless continuous sub-tab transitions with cover clearance:
+    // Shared artwork docks briskly into the 44dp top-left slot first (by subTabProgress ~0.52),
+    // then compact header title/artist & Up Next tab reveal cleanly with zero overlap.
     val subTabProgress = state.compactSubTabProgress
-    val playerMetaAlpha = (1f - subTabProgress / 0.50f).coerceIn(0f, 1f)
-    val subTabHeaderAlpha = ((subTabProgress - 0.18f) / 0.60f).coerceIn(0f, 1f)
-    val subTabBodyAlpha = ((subTabProgress - 0.12f) / 0.60f).coerceIn(0f, 1f)
-    val headerTitleSlidePx = (1f - FastOutSlowInEasing.transform(subTabProgress)) * with(density) { 36.dp.toPx() }
-    val playerMetaSlidePx = -FastOutSlowInEasing.transform(subTabProgress) * with(density) { 44.dp.toPx() }
+    val playerMetaAlpha = (1f - subTabProgress / 0.36f).coerceIn(0f, 1f)
+    val subTabHeaderAlpha = FastOutSlowInEasing.transform(((subTabProgress - 0.52f) / 0.42f).coerceIn(0f, 1f))
+    val subTabSwitcherAlpha = FastOutSlowInEasing.transform(((subTabProgress - 0.60f) / 0.36f).coerceIn(0f, 1f))
+    val subTabBodyAlpha = FastOutSlowInEasing.transform(((subTabProgress - 0.36f) / 0.52f).coerceIn(0f, 1f))
+    val headerTitleSlidePx = (1f - FastOutSlowInEasing.transform(((subTabProgress - 0.52f) / 0.48f).coerceIn(0f, 1f))) *
+        with(density) { 12.dp.toPx() }
+    val playerMetaSlidePx = -FastOutSlowInEasing.transform((subTabProgress / 0.60f).coerceIn(0f, 1f)) *
+        with(density) { 28.dp.toPx() }
 
     var lastSubTab by remember { mutableStateOf(NowPlayingTab.LYRICS) }
     if (selectedTab != NowPlayingTab.PLAYER) {
         lastSubTab = selectedTab
     }
     val showSubTabLayer = selectedTab != NowPlayingTab.PLAYER || subTabProgress > 0.05f
+    val activeHeaderHasSwitcher = lastSubTab == NowPlayingTab.UP_NEXT || lastSubTab == NowPlayingTab.RELATED
+    var rootLeftInWindowX by remember { mutableFloatStateOf(0f) }
     var rootTopInWindowY by remember { mutableFloatStateOf(0f) }
-    var measuredCompactHeaderHeightPx by remember { mutableFloatStateOf(0f) }
+    val fallbackCompactHeaderPx = statusBarInsetTopPx + with(density) {
+        (if (activeHeaderHasSwitcher) 125.dp else 65.dp).toPx()
+    }
+    var measuredCompactHeaderHeightPx by remember(activeHeaderHasSwitcher) {
+        mutableFloatStateOf(fallbackCompactHeaderPx)
+    }
     var measuredBottomChromeHeightPx by remember { mutableFloatStateOf(with(density) { 232.dp.toPx() }) }
-    val compactHeaderTopPaddingDp = with(density) { measuredCompactHeaderHeightPx.toDp() }
+    val compactHeaderTopPaddingDp = with(density) {
+        measuredCompactHeaderHeightPx.coerceAtLeast(fallbackCompactHeaderPx).toDp()
+    }
     val sharedBaseChromeDp = 48.dp + state.scrubberToTransportGapDp + SHARED_PLAY_BOX_SIZE +
         state.transportBottomGapDp + 74.dp
     val subTabBottomPaddingDp = sharedBaseChromeDp + 56.dp
@@ -1849,7 +1983,33 @@ private fun ExpandedNowPlayingLayer(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                rootTopInWindowY = coords.boundsInWindow().top
+                val bounds = coords.boundsInWindow()
+                rootLeftInWindowX = bounds.left
+                rootTopInWindowY = bounds.top
+            }
+            // Root-level non-consuming touch monitor: resets the 3.5s idle auto-hide timer on EVERY
+            // touch, scroll, tap, or scrub across Queue & Lyrics and starts counting only after release.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    isAnyPointerDown = true
+                    if (latestSelectedTab != NowPlayingTab.PLAYER && !latestHideChrome) {
+                        bumpChromeTimer()
+                    }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            if (event.changes.none { it.pressed }) {
+                                break
+                            }
+                        }
+                    } finally {
+                        isAnyPointerDown = false
+                        if (latestSelectedTab != NowPlayingTab.PLAYER && !latestHideChrome) {
+                            bumpChromeTimer()
+                        }
+                    }
+                }
             }
     ) {
         // --- Layer A: Full-screen PLAYER Title/Artist + Heart + Overflow (fades & rides upward cleanly) ---
@@ -1901,14 +2061,12 @@ private fun ExpandedNowPlayingLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = compactHeaderTopPaddingDp)
-                    // Non-consuming tap/touch detector: tap reveals auto-hidden controls; any touch resets idle timer
+                    .clipToBounds()
+                    // Non-consuming tap detector: tapping Queue/Lyrics body reveals hidden controls
                     .pointerInput(track.videoId) {
                         val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (latestSelectedTab != NowPlayingTab.PLAYER && !latestHideChrome) {
-                                bumpChromeTimer()
-                            }
                             var movedTooFar = false
                             while (true) {
                                 val event = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -1923,8 +2081,6 @@ private fun ExpandedNowPlayingLayer(
                                 if (!change.pressed) {
                                     if (!movedTooFar && latestSelectedTab != NowPlayingTab.PLAYER) {
                                         revealAndResetChromeTimer()
-                                    } else if (latestSelectedTab != NowPlayingTab.PLAYER && !latestHideChrome) {
-                                        bumpChromeTimer()
                                     }
                                     break
                                 }
@@ -2104,13 +2260,13 @@ private fun ExpandedNowPlayingLayer(
                     titleTranslationY = headerTitleSlidePx,
                     hideTitleForMorph = state.isMorphingPlayer
                 )
-                if (lastSubTab == NowPlayingTab.UP_NEXT || lastSubTab == NowPlayingTab.RELATED) {
-                    Box(modifier = Modifier.graphicsLayer { alpha = subTabHeaderAlpha * subTabDismissFade }) {
+                if (activeHeaderHasSwitcher) {
+                    Box(modifier = Modifier.graphicsLayer { alpha = subTabSwitcherAlpha * subTabDismissFade }) {
                         QueueRelatedTabSwitcher(
                             selectedTab = if (selectedTab != NowPlayingTab.PLAYER) selectedTab else lastSubTab,
                             palette = npPalette,
                             onSelectTab = {
-                                if (expandedControlsInteractive && subTabHeaderAlpha > 0.35f) {
+                                if (expandedControlsInteractive && subTabSwitcherAlpha > 0.35f) {
                                     revealAndResetChromeTimer()
                                     onSelectTab(it)
                                 }
@@ -2185,11 +2341,12 @@ private fun ExpandedNowPlayingLayer(
             interactive = expandedControlsInteractive && chromeHideProgress < 0.35f,
             onMeasuredHeight = { h -> if (h > 0f) measuredBottomChromeHeightPx = h },
             onUserInteraction = { bumpChromeTimer() },
-            onPlayCenterYInWindow = { centerYInWindow ->
-                if (state.effectiveProgress >= 0.98f && chromeHideProgress < 0.01f) {
-                    val relativeY = centerYInWindow - rootTopInWindowY
-                    if (relativeY > 1f) {
-                        onExpandedPlayCenterYMeasured(relativeY)
+            onPlayCenterInWindow = { centerInWindow ->
+                if (chromeHideProgress < 0.01f) {
+                    val relativeX = centerInWindow.x - rootLeftInWindowX
+                    val relativeY = centerInWindow.y - rootTopInWindowY
+                    if (relativeX > 1f && relativeY > 1f) {
+                        onExpandedPlayCenterMeasured(relativeX, relativeY)
                     }
                 }
             },
@@ -2353,7 +2510,7 @@ private fun PersistentPlaybackChrome(
     interactive: Boolean,
     onMeasuredHeight: (Float) -> Unit,
     onUserInteraction: () -> Unit,
-    onPlayCenterYInWindow: (Float) -> Unit,
+    onPlayCenterInWindow: (Offset) -> Unit,
     onSliderDragChange: (Float) -> Unit,
     onSliderDragFinished: () -> Unit,
     onSeekDirect: (Long) -> Unit,
@@ -2507,7 +2664,7 @@ private fun PersistentPlaybackChrome(
                 modifier = Modifier
                     .size(SHARED_PLAY_BOX_SIZE)
                     .onGloballyPositioned { coords ->
-                        onPlayCenterYInWindow(coords.boundsInWindow().center.y)
+                        onPlayCenterInWindow(coords.boundsInWindow().center)
                     }
                     .graphicsLayer { alpha = playButtonAlpha }
                     .clip(CircleShape)
@@ -2703,13 +2860,13 @@ private fun ContinuousPlayerMorphOverlay(
     isBottomChromeHidden: Boolean,
     initialMarqueeOffsetPx: Float,
     geometry: SharedArtworkGeometry,
-    collapsedHorizontalPaddingPx: Float,
-    travelPx: Float,
     containerLeftPx: Float,
     containerTopPx: Float,
-    containerWidthPx: Float,
     containerHeightPx: Float,
     expandedControlsTopPx: Float,
+    miniPlayScreenXPx: Float,
+    miniPlayScreenYPx: Float,
+    expandedPlayCenterXPx: Float,
     expandedPlayCenterYPx: Float,
     collapsedTitleColor: Color,
     collapsedArtistColor: Color,
@@ -2719,6 +2876,7 @@ private fun ContinuousPlayerMorphOverlay(
     val density = LocalDensity.current
     val p = effectiveProgress.coerceIn(0f, 1f)
     val subTab = compactSubTabProgress.coerceIn(0f, 1f)
+    val artDockP = FastOutSlowInEasing.transform((subTab / 0.72f).coerceIn(0f, 1f))
     val isCompactSubTab = subTab > 0.5f
     val titleColor = lerp(collapsedTitleColor, expandedTitleColor, p)
     val artistColor = lerp(collapsedArtistColor, expandedArtistColor, p)
@@ -2737,10 +2895,10 @@ private fun ContinuousPlayerMorphOverlay(
     val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
 
-    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, subTab)
-    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, subTab)
-    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, subTab)
-    val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, subTab)
+    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, artDockP)
+    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
+    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
+    val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
 
     val artLeftPx = lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f)
     val artTopPx = lerpFloat(collapsedArtYPx, expandedArtYPx, p)
@@ -2820,16 +2978,10 @@ private fun ContinuousPlayerMorphOverlay(
         0f
     }
 
-    // Direct straight-line Play/Pause path in SCREEN SPACE (zero bounce, zero curve, zero hook on dismiss)
-    val miniPlayScreenXPx = collapsedHorizontalPaddingPx +
-        (geometry.screenWidthPx - 2f * collapsedHorizontalPaddingPx) -
-        with(density) { 28.dp.toPx() }
-    val miniPlayScreenYPx = travelPx + geometry.miniPlayerHeightPx * 0.5f
-    val fullPlayScreenXPx = geometry.screenWidthPx * 0.5f
-    val fullPlayScreenYPx = expandedPlayCenterYPx
-
-    val curPlayScreenXPx = lerpFloat(miniPlayScreenXPx, fullPlayScreenXPx, p)
-    val curPlayScreenYPx = lerpFloat(miniPlayScreenYPx, fullPlayScreenYPx, p)
+    // Direct straight-line Play/Pause path in SCREEN SPACE using exact measured centers
+    // (zero vertical dip, zero rightward drift, zero snap at lock)
+    val curPlayScreenXPx = lerpFloat(miniPlayScreenXPx, expandedPlayCenterXPx, p)
+    val curPlayScreenYPx = lerpFloat(miniPlayScreenYPx, expandedPlayCenterYPx, p)
     val curPlayLocalXPx = curPlayScreenXPx - containerLeftPx
     val curPlayLocalYPx = curPlayScreenYPx - containerTopPx
 
@@ -2959,6 +3111,7 @@ private fun CollapsedMiniPlayerLayer(
     miniTextPageWidthPx: Float,
     reducedMotion: Boolean,
     onPageWidthChanged: (Float) -> Unit,
+    onMiniPlayCenterMeasured: (Float, Float) -> Unit,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier
@@ -2967,11 +3120,18 @@ private fun CollapsedMiniPlayerLayer(
     val miniTapSource = remember { MutableInteractionSource() }
     val miniPlaySource = remember { MutableInteractionSource() }
     val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
+    var miniRowLeftInWindow by remember { mutableFloatStateOf(0f) }
+    var miniRowTopInWindow by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(MINI_PLAYER_HEIGHT)
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInWindow()
+                miniRowLeftInWindow = bounds.left
+                miniRowTopInWindow = bounds.top
+            }
             .graphicsLayer { alpha = miniAlpha }
             .clickable(
                 enabled = interactive,
@@ -3090,6 +3250,14 @@ private fun CollapsedMiniPlayerLayer(
                 interactionSource = miniPlaySource,
                 modifier = Modifier
                     .size(40.dp)
+                    .onGloballyPositioned { coords ->
+                        val center = coords.boundsInWindow().center
+                        val localX = center.x - miniRowLeftInWindow
+                        val localY = center.y - miniRowTopInWindow
+                        if (localX > 1f && localY > 1f) {
+                            onMiniPlayCenterMeasured(localX, localY)
+                        }
+                    }
                     .pressScale(interactionSource = miniPlaySource, pressedScale = 0.88f)
             ) {
                 if (isBuffering) {
@@ -3157,19 +3325,21 @@ private fun SharedMorphingArtworkLayer(
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
     val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 18.dp
 
-    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, compactSubTabProgress)
-    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, compactSubTabProgress)
-    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, compactSubTabProgress)
-    val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, compactSubTabProgress)
-    val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, compactSubTabProgress)
+    // Brisk cover docking into top-left 44dp slot so the shrinking cover clears title/artist & Up Next cleanly
+    val artDockP = FastOutSlowInEasing.transform((compactSubTabProgress / 0.72f).coerceIn(0f, 1f))
+    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, artDockP)
+    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
+    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
+    val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
+    val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, artDockP)
 
     val artCornerDp = lerp(8.dp, expandedArtCornerDp, effectiveProgress)
     val artShape = RoundedCornerShape(artCornerDp)
 
-    // Blend edge-to-edge cover dissolve & top status-bar protection smoothly proportional to progress
-    val dissolveStrength = if (edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
+    // Blend edge-to-edge cover dissolve smoothly proportional to progress
+    val dissolveStrength = if (edgeToEdgeArtwork && artDockP < 0.25f) {
         FastOutSlowInEasing.transform(effectiveProgress.coerceIn(0f, 1f)) *
-            (1f - compactSubTabProgress / 0.25f).coerceIn(0f, 1f)
+            (1f - artDockP / 0.25f).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -3200,11 +3370,11 @@ private fun SharedMorphingArtworkLayer(
     if (currentSwipePx > 1f && prevTrack != null) {
         Box(
             modifier = Modifier
-                .layout { measurable, _ ->
+                .layout { measurable, constraints ->
                     val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
                     val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) {
+                    layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx - geometry.swipePageSpacingPx).roundToInt(),
                             expandedArtYPx.roundToInt()
@@ -3228,11 +3398,11 @@ private fun SharedMorphingArtworkLayer(
     if (currentSwipePx < -1f && nextTrack != null) {
         Box(
             modifier = Modifier
-                .layout { measurable, _ ->
+                .layout { measurable, constraints ->
                     val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
                     val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) {
+                    layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx + geometry.swipePageSpacingPx).roundToInt(),
                             expandedArtYPx.roundToInt()
@@ -3256,14 +3426,14 @@ private fun SharedMorphingArtworkLayer(
     // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
     // Direct diagonal linear interpolation for left, top, width, height, and corner radius
     // from the mini-player thumbnail rect straight to the full-player cover bounds.
-    val classicShadowElevation = if (!edgeToEdgeArtwork && compactSubTabProgress < 0.25f) {
-        lerp(0.dp, 14.dp, effectiveProgress) * (1f - compactSubTabProgress * 4f).coerceIn(0f, 1f)
+    val classicShadowElevation = if (!edgeToEdgeArtwork && artDockP < 0.25f) {
+        lerp(0.dp, 14.dp, effectiveProgress) * (1f - artDockP * 4f).coerceIn(0f, 1f)
     } else {
         0.dp
     }
     Box(
         modifier = Modifier
-            .layout { measurable, _ ->
+            .layout { measurable, constraints ->
                 val p = effectiveProgress
                 val wPx = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p)
                 val hPx = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p)
@@ -3272,7 +3442,7 @@ private fun SharedMorphingArtworkLayer(
                 val w = wPx.roundToInt().coerceAtLeast(1)
                 val h = hPx.roundToInt().coerceAtLeast(1)
                 val placeable = measurable.measure(Constraints.fixed(w, h))
-                layout(w, h) {
+                layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                     placeable.placeRelative(x, y)
                 }
             }
@@ -3321,23 +3491,6 @@ private fun SharedMorphingArtworkLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = animatedCoverVisibilityAlpha }
-            )
-        }
-
-        // Subtle top status-bar protection gradient for edge-to-edge full-bleed cover
-        if (dissolveStrength > 0.05f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(76.dp)
-                    .align(Alignment.TopCenter)
-                    .graphicsLayer { alpha = dissolveStrength }
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.28f),
-                            1.0f to Color.Transparent
-                        )
-                    )
             )
         }
     }

@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -124,8 +125,10 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -434,44 +437,52 @@ internal fun PillSeekBar(
                     var cancelled = false
                     var lastX = down.position.x
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
 
-                        if (!change.pressed) {
-                            lastX = change.position.x
-                            break
-                        }
+                            if (!change.pressed) {
+                                lastX = change.position.x
+                                break
+                            }
 
-                        if (!isDragging) {
-                            val dx = abs(change.position.x - down.position.x)
-                            val dy = abs(change.position.y - down.position.y)
-                            if (dx > touchSlop && dx >= dy) {
-                                isDragging = true
-                                isScrubbing = true
+                            if (!isDragging) {
+                                val dx = abs(change.position.x - down.position.x)
+                                val dy = abs(change.position.y - down.position.y)
+                                if (dx > touchSlop && dx >= dy) {
+                                    isDragging = true
+                                    isScrubbing = true
+                                    change.consume()
+                                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    latestOnDragPositionMs(frac * dur.toFloat())
+                                } else if (dy > touchSlop * 1.5f) {
+                                    cancelled = true
+                                    break
+                                }
+                            } else {
                                 change.consume()
                                 val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                                 latestOnDragPositionMs(frac * dur.toFloat())
-                            } else if (dy > touchSlop * 1.5f) {
-                                cancelled = true
-                                break
                             }
-                        } else {
-                            change.consume()
-                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            latestOnDragPositionMs(frac * dur.toFloat())
+                            lastX = change.position.x
                         }
-                        lastX = change.position.x
-                    }
 
-                    if (isDragging) {
-                        isScrubbing = false
-                        latestOnDragFinished()
-                    } else if (!cancelled) {
-                        val frac = (lastX / size.width.toFloat()).coerceIn(0f, 1f)
-                        latestOnTapSeekMs((frac * dur).toLong())
+                        if (isDragging) {
+                            isDragging = false
+                            isScrubbing = false
+                            latestOnDragFinished()
+                        } else if (!cancelled) {
+                            val frac = (lastX / size.width.toFloat()).coerceIn(0f, 1f)
+                            latestOnTapSeekMs((frac * dur).toLong())
+                        }
+                    } finally {
+                        if (isDragging) {
+                            isScrubbing = false
+                            latestOnDragFinished()
+                        }
                     }
                 }
             },
@@ -965,7 +976,7 @@ internal fun UpNextQueuePanel(
     val latestOnScrollDirectionChange by rememberUpdatedState(onScrollDirectionChange)
 
     val hideThresholdPx = with(density) { 28.dp.toPx() }
-    val showThresholdPx = with(density) { 40.dp.toPx() }
+    val showThresholdPx = with(density) { 20.dp.toPx() }
     val minDeltaPx = with(density) { 1.25.dp.toPx() }
     val scrollChromeConnection = remember(listState, hideThresholdPx, showThresholdPx, minDeltaPx) {
         object : NestedScrollConnection {
@@ -981,7 +992,7 @@ internal fun UpNextQueuePanel(
                         accumulatedDy = if (accumulatedDy > 0f) dy else (accumulatedDy + dy)
                         if (accumulatedDy <= -hideThresholdPx) {
                             val now = android.os.SystemClock.elapsedRealtime()
-                            if (lastEmittedHidden != false || now - lastToggleElapsedMs >= 260L) {
+                            if (lastEmittedHidden != false || now - lastToggleElapsedMs >= 240L) {
                                 lastEmittedHidden = true
                                 lastToggleElapsedMs = now
                                 accumulatedDy = 0f
@@ -992,7 +1003,7 @@ internal fun UpNextQueuePanel(
                         accumulatedDy = if (accumulatedDy < 0f) dy else (accumulatedDy + dy)
                         if (accumulatedDy >= showThresholdPx) {
                             val now = android.os.SystemClock.elapsedRealtime()
-                            if (lastEmittedHidden != true || now - lastToggleElapsedMs >= 280L) {
+                            if (lastEmittedHidden != true || now - lastToggleElapsedMs >= 180L) {
                                 lastEmittedHidden = false
                                 lastToggleElapsedMs = now
                                 accumulatedDy = 0f
@@ -1002,6 +1013,37 @@ internal fun UpNextQueuePanel(
                     }
                 }
                 return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (available.y > 350f) {
+                    lastEmittedHidden = false
+                    lastToggleElapsedMs = android.os.SystemClock.elapsedRealtime()
+                    accumulatedDy = 0f
+                    latestOnScrollDirectionChange(false)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    // Reliably restore bottom playback controls once when the user scrolls/flings back to the top of Queue
+    // (one-shot on transition from scrolled -> top so it never defeats the 3.5s idle auto-hide timer).
+    LaunchedEffect(listState) {
+        var wasScrolledAway = false
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.canScrollBackward
+            )
+        }.collect { (idx, off, canScrollBack) ->
+            val atTop = (idx == 0 && off <= 4) || !canScrollBack
+            if (!atTop) {
+                wasScrolledAway = true
+            } else if (wasScrolledAway) {
+                wasScrolledAway = false
+                latestOnScrollDirectionChange(false)
             }
         }
     }
@@ -1024,6 +1066,15 @@ internal fun UpNextQueuePanel(
     var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
     val latestQueueEntries by rememberUpdatedState(queueEntries)
     val latestOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+
+    // Safety guard: never leave LazyColumn userScrollEnabled stuck false if the dragged item disappears
+    LaunchedEffect(queueEntries) {
+        val activeKey = draggedStableKey
+        if (activeKey != null && queueEntries.none { it.stableKey == activeKey }) {
+            draggedStableKey = null
+            dragVisualOffsetY = 0f
+        }
+    }
 
     // Continuous smooth auto-scroll when dragging a track near the top or bottom viewport edge
     LaunchedEffect(draggedStableKey) {
@@ -1078,20 +1129,15 @@ internal fun UpNextQueuePanel(
         }
     }
 
-    // Pre-position instantaneously before first reveal and immediately sync on track skips,
-    // pinning the currently playing track cleanly at the very top (never leaving index - 1 above it).
-    LaunchedEffect(currentQueueIndex, queue.size) {
+    // Pre-position instantaneously before first reveal and sync immediately when the active track changes
+    // (keyed strictly on currentQueueIndex so deleting a track further down never snaps scroll back to top).
+    LaunchedEffect(currentQueueIndex) {
         if (draggedStableKey != null) return@LaunchedEffect
-        if (currentQueueIndex in queue.indices) {
-            if (!hasInitialPositioned) {
-                listState.scrollToItem(index = currentQueueIndex, scrollOffset = 0)
-                hasInitialPositioned = true
-            } else {
-                listState.scrollToItem(index = currentQueueIndex, scrollOffset = 0)
-            }
-        } else {
-            hasInitialPositioned = true
+        val entries = latestQueueEntries
+        if (currentQueueIndex in entries.indices) {
+            listState.scrollToItem(index = currentQueueIndex, scrollOffset = 0)
         }
+        hasInitialPositioned = true
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1176,11 +1222,22 @@ internal fun UpNextQueuePanel(
                     val latestQueueLastIndex by rememberUpdatedState(queueEntries.lastIndex)
                     val swipeOffset = remember(entry.stableKey) { Animatable(0f) }
                     val rowAlpha = remember(entry.stableKey) { Animatable(1f) }
+                    val rowHeightFraction = remember(entry.stableKey) { Animatable(1f) }
                     var rowWidthPx by remember(entry.stableKey) { mutableFloatStateOf(0f) }
                     var isDismissing by remember(entry.stableKey) { mutableStateOf(false) }
 
+                    DisposableEffect(entry.stableKey) {
+                        onDispose {
+                            if (draggedStableKey == entry.stableKey) {
+                                draggedStableKey = null
+                                dragVisualOffsetY = 0f
+                            }
+                        }
+                    }
+
                     fun triggerSmoothRemove(directionSign: Float) {
                         if (isDismissing) return
+                        // Immediately hides the red swipe-to-delete backdrop & trash icon (zero red ghost box!)
                         isDismissing = true
                         scope.launch {
                             val exitTarget = (rowWidthPx.takeIf { it > 0f } ?: 900f) * directionSign
@@ -1188,25 +1245,37 @@ internal fun UpNextQueuePanel(
                                 swipeOffset.animateTo(
                                     targetValue = exitTarget,
                                     animationSpec = tween(
-                                        durationMillis = if (reducedMotion) 0 else 210,
+                                        durationMillis = if (reducedMotion) 0 else 150,
                                         easing = FastOutSlowInEasing
                                     )
                                 )
                             }
-                            rowAlpha.animateTo(
+                            launch {
+                                rowAlpha.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = if (reducedMotion) 0 else 130,
+                                        easing = FastOutSlowInEasing
+                                    )
+                                )
+                            }
+                            rowHeightFraction.animateTo(
                                 targetValue = 0f,
                                 animationSpec = tween(
                                     durationMillis = if (reducedMotion) 0 else 190,
                                     easing = FastOutSlowInEasing
                                 )
                             )
-                            onRemoveQueueItem(latestIndex)
+                            val liveIdx = latestQueueEntries.indexOfFirst { it.stableKey == entry.stableKey }
+                            if (liveIdx >= 0) {
+                                onRemoveQueueItem(liveIdx)
+                            }
                         }
                     }
 
                     val currentSwipeX = swipeOffset.value
                     val queueRevealDeadzonePx = with(density) { 6.dp.toPx() }
-                    val showLeftDelete = currentSwipeX < -queueRevealDeadzonePx && !isBeingDragged && rowAlpha.value > 0.02f
+                    val showLeftDelete = currentSwipeX < -queueRevealDeadzonePx && !isBeingDragged && !isDismissing
                     val swipeFrac = if (showLeftDelete) {
                         ((-currentSwipeX - queueRevealDeadzonePx) / (swipeTriggerPx - queueRevealDeadzonePx).coerceAtLeast(1f))
                             .coerceIn(0f, 1f)
@@ -1221,7 +1290,7 @@ internal fun UpNextQueuePanel(
                     }
                     val rowSurfaceColor = when {
                         isBeingDragged -> palette.draggedRowBg
-                        currentSwipeX < -0.5f -> opaqueQueueRowBg
+                        currentSwipeX < -0.5f && !isDismissing -> opaqueQueueRowBg
                         isCurrent -> palette.activeRowBg
                         else -> Color.Transparent
                     }
@@ -1239,9 +1308,19 @@ internal fun UpNextQueuePanel(
                                         stiffness = 380f
                                     )
                                 },
-                                fadeOutSpec = tween(if (reducedMotion) 0 else 160)
+                                fadeOutSpec = tween(if (reducedMotion) 0 else 140)
                             )
                             .zIndex(if (isBeingDragged) 10f else 0f)
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val collapsedH = (placeable.height * rowHeightFraction.value).roundToInt().coerceAtLeast(0)
+                                layout(placeable.width, collapsedH) {
+                                    if (collapsedH > 0) {
+                                        placeable.placeRelative(0, 0)
+                                    }
+                                }
+                            }
+                            .clipToBounds()
                             .onSizeChanged { if (it.width > 0) rowWidthPx = it.width.toFloat() }
                             .graphicsLayer {
                                 alpha = rowAlpha.value
@@ -1309,7 +1388,6 @@ internal fun UpNextQueuePanel(
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         var lockedHorizontal = false
-                                        var ignored = false
                                         var totalDx = 0f
                                         var totalDy = 0f
                                         var crossedThreshold = false
@@ -1346,18 +1424,19 @@ internal fun UpNextQueuePanel(
                                             }
 
                                             if (!lockedHorizontal && change.isConsumed) {
-                                                ignored = true
-                                                continue
+                                                break
                                             }
-                                            if (ignored) continue
 
                                             val delta = change.positionChange()
                                             totalDx += delta.x
                                             totalDy += delta.y
 
                                             if (!lockedHorizontal) {
-                                                // Only lock left-swipe for remove; swiping right never opens a red delete backdrop
-                                                if (totalDx < -touchSlop && abs(totalDx) > abs(totalDy) * 1.2f) {
+                                                // Strict horizontal touch-slop lock for left-swipe remove;
+                                                // yield immediately on vertical movement so LazyColumn scroll is never blocked.
+                                                if (abs(totalDy) > touchSlop * 0.55f || totalDx > touchSlop * 0.7f) {
+                                                    break
+                                                } else if (totalDx < -touchSlop * 1.25f && abs(totalDx) > abs(totalDy) * 1.8f) {
                                                     lockedHorizontal = true
                                                     change.consume()
                                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
@@ -1365,8 +1444,6 @@ internal fun UpNextQueuePanel(
                                                         swipeOffset.stop()
                                                         swipeOffset.snapTo(totalDx.coerceAtMost(0f))
                                                     }
-                                                } else if (abs(totalDy) > touchSlop || totalDx > touchSlop) {
-                                                    ignored = true
                                                 }
                                             } else {
                                                 change.consume()
@@ -1399,40 +1476,51 @@ internal fun UpNextQueuePanel(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .pointerInput(entry.stableKey) {
-                                            detectVerticalDragGestures(
-                                                onDragStart = {
-                                                    draggedStableKey = entry.stableKey
-                                                    dragVisualOffsetY = 0f
-                                                },
-                                                onDragCancel = {
-                                                    draggedStableKey = null
-                                                    dragVisualOffsetY = 0f
-                                                },
-                                                onDragEnd = {
-                                                    draggedStableKey = null
-                                                    dragVisualOffsetY = 0f
-                                                },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragVisualOffsetY += dragAmount
-                                                    val threshold = rowHeightPx * 0.75f
-                                                    if (dragVisualOffsetY >= threshold && latestIndex < latestQueueLastIndex) {
-                                                        val from = latestIndex
-                                                        val to = (from + 1).coerceAtMost(latestQueueLastIndex)
-                                                        if (to != from) {
-                                                            onMoveQueueItem(from, to)
-                                                            dragVisualOffsetY -= rowHeightPx
+                                            try {
+                                                detectVerticalDragGestures(
+                                                    onDragStart = {
+                                                        draggedStableKey = entry.stableKey
+                                                        dragVisualOffsetY = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        if (draggedStableKey == entry.stableKey) {
+                                                            draggedStableKey = null
+                                                            dragVisualOffsetY = 0f
                                                         }
-                                                    } else if (dragVisualOffsetY <= -threshold && latestIndex > 0) {
-                                                        val from = latestIndex
-                                                        val to = (from - 1).coerceAtLeast(0)
-                                                        if (to != from) {
-                                                            onMoveQueueItem(from, to)
-                                                            dragVisualOffsetY += rowHeightPx
+                                                    },
+                                                    onDragEnd = {
+                                                        if (draggedStableKey == entry.stableKey) {
+                                                            draggedStableKey = null
+                                                            dragVisualOffsetY = 0f
+                                                        }
+                                                    },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragVisualOffsetY += dragAmount
+                                                        val threshold = rowHeightPx * 0.75f
+                                                        if (dragVisualOffsetY >= threshold && latestIndex < latestQueueLastIndex) {
+                                                            val from = latestIndex
+                                                            val to = (from + 1).coerceAtMost(latestQueueLastIndex)
+                                                            if (to != from) {
+                                                                onMoveQueueItem(from, to)
+                                                                dragVisualOffsetY -= rowHeightPx
+                                                            }
+                                                        } else if (dragVisualOffsetY <= -threshold && latestIndex > 0) {
+                                                            val from = latestIndex
+                                                            val to = (from - 1).coerceAtLeast(0)
+                                                            if (to != from) {
+                                                                onMoveQueueItem(from, to)
+                                                                dragVisualOffsetY += rowHeightPx
+                                                            }
                                                         }
                                                     }
+                                                )
+                                            } finally {
+                                                if (draggedStableKey == entry.stableKey) {
+                                                    draggedStableKey = null
+                                                    dragVisualOffsetY = 0f
                                                 }
-                                            )
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {

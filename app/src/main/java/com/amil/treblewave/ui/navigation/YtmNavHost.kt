@@ -9,6 +9,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -16,7 +17,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -179,6 +182,8 @@ import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -569,23 +574,36 @@ fun YtmNavHost(
         }
     }
 
+    // In-app transient toast pill (anchored cleanly above mini-player, replaces immediately on rapid
+    // consecutive swipes, and auto-dismisses the instant Now Playing opens).
+    var transientToastMessage by remember { mutableStateOf<String?>(null) }
+    var transientToastJob by remember { mutableStateOf<Job?>(null) }
+
+    fun showTransientToast(message: String) {
+        transientToastJob?.cancel()
+        transientToastMessage = message
+        transientToastJob = scope.launch {
+            delay(2_200L)
+            transientToastMessage = null
+            transientToastJob = null
+        }
+    }
+
+    fun dismissTransientToast() {
+        transientToastJob?.cancel()
+        transientToastJob = null
+        transientToastMessage = null
+    }
+
     val trackActionHandler = remember {
         TrackActionHandler(
             onPlayNext = { track ->
                 appContainer.playerConnection.playNext(track)
-                Toast.makeText(
-                    context,
-                    "Playing next: ${track.title}",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showTransientToast("Playing next: ${track.title}")
             },
             onAddToQueue = { track ->
                 appContainer.playerConnection.addToQueue(track)
-                Toast.makeText(
-                    context,
-                    "Added to queue: ${track.title}",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showTransientToast("Added to queue: ${track.title}")
             },
             onAddToPlaylist = { track ->
                 trackForPlaylistPicker = track
@@ -594,11 +612,7 @@ fun YtmNavHost(
             onGoToAlbum = ::navigateToAlbumForTrack,
             onStartRadio = { track ->
                 appContainer.playerConnection.startRadio(track)
-                Toast.makeText(
-                    context,
-                    "Starting radio for ${track.title}",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showTransientToast("Starting radio for ${track.title}")
             },
             onShareTrack = { track ->
                 val shareText = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.videoId}"
@@ -1155,6 +1169,13 @@ fun YtmNavHost(
                     }
                 }
 
+                // Auto-dismiss any active Play Next / queue toast immediately when Now Playing opens
+                LaunchedEffect(isNowPlayingExpanded) {
+                    if (isNowPlayingExpanded) {
+                        dismissTransientToast()
+                    }
+                }
+
                 CompositionLocalProvider(
                     LocalIsNowPlayingExpanded provides isNowPlayingExpanded
                 ) {
@@ -1254,10 +1275,24 @@ fun YtmNavHost(
                     }
                 }
 
-                // Coordinated Floating Pill Bottom Navigation Bar: slides & fades out ahead of the expanding player sheet
+                // Smooth proportional backdrop dim scrim (zIndex 42) so underlying screen & header dim cleanly
+                // without snapping out on the final frame.
+                if (hasActiveMiniPlayer && expansionProgress > 0.005f) {
+                    val dimAlpha = FastOutSlowInEasing.transform((expansionProgress / 0.85f).coerceIn(0f, 1f)) * 0.90f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(42f)
+                            .background(Color.Black.copy(alpha = dimAlpha))
+                    )
+                }
+
+                // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): stays strictly below the
+                // expanding card edge at low drag (zero bleed-through) and slides/fades smoothly with progress.
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .zIndex(44f)
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(
@@ -1266,7 +1301,8 @@ fun YtmNavHost(
                             bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
                         .graphicsLayer {
-                            val navHideFrac = (expansionProgress / 0.28f).coerceIn(0f, 1f)
+                            val raw = ((expansionProgress - 0.04f) / 0.44f).coerceIn(0f, 1f)
+                            val navHideFrac = raw * raw * (3f - 2f * raw)
                             translationY = navHideFrac * bottomNavSlidePx
                             alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                         }
@@ -1281,13 +1317,70 @@ fun YtmNavHost(
                     )
                 }
 
-                // Smooth proportional backdrop dim scrim so the underlying screen & header fade cleanly instead of snapping
-                if (hasActiveMiniPlayer && expansionProgress > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = (expansionProgress * 0.68f).coerceIn(0f, 0.68f)))
-                    )
+                // Floating Play Next / Queue Toast Pill anchored cleanly ABOVE the floating mini-player
+                val toastBottomOffsetDp = with(density) {
+                    val basePx = if (hasActiveMiniPlayer) {
+                        collapsedBottomOffsetPx + miniPlayerHeightPx + 10.dp.toPx()
+                    } else {
+                        collapsedBottomOffsetPx + 8.dp.toPx()
+                    }
+                    basePx.toDp()
+                }
+                val isDarkToast = LocalIsDarkTheme.current
+                val toastCs = MaterialTheme.colorScheme
+                AnimatedVisibility(
+                    visible = transientToastMessage != null && !isNowPlayingExpanded,
+                    enter = fadeIn(tween(durationMillis = if (reducedMotion) 0 else 140)) +
+                        slideInVertically(
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160, easing = FastOutSlowInEasing),
+                            initialOffsetY = { (it * 0.35f).toInt() }
+                        ),
+                    exit = fadeOut(tween(durationMillis = if (reducedMotion) 0 else 110)) +
+                        slideOutVertically(
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 120),
+                            targetOffsetY = { (it * 0.25f).toInt() }
+                        ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(48f)
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = toastBottomOffsetDp)
+                ) {
+                    val message = transientToastMessage.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isDarkToast) Color(0xEE1E1E26) else Color(0xF5FFFFFF),
+                        contentColor = if (isDarkToast) Color.White else Color(0xFF111116),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = if (isDarkToast) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                toastCs.outlineVariant.copy(alpha = 0.45f)
+                            }
+                        ),
+                        shadowElevation = if (isDarkToast) 8.dp else 5.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.QueueMusic,
+                                contentDescription = null,
+                                tint = toastCs.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 // Single Unified 1:1 Morphing Player Surface (Mini-Player <-> Full-Screen Now Playing)
@@ -1304,7 +1397,8 @@ fun YtmNavHost(
                         onOpenAlbumOrPlaylist = ::openAlbumOrPlaylistDestination,
                         onGoToArtist = ::navigateToArtistForTrack,
                         onGoToArtistByName = ::navigateToSpecificArtist,
-                        onGoToAlbum = ::navigateToAlbumForTrack
+                        onGoToAlbum = ::navigateToAlbumForTrack,
+                        onShowToast = ::showTransientToast
                     )
                 }
                 }
@@ -1334,9 +1428,9 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
     onOpenAlbumOrPlaylist: (Playlist) -> Unit,
     onGoToArtist: (Track) -> Unit,
     onGoToArtistByName: (Track, String) -> Unit,
-    onGoToAlbum: (Track) -> Unit
+    onGoToAlbum: (Track) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Strip 350ms positionMs ticks at the container boundary so scrolling Home/Search/Library
     // never recomposes the collapsed mini-player; ExpandablePlayerContainer collects positionMsFlow
@@ -1370,7 +1464,8 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
         onOpenAlbumOrPlaylist,
         onGoToArtist,
         onGoToArtistByName,
-        onGoToAlbum
+        onGoToAlbum,
+        onShowToast
     ) {
         PlayerContainerActions(
             onTogglePlayPause = appContainer.playerConnection::togglePlayPause,
@@ -1388,11 +1483,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             onClearQueue = appContainer.playerConnection::clearQueue,
             onStartRadio = { track ->
                 appContainer.playerConnection.startRadio(track)
-                Toast.makeText(
-                    context,
-                    "Starting radio for ${track.title}",
-                    Toast.LENGTH_SHORT
-                ).show()
+                onShowToast("Starting radio for ${track.title}")
             },
             onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
             onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
