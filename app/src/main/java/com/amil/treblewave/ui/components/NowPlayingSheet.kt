@@ -1205,7 +1205,26 @@ internal fun UpNextQueuePanel(
                     }
 
                     val currentSwipeX = swipeOffset.value
-                    val swipeFrac = (abs(currentSwipeX) / swipeTriggerPx).coerceIn(0f, 1f)
+                    val queueRevealDeadzonePx = with(density) { 6.dp.toPx() }
+                    val showLeftDelete = currentSwipeX < -queueRevealDeadzonePx && !isBeingDragged && rowAlpha.value > 0.02f
+                    val swipeFrac = if (showLeftDelete) {
+                        ((-currentSwipeX - queueRevealDeadzonePx) / (swipeTriggerPx - queueRevealDeadzonePx).coerceAtLeast(1f))
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val cs = MaterialTheme.colorScheme
+                    val opaqueQueueRowBg = if (palette.isDarkBackdrop) {
+                        if (isCurrent) Color(0xFF24242E) else Color(0xFF15151B)
+                    } else {
+                        if (isCurrent) cs.secondaryContainer else cs.surface
+                    }
+                    val rowSurfaceColor = when {
+                        isBeingDragged -> palette.draggedRowBg
+                        currentSwipeX < -0.5f -> opaqueQueueRowBg
+                        isCurrent -> palette.activeRowBg
+                        else -> Color.Transparent
+                    }
 
                     Box(
                         modifier = Modifier
@@ -1228,37 +1247,51 @@ internal fun UpNextQueuePanel(
                                 alpha = rowAlpha.value
                             }
                     ) {
-                        // Smooth red remove reveal backdrop visible on either left or right swipe
-                        if (abs(currentSwipeX) > 2f && !isBeingDragged) {
+                        // Left-swipe-only red delete reveal strictly clipped to the uncovered right strip
+                        // (never extends behind foreground row, never shows on swipe-right, fades cleanly on dismiss)
+                        if (showLeftDelete) {
+                            val revealedWidthDp = with(density) { (-currentSwipeX).coerceAtLeast(0f).toDp() }
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.CenterEnd)
                                     .matchParentSize()
                                     .padding(vertical = 2.dp, horizontal = 2.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        Color(0xFFD93025).copy(alpha = (0.18f + 0.68f * swipeFrac).coerceIn(0f, 0.88f))
-                                    )
-                                    .padding(horizontal = 20.dp),
-                                contentAlignment = if (currentSwipeX > 0f) Alignment.CenterStart else Alignment.CenterEnd
                             ) {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Delete,
-                                    contentDescription = "Remove from queue",
-                                    tint = Color.White.copy(alpha = (0.45f + 0.55f * swipeFrac).coerceIn(0f, 1f)),
+                                Box(
                                     modifier = Modifier
-                                        .size(22.dp)
-                                        .graphicsLayer {
-                                            val s = 0.82f + 0.22f * swipeFrac
-                                            scaleX = s
-                                            scaleY = s
-                                        }
-                                )
+                                        .align(Alignment.CenterEnd)
+                                        .width(revealedWidthDp)
+                                        .fillMaxHeight()
+                                        .background(
+                                            Color(0xFFD93025).copy(
+                                                alpha = (0.28f + 0.62f * swipeFrac).coerceIn(0f, 0.90f)
+                                            )
+                                        )
+                                        .padding(end = 18.dp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    if (revealedWidthDp >= 32.dp) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Delete,
+                                            contentDescription = "Remove from queue",
+                                            tint = Color.White.copy(alpha = (0.45f + 0.55f * swipeFrac).coerceIn(0f, 1f)),
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .graphicsLayer {
+                                                    val s = 0.82f + 0.22f * swipeFrac
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isBeingDragged) palette.draggedRowBg else Color.Transparent,
+                            color = rowSurfaceColor,
                             shadowElevation = if (isBeingDragged) 8.dp else 0.dp,
                             tonalElevation = if (isBeingDragged) 4.dp else 0.dp,
                             modifier = Modifier
@@ -1293,18 +1326,17 @@ internal fun UpNextQueuePanel(
                                                 if (lockedHorizontal) {
                                                     val vx = velocityTracker.calculateVelocity().x
                                                     val cur = swipeOffset.value
-                                                    val shouldRemove = abs(cur) >= swipeTriggerPx ||
-                                                        (abs(vx) > 950f && abs(cur) > swipeTriggerPx * 0.45f)
+                                                    val shouldRemove = cur <= -swipeTriggerPx ||
+                                                        (vx < -950f && cur < -swipeTriggerPx * 0.45f)
                                                     if (shouldRemove) {
-                                                        val sign = if (cur >= 0f) 1f else -1f
-                                                        triggerSmoothRemove(sign)
+                                                        triggerSmoothRemove(-1f)
                                                     } else {
                                                         scope.launch {
                                                             swipeOffset.animateTo(
                                                                 targetValue = 0f,
-                                                                animationSpec = spring(
-                                                                    dampingRatio = 0.78f,
-                                                                    stiffness = 460f
+                                                                animationSpec = tween(
+                                                                    durationMillis = if (reducedMotion) 0 else 185,
+                                                                    easing = FastOutSlowInEasing
                                                                 )
                                                             )
                                                         }
@@ -1324,22 +1356,23 @@ internal fun UpNextQueuePanel(
                                             totalDy += delta.y
 
                                             if (!lockedHorizontal) {
-                                                if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.2f) {
+                                                // Only lock left-swipe for remove; swiping right never opens a red delete backdrop
+                                                if (totalDx < -touchSlop && abs(totalDx) > abs(totalDy) * 1.2f) {
                                                     lockedHorizontal = true
                                                     change.consume()
                                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                     scope.launch {
                                                         swipeOffset.stop()
-                                                        swipeOffset.snapTo(totalDx)
+                                                        swipeOffset.snapTo(totalDx.coerceAtMost(0f))
                                                     }
-                                                } else if (abs(totalDy) > touchSlop) {
+                                                } else if (abs(totalDy) > touchSlop || totalDx > touchSlop) {
                                                     ignored = true
                                                 }
                                             } else {
                                                 change.consume()
                                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                                val nextVal = swipeOffset.value + delta.x
-                                                val nowCrossed = abs(nextVal) >= swipeTriggerPx
+                                                val nextVal = (swipeOffset.value + delta.x).coerceAtMost(0f)
+                                                val nowCrossed = nextVal <= -swipeTriggerPx
                                                 if (nowCrossed && !crossedThreshold) {
                                                     crossedThreshold = true
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

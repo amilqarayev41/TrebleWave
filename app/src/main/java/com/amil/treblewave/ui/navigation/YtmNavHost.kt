@@ -1254,7 +1254,7 @@ fun YtmNavHost(
                     }
                 }
 
-                // Coordinated Floating Pill Bottom Navigation Bar: locked 1:1 beneath the player card's bottom edge
+                // Coordinated Floating Pill Bottom Navigation Bar: slides & fades out ahead of the expanding player sheet
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1266,9 +1266,9 @@ fun YtmNavHost(
                             bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
                         .graphicsLayer {
-                            val p = expansionProgress.coerceIn(0f, 1f)
-                            translationY = p * collapsedBottomOffsetPx
-                            alpha = (1f - (p / 0.85f).coerceIn(0f, 1f))
+                            val navHideFrac = (expansionProgress / 0.28f).coerceIn(0f, 1f)
+                            translationY = navHideFrac * bottomNavSlidePx
+                            alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                         }
                 ) {
                     FloatingPillNavigationBar(
@@ -1278,6 +1278,15 @@ fun YtmNavHost(
                                 navigateToTab(screen)
                             }
                         }
+                    )
+                }
+
+                // Smooth proportional backdrop dim scrim so the underlying screen & header fade cleanly instead of snapping
+                if (hasActiveMiniPlayer && expansionProgress > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = (expansionProgress * 0.68f).coerceIn(0f, 0.68f)))
                     )
                 }
 

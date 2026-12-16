@@ -187,6 +187,26 @@ enum class LyricsProvider(
     }
 }
 
+enum class PlayNextOrder(
+    val label: String,
+    val subtitle: String
+) {
+    IN_ORDER(
+        label = "In Order (FIFO)",
+        subtitle = "Queued songs play in the order you add them"
+    ),
+    MOST_RECENT_FIRST(
+        label = "Most Recent First (LIFO)",
+        subtitle = "Most recently added song plays next"
+    );
+
+    companion object {
+        fun fromNameOrDefault(raw: String?, fallback: PlayNextOrder = IN_ORDER): PlayNextOrder {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
+        }
+    }
+}
+
 data class UserSettings(
     val wifiQuality: AudioQuality = AudioQuality.HIGH,
     val mobileQuality: AudioQuality = AudioQuality.MEDIUM,
@@ -197,6 +217,7 @@ data class UserSettings(
     val skipSilence: Boolean = false,
     val autoResumeBluetooth: Boolean = false,
     val stopPlaybackOnTaskRemoved: Boolean = false,
+    val playNextOrder: PlayNextOrder = PlayNextOrder.IN_ORDER,
     val totalCacheLimitMb: Int = 1024, // 256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1 (Unlimited)
     val audioCacheLimitMb: Int = 870,
     val imageCacheLimitMb: Int = 154,
@@ -396,6 +417,10 @@ class AppPreferences(context: Context) {
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
             stopPlaybackOnTaskRemoved = prefs.getBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, false),
+            playNextOrder = PlayNextOrder.fromNameOrDefault(
+                prefs.getString(KEY_PLAY_NEXT_ORDER, null),
+                PlayNextOrder.IN_ORDER
+            ),
             totalCacheLimitMb = totalCache,
             audioCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 15) / 100).coerceAtLeast(64),
@@ -459,6 +484,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
             .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
             .putBoolean(KEY_STOP_PLAYBACK_ON_TASK_REMOVED, enforced.stopPlaybackOnTaskRemoved)
+            .putString(KEY_PLAY_NEXT_ORDER, enforced.playNextOrder.name)
             .putInt(KEY_TOTAL_CACHE_LIMIT_MB, enforced.totalCacheLimitMb)
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
@@ -498,6 +524,8 @@ class AppPreferences(context: Context) {
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
     fun setStopPlaybackOnTaskRemoved(enabled: Boolean) =
         updateSettings { it.copy(stopPlaybackOnTaskRemoved = enabled) }
+    fun setPlayNextOrder(order: PlayNextOrder) =
+        updateSettings { it.copy(playNextOrder = order) }
     fun setTotalCacheLimitMb(limitMb: Int) = updateSettings {
         val normalized = if (limitMb <= 0) -1 else UserSettings.nearestCacheOptionMb(limitMb)
         it.copy(
@@ -630,6 +658,7 @@ class AppPreferences(context: Context) {
                 put("skipSilence", s.skipSilence)
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
                 put("stopPlaybackOnTaskRemoved", s.stopPlaybackOnTaskRemoved)
+                put("playNextOrder", s.playNextOrder.name)
                 put("totalCacheLimitMb", s.totalCacheLimitMb)
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
@@ -735,6 +764,10 @@ class AppPreferences(context: Context) {
                 settingsObj["lyricsProvider"]?.jsonPrimitive?.contentOrNull,
                 current.lyricsProvider
             ),
+            playNextOrder = PlayNextOrder.fromNameOrDefault(
+                settingsObj["playNextOrder"]?.jsonPrimitive?.contentOrNull,
+                current.playNextOrder
+            ),
             dynamicNowPlayingColors = true,
             highResArtwork = true,
             edgeToEdgeNowPlayingArt = settingsObj["edgeToEdgeNowPlayingArt"]?.jsonPrimitive?.booleanOrNull
@@ -792,6 +825,7 @@ class AppPreferences(context: Context) {
         private const val KEY_SKIP_SILENCE = "skip_silence"
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
         private const val KEY_STOP_PLAYBACK_ON_TASK_REMOVED = "stop_playback_on_task_removed"
+        private const val KEY_PLAY_NEXT_ORDER = "play_next_order"
         private const val KEY_TOTAL_CACHE_LIMIT_MB = "total_cache_limit_mb"
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"

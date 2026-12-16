@@ -12,6 +12,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.amil.treblewave.data.preferences.AppPreferences
+import com.amil.treblewave.data.preferences.PlayNextOrder
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.Track
 import com.google.common.util.concurrent.ListenableFuture
@@ -78,6 +79,7 @@ class PlayerConnection(
     private val activeQueue = mutableListOf<Track>()
     private val originalUnshuffledQueue = mutableListOf<Track>()
     private var currentQueueIndex: Int = -1
+    private var playNextInsertCount: Int = 0
 
     @Volatile
     private var isResolvingTrack: Boolean = false
@@ -356,6 +358,7 @@ class PlayerConnection(
         activeQueue.addAll(effectiveQueue)
         val startIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
         currentQueueIndex = startIndex
+        playNextInsertCount = 0
 
         startPlaybackAtQueueIndex(
             targetIndex = startIndex,
@@ -371,6 +374,7 @@ class PlayerConnection(
         activeQueue.clear()
         activeQueue.addAll(shuffled)
         currentQueueIndex = 0
+        playNextInsertCount = 0
         appPreferences?.setRememberedShuffleEnabled(true)
         _uiState.update { it.copy(shuffleEnabled = true) }
         startPlaybackAtQueueIndex(targetIndex = 0, resetShuffleIfNotPreserved = false)
@@ -559,10 +563,13 @@ class PlayerConnection(
         }
         val nextIndex = currentQueueIndex + 1
         if (nextIndex in activeQueue.indices) {
+            playNextInsertCount = (playNextInsertCount - 1).coerceAtLeast(0)
             startPlaybackAtQueueIndex(targetIndex = nextIndex, autoPlay = keepPlaying)
         } else if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL && activeQueue.isNotEmpty()) {
+            playNextInsertCount = 0
             startPlaybackAtQueueIndex(targetIndex = 0, autoPlay = keepPlaying)
         } else if (_uiState.value.autoplayEnabled) {
+            playNextInsertCount = 0
             val seed = activeQueue.lastOrNull() ?: _uiState.value.currentTrack ?: return
             startRadio(seedTrack = seed, jumpToFirstNewRadioTrack = true, autoPlayOnJump = keepPlaying)
         }
@@ -581,6 +588,7 @@ class PlayerConnection(
         if (livePos > 5_000L || currentQueueIndex <= 0) {
             restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
         } else {
+            playNextInsertCount = 0
             val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
             startPlaybackAtQueueIndex(targetIndex = prevIndex, autoPlay = keepPlaying)
         }
@@ -595,9 +603,11 @@ class PlayerConnection(
         val mediaController = controller ?: return
         val keepPlaying = isCurrentlyPlayingOrIntended()
         if (currentQueueIndex > 0) {
+            playNextInsertCount = 0
             val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)
             startPlaybackAtQueueIndex(targetIndex = prevIndex, autoPlay = keepPlaying)
         } else if (_uiState.value.repeatMode == Player.REPEAT_MODE_ALL && activeQueue.size > 1) {
+            playNextInsertCount = 0
             startPlaybackAtQueueIndex(targetIndex = activeQueue.lastIndex, autoPlay = keepPlaying)
         } else {
             restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
@@ -640,6 +650,7 @@ class PlayerConnection(
             togglePlayPause()
             return
         }
+        playNextInsertCount = 0
         startPlaybackAtQueueIndex(targetIndex = index)
     }
 
@@ -669,6 +680,7 @@ class PlayerConnection(
         }
 
         if (enableShuffle) {
+            playNextInsertCount = 0
             if (originalUnshuffledQueue.isEmpty()) {
                 originalUnshuffledQueue.addAll(activeQueue)
             }
@@ -678,6 +690,7 @@ class PlayerConnection(
             activeQueue.addAll(remaining)
             currentQueueIndex = 0
         } else {
+            playNextInsertCount = 0
             val restored = if (originalUnshuffledQueue.isNotEmpty()) {
                 val extra = activeQueue.filter { item ->
                     originalUnshuffledQueue.none { it.videoId == item.videoId }
@@ -765,6 +778,7 @@ class PlayerConnection(
         streamResolver?.prefetchTrackAsync(track)
 
         if (activeQueue.isEmpty() || currentQueueIndex < 0) {
+            playNextInsertCount = 0
             playTrack(track, listOf(track))
             return
         }
@@ -775,10 +789,25 @@ class PlayerConnection(
             removeQueueItem(existingIndex)
         }
 
-        val insertIndex = (currentQueueIndex + 1).coerceIn(0, activeQueue.size)
+        val maxAfterCurrent = (activeQueue.size - 1 - currentQueueIndex).coerceAtLeast(0)
+        playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
+
+        val playNextOrder = appPreferences?.settings?.value?.playNextOrder ?: PlayNextOrder.IN_ORDER
+        val insertIndex = when (playNextOrder) {
+            PlayNextOrder.IN_ORDER -> {
+                val target = (currentQueueIndex + 1 + playNextInsertCount).coerceIn(0, activeQueue.size)
+                playNextInsertCount++
+                target
+            }
+            PlayNextOrder.MOST_RECENT_FIRST -> {
+                playNextInsertCount = 0
+                (currentQueueIndex + 1).coerceIn(0, activeQueue.size)
+            }
+        }
+
         activeQueue.add(insertIndex, track)
         originalUnshuffledQueue.add(
-            (insertIndex).coerceIn(0, originalUnshuffledQueue.size),
+            insertIndex.coerceIn(0, originalUnshuffledQueue.size),
             track
         )
 
@@ -827,6 +856,11 @@ class PlayerConnection(
         if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices) return
         if (fromIndex == toIndex) return
 
+        val oldCurrent = currentQueueIndex
+        val oldBlockStart = oldCurrent + 1
+        val oldBlockEnd = oldCurrent + playNextInsertCount
+        val wasInPriorityBlock = playNextInsertCount > 0 && fromIndex in oldBlockStart..oldBlockEnd
+
         val item = activeQueue.removeAt(fromIndex)
         activeQueue.add(toIndex, item)
 
@@ -835,6 +869,23 @@ class PlayerConnection(
             in (fromIndex + 1)..toIndex -> currentQueueIndex - 1
             in toIndex until fromIndex -> currentQueueIndex + 1
             else -> currentQueueIndex
+        }
+
+        if (fromIndex == oldCurrent) {
+            playNextInsertCount = 0
+        } else if (playNextInsertCount > 0) {
+            val newBlockStart = currentQueueIndex + 1
+            if (wasInPriorityBlock) {
+                val blockSizeAfterRemove = (playNextInsertCount - 1).coerceAtLeast(0)
+                val newBlockEndInclusive = currentQueueIndex + blockSizeAfterRemove + 1
+                if (toIndex !in newBlockStart..newBlockEndInclusive) {
+                    playNextInsertCount = blockSizeAfterRemove
+                }
+            } else if (toIndex in newBlockStart..(currentQueueIndex + playNextInsertCount)) {
+                playNextInsertCount++
+            }
+            val maxAfterCurrent = (activeQueue.size - 1 - currentQueueIndex).coerceAtLeast(0)
+            playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
         }
 
         controller?.moveMediaItem(fromIndex, toIndex)
@@ -857,14 +908,22 @@ class PlayerConnection(
         }
 
         val removingCurrent = index == currentQueueIndex
+        val removingFromPriorityBlock = playNextInsertCount > 0 &&
+            index in (currentQueueIndex + 1)..(currentQueueIndex + playNextInsertCount)
         val removed = activeQueue.removeAt(index)
         originalUnshuffledQueue.removeAll { it.videoId == removed.videoId }
+
+        if (removingFromPriorityBlock || removingCurrent) {
+            playNextInsertCount = (playNextInsertCount - 1).coerceAtLeast(0)
+        }
 
         if (index < currentQueueIndex) {
             currentQueueIndex = (currentQueueIndex - 1).coerceAtLeast(0)
         } else if (removingCurrent) {
             currentQueueIndex = currentQueueIndex.coerceAtMost(activeQueue.lastIndex)
         }
+        val maxAfterCurrent = (activeQueue.size - 1 - currentQueueIndex).coerceAtLeast(0)
+        playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
 
         if (removingCurrent) {
             startPlaybackAtQueueIndex(targetIndex = currentQueueIndex)
@@ -902,6 +961,7 @@ class PlayerConnection(
         originalUnshuffledQueue.clear()
         originalUnshuffledQueue.add(currentTrack)
         currentQueueIndex = 0
+        playNextInsertCount = 0
 
         _uiState.update {
             it.copy(
@@ -925,6 +985,7 @@ class PlayerConnection(
         activeQueue.clear()
         originalUnshuffledQueue.clear()
         currentQueueIndex = -1
+        playNextInsertCount = 0
 
         runCatching {
             controller?.pause()
@@ -1118,6 +1179,11 @@ class PlayerConnection(
         if (resolvedTrack != null && activeQueue.isNotEmpty()) {
             val idxInQueue = activeQueue.indexOfFirst { it.videoId == resolvedTrack.videoId }
             if (idxInQueue >= 0 && idxInQueue != currentQueueIndex) {
+                playNextInsertCount = if (idxInQueue == currentQueueIndex + 1) {
+                    (playNextInsertCount - 1).coerceAtLeast(0)
+                } else {
+                    0
+                }
                 currentQueueIndex = idxInQueue
                 if (onTrackPlayed != null && !resolvedTrack.isLocalFile) {
                     scope.launch(Dispatchers.IO) {

@@ -715,6 +715,14 @@ fun SwipeableTrackRow(
 
     val triggerThresholdPx = with(density) { 82.dp.toPx() }
     val maxSwipePx = with(density) { 136.dp.toPx() }
+    val revealDeadzonePx = with(density) { 6.dp.toPx() }
+    val snapBackSpec = remember(reducedMotion) {
+        if (reducedMotion) {
+            tween<Float>(durationMillis = 0)
+        } else {
+            tween<Float>(durationMillis = 190, easing = FastOutSlowInEasing)
+        }
+    }
     val latestOnSwipeRight by rememberUpdatedState(onSwipeRight)
     val latestOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val latestLeftIsRemove by rememberUpdatedState(swipeLeftIsRemove)
@@ -753,10 +761,7 @@ fun SwipeableTrackRow(
                                             scope.launch {
                                                 offsetX.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.78f,
-                                                        stiffness = 440f
-                                                    )
+                                                    animationSpec = snapBackSpec
                                                 )
                                             }
                                         }
@@ -782,10 +787,7 @@ fun SwipeableTrackRow(
                                                 scope.launch {
                                                     offsetX.animateTo(
                                                         targetValue = 0f,
-                                                        animationSpec = spring(
-                                                            dampingRatio = 0.78f,
-                                                            stiffness = 440f
-                                                        )
+                                                        animationSpec = snapBackSpec
                                                     )
                                                 }
                                             }
@@ -794,10 +796,7 @@ fun SwipeableTrackRow(
                                             scope.launch {
                                                 offsetX.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.80f,
-                                                        stiffness = 460f
-                                                    )
+                                                    animationSpec = snapBackSpec
                                                 )
                                             }
                                         }
@@ -849,10 +848,7 @@ fun SwipeableTrackRow(
                             scope.launch {
                                 offsetX.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.80f,
-                                        stiffness = 460f
-                                    )
+                                    animationSpec = snapBackSpec
                                 )
                             }
                         }
@@ -861,9 +857,12 @@ fun SwipeableTrackRow(
             }
     ) {
         val currentOffset = offsetX.value
-        if (abs(currentOffset) > 1f) {
-            val isRight = currentOffset > 0f
-            val progress = (abs(currentOffset) / triggerThresholdPx).coerceIn(0f, 1f)
+        val showRightPlayNext = currentOffset > revealDeadzonePx && onSwipeRight != null
+        val showLeftAction = currentOffset < -revealDeadzonePx && onSwipeLeft != null
+        if (showRightPlayNext || showLeftAction) {
+            val isRight = showRightPlayNext
+            val effectiveAbs = (abs(currentOffset) - revealDeadzonePx).coerceAtLeast(0f)
+            val progress = (effectiveAbs / (triggerThresholdPx - revealDeadzonePx).coerceAtLeast(1f)).coerceIn(0f, 1f)
             val actionBg = when {
                 isRight -> cs.primaryContainer.copy(alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f))
                 swipeLeftIsRemove -> cs.errorContainer.copy(alpha = (0.40f + 0.60f * progress).coerceIn(0f, 1f))

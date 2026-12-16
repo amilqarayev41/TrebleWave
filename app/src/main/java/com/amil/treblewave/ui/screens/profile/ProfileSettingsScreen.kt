@@ -84,6 +84,7 @@ import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
+import com.amil.treblewave.data.preferences.PlayNextOrder
 import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
@@ -128,6 +129,7 @@ private enum class SettingsPickerDialog {
     WIFI_QUALITY,
     MOBILE_QUALITY,
     DOWNLOAD_QUALITY,
+    PLAY_NEXT_ORDER,
     THEME_MODE,
     NOW_PLAYING_BG_STYLE,
     APP_LANGUAGE
@@ -402,6 +404,20 @@ fun ProfileSettingsScreen(
                 onSelect = { quality ->
                     appPreferences.setDownloadQuality(quality)
                     streamResolver.clearStreamUrlCache()
+                    activePickerDialog = null
+                },
+                onDismiss = { activePickerDialog = null }
+            )
+        }
+
+        SettingsPickerDialog.PLAY_NEXT_ORDER -> {
+            OptionPickerModal(
+                title = "Play Next Order",
+                options = PlayNextOrder.entries.map { Triple(it, it.label, it.subtitle) },
+                selected = settings.playNextOrder,
+                closeLabel = strings.actionClose,
+                onSelect = { order ->
+                    appPreferences.setPlayNextOrder(order)
                     activePickerDialog = null
                 },
                 onDismiss = { activePickerDialog = null }
@@ -843,6 +859,18 @@ fun ProfileSettingsScreen(
                             }
 
                             SettingsSectionCard(title = "Playback Behavior") {
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.PlaylistPlay,
+                                    title = "Play Next Order",
+                                    subtitle = settings.playNextOrder.subtitle,
+                                    valueLabel = if (settings.playNextOrder == PlayNextOrder.IN_ORDER) {
+                                        "In Order"
+                                    } else {
+                                        "Most Recent"
+                                    },
+                                    onClick = { activePickerDialog = SettingsPickerDialog.PLAY_NEXT_ORDER }
+                                )
+                                SettingsRowDivider()
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.QueueMusic,
                                     title = strings.gaplessTitle,
