@@ -182,6 +182,7 @@ import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -574,36 +575,20 @@ fun YtmNavHost(
         }
     }
 
-    // In-app transient toast pill (anchored cleanly above mini-player, replaces immediately on rapid
-    // consecutive swipes, and auto-dismisses the instant Now Playing opens).
-    var transientToastMessage by remember { mutableStateOf<String?>(null) }
-    var transientToastJob by remember { mutableStateOf<Job?>(null) }
+    // Single latest-toast controller: cancels any running auto-dismiss job, tracks a monotonic
+    // generation so stale jobs can never clear or replay older swiped tracks, and auto-dismisses
+    // immediately whenever Now Playing opens.
+    val toastController = remember(scope) { TransientToastController(scope) }
 
-    fun showTransientToast(message: String) {
-        transientToastJob?.cancel()
-        transientToastMessage = message
-        transientToastJob = scope.launch {
-            delay(2_200L)
-            transientToastMessage = null
-            transientToastJob = null
-        }
-    }
-
-    fun dismissTransientToast() {
-        transientToastJob?.cancel()
-        transientToastJob = null
-        transientToastMessage = null
-    }
-
-    val trackActionHandler = remember {
+    val trackActionHandler = remember(toastController) {
         TrackActionHandler(
             onPlayNext = { track ->
                 appContainer.playerConnection.playNext(track)
-                showTransientToast("Playing next: ${track.title}")
+                toastController.show("Playing next: ${track.title}")
             },
             onAddToQueue = { track ->
                 appContainer.playerConnection.addToQueue(track)
-                showTransientToast("Added to queue: ${track.title}")
+                toastController.show("Added to queue: ${track.title}")
             },
             onAddToPlaylist = { track ->
                 trackForPlaylistPicker = track
@@ -612,7 +597,7 @@ fun YtmNavHost(
             onGoToAlbum = ::navigateToAlbumForTrack,
             onStartRadio = { track ->
                 appContainer.playerConnection.startRadio(track)
-                showTransientToast("Starting radio for ${track.title}")
+                toastController.show("Starting radio for ${track.title}")
             },
             onShareTrack = { track ->
                 val shareText = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.videoId}"
@@ -1172,7 +1157,7 @@ fun YtmNavHost(
                 // Auto-dismiss any active Play Next / queue toast immediately when Now Playing opens
                 LaunchedEffect(isNowPlayingExpanded) {
                     if (isNowPlayingExpanded) {
-                        dismissTransientToast()
+                        toastController.dismiss()
                     }
                 }
 
@@ -1287,8 +1272,8 @@ fun YtmNavHost(
                     )
                 }
 
-                // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): stays strictly below the
-                // expanding card edge at low drag (zero bleed-through) and slides/fades smoothly with progress.
+                // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): slides & fades out smoothly
+                // right from expansionProgress > 0f so light upward drags stay clean over the nav area.
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1301,8 +1286,7 @@ fun YtmNavHost(
                             bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
                         .graphicsLayer {
-                            val raw = ((expansionProgress - 0.04f) / 0.44f).coerceIn(0f, 1f)
-                            val navHideFrac = raw * raw * (3f - 2f * raw)
+                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.26f).coerceIn(0f, 1f))
                             translationY = navHideFrac * bottomNavSlidePx
                             alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                         }
@@ -1317,7 +1301,7 @@ fun YtmNavHost(
                     )
                 }
 
-                // Floating Play Next / Queue Toast Pill anchored cleanly ABOVE the floating mini-player
+                // High-contrast opaque Play Next / Queue Toast Pill anchored cleanly ABOVE the mini-player
                 val toastBottomOffsetDp = with(density) {
                     val basePx = if (hasActiveMiniPlayer) {
                         collapsedBottomOffsetPx + miniPlayerHeightPx + 10.dp.toPx()
@@ -1329,10 +1313,10 @@ fun YtmNavHost(
                 val isDarkToast = LocalIsDarkTheme.current
                 val toastCs = MaterialTheme.colorScheme
                 AnimatedVisibility(
-                    visible = transientToastMessage != null && !isNowPlayingExpanded,
-                    enter = fadeIn(tween(durationMillis = if (reducedMotion) 0 else 140)) +
+                    visible = toastController.visible && !isNowPlayingExpanded,
+                    enter = fadeIn(tween(durationMillis = if (reducedMotion) 0 else 130)) +
                         slideInVertically(
-                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160, easing = FastOutSlowInEasing),
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150, easing = FastOutSlowInEasing),
                             initialOffsetY = { (it * 0.35f).toInt() }
                         ),
                     exit = fadeOut(tween(durationMillis = if (reducedMotion) 0 else 110)) +
@@ -1346,20 +1330,19 @@ fun YtmNavHost(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = toastBottomOffsetDp)
                 ) {
-                    val message = transientToastMessage.orEmpty()
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (isDarkToast) Color(0xEE1E1E26) else Color(0xF5FFFFFF),
+                        color = if (isDarkToast) Color(0xFF181820) else Color(0xFFFFFFFF),
                         contentColor = if (isDarkToast) Color.White else Color(0xFF111116),
                         border = BorderStroke(
-                            width = 0.75.dp,
+                            width = 1.dp,
                             color = if (isDarkToast) {
-                                Color.White.copy(alpha = 0.14f)
+                                Color.White.copy(alpha = 0.18f)
                             } else {
-                                toastCs.outlineVariant.copy(alpha = 0.45f)
+                                Color.Black.copy(alpha = 0.12f)
                             }
                         ),
-                        shadowElevation = if (isDarkToast) 8.dp else 5.dp
+                        shadowElevation = if (isDarkToast) 10.dp else 8.dp
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1373,7 +1356,7 @@ fun YtmNavHost(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = message,
+                                text = toastController.message,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -1398,7 +1381,7 @@ fun YtmNavHost(
                         onGoToArtist = ::navigateToArtistForTrack,
                         onGoToArtistByName = ::navigateToSpecificArtist,
                         onGoToAlbum = ::navigateToAlbumForTrack,
-                        onShowToast = ::showTransientToast
+                        onShowToast = toastController::show
                     )
                 }
                 }
@@ -1411,6 +1394,37 @@ fun YtmNavHost(
                 )
             }
         }
+    }
+}
+
+private class TransientToastController(private val scope: CoroutineScope) {
+    var visible by mutableStateOf(false)
+        private set
+    var message by mutableStateOf("")
+        private set
+
+    private var generation = 0L
+    private var dismissJob: Job? = null
+
+    fun show(text: String) {
+        dismissJob?.cancel()
+        val myGen = ++generation
+        message = text
+        visible = true
+        dismissJob = scope.launch {
+            delay(2_200L)
+            if (generation == myGen) {
+                visible = false
+                dismissJob = null
+            }
+        }
+    }
+
+    fun dismiss() {
+        dismissJob?.cancel()
+        dismissJob = null
+        generation++
+        visible = false
     }
 }
 

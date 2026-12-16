@@ -401,6 +401,7 @@ internal fun PillSeekBar(
     onDragPositionMs: (Float) -> Unit,
     onDragFinished: () -> Unit,
     onTapSeekMs: (Long) -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -426,66 +427,72 @@ internal fun PillSeekBar(
         modifier = modifier
             .fillMaxWidth()
             .height(30.dp)
-            .pointerInput(safeDuration) {
-                val touchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val dur = latestDurationMs
-                    if (dur <= 0L || size.width <= 0) return@awaitEachGesture
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(safeDuration) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val dur = latestDurationMs
+                            if (dur <= 0L || size.width <= 0) return@awaitEachGesture
 
-                    var isDragging = false
-                    var cancelled = false
-                    var lastX = down.position.x
+                            var isDragging = false
+                            var cancelled = false
+                            var lastX = down.position.x
 
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
 
-                            if (!change.pressed) {
-                                lastX = change.position.x
-                                break
-                            }
+                                    if (!change.pressed) {
+                                        lastX = change.position.x
+                                        break
+                                    }
 
-                            if (!isDragging) {
-                                val dx = abs(change.position.x - down.position.x)
-                                val dy = abs(change.position.y - down.position.y)
-                                if (dx > touchSlop && dx >= dy) {
-                                    isDragging = true
-                                    isScrubbing = true
-                                    change.consume()
-                                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    latestOnDragPositionMs(frac * dur.toFloat())
-                                } else if (dy > touchSlop * 1.5f) {
-                                    cancelled = true
-                                    break
+                                    if (!isDragging) {
+                                        val dx = abs(change.position.x - down.position.x)
+                                        val dy = abs(change.position.y - down.position.y)
+                                        if (dx > touchSlop && dx >= dy) {
+                                            isDragging = true
+                                            isScrubbing = true
+                                            change.consume()
+                                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            latestOnDragPositionMs(frac * dur.toFloat())
+                                        } else if (dy > touchSlop * 1.5f) {
+                                            cancelled = true
+                                            break
+                                        }
+                                    } else {
+                                        change.consume()
+                                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        latestOnDragPositionMs(frac * dur.toFloat())
+                                    }
+                                    lastX = change.position.x
                                 }
-                            } else {
-                                change.consume()
-                                val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                latestOnDragPositionMs(frac * dur.toFloat())
-                            }
-                            lastX = change.position.x
-                        }
 
-                        if (isDragging) {
-                            isDragging = false
-                            isScrubbing = false
-                            latestOnDragFinished()
-                        } else if (!cancelled) {
-                            val frac = (lastX / size.width.toFloat()).coerceIn(0f, 1f)
-                            latestOnTapSeekMs((frac * dur).toLong())
-                        }
-                    } finally {
-                        if (isDragging) {
-                            isScrubbing = false
-                            latestOnDragFinished()
+                                if (isDragging) {
+                                    isDragging = false
+                                    isScrubbing = false
+                                    latestOnDragFinished()
+                                } else if (!cancelled) {
+                                    val frac = (lastX / size.width.toFloat()).coerceIn(0f, 1f)
+                                    latestOnTapSeekMs((frac * dur).toLong())
+                                }
+                            } finally {
+                                if (isDragging) {
+                                    isScrubbing = false
+                                    latestOnDragFinished()
+                                }
+                            }
                         }
                     }
+                } else {
+                    Modifier
                 }
-            },
+            ),
         contentAlignment = Alignment.CenterStart
     ) {
         val trackMaxWidth = maxWidth
@@ -524,7 +531,8 @@ internal fun NowPlayingBottomActionBar(
     palette: NowPlayingPalette,
     onToggleLyrics: () -> Unit,
     onOpenAudioOutput: () -> Unit,
-    onToggleQueue: () -> Unit
+    onToggleQueue: () -> Unit,
+    enabled: Boolean = true
 ) {
     val isLyricsActive = selectedTab == NowPlayingTab.LYRICS
     val isQueueActive = selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED
@@ -543,6 +551,7 @@ internal fun NowPlayingBottomActionBar(
             modifier = Modifier
                 .weight(1f)
                 .clickable(
+                    enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onToggleLyrics
@@ -584,6 +593,7 @@ internal fun NowPlayingBottomActionBar(
             modifier = Modifier
                 .weight(1f)
                 .clickable(
+                    enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onOpenAudioOutput
@@ -619,6 +629,7 @@ internal fun NowPlayingBottomActionBar(
             modifier = Modifier
                 .weight(1f)
                 .clickable(
+                    enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onToggleQueue
@@ -1149,8 +1160,9 @@ internal fun UpNextQueuePanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val songUnit = if (queue.size == 1) strings.labelSongSingular else strings.labelSongsUnit
             Text(
-                text = "${strings.tabUpNext} • ${queue.size} ${strings.labelSongsUnit}",
+                text = "${strings.tabUpNext} • ${queue.size} $songUnit",
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.onBackdropVariant
             )
@@ -1784,20 +1796,20 @@ internal fun LyricsPanel(
         label = "lyrics_provider_bar_dim"
     )
 
-    // Full clearance over the 0..52.dp Auto/Sync pill row + taller smooth top alpha dissolve below it
-    // (dynamic bottom dissolve behind persistent controls is applied by the parent viewport layer)
+    // Full clearance cleanly below the Auto/Sync pill row (0..68.dp transparent) + smooth dissolve
+    // so manually scrolled plain lyrics dissolve well below the pills instead of passing behind them.
     val density = LocalDensity.current
     val plainVerticalEdgeFadeModifier = Modifier
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
             drawContent()
             val h = size.height
-            val pillClearancePx = 52.dp.toPx().coerceAtMost(h * 0.14f)
-            val topFadeEndPx = 132.dp.toPx().coerceAtMost(h * 0.34f)
+            val pillClearancePx = 68.dp.toPx().coerceAtMost(h * 0.20f)
+            val topFadeEndPx = 152.dp.toPx().coerceAtMost(h * 0.40f)
             val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
             if (h > topFadeEndPx + bottomFadePx + 4f) {
-                val clearFrac = (pillClearancePx / h).coerceIn(0.04f, 0.16f)
-                val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.36f)
+                val clearFrac = (pillClearancePx / h).coerceIn(0.06f, 0.22f)
+                val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.08f, 0.42f)
                 val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
                 val bottomFrac = (1f - bottomFadePx / h).coerceIn(topEndFrac + 0.10f, 0.98f)
                 drawRect(
@@ -1954,7 +1966,7 @@ internal fun LyricsPanel(
                     onUserInteraction = { chromeInteractionNonce++ },
                     onScrollDirectionChange = onScrollDirectionChange,
                     bottomContentPadding = bottomContentPadding,
-                    topContentPadding = 92.dp,
+                    topContentPadding = 108.dp,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1979,7 +1991,7 @@ internal fun LyricsPanel(
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
-                        top = 92.dp,
+                        top = 108.dp,
                         bottom = bottomContentPadding
                     )
                 ) {

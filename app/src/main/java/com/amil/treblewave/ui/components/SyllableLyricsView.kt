@@ -246,20 +246,20 @@ internal fun SyllableLyricsView(
     // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
     val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
-    // Full clearance over the 0..52.dp Auto/Sync pill row + taller smooth alpha dissolve below it
-    // so manually scrolled lines vanish cleanly before ever sliding behind the buttons.
+    // Full clearance strictly below the Auto/Sync pill row (0..68.dp completely transparent) + smooth
+    // top alpha dissolve (68..152.dp) so manually scrolled lines dissolve well below the pills.
     val verticalEdgeFadeModifier = remember {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
                 val h = size.height
-                val pillClearancePx = 52.dp.toPx().coerceAtMost(h * 0.14f)
-                val topFadeEndPx = 132.dp.toPx().coerceAtMost(h * 0.34f)
+                val pillClearancePx = 68.dp.toPx().coerceAtMost(h * 0.20f)
+                val topFadeEndPx = 152.dp.toPx().coerceAtMost(h * 0.40f)
                 val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
                 if (h > topFadeEndPx + bottomFadePx + 4f) {
-                    val clearFrac = (pillClearancePx / h).coerceIn(0.04f, 0.16f)
-                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.36f)
+                    val clearFrac = (pillClearancePx / h).coerceIn(0.06f, 0.22f)
+                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.08f, 0.42f)
                     val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
                     val bottomFrac = (bottomFadePx / h).coerceIn(0.02f, 0.08f)
                     drawRect(
@@ -354,9 +354,9 @@ internal fun SyllableLyricsView(
                 }
             }
     ) {
-        // Focal position safely below the 0..132.dp Auto/Sync pill clearance & top alpha fade zone
+        // Focal position safely below the 0..152.dp Auto/Sync pill clearance & top alpha fade zone
         val upperAnchorOffsetPx = with(density) {
-            (maxHeight * 0.27f).coerceAtLeast(136.dp).toPx().roundToInt()
+            (maxHeight * 0.29f).coerceAtLeast(156.dp).toPx().roundToInt()
         }
 
         // Pre-position instantaneously BEFORE first reveal so an earlier verse NEVER flashes on open

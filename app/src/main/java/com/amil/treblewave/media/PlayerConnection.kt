@@ -73,6 +73,10 @@ class PlayerConnection(
     private var sleepTimerJob: Job? = null
 
     private val playbackGeneration = AtomicLong(0L)
+    private val queueMutationGeneration = AtomicLong(0L)
+
+    @Volatile
+    private var isMutatingQueue: Boolean = false
 
     private val trackLookup = mutableMapOf<String, Track>()
     private val trackToPlaybackId = mutableMapOf<String, String>()
@@ -339,6 +343,9 @@ class PlayerConnection(
         queue: List<Track> = listOf(track),
         preserveShuffle: Boolean = true
     ) {
+        queueMutationGeneration.incrementAndGet()
+        radioAppendJob?.cancel()
+        radioAppendJob = null
         val rawQueue = if (queue.isEmpty()) listOf(track) else queue
         originalUnshuffledQueue.clear()
         originalUnshuffledQueue.addAll(rawQueue)
@@ -368,6 +375,9 @@ class PlayerConnection(
 
     fun playShuffled(tracks: List<Track>) {
         if (tracks.isEmpty()) return
+        queueMutationGeneration.incrementAndGet()
+        radioAppendJob?.cancel()
+        radioAppendJob = null
         originalUnshuffledQueue.clear()
         originalUnshuffledQueue.addAll(tracks)
         val shuffled = tracks.shuffled()
@@ -946,16 +956,10 @@ class PlayerConnection(
             stopAndClear()
             return
         }
-        val mediaController = controller
-        if (mediaController != null && !isResolvingTrack && mediaController.mediaItemCount > 1) {
-            val liveIndex = mediaController.currentMediaItemIndex.coerceAtLeast(0)
-            if (liveIndex > 0) {
-                mediaController.removeMediaItems(0, liveIndex)
-            }
-            if (mediaController.mediaItemCount > 1) {
-                mediaController.removeMediaItems(1, mediaController.mediaItemCount)
-            }
-        }
+        val gen = queueMutationGeneration.incrementAndGet()
+        radioAppendJob?.cancel()
+        radioAppendJob = null
+
         activeQueue.clear()
         activeQueue.add(currentTrack)
         originalUnshuffledQueue.clear()
@@ -963,20 +967,47 @@ class PlayerConnection(
         currentQueueIndex = 0
         playNextInsertCount = 0
 
+        val mediaController = controller
+        if (mediaController != null && !isResolvingTrack && mediaController.mediaItemCount > 1) {
+            isMutatingQueue = true
+            try {
+                val liveIndex = mediaController.currentMediaItemIndex.coerceAtLeast(0)
+                if (liveIndex > 0) {
+                    mediaController.removeMediaItems(0, liveIndex)
+                }
+                if (mediaController.mediaItemCount > 1) {
+                    mediaController.removeMediaItems(1, mediaController.mediaItemCount)
+                }
+            } finally {
+                isMutatingQueue = false
+            }
+        }
+
+        val shouldRefillAutoplay = _uiState.value.autoplayEnabled &&
+            !currentTrack.isLocalFile &&
+            onFetchRadioTracks != null
+
         _uiState.update {
             it.copy(
                 queue = activeQueue.toList(),
                 currentQueueIndex = 0,
                 hasNext = it.autoplayEnabled,
-                hasPrevious = false
+                hasPrevious = false,
+                isFetchingRadio = shouldRefillAutoplay
             )
+        }
+
+        if (shouldRefillAutoplay) {
+            triggerAutoplayRadioAppend(currentTrack, expectedGeneration = gen)
         }
     }
 
     fun stopAndClear() {
         playbackGeneration.incrementAndGet()
+        queueMutationGeneration.incrementAndGet()
         activeCommandJob?.cancel()
         radioAppendJob?.cancel()
+        radioAppendJob = null
         cancelSleepTimer()
         stopProgressTicker()
         isResolvingTrack = false
@@ -1017,6 +1048,7 @@ class PlayerConnection(
             playTrack(seedTrack, listOf(seedTrack))
         }
         val fetchRadio = onFetchRadioTracks ?: return
+        val expectedGen = queueMutationGeneration.get()
         radioAppendJob?.cancel()
         radioAppendJob = scope.launch {
             _uiState.update { it.copy(isFetchingRadio = true) }
@@ -1025,18 +1057,24 @@ class PlayerConnection(
                 fetchRadio(seedTrack, existingIds)
             }.getOrDefault(emptyList())
 
-            _uiState.update { it.copy(isFetchingRadio = false) }
-            if (radioTracks.isEmpty()) return@launch
+            if (queueMutationGeneration.get() != expectedGen) return@launch
+            if (radioTracks.isEmpty()) {
+                _uiState.update { it.copy(isFetchingRadio = false) }
+                return@launch
+            }
 
             val firstNewIndex = activeQueue.size
-            appendTracksToQueueInternal(radioTracks)
+            appendTracksToQueueInternal(radioTracks, clearFetchingRadio = true)
             if (jumpToFirstNewRadioTrack && firstNewIndex in activeQueue.indices) {
                 startPlaybackAtQueueIndex(targetIndex = firstNewIndex, autoPlay = autoPlayOnJump)
             }
         }
     }
 
-    private fun triggerAutoplayRadioAppend(seedTrack: Track) {
+    private fun triggerAutoplayRadioAppend(
+        seedTrack: Track,
+        expectedGeneration: Long = queueMutationGeneration.get()
+    ) {
         if (seedTrack.isLocalFile) return
         val fetchRadio = onFetchRadioTracks ?: return
         if (radioAppendJob?.isActive == true) return
@@ -1047,17 +1085,27 @@ class PlayerConnection(
                 fetchRadio(seedTrack, existingIds)
             }.getOrDefault(emptyList())
 
-            _uiState.update { it.copy(isFetchingRadio = false) }
+            if (queueMutationGeneration.get() != expectedGeneration) return@launch
             if (radioTracks.isNotEmpty()) {
-                appendTracksToQueueInternal(radioTracks)
+                appendTracksToQueueInternal(radioTracks, clearFetchingRadio = true)
+            } else {
+                _uiState.update { it.copy(isFetchingRadio = false) }
             }
         }
     }
 
-    private fun appendTracksToQueueInternal(newTracks: List<Track>) {
+    private fun appendTracksToQueueInternal(
+        newTracks: List<Track>,
+        clearFetchingRadio: Boolean = false
+    ) {
         val existingIds = activeQueue.map { it.videoId }.toSet()
         val uniqueNew = newTracks.filter { it.videoId !in existingIds }
-        if (uniqueNew.isEmpty()) return
+        if (uniqueNew.isEmpty()) {
+            if (clearFetchingRadio) {
+                _uiState.update { it.copy(isFetchingRadio = false) }
+            }
+            return
+        }
 
         streamResolver?.registerTracks(uniqueNew)
         activeQueue.addAll(uniqueNew)
@@ -1068,7 +1116,12 @@ class PlayerConnection(
             registerTrackInLookup(track, pid)
             track.toMediaItem(pid)
         }
-        controller?.addMediaItems(mediaItems)
+        isMutatingQueue = true
+        try {
+            controller?.addMediaItems(mediaItems)
+        } finally {
+            isMutatingQueue = false
+        }
         uniqueNew.firstOrNull()?.let { firstRadio ->
             streamResolver?.prefetchTrackAsync(firstRadio)
         }
@@ -1078,7 +1131,8 @@ class PlayerConnection(
                 queue = activeQueue.toList(),
                 currentQueueIndex = currentQueueIndex,
                 hasNext = currentQueueIndex < activeQueue.lastIndex || it.autoplayEnabled,
-                hasPrevious = currentQueueIndex > 0
+                hasPrevious = currentQueueIndex > 0,
+                isFetchingRadio = if (clearFetchingRadio) false else it.isFetchingRadio
             )
         }
     }
@@ -1168,7 +1222,7 @@ class PlayerConnection(
     }
 
     private fun syncPlayerState(player: Player) {
-        if (isResolvingTrack) return
+        if (isResolvingTrack || isMutatingQueue) return
 
         val currentItem = player.currentMediaItem
         val resolvedTrack = currentItem?.let { item ->
