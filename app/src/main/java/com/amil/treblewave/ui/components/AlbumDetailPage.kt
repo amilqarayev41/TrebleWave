@@ -2,7 +2,7 @@ package com.amil.treblewave.ui.components
 
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,7 +60,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -108,7 +107,6 @@ import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private val TRACK_OR_SONG_COUNT_REGEX = Regex("""\b\d+\s+(track|song)s?\b""", RegexOption.IGNORE_CASE)
@@ -186,7 +184,6 @@ fun AlbumDetailPage(
     val reducedMotion = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     fun dismissSearchKeyboardAndFocus() {
         focusManager.clearFocus()
@@ -194,17 +191,9 @@ fun AlbumDetailPage(
     }
 
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
-    PredictiveBackHandler(enabled = !isNowPlayingExpanded) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
-            }
-            predictiveBackProgress = 0f
-            dismissSearchKeyboardAndFocus()
-            onBack()
-        } catch (e: CancellationException) {
-            predictiveBackProgress = 0f
-        }
+    BackHandler(enabled = !isNowPlayingExpanded) {
+        dismissSearchKeyboardAndFocus()
+        onBack()
     }
 
     val albumIdRaw = albumPage?.albumId.orEmpty()
@@ -339,7 +328,6 @@ fun AlbumDetailPage(
         }
     }
 
-    val backScale = 1f - (predictiveBackProgress * 0.05f)
     val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
 
     val isDarkTheme = LocalIsDarkTheme.current
@@ -418,11 +406,6 @@ fun AlbumDetailPage(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background)
-            .graphicsLayer {
-                scaleX = backScale
-                scaleY = backScale
-                translationX = predictiveBackProgress * 36f
-            }
     ) {
         when {
             isLoading && (albumPage == null || albumPage.tracks.isEmpty()) -> {

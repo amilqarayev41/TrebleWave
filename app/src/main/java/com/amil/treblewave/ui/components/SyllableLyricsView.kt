@@ -247,28 +247,27 @@ internal fun SyllableLyricsView(
     // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
     val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
-    // Full clearance strictly below the 0..44.dp Auto/Sync pill row (0..56.dp transparent, 56..112.dp dissolve)
-    // so manually scrolled lines dissolve below the pills while raised active lyrics at ~112dp stay 100% crisp.
+    // Top alpha mask clears the 0..46.dp Auto/Sync pill row completely, then ramps crisply into full
+    // opacity by 62.dp so the active line anchored right at 60.dp sits cleanly as the FIRST visible line.
     val verticalEdgeFadeModifier = remember {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
                 val h = size.height
-                val pillClearancePx = 56.dp.toPx().coerceAtMost(h * 0.16f)
-                val topFadeEndPx = 112.dp.toPx().coerceAtMost(h * 0.30f)
+                val pillClearancePx = 46.dp.toPx().coerceAtMost(h * 0.14f)
+                val topFadeEndPx = 62.dp.toPx().coerceAtMost(h * 0.20f)
                 val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
                 if (h > topFadeEndPx + bottomFadePx + 4f) {
-                    val clearFrac = (pillClearancePx / h).coerceIn(0.05f, 0.18f)
-                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.32f)
-                    val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
+                    val clearFrac = (pillClearancePx / h).coerceIn(0.04f, 0.16f)
+                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.02f, 0.24f)
+                    val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.02f)
                     val bottomFrac = (bottomFadePx / h).coerceIn(0.02f, 0.08f)
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.00f to Color.Transparent,
                             clearFrac to Color.Transparent,
-                            (clearFrac + fadeSpan * 0.30f) to Color.Black.copy(alpha = 0.24f),
-                            (clearFrac + fadeSpan * 0.68f) to Color.Black.copy(alpha = 0.72f),
+                            (clearFrac + fadeSpan * 0.45f) to Color.Black.copy(alpha = 0.35f),
                             topEndFrac to Color.Black,
                             (1f - bottomFrac) to Color.Black,
                             1.00f to Color.Transparent
@@ -355,15 +354,10 @@ internal fun SyllableLyricsView(
                 }
             }
     ) {
-        // Raised active-lyric focal anchor: sits high above center with extra upward clearance
-        // whenever bottom playback controls & scrim are visible so multi-line active lyrics stay
-        // 100% crisp and legible well above the progress bar & bottom fade mask.
+        // Position the active lyric right at the top of the lyrics viewport (immediately below the
+        // Auto/Sync pills) so it renders as the VERY FIRST visible line on screen!
         val upperAnchorOffsetPx = with(density) {
-            val anchorDp = if (isBottomChromeVisible) {
-                (maxHeight * 0.16f).coerceIn(108.dp, 134.dp)
-            } else {
-                (maxHeight * 0.22f).coerceIn(124.dp, 164.dp)
-            }
+            val anchorDp = if (isBottomChromeVisible) 60.dp else 66.dp
             anchorDp.toPx().roundToInt()
         }
 
@@ -634,7 +628,6 @@ internal fun SyllableLyricsView(
                             lastTapSeekElapsedMs = nowTap
                             isAutoScrollPaused = false
                             onUserInteraction()
-                            onScrollDirectionChange(false)
                             // Positive offset past startTimeMs + active target line lock prevents keyframe rounding flash
                             val safeSeekMs = (line.timeMs + 45L).coerceAtMost((lineEndMs - 20L).coerceAtLeast(line.timeMs))
                             seekLockedLineIndex = index
@@ -704,7 +697,6 @@ internal fun SyllableLyricsView(
                 onClick = {
                     isAutoScrollPaused = false
                     onUserInteraction()
-                    onScrollDirectionChange(false)
                     scope.launch { scrollToActiveLine(primaryActiveIndex) }
                 },
                 shape = pillShape,

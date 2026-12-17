@@ -103,9 +103,19 @@ class PlayerConnection(
     @Volatile
     private var knownLikedIds: Set<String> = emptySet()
 
+    @Volatile
+    private var isRestoredDormantSession: Boolean = false
+
+    @Volatile
+    private var pendingRestorePositionMs: Long = 0L
+
+    @Volatile
+    private var lastSessionSaveElapsedMs: Long = 0L
+
     private val _uiState = MutableStateFlow(
         PlayerUiState(
-            shuffleEnabled = appPreferences?.rememberedShuffleEnabled?.value == true
+            shuffleEnabled = appPreferences?.rememberedShuffleEnabled?.value == true,
+            autoplayEnabled = appPreferences?.rememberedAutoplayEnabled?.value ?: true
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -309,7 +319,62 @@ class PlayerConnection(
     }
 
     init {
+        restoreLastPlaybackSessionIfAvailable()
         connect()
+    }
+
+    private fun restoreLastPlaybackSessionIfAvailable() {
+        val saved = appPreferences?.loadLastPlaybackSession() ?: return
+        val restoredTrack = saved.track
+        val restoredDurationMs = saved.durationMs.takeIf { it > 0L }
+            ?: ((restoredTrack.durationSeconds ?: 0) * 1000L)
+        val restoredPosMs = if (restoredDurationMs > 0L) {
+            saved.positionMs.coerceIn(0L, restoredDurationMs)
+        } else {
+            saved.positionMs.coerceAtLeast(0L)
+        }
+        activeQueue.clear()
+        activeQueue.add(restoredTrack)
+        originalUnshuffledQueue.clear()
+        originalUnshuffledQueue.add(restoredTrack)
+        currentQueueIndex = 0
+        registerTrackInLookup(restoredTrack)
+        streamResolver?.registerTrack(restoredTrack)
+        isRestoredDormantSession = true
+        pendingRestorePositionMs = restoredPosMs
+
+        _uiState.update { prev ->
+            prev.copy(
+                currentTrack = restoredTrack,
+                queue = listOf(restoredTrack),
+                currentQueueIndex = 0,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = restoredPosMs,
+                durationMs = restoredDurationMs,
+                hasNext = prev.autoplayEnabled,
+                hasPrevious = false
+            )
+        }
+    }
+
+    private fun persistCurrentPlaybackSession(
+        track: Track? = _uiState.value.currentTrack,
+        positionMs: Long = _uiState.value.positionMs,
+        durationMs: Long = _uiState.value.durationMs,
+        force: Boolean = false
+    ) {
+        val t = track ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && (now - lastSessionSaveElapsedMs) < 3_000L) return
+        lastSessionSaveElapsedMs = now
+        val safeDuration = durationMs.takeIf { it > 0L } ?: ((t.durationSeconds ?: 0) * 1000L)
+        val safePosition = if (safeDuration > 0L) {
+            positionMs.coerceIn(0L, safeDuration)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        appPreferences?.saveLastPlaybackSession(t, safePosition, safeDuration)
     }
 
     fun connect() {
@@ -402,9 +467,12 @@ class PlayerConnection(
     private fun startPlaybackAtQueueIndex(
         targetIndex: Int,
         resetShuffleIfNotPreserved: Boolean = false,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        initialPositionMs: Long = 0L
     ) {
         if (targetIndex !in activeQueue.indices) return
+        isRestoredDormantSession = false
+        pendingRestorePositionMs = 0L
         val likedSnapshot = knownLikedIds
         if (likedSnapshot.isNotEmpty()) {
             for (i in activeQueue.indices) {
@@ -439,14 +507,21 @@ class PlayerConnection(
         // Pause any previous ExoPlayer stream immediately so old audio never bleeds through
         runCatching { mediaController.pause() }
 
+        val targetDurationMs = (targetTrack.durationSeconds ?: 0) * 1000L
+        val safeStartPosMs = if (targetDurationMs > 0L) {
+            initialPositionMs.coerceIn(0L, targetDurationMs)
+        } else {
+            initialPositionMs.coerceAtLeast(0L)
+        }
+
         _uiState.update {
             it.copy(
                 currentTrack = targetTrack,
                 queue = activeQueue.toList(),
                 currentQueueIndex = targetIndex,
                 isPlaying = autoPlay,
-                positionMs = 0L,
-                durationMs = (targetTrack.durationSeconds ?: 0) * 1000L,
+                positionMs = safeStartPosMs,
+                durationMs = targetDurationMs,
                 isBuffering = autoPlay,
                 hasNext = targetIndex < activeQueue.lastIndex || it.autoplayEnabled,
                 hasPrevious = targetIndex > 0,
@@ -454,6 +529,12 @@ class PlayerConnection(
                 errorMessage = null
             )
         }
+        persistCurrentPlaybackSession(
+            track = targetTrack,
+            positionMs = safeStartPosMs,
+            durationMs = targetDurationMs,
+            force = true
+        )
 
         if (autoPlay && onTrackPlayed != null && !targetTrack.isLocalFile) {
             scope.launch(Dispatchers.IO) {
@@ -510,7 +591,7 @@ class PlayerConnection(
             if (!isActive || playbackGeneration.get() != gen) return@launch
 
             isResolvingTrack = false
-            mediaController.setMediaItems(mediaItems, targetIndex, 0L)
+            mediaController.setMediaItems(mediaItems, targetIndex, safeStartPosMs)
             mediaController.prepare()
             if (autoPlay) {
                 mediaController.play()
@@ -528,6 +609,22 @@ class PlayerConnection(
 
     fun togglePlayPause() {
         val mediaController = controller ?: return
+        // If resuming from a cold-launch restored mini-player session (ExoPlayer has 0 items loaded yet),
+        // seamlessly prepare & resume from the remembered playback position!
+        if ((isRestoredDormantSession || mediaController.mediaItemCount == 0) &&
+            !isResolvingTrack &&
+            activeQueue.isNotEmpty()
+        ) {
+            val resumeIndex = currentQueueIndex.coerceIn(0, activeQueue.lastIndex)
+            val resumePos = pendingRestorePositionMs.takeIf { it > 0L } ?: _uiState.value.positionMs
+            startPlaybackAtQueueIndex(
+                targetIndex = resumeIndex,
+                autoPlay = true,
+                initialPositionMs = resumePos
+            )
+            return
+        }
+
         val shouldPause = (isResolvingTrack && _uiState.value.isPlaying) ||
             (mediaController.playWhenReady &&
                 mediaController.playbackState != Player.STATE_IDLE &&
@@ -538,13 +635,16 @@ class PlayerConnection(
             activeCommandJob?.cancel()
             isResolvingTrack = false
             isInitialTrackStart = false
+            val livePos = mediaController.currentPosition.coerceAtLeast(0L)
             _uiState.update {
                 it.copy(
                     isPlaying = false,
-                    isBuffering = false
+                    isBuffering = false,
+                    positionMs = livePos
                 )
             }
             mediaController.pause()
+            persistCurrentPlaybackSession(positionMs = livePos, force = true)
         } else {
             val needsBuffer = mediaController.playbackState != Player.STATE_READY
             isInitialTrackStart = needsBuffer
@@ -674,8 +774,14 @@ class PlayerConnection(
         }
         lastSeekTargetMs = clamped
         lastSeekAtMs = nowElapsed
+        if (isRestoredDormantSession) {
+            pendingRestorePositionMs = clamped
+        }
         _uiState.update { it.copy(positionMs = clamped) }
-        controller?.seekTo(clamped)
+        if (!isRestoredDormantSession) {
+            controller?.seekTo(clamped)
+        }
+        persistCurrentPlaybackSession(positionMs = clamped, force = true)
     }
 
     fun toggleShuffle() {
@@ -771,6 +877,7 @@ class PlayerConnection(
 
     fun toggleAutoplay() {
         val nextAutoplay = !_uiState.value.autoplayEnabled
+        appPreferences?.setRememberedAutoplayEnabled(nextAutoplay)
         _uiState.update {
             it.copy(
                 autoplayEnabled = nextAutoplay,
@@ -1056,7 +1163,6 @@ class PlayerConnection(
             return
         }
         if (!jumpToFirstNewRadioTrack) {
-            _uiState.update { it.copy(autoplayEnabled = true) }
             playTrack(seedTrack, listOf(seedTrack))
         }
         val fetchRadio = onFetchRadioTracks ?: return
@@ -1236,6 +1342,14 @@ class PlayerConnection(
     private fun syncPlayerState(player: Player) {
         if (isResolvingTrack || isMutatingQueue) return
 
+        // Preserve restored dormant mini-player track & position on cold start until user resumes or plays something new
+        if (isRestoredDormantSession && player.mediaItemCount == 0 && player.currentMediaItem == null) {
+            return
+        }
+        if (player.mediaItemCount > 0 || player.currentMediaItem != null) {
+            isRestoredDormantSession = false
+        }
+
         val currentItem = player.currentMediaItem
         val resolvedTrack = currentItem?.let { item ->
             trackLookup[item.mediaId] ?: item.toFallbackTrack()
@@ -1337,6 +1451,14 @@ class PlayerConnection(
                 repeatMode = player.repeatMode
             )
         }
+        if (resolvedTrack != null) {
+            persistCurrentPlaybackSession(
+                track = resolvedTrack,
+                positionMs = position,
+                durationMs = if (duration > 0L) duration else _uiState.value.durationMs,
+                force = !activelyPlaying
+            )
+        }
 
         if (activelyPlaying) {
             startProgressTicker()
@@ -1362,6 +1484,11 @@ class PlayerConnection(
                             durationMs = if (duration > 0L) duration else it.durationMs
                         )
                     }
+                    persistCurrentPlaybackSession(
+                        positionMs = position,
+                        durationMs = if (duration > 0L) duration else _uiState.value.durationMs,
+                        force = false
+                    )
                 }
                 delay(120L)
             }

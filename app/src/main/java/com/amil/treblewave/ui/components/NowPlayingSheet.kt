@@ -8,7 +8,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.Crossfade
@@ -539,6 +538,12 @@ internal fun NowPlayingBottomActionBar(
     val isQueueActive = selectedTab == NowPlayingTab.UP_NEXT || selectedTab == NowPlayingTab.RELATED
     val liquidGlass = LocalLiquidGlassEnabled.current
     val pillShape = RoundedCornerShape(50)
+    // Half-transparent white (#80FFFFFF) on Now Playing dark backdrop so bottom controls blend cleanly
+    val bottomIconDefaultTint = if (palette.isDarkBackdrop) {
+        Color(0x80FFFFFF)
+    } else {
+        palette.onBackdropVariant
+    }
 
     Row(
         modifier = Modifier
@@ -583,7 +588,7 @@ internal fun NowPlayingBottomActionBar(
                 Icon(
                     imageVector = MaterialSymbolsRounded.LyricsFilled,
                     contentDescription = "Lyrics",
-                    tint = if (isLyricsActive) palette.onBackdrop else palette.onBackdropVariant,
+                    tint = if (isLyricsActive) palette.onBackdrop else bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -611,14 +616,14 @@ internal fun NowPlayingBottomActionBar(
                 Icon(
                     imageVector = audioOutputState.activeIcon,
                     contentDescription = audioOutputState.activeLabel,
-                    tint = palette.onBackdrop.copy(alpha = 0.90f),
+                    tint = bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)
                 )
             }
             Text(
                 text = audioOutputState.activeLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.onBackdropMuted,
+                color = bottomIconDefaultTint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -661,7 +666,7 @@ internal fun NowPlayingBottomActionBar(
                 Icon(
                     imageVector = MaterialSymbolsRounded.List,
                     contentDescription = "Up Next queue",
-                    tint = if (isQueueActive) palette.onBackdrop else palette.onBackdropVariant,
+                    tint = if (isQueueActive) palette.onBackdrop else bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -1169,11 +1174,25 @@ internal fun UpNextQueuePanel(
             )
 
             if (queue.size > 1) {
+                val liquidGlass = LocalLiquidGlassEnabled.current
+                val clearPillShape = RoundedCornerShape(50)
                 Row(
                     modifier = Modifier
                         .height(32.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.chipContainer)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = clearPillShape,
+                                    fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                                    isDark = palette.isDarkBackdrop,
+                                    borderWidth = 0.75.dp
+                                )
+                            } else {
+                                Modifier
+                                    .clip(clearPillShape)
+                                    .background(palette.chipContainer)
+                            }
+                        )
                         .clickable(onClick = onClearQueue)
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1181,7 +1200,7 @@ internal fun UpNextQueuePanel(
                     Icon(
                         imageVector = MaterialSymbolsRounded.ClearAll,
                         contentDescription = strings.actionClearQueue,
-                        tint = palette.onBackdropVariant,
+                        tint = palette.onBackdrop,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -1236,6 +1255,9 @@ internal fun UpNextQueuePanel(
                     val rowAlpha = remember(entry.stableKey) { Animatable(1f) }
                     val rowHeightFraction = remember(entry.stableKey) { Animatable(1f) }
                     var rowWidthPx by remember(entry.stableKey) { mutableFloatStateOf(0f) }
+                    var rowHeightMeasuredPx by remember(entry.stableKey) {
+                        mutableFloatStateOf(with(density) { 60.dp.toPx() })
+                    }
                     var isDismissing by remember(entry.stableKey) { mutableStateOf(false) }
 
                     DisposableEffect(entry.stableKey) {
@@ -1294,20 +1316,9 @@ internal fun UpNextQueuePanel(
                     } else {
                         0f
                     }
-                    val cs = MaterialTheme.colorScheme
-                    // Adaptive foreground tint matching the Queue sheet backdrop (never a stark #000000 black slab)
-                    val swipeRowSurfaceBg = if (palette.isDarkBackdrop) {
-                        if (isCurrent) {
-                            Color.White.copy(alpha = 0.16f)
-                        } else {
-                            Color.White.copy(alpha = 0.08f)
-                        }
-                    } else {
-                        if (isCurrent) cs.secondaryContainer else cs.surfaceContainerHigh
-                    }
+                    // No container box around a swiped song; only dragged or currently-playing rows carry a surface fill
                     val rowSurfaceColor = when {
                         isBeingDragged -> palette.draggedRowBg
-                        currentSwipeX < -0.5f && !isDismissing -> swipeRowSurfaceBg
                         isCurrent -> palette.activeRowBg
                         else -> Color.Transparent
                     }
@@ -1340,7 +1351,10 @@ internal fun UpNextQueuePanel(
                                 }
                             }
                             .then(if (isDismissing || rowHeightFraction.value < 0.999f) Modifier.clipToBounds() else Modifier)
-                            .onSizeChanged { if (it.width > 0) rowWidthPx = it.width.toFloat() }
+                            .onSizeChanged {
+                                if (it.width > 0) rowWidthPx = it.width.toFloat()
+                                if (it.height > 0 && !isDismissing) rowHeightMeasuredPx = it.height.toFloat()
+                            }
                             .graphicsLayer {
                                 alpha = rowAlpha.value
                                 translationY = if (isBeingDragged) dragVisualOffsetY else 0f
@@ -1348,44 +1362,37 @@ internal fun UpNextQueuePanel(
                                 scaleY = if (isBeingDragged) 1.02f else 1f
                             }
                     ) {
-                        // Left-swipe-only red delete reveal strictly clipped to the uncovered right strip
-                        // (never extends behind foreground row, never shows on swipe-right, fades cleanly on dismiss)
+                        // Left-swipe-only red delete reveal sized to the exact full height of the song row
                         if (showLeftDelete) {
                             val revealedWidthDp = with(density) { (-currentSwipeX).coerceAtLeast(0f).toDp() }
+                            val fullRowHeightDp = with(density) { rowHeightMeasuredPx.toDp() }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .matchParentSize()
-                                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                                    .width(revealedWidthDp)
+                                    .height(fullRowHeightDp)
                                     .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Color(0xFFD93025).copy(
+                                            alpha = (0.34f + 0.58f * swipeFrac).coerceIn(0f, 0.92f)
+                                        )
+                                    )
+                                    .padding(end = 18.dp),
+                                contentAlignment = Alignment.CenterEnd
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .width(revealedWidthDp)
-                                        .fillMaxHeight()
-                                        .background(
-                                            Color(0xFFD93025).copy(
-                                                alpha = (0.28f + 0.62f * swipeFrac).coerceIn(0f, 0.90f)
-                                            )
-                                        )
-                                        .padding(end = 18.dp),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    if (revealedWidthDp >= 32.dp) {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Delete,
-                                            contentDescription = "Remove from queue",
-                                            tint = Color.White.copy(alpha = (0.45f + 0.55f * swipeFrac).coerceIn(0f, 1f)),
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .graphicsLayer {
-                                                    val s = 0.82f + 0.22f * swipeFrac
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                        )
-                                    }
+                                if (revealedWidthDp >= 32.dp) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Delete,
+                                        contentDescription = "Remove from queue",
+                                        tint = Color.White.copy(alpha = (0.45f + 0.55f * swipeFrac).coerceIn(0f, 1f)),
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                val s = 0.82f + 0.22f * swipeFrac
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                    )
                                 }
                             }
                         }
@@ -1981,7 +1988,7 @@ internal fun LyricsPanel(
                     onScrollDirectionChange = onScrollDirectionChange,
                     isBottomChromeVisible = isBottomChromeVisible,
                     bottomContentPadding = bottomContentPadding,
-                    topContentPadding = 108.dp,
+                    topContentPadding = 60.dp,
                     modifier = Modifier.fillMaxSize()
                 )
             }

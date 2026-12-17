@@ -2,6 +2,7 @@ package com.amil.treblewave.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.amil.treblewave.domain.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -284,6 +286,12 @@ data class ImportedBackupData(
     val localPlaylists: List<ExportedLocalPlaylist>
 )
 
+data class PersistedPlaybackSession(
+    val track: Track,
+    val positionMs: Long,
+    val durationMs: Long
+)
+
 class AppPreferences(context: Context) {
 
     private val prefs: SharedPreferences =
@@ -317,6 +325,76 @@ class AppPreferences(context: Context) {
         if (_rememberedShuffleEnabled.value == enabled) return
         _rememberedShuffleEnabled.value = enabled
         prefs.edit().putBoolean(KEY_REMEMBERED_SHUFFLE, enabled).apply()
+    }
+
+    private val _rememberedAutoplayEnabled = MutableStateFlow(prefs.getBoolean(KEY_REMEMBERED_AUTOPLAY, true))
+    val rememberedAutoplayEnabled: StateFlow<Boolean> = _rememberedAutoplayEnabled.asStateFlow()
+
+    fun setRememberedAutoplayEnabled(enabled: Boolean) {
+        if (_rememberedAutoplayEnabled.value == enabled) return
+        _rememberedAutoplayEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_REMEMBERED_AUTOPLAY, enabled).apply()
+    }
+
+    fun saveLastPlaybackSession(track: Track, positionMs: Long, durationMs: Long) {
+        val obj = buildJsonObject {
+            put("videoId", track.videoId)
+            put("title", track.title)
+            put("artist", track.artist)
+            track.album?.let { put("album", it) }
+            track.artistId?.let { put("artistId", it) }
+            track.albumId?.let { put("albumId", it) }
+            track.durationSeconds?.let { put("durationSeconds", it) }
+            track.thumbnailUrl?.let { put("thumbnailUrl", it) }
+            put("isExplicit", track.isExplicit)
+            track.musicVideoType?.let { put("musicVideoType", it) }
+            put("isLiked", track.isLiked)
+            put("preserveOriginalVideo", track.preserveOriginalVideo)
+            track.localContentUri?.let { put("localContentUri", it) }
+            put("positionMs", positionMs.coerceAtLeast(0L))
+            put("durationMs", durationMs.coerceAtLeast(0L))
+        }
+        prefs.edit()
+            .putString(KEY_LAST_PLAYBACK_SESSION, json.encodeToString(JsonObject.serializer(), obj))
+            .apply()
+    }
+
+    fun loadLastPlaybackSession(): PersistedPlaybackSession? {
+        val raw = prefs.getString(KEY_LAST_PLAYBACK_SESSION, null) ?: return null
+        return runCatching {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            val artist = obj["artist"]?.jsonPrimitive?.contentOrNull ?: "Unknown Artist"
+            val track = Track(
+                videoId = videoId,
+                title = title,
+                artist = artist,
+                album = obj["album"]?.jsonPrimitive?.contentOrNull,
+                artistId = obj["artistId"]?.jsonPrimitive?.contentOrNull,
+                albumId = obj["albumId"]?.jsonPrimitive?.contentOrNull,
+                durationSeconds = obj["durationSeconds"]?.jsonPrimitive?.intOrNull,
+                thumbnailUrl = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull,
+                isExplicit = obj["isExplicit"]?.jsonPrimitive?.booleanOrNull ?: false,
+                musicVideoType = obj["musicVideoType"]?.jsonPrimitive?.contentOrNull,
+                isLiked = obj["isLiked"]?.jsonPrimitive?.booleanOrNull ?: false,
+                preserveOriginalVideo = obj["preserveOriginalVideo"]?.jsonPrimitive?.booleanOrNull ?: false,
+                localContentUri = obj["localContentUri"]?.jsonPrimitive?.contentOrNull
+            )
+            val posMs = (obj["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+            val durMs = (obj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+            PersistedPlaybackSession(
+                track = track,
+                positionMs = if (durMs > 0L) posMs.coerceAtMost(durMs) else posMs,
+                durationMs = durMs
+            )
+        }.getOrNull()
+    }
+
+    fun clearLastPlaybackSession() {
+        prefs.edit().remove(KEY_LAST_PLAYBACK_SESSION).apply()
     }
 
     private fun loadOrderedStringList(key: String): List<String> {
@@ -852,6 +930,8 @@ class AppPreferences(context: Context) {
         private const val KEY_PINNED_PLAYLIST_IDS = "pinned_playlist_ids"
         private const val KEY_PINNED_DOWNLOAD_PLAYLIST_IDS = "pinned_download_playlist_ids"
         private const val KEY_REMEMBERED_SHUFFLE = "remembered_shuffle_enabled"
+        private const val KEY_REMEMBERED_AUTOPLAY = "remembered_autoplay_enabled"
+        private const val KEY_LAST_PLAYBACK_SESSION = "last_playback_session_json"
         private const val MAX_SYNC_LOGS = 25
     }
 }

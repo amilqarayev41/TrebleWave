@@ -2,7 +2,6 @@ package com.amil.treblewave.ui.components
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -55,7 +54,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,7 +95,6 @@ import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
-import kotlinx.coroutines.CancellationException
 
 /**
  * Fetches the full discography (all Albums or all Singles & EPs) for an artist when tapping
@@ -144,22 +141,13 @@ fun ArtistDetailPage(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var fullDiscographyRequest by remember(artistPage?.artistId) {
         mutableStateOf<FullDiscographyRequest?>(null)
     }
 
     val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
-    PredictiveBackHandler(enabled = fullDiscographyRequest == null && !isNowPlayingExpanded) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                predictiveBackProgress = if (reducedMotion) 0f else event.progress.coerceIn(0f, 1f)
-            }
-            predictiveBackProgress = 0f
-            onBack()
-        } catch (e: CancellationException) {
-            predictiveBackProgress = 0f
-        }
+    BackHandler(enabled = fullDiscographyRequest == null && !isNowPlayingExpanded) {
+        onBack()
     }
 
     var isBioExpanded by remember(artistPage?.artistId) { mutableStateOf(false) }
@@ -222,16 +210,10 @@ fun ArtistDetailPage(
         }
     }
 
-    val backScale = 1f - (predictiveBackProgress * 0.05f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background)
-            .graphicsLayer {
-                scaleX = backScale
-                scaleY = backScale
-                translationX = predictiveBackProgress * 36f
-            }
     ) {
         when {
             isLoading && artistPage == null -> {

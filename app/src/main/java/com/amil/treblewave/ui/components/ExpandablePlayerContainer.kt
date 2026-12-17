@@ -4,7 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -154,7 +154,6 @@ import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -576,7 +575,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
-    // Predictive Back / Android Back: compose conditionally inside `if (isBackEnabled)` so
+    // Standard Android Back: compose conditionally inside `if (isBackEnabled)` so
     // the callback ALWAYS registers at the top of Android's LIFO OnBackPressedDispatcher
     // ahead of deeper screen BackHandlers (Artist/Album/Settings/Equalizer).
     val isBackEnabled by remember(anchoredState, showSleepTimerSheet, showTrackOptionsSheet, showAudioOutputSheet) {
@@ -588,34 +587,15 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 anchoredState.targetValue == PlayerSheetAnchor.Expanded
         }
     }
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     if (isBackEnabled) {
-        PredictiveBackHandler(enabled = true) { backEvents ->
-            try {
-                backEvents.collect { event ->
-                    predictiveBackProgress = if (
-                        selectedTab == NowPlayingTab.PLAYER &&
-                        !showSleepTimerSheet &&
-                        !showTrackOptionsSheet &&
-                        !showAudioOutputSheet &&
-                        !reducedMotion
-                    ) {
-                        event.progress.coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                }
-                predictiveBackProgress = 0f
-                when {
-                    showTrackOptionsSheet -> showTrackOptionsSheet = false
-                    showAudioOutputSheet -> showAudioOutputSheet = false
-                    showSleepTimerSheet -> showSleepTimerSheet = false
-                    selectedTab != NowPlayingTab.PLAYER -> selectedTab = NowPlayingTab.PLAYER
-                    else -> collapsePlayer()
-                }
-            } catch (_: CancellationException) {
-                predictiveBackProgress = 0f
+        BackHandler(enabled = true) {
+            when {
+                showTrackOptionsSheet -> showTrackOptionsSheet = false
+                showAudioOutputSheet -> showAudioOutputSheet = false
+                showSleepTimerSheet -> showSleepTimerSheet = false
+                selectedTab != NowPlayingTab.PLAYER -> selectedTab = NowPlayingTab.PLAYER
+                else -> collapsePlayer()
             }
         }
     }
@@ -773,19 +753,22 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         (classicArtSizePx + with(density) { 20.dp.toPx() }).coerceAtLeast(240f)
     }
 
-    // Smoothly morph the single shared artwork between hero cover (PLAYER) and 44dp header thumbnail (sub-tabs)
+    // Smooth critically-damped spring morph between hero cover (PLAYER) and 44dp header thumbnail
+    // (Lyrics / Queue / Related), matching the silky unhurried feel of the mini-player expand/collapse.
     val compactSubTabProgress by animateFloatAsState(
         targetValue = if (selectedTab != NowPlayingTab.PLAYER) 1f else 0f,
         animationSpec = if (reducedMotion) {
             tween(0)
         } else {
-            tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 240f
+            )
         },
         label = "unified_art_subtab_morph"
     )
 
-    // Effective progress incorporating subtle predictive back gesture preview
-    val effectiveProgress = (expansionProgress * (1f - predictiveBackProgress * 0.14f)).coerceIn(0f, 1f)
+    val effectiveProgress = expansionProgress.coerceIn(0f, 1f)
     val miniControlsInteractive by remember {
         derivedStateOf { expansionProgress <= 0.08f }
     }
@@ -1430,7 +1413,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             prevTrack = prevTrack,
             nextTrack = nextTrack,
             geometry = sharedArtworkGeometry,
-            containerWidthPx = currentContainerWPx,
             effectiveProgress = effectiveProgress,
             compactSubTabProgress = compactSubTabProgress,
             currentSwipePx = currentSwipePx,
@@ -1440,29 +1422,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             isPlaying = playerState.isPlaying,
             selectedTab = selectedTab
         )
-
-        // --- Layer 3C: Proportionally Fading Top Status-Bar Protection Scrim (0.65f..1f) ---
-        // Smoothly ramps opacity as bright album covers approach the top edge so white status-bar icons
-        // remain legible without toggling abruptly on at 1f.
-        val statusBarScrimAlpha = FastOutSlowInEasing.transform(((effectiveProgress - 0.65f) / 0.35f).coerceIn(0f, 1f))
-        if (statusBarScrimAlpha > 0.005f && (isDarkBackdrop || config.edgeToEdgeArtwork)) {
-            val statusScrimHeightDp = with(density) { statusBarInsetTopPx.toDp() } + 56.dp
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(statusScrimHeightDp)
-                    .graphicsLayer { alpha = statusBarScrimAlpha }
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = 0.72f),
-                            0.38f to Color.Black.copy(alpha = 0.50f),
-                            0.70f to Color.Black.copy(alpha = 0.22f),
-                            1.00f to Color.Transparent
-                        )
-                    )
-            )
-        }
 
         // --- Layer 4: Single-Source-of-Truth Continuous Title/Artist + Play/Pause Morph (above artwork) ---
         if (isContinuousPlayerMorphing) {
@@ -1480,7 +1439,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 travelPx = travelPx,
                 containerLeftPx = currentContainerLeftPx,
                 containerTopPx = currentContainerTopPx,
-                containerWidthPx = currentContainerWPx,
                 containerHeightPx = currentContainerHPx,
                 expandedControlsTopPx = unifiedControlsTopPx,
                 miniPlayScreenXPx = resolvedMiniPlayScreenXPx,
@@ -2064,31 +2022,6 @@ private fun ExpandedNowPlayingLayer(
                     .fillMaxSize()
                     .padding(top = compactHeaderTopPaddingDp)
                     .clipToBounds()
-                    // Non-consuming tap detector: tapping Queue/Lyrics body reveals hidden controls
-                    .pointerInput(track.videoId) {
-                        val touchSlop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            var movedTooFar = false
-                            while (true) {
-                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                val dist = hypot(
-                                    change.position.x - down.position.x,
-                                    change.position.y - down.position.y
-                                )
-                                if (dist > touchSlop) movedTooFar = true
-                                if (!change.pressed) {
-                                    if (!movedTooFar && latestSelectedTab != NowPlayingTab.PLAYER) {
-                                        revealAndResetChromeTimer()
-                                    }
-                                    break
-                                }
-                            }
-                        }
-                    }
                     .graphicsLayer {
                         compositingStrategy = CompositingStrategy.Offscreen
                         alpha = subTabBodyAlpha * subTabDismissFade
@@ -2817,18 +2750,15 @@ private fun TransportSideToggleButton(
     onClick: () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val activeBg = if (palette.isDarkBackdrop) {
-        Color.White.copy(alpha = 0.16f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
-    }
-    val bgColor by animateColorAsState(
-        targetValue = if (isActive) activeBg else Color.Transparent,
+    val activeTint = cs.primary
+    val inactiveTint = palette.onBackdropVariant.copy(alpha = 0.65f)
+    val iconTint by animateColorAsState(
+        targetValue = if (isActive) activeTint else inactiveTint,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
-        label = "transport_side_toggle_bg"
+        label = "transport_side_toggle_tint"
     )
-    val iconTint = if (isActive) palette.onBackdrop else palette.onBackdropVariant.copy(alpha = 0.72f)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -2836,7 +2766,6 @@ private fun TransportSideToggleButton(
             .size(SHARED_SIDE_TOGGLE_BOX_SIZE)
             .graphicsLayer { this.alpha = alpha }
             .clip(CircleShape)
-            .background(bgColor, CircleShape)
             .clickable(
                 enabled = interactive,
                 interactionSource = interactionSource,
@@ -2851,16 +2780,6 @@ private fun TransportSideToggleButton(
             tint = iconTint,
             modifier = Modifier.size(SHARED_SIDE_TOGGLE_ICON_SIZE)
         )
-        if (isActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 5.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.onBackdrop)
-            )
-        }
     }
 }
 
@@ -2887,7 +2806,6 @@ private fun ContinuousPlayerMorphOverlay(
     travelPx: Float,
     containerLeftPx: Float,
     containerTopPx: Float,
-    containerWidthPx: Float,
     containerHeightPx: Float,
     expandedControlsTopPx: Float,
     miniPlayScreenXPx: Float,
@@ -2902,51 +2820,29 @@ private fun ContinuousPlayerMorphOverlay(
     val density = LocalDensity.current
     val p = effectiveProgress.coerceIn(0f, 1f)
     val subTab = compactSubTabProgress.coerceIn(0f, 1f)
-    val artDockP = FastOutSlowInEasing.transform((subTab / 0.72f).coerceIn(0f, 1f))
+    val artDockP = FastOutSlowInEasing.transform((subTab / 0.85f).coerceIn(0f, 1f))
     val isCompactSubTab = subTab > 0.5f
     val titleColor = lerp(collapsedTitleColor, expandedTitleColor, p)
     val artistColor = lerp(collapsedArtistColor, expandedArtistColor, p)
 
-    // Live album art bounds in container-local coordinates (identical to SharedMorphingArtworkLayer)
+    // Exact 1:1 square album art vertical bounds (identical to SharedMorphingArtworkLayer -> ALWAYS square!)
     val collapsedArtSizePx = with(density) { 34.dp.toPx() }
-    val collapsedArtXPx = with(density) { 12.dp.toPx() }
     val collapsedArtYPx = ((geometry.miniPlayerHeightPx - collapsedArtSizePx) / 2f).coerceAtLeast(0f)
 
     val compactHeaderArtSizePx = with(density) { 44.dp.toPx() }
-    val compactHeaderArtXPx = with(density) { 16.dp.toPx() }
     val compactHeaderArtYPx = geometry.statusBarInsetTopPx + with(density) { 10.dp.toPx() }
 
-    val heroArtWidthPx = if (edgeToEdgeArtwork) containerWidthPx else geometry.classicArtSizePx
-    val heroArtHeightPx = if (edgeToEdgeArtwork) geometry.edgeArtworkHeightPx else geometry.classicArtSizePx
-    val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((containerWidthPx - geometry.classicArtSizePx) / 2f).coerceAtLeast(0f)
+    val heroSquareSizePx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
 
-    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, artDockP)
-    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
-    val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
+    val expandedArtSizePx = lerpFloat(heroSquareSizePx, compactHeaderArtSizePx, artDockP)
     val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
 
-    val edgeFullBleedMode = edgeToEdgeArtwork && artDockP < 0.01f
-    val artLeftPx = if (edgeFullBleedMode) {
-        lerpFloat(collapsedArtXPx, 0f, FastOutSlowInEasing.transform((p / 0.82f).coerceIn(0f, 1f))).coerceAtLeast(0f)
-    } else {
-        lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f)
-    }
-    val artTopPx = if (edgeFullBleedMode) {
-        lerpFloat(collapsedArtYPx, 0f, FastOutSlowInEasing.transform((p / 0.82f).coerceIn(0f, 1f)))
-    } else {
-        lerpFloat(collapsedArtYPx, expandedArtYPx, p)
-    }
-    val artWidthPx = if (edgeFullBleedMode) {
-        lerpFloat(collapsedArtSizePx, containerWidthPx, FastOutSlowInEasing.transform((p / 0.86f).coerceIn(0f, 1f)))
-    } else {
-        lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p)
-    }
-    val artRightPx = artLeftPx + artWidthPx
-    val artBottomPx = artTopPx + lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p)
+    val artSizePx = lerpFloat(collapsedArtSizePx, expandedArtSizePx, p)
+    val artTopPx = lerpFloat(collapsedArtYPx, expandedArtYPx, p)
+    val artBottomPx = artTopPx + artSizePx
 
-    // Title & Artist GPU-scaled geometry interpolated in SCREEN SPACE (zero lock-in jump, zero misalignment
-    // with heart/overflow buttons which track the exact same screen-space Y offset!)
+    // Title & Artist GPU-scaled geometry using pure continuous screen-space curves (ZERO boolean jumps!)
     val fullTitleSp = if (isCompactSubTab) 16f else 21f
     val fullTitleLineSp = if (isCompactSubTab) 22f else 28f
     val fullArtistSp = if (isCompactSubTab) 12f else 16f
@@ -2975,40 +2871,28 @@ private fun ContinuousPlayerMorphOverlay(
     val fullTextWidthPx = lerpFloat(playerEndTextWidthPx, compactEndTextWidthPx, subTab)
     val fullTextWidthDp = with(density) { fullTextWidthPx.toDp() }
 
+    // Continuous smooth Y curve: blends gently clear of artBottom without any step discontinuity
     val curCenterYPx = if (isCompactSubTab) {
         (lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx)
-            .coerceIn(curScaledHalfHeightPx + 4f, (containerHeightPx - curScaledHalfHeightPx - 4f).coerceAtLeast(curScaledHalfHeightPx + 4f))
+            .coerceIn(
+                curScaledHalfHeightPx + 4f,
+                (containerHeightPx - curScaledHalfHeightPx - 4f).coerceAtLeast(curScaledHalfHeightPx + 4f)
+            )
     } else {
-        val linearScreenY = lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p)
-        val linearLocalY = linearScreenY - containerTopPx
-        val endGapBelowArtPx = (endCenterScreenYPx - fullBlockHeightPx * 0.5f) - (heroArtYPx + heroArtHeightPx)
-        val minBelowArtLocalY = artBottomPx + lerpFloat(
-            with(density) { 6.dp.toPx() },
-            endGapBelowArtPx,
-            smoothstep((p - 0.55f) / 0.45f)
-        ) + curScaledHalfHeightPx
-        val dropBlend = smoothstep((p - 0.14f) / 0.16f)
-        val safeLocalY = lerpFloat(linearLocalY, max(linearLocalY, minBelowArtLocalY), dropBlend)
+        val baseLocalY = lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx
+        val belowArtLocalY = artBottomPx + with(density) { 10.dp.toPx() } + curScaledHalfHeightPx
+        val clearWeight = smoothstep((p / 0.28f).coerceIn(0f, 1f)) *
+            (1f - smoothstep(((p - 0.78f) / 0.22f).coerceIn(0f, 1f)))
+        val smoothLocalY = lerpFloat(baseLocalY, max(baseLocalY, belowArtLocalY), clearWeight)
         val maxSafeCenterY = (containerHeightPx - curScaledHalfHeightPx - with(density) { 6.dp.toPx() })
             .coerceAtLeast(geometry.miniPlayerHeightPx * 0.5f)
-        safeLocalY.coerceAtMost(maxSafeCenterY)
+        smoothLocalY.coerceAtMost(maxSafeCenterY)
     }
 
     val curTitleTopPx = curCenterYPx - fullBlockHeightPx * 0.5f
-    val curVisibleTopPx = curCenterYPx - curScaledHalfHeightPx
-    val curVisibleBottomPx = curCenterYPx + curScaledHalfHeightPx
-    val curTitleXPx = if (isCompactSubTab) {
-        (lerpFloat(startTitleScreenXPx, endTitleScreenXPx, p) - containerLeftPx).coerceAtLeast(artRightPx + with(density) { 8.dp.toPx() })
-    } else {
-        val xShiftProgress = smoothstep((p - 0.16f) / 0.44f)
-        val targetLocalX = lerpFloat(startTitleScreenXPx, endTitleScreenXPx, xShiftProgress) - containerLeftPx
-        val isBesideArt = curVisibleTopPx < artBottomPx + with(density) { 2.dp.toPx() }
-        if (isBesideArt) {
-            max(targetLocalX, artRightPx + with(density) { 8.dp.toPx() })
-        } else {
-            targetLocalX
-        }
-    }
+    // Pure continuous horizontal interpolation in screen space (ZERO sideways snap!)
+    val curTitleXPx = (lerpFloat(startTitleScreenXPx, endTitleScreenXPx, smoothstep(p)) - containerLeftPx)
+        .coerceAtLeast(with(density) { 12.dp.toPx() })
 
     // Smooth marquee preservation & reset back to character 0 on dismiss without mid-word snapping
     val activeMarqueePx = if (!isCompactSubTab && initialMarqueeOffsetPx > 0.5f) {
@@ -3017,28 +2901,13 @@ private fun ContinuousPlayerMorphOverlay(
         0f
     }
 
-    // Direct straight-line Play/Pause path in SCREEN SPACE using exact unclipped centers
-    // (zero vertical dip, zero floating above Prev/Next, zero snap at p == 1f, always clear of title/artist)
+    // Pure straight-line screen-space interpolation for Play/Pause (ZERO horizontal or vertical jumps!)
     val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
     val playScale = lerpFloat(26f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
-    val playHalfVisualPx = playBoxPx * playScale * 0.5f
     val curPlayScreenXPx = lerpFloat(miniPlayScreenXPx, expandedPlayCenterXPx, p)
     val curPlayScreenYPx = lerpFloat(miniPlayScreenYPx, expandedPlayCenterYPx, p)
     val curPlayLocalXPx = curPlayScreenXPx - containerLeftPx
-    val rawPlayLocalYPx = curPlayScreenYPx - containerTopPx
-    val curTitleScaledRightPx = curTitleXPx + fullTextWidthPx * textScale
-    val overlapsTitleHorizontally = !isCompactSubTab &&
-        p > 0.16f &&
-        p < 0.92f &&
-        (curPlayLocalXPx - playHalfVisualPx) < (curTitleScaledRightPx + with(density) { 6.dp.toPx() })
-    val curPlayLocalYPx = if (overlapsTitleHorizontally) {
-        val minClearY = curVisibleBottomPx + playHalfVisualPx + with(density) { 10.dp.toPx() }
-        val maxBoundY = (containerHeightPx - playHalfVisualPx - with(density) { 6.dp.toPx() })
-            .coerceAtLeast(rawPlayLocalYPx)
-        max(rawPlayLocalYPx, minClearY).coerceAtMost(maxBoundY)
-    } else {
-        rawPlayLocalYPx
-    }
+    val curPlayLocalYPx = curPlayScreenYPx - containerTopPx
 
     val playAlpha = if (isBottomChromeHidden) {
         (1f - ((p - 0.55f) / 0.35f).coerceIn(0f, 1f))
@@ -3338,7 +3207,6 @@ private fun SharedMorphingArtworkLayer(
     prevTrack: Track?,
     nextTrack: Track?,
     geometry: SharedArtworkGeometry,
-    containerWidthPx: Float,
     effectiveProgress: Float,
     compactSubTabProgress: Float,
     currentSwipePx: Float,
@@ -3357,31 +3225,24 @@ private fun SharedMorphingArtworkLayer(
     val compactHeaderArtXPx = with(density) { 16.dp.toPx() }
     val compactHeaderArtYPx = geometry.statusBarInsetTopPx + with(density) { 10.dp.toPx() }
 
-    // Continuous full-bleed art morph: edge-to-edge target width tracks live containerWidthPx across 0f..1f
-    // so full-bleed artwork grows continuously edge-to-edge without popping on the final frame.
-    val heroArtWidthPx = if (edgeToEdgeArtwork) containerWidthPx else geometry.classicArtSizePx
-    val heroArtHeightPx = if (edgeToEdgeArtwork) geometry.edgeArtworkHeightPx else geometry.classicArtSizePx
-    val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((containerWidthPx - geometry.classicArtSizePx) / 2f).coerceAtLeast(0f)
+    // Strict 1:1 SQUARE artwork geometry at EVERY progress value (0f..1f) and during sub-tab docking:
+    // width == height always, so the cover NEVER stretches into a tall or wide rectangle mid-drag!
+    val heroSquareSizePx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
+    val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
     val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 18.dp
 
-    // Brisk cover docking into top-left 44dp slot so the shrinking cover clears title/artist & Up Next cleanly
-    val artDockP = FastOutSlowInEasing.transform((compactSubTabProgress / 0.72f).coerceIn(0f, 1f))
-    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, artDockP)
-    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
+    // Smooth unhurried cover docking into top-left 44dp square slot
+    val artDockP = FastOutSlowInEasing.transform((compactSubTabProgress / 0.85f).coerceIn(0f, 1f))
+    val expandedArtSizePx = lerpFloat(heroSquareSizePx, compactHeaderArtSizePx, artDockP)
     val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
     val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
     val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, artDockP)
 
-    val edgeFullBleedMode = edgeToEdgeArtwork && artDockP < 0.01f
-    val artCornerDp = if (edgeFullBleedMode) {
-        lerp(8.dp, 0.dp, FastOutSlowInEasing.transform((effectiveProgress / 0.86f).coerceIn(0f, 1f)))
-    } else {
-        lerp(8.dp, expandedArtCornerDp, effectiveProgress)
-    }
+    val artCornerDp = lerp(8.dp, expandedArtCornerDp, effectiveProgress)
     val artShape = RoundedCornerShape(artCornerDp)
 
-    // Continuous smooth bottom alpha dissolve across 0f..1f (no last-frame pop into full-bleed blend)
+    // Continuous smooth bottom alpha dissolve across 0f..1f
     val dissolveStrength = if (edgeToEdgeArtwork && artDockP < 0.25f) {
         FastOutSlowInEasing.transform(effectiveProgress.coerceIn(0f, 1f)) *
             (1f - artDockP / 0.25f).coerceIn(0f, 1f)
@@ -3416,9 +3277,8 @@ private fun SharedMorphingArtworkLayer(
         Box(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
-                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    val side = expandedArtSizePx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(side, side))
                     layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx - geometry.swipePageSpacingPx).roundToInt(),
@@ -3444,9 +3304,8 @@ private fun SharedMorphingArtworkLayer(
         Box(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
-                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    val side = expandedArtSizePx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(side, side))
                     layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx + geometry.swipePageSpacingPx).roundToInt(),
@@ -3468,9 +3327,7 @@ private fun SharedMorphingArtworkLayer(
         }
     }
 
-    // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE
-    // Direct diagonal linear interpolation for left, top, width, height, and corner radius
-    // from the mini-player thumbnail rect straight to the full-player cover bounds.
+    // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE (1:1 square at every progress value!)
     val classicShadowElevation = if (!edgeToEdgeArtwork && artDockP < 0.25f) {
         lerp(0.dp, 14.dp, effectiveProgress) * (1f - artDockP * 4f).coerceIn(0f, 1f)
     } else {
@@ -3480,27 +3337,10 @@ private fun SharedMorphingArtworkLayer(
         modifier = Modifier
             .layout { measurable, constraints ->
                 val p = effectiveProgress
-                val wPx = if (edgeFullBleedMode) {
-                    lerpFloat(collapsedArtSizePx, containerWidthPx, FastOutSlowInEasing.transform((p / 0.86f).coerceIn(0f, 1f)))
-                } else {
-                    lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p)
-                }
-                val hPx = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p)
-                val x = if (edgeFullBleedMode) {
-                    lerpFloat(collapsedArtXPx, 0f, FastOutSlowInEasing.transform((p / 0.82f).coerceIn(0f, 1f)))
-                        .coerceAtLeast(0f).roundToInt()
-                } else {
-                    lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f).roundToInt()
-                }
-                val y = if (edgeFullBleedMode) {
-                    lerpFloat(collapsedArtYPx, 0f, FastOutSlowInEasing.transform((p / 0.82f).coerceIn(0f, 1f)))
-                        .roundToInt()
-                } else {
-                    lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
-                }
-                val w = wPx.roundToInt().coerceAtLeast(1)
-                val h = hPx.roundToInt().coerceAtLeast(1)
-                val placeable = measurable.measure(Constraints.fixed(w, h))
+                val side = lerpFloat(collapsedArtSizePx, expandedArtSizePx, p).roundToInt().coerceAtLeast(1)
+                val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f).roundToInt()
+                val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(side, side))
                 layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                     placeable.placeRelative(x, y)
                 }

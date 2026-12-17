@@ -1260,7 +1260,7 @@ private fun AccountSummaryCard(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = MaterialSymbolsRounded.AccountCircle,
+                                    imageVector = MaterialSymbolsRounded.AccountCircleFilled,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
