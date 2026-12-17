@@ -1286,7 +1286,7 @@ fun YtmNavHost(
                             bottom = FLOATING_NAV_BOTTOM_PADDING
                         )
                         .graphicsLayer {
-                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.26f).coerceIn(0f, 1f))
+                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
                             translationY = navHideFrac * bottomNavSlidePx
                             alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                         }

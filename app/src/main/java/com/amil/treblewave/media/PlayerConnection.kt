@@ -873,6 +873,13 @@ class PlayerConnection(
 
         val item = activeQueue.removeAt(fromIndex)
         activeQueue.add(toIndex, item)
+        if (!_uiState.value.shuffleEnabled &&
+            fromIndex in originalUnshuffledQueue.indices &&
+            toIndex in originalUnshuffledQueue.indices
+        ) {
+            val orig = originalUnshuffledQueue.removeAt(fromIndex)
+            originalUnshuffledQueue.add(toIndex, orig)
+        }
 
         currentQueueIndex = when (currentQueueIndex) {
             fromIndex -> toIndex
@@ -898,7 +905,12 @@ class PlayerConnection(
             playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
         }
 
-        controller?.moveMediaItem(fromIndex, toIndex)
+        isMutatingQueue = true
+        try {
+            controller?.moveMediaItem(fromIndex, toIndex)
+        } finally {
+            isMutatingQueue = false
+        }
 
         _uiState.update {
             it.copy(

@@ -124,6 +124,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1119,7 +1120,7 @@ internal fun UpNextQueuePanel(
                         dragVisualOffsetY += consumed
                         val entriesSnapshot = latestQueueEntries
                         var curIdx = entriesSnapshot.indexOfFirst { it.stableKey == activeKey }
-                        val swapThreshold = rowHeightPx * 0.72f
+                        val swapThreshold = rowHeightPx * 0.50f
                         while (curIdx in entriesSnapshot.indices) {
                             if (dragVisualOffsetY >= swapThreshold && curIdx < entriesSnapshot.lastIndex) {
                                 latestOnMoveQueueItem(curIdx, curIdx + 1)
@@ -1231,7 +1232,6 @@ internal fun UpNextQueuePanel(
                     val isCurrent = index == currentQueueIndex
                     val isBeingDragged = draggedStableKey == entry.stableKey
                     val latestIndex by rememberUpdatedState(index)
-                    val latestQueueLastIndex by rememberUpdatedState(queueEntries.lastIndex)
                     val swipeOffset = remember(entry.stableKey) { Animatable(0f) }
                     val rowAlpha = remember(entry.stableKey) { Animatable(1f) }
                     val rowHeightFraction = remember(entry.stableKey) { Animatable(1f) }
@@ -1295,21 +1295,29 @@ internal fun UpNextQueuePanel(
                         0f
                     }
                     val cs = MaterialTheme.colorScheme
-                    val opaqueQueueRowBg = if (palette.isDarkBackdrop) {
-                        if (isCurrent) Color(0xFF24242E) else Color(0xFF15151B)
+                    // Adaptive foreground tint matching the Queue sheet backdrop (never a stark #000000 black slab)
+                    val swipeRowSurfaceBg = if (palette.isDarkBackdrop) {
+                        if (isCurrent) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            Color.White.copy(alpha = 0.08f)
+                        }
                     } else {
-                        if (isCurrent) cs.secondaryContainer else cs.surface
+                        if (isCurrent) cs.secondaryContainer else cs.surfaceContainerHigh
                     }
                     val rowSurfaceColor = when {
                         isBeingDragged -> palette.draggedRowBg
-                        currentSwipeX < -0.5f && !isDismissing -> opaqueQueueRowBg
+                        currentSwipeX < -0.5f && !isDismissing -> swipeRowSurfaceBg
                         isCurrent -> palette.activeRowBg
                         else -> Color.Transparent
                     }
 
+                    var handleCoords by remember(entry.stableKey) { mutableStateOf<LayoutCoordinates?>(null) }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(if (isBeingDragged) 1f else 0f)
                             .animateItem(
                                 fadeInSpec = tween(if (reducedMotion) 0 else 160),
                                 placementSpec = if (isBeingDragged) {
@@ -1317,12 +1325,11 @@ internal fun UpNextQueuePanel(
                                 } else {
                                     spring(
                                         dampingRatio = 0.86f,
-                                        stiffness = 380f
+                                        stiffness = 420f
                                     )
                                 },
                                 fadeOutSpec = tween(if (reducedMotion) 0 else 140)
                             )
-                            .zIndex(if (isBeingDragged) 10f else 0f)
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 val collapsedH = (placeable.height * rowHeightFraction.value).roundToInt().coerceAtLeast(0)
@@ -1332,10 +1339,13 @@ internal fun UpNextQueuePanel(
                                     }
                                 }
                             }
-                            .clipToBounds()
+                            .then(if (isDismissing || rowHeightFraction.value < 0.999f) Modifier.clipToBounds() else Modifier)
                             .onSizeChanged { if (it.width > 0) rowWidthPx = it.width.toFloat() }
                             .graphicsLayer {
                                 alpha = rowAlpha.value
+                                translationY = if (isBeingDragged) dragVisualOffsetY else 0f
+                                scaleX = if (isBeingDragged) 1.02f else 1f
+                                scaleY = if (isBeingDragged) 1.02f else 1f
                             }
                     ) {
                         // Left-swipe-only red delete reveal strictly clipped to the uncovered right strip
@@ -1383,15 +1393,12 @@ internal fun UpNextQueuePanel(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = rowSurfaceColor,
-                            shadowElevation = if (isBeingDragged) 8.dp else 0.dp,
-                            tonalElevation = if (isBeingDragged) 4.dp else 0.dp,
+                            shadowElevation = if (isBeingDragged) 10.dp else 0.dp,
+                            tonalElevation = if (isBeingDragged) 6.dp else 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
                                     translationX = currentSwipeX
-                                    translationY = if (isBeingDragged) dragVisualOffsetY else 0f
-                                    scaleX = if (isBeingDragged) 1.02f else 1f
-                                    scaleY = if (isBeingDragged) 1.02f else 1f
                                 }
                                 .pointerInput(entry.stableKey, isBeingDragged, isDismissing) {
                                     if (isBeingDragged || isDismissing) return@pointerInput
@@ -1483,54 +1490,60 @@ internal fun UpNextQueuePanel(
                                     .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Drag handle (`=`) for smooth drag-to-reorder without fighting LazyColumn scroll
+                                // Drag handle (`=`) tracks pointer in untransformed window coordinates so
+                                // graphicsLayer translationY never cancels drag deltas and swaps commit cleanly.
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
+                                        .onGloballyPositioned { handleCoords = it }
                                         .pointerInput(entry.stableKey) {
-                                            try {
-                                                detectVerticalDragGestures(
-                                                    onDragStart = {
-                                                        draggedStableKey = entry.stableKey
-                                                        dragVisualOffsetY = 0f
-                                                    },
-                                                    onDragCancel = {
-                                                        if (draggedStableKey == entry.stableKey) {
-                                                            draggedStableKey = null
-                                                            dragVisualOffsetY = 0f
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        if (draggedStableKey == entry.stableKey) {
-                                                            draggedStableKey = null
-                                                            dragVisualOffsetY = 0f
-                                                        }
-                                                    },
-                                                    onVerticalDrag = { change, dragAmount ->
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val startCoords = handleCoords ?: return@awaitEachGesture
+                                                var lastWindowY = startCoords.localToWindow(down.position).y
+                                                down.consume()
+                                                draggedStableKey = entry.stableKey
+                                                dragVisualOffsetY = 0f
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                try {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                                            ?: event.changes.firstOrNull()
+                                                            ?: break
+                                                        if (!change.pressed) break
+                                                        val curCoords = handleCoords ?: break
+                                                        val curWindowY = curCoords.localToWindow(change.position).y
+                                                        val windowDeltaY = curWindowY - lastWindowY
+                                                        lastWindowY = curWindowY
                                                         change.consume()
-                                                        dragVisualOffsetY += dragAmount
-                                                        val threshold = rowHeightPx * 0.75f
-                                                        if (dragVisualOffsetY >= threshold && latestIndex < latestQueueLastIndex) {
-                                                            val from = latestIndex
-                                                            val to = (from + 1).coerceAtMost(latestQueueLastIndex)
-                                                            if (to != from) {
-                                                                onMoveQueueItem(from, to)
+                                                        if (windowDeltaY == 0f) continue
+
+                                                        dragVisualOffsetY += windowDeltaY
+                                                        val threshold = rowHeightPx * 0.50f
+                                                        var curIdx = latestQueueEntries.indexOfFirst { it.stableKey == entry.stableKey }
+                                                        val lastIdx = latestQueueEntries.lastIndex
+                                                        while (curIdx in 0..lastIdx) {
+                                                            if (dragVisualOffsetY >= threshold && curIdx < lastIdx) {
+                                                                latestOnMoveQueueItem(curIdx, curIdx + 1)
+                                                                curIdx++
                                                                 dragVisualOffsetY -= rowHeightPx
-                                                            }
-                                                        } else if (dragVisualOffsetY <= -threshold && latestIndex > 0) {
-                                                            val from = latestIndex
-                                                            val to = (from - 1).coerceAtLeast(0)
-                                                            if (to != from) {
-                                                                onMoveQueueItem(from, to)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            } else if (dragVisualOffsetY <= -threshold && curIdx > 0) {
+                                                                latestOnMoveQueueItem(curIdx, curIdx - 1)
+                                                                curIdx--
                                                                 dragVisualOffsetY += rowHeightPx
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            } else {
+                                                                break
                                                             }
                                                         }
                                                     }
-                                                )
-                                            } finally {
-                                                if (draggedStableKey == entry.stableKey) {
-                                                    draggedStableKey = null
-                                                    dragVisualOffsetY = 0f
+                                                } finally {
+                                                    if (draggedStableKey == entry.stableKey) {
+                                                        draggedStableKey = null
+                                                        dragVisualOffsetY = 0f
+                                                    }
                                                 }
                                             }
                                         },
@@ -1774,6 +1787,7 @@ internal fun LyricsPanel(
     onSelectProvider: (LyricsProvider) -> Unit,
     onSeekTo: (Long) -> Unit,
     onScrollDirectionChange: (hideBottomChrome: Boolean) -> Unit = {},
+    isBottomChromeVisible: Boolean = true,
     bottomContentPadding: Dp = 200.dp
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
@@ -1965,6 +1979,7 @@ internal fun LyricsPanel(
                     onSeekTo = onSeekTo,
                     onUserInteraction = { chromeInteractionNonce++ },
                     onScrollDirectionChange = onScrollDirectionChange,
+                    isBottomChromeVisible = isBottomChromeVisible,
                     bottomContentPadding = bottomContentPadding,
                     topContentPadding = 108.dp,
                     modifier = Modifier.fillMaxSize()

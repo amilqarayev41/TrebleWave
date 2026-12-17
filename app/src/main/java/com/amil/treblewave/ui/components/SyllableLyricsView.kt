@@ -154,6 +154,7 @@ internal fun SyllableLyricsView(
     onSeekTo: (Long) -> Unit,
     onUserInteraction: () -> Unit = {},
     onScrollDirectionChange: (hideBottomChrome: Boolean) -> Unit = {},
+    isBottomChromeVisible: Boolean = true,
     bottomContentPadding: Dp = 220.dp,
     topContentPadding: Dp = 64.dp,
     playbackSpeed: Float = 1f,
@@ -246,20 +247,20 @@ internal fun SyllableLyricsView(
     // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
     val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
-    // Full clearance strictly below the Auto/Sync pill row (0..68.dp completely transparent) + smooth
-    // top alpha dissolve (68..152.dp) so manually scrolled lines dissolve well below the pills.
+    // Full clearance strictly below the 0..44.dp Auto/Sync pill row (0..56.dp transparent, 56..112.dp dissolve)
+    // so manually scrolled lines dissolve below the pills while raised active lyrics at ~112dp stay 100% crisp.
     val verticalEdgeFadeModifier = remember {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
                 val h = size.height
-                val pillClearancePx = 68.dp.toPx().coerceAtMost(h * 0.20f)
-                val topFadeEndPx = 152.dp.toPx().coerceAtMost(h * 0.40f)
+                val pillClearancePx = 56.dp.toPx().coerceAtMost(h * 0.16f)
+                val topFadeEndPx = 112.dp.toPx().coerceAtMost(h * 0.30f)
                 val bottomFadePx = 24.dp.toPx().coerceAtMost(h * 0.08f)
                 if (h > topFadeEndPx + bottomFadePx + 4f) {
-                    val clearFrac = (pillClearancePx / h).coerceIn(0.06f, 0.22f)
-                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.08f, 0.42f)
+                    val clearFrac = (pillClearancePx / h).coerceIn(0.05f, 0.18f)
+                    val topEndFrac = (topFadeEndPx / h).coerceIn(clearFrac + 0.06f, 0.32f)
                     val fadeSpan = (topEndFrac - clearFrac).coerceAtLeast(0.04f)
                     val bottomFrac = (bottomFadePx / h).coerceIn(0.02f, 0.08f)
                     drawRect(
@@ -354,9 +355,16 @@ internal fun SyllableLyricsView(
                 }
             }
     ) {
-        // Focal position safely below the 0..152.dp Auto/Sync pill clearance & top alpha fade zone
+        // Raised active-lyric focal anchor: sits high above center with extra upward clearance
+        // whenever bottom playback controls & scrim are visible so multi-line active lyrics stay
+        // 100% crisp and legible well above the progress bar & bottom fade mask.
         val upperAnchorOffsetPx = with(density) {
-            (maxHeight * 0.29f).coerceAtLeast(156.dp).toPx().roundToInt()
+            val anchorDp = if (isBottomChromeVisible) {
+                (maxHeight * 0.16f).coerceIn(108.dp, 134.dp)
+            } else {
+                (maxHeight * 0.22f).coerceIn(124.dp, 164.dp)
+            }
+            anchorDp.toPx().roundToInt()
         }
 
         // Pre-position instantaneously BEFORE first reveal so an earlier verse NEVER flashes on open
@@ -456,6 +464,18 @@ internal fun SyllableLyricsView(
                 !listState.isScrollInProgress &&
                 primaryActiveIndex >= 0 &&
                 primaryActiveIndex != lastScrolledLineIndex
+            ) {
+                scrollToActiveLine(primaryActiveIndex)
+            }
+        }
+
+        // Gently re-center active lyric when bottom controls show/hide so multi-line lyrics glide clear of the scrubber
+        LaunchedEffect(isBottomChromeVisible) {
+            if (hasInitialPositioned &&
+                !isAutoScrollPaused &&
+                !isUserTouching &&
+                !listState.isScrollInProgress &&
+                primaryActiveIndex >= 0
             ) {
                 scrollToActiveLine(primaryActiveIndex)
             }
