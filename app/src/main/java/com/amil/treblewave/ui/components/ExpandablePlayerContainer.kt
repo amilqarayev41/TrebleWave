@@ -40,7 +40,6 @@ import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapTo
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,7 +59,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -3071,6 +3069,44 @@ private fun CollapsedMiniPlayerLayer(
                     }
                 }
 
+                val miniMarqueeActive = interactive && !reducedMotion && abs(miniTextSwipePx) < 1f
+                val miniTitleStyle = MaterialTheme.typography.titleSmall
+                val miniArtistStyle = MaterialTheme.typography.bodySmall
+                val miniTextMeasurer = rememberTextMeasurer()
+                val measuredMiniTitleWidthPx = remember(track.title, miniTitleStyle) {
+                    miniTextMeasurer.measure(
+                        text = track.title,
+                        style = miniTitleStyle,
+                        maxLines = 1,
+                        softWrap = false
+                    ).size.width.toFloat()
+                }
+                val measuredMiniArtistWidthPx = remember(track.cleanArtist, miniArtistStyle) {
+                    miniTextMeasurer.measure(
+                        text = track.cleanArtist,
+                        style = miniArtistStyle,
+                        maxLines = 1,
+                        softWrap = false
+                    ).size.width.toFloat()
+                }
+                fun miniRightEdgeFade(textWidthPx: Float): Modifier = Modifier
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        if (textWidthPx > size.width + 2f && size.width > 0f) {
+                            val trailFadePx = 18.dp.toPx().coerceAtMost(size.width * 0.18f)
+                            val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.18f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Black,
+                                    (1f - trailFrac) to Color.Black,
+                                    1.0f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3082,17 +3118,49 @@ private fun CollapsedMiniPlayerLayer(
                 ) {
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = miniTitleStyle,
                         color = cs.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(miniRightEdgeFade(measuredMiniTitleWidthPx))
+                            .then(
+                                if (miniMarqueeActive) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(36.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                     Text(
                         text = track.cleanArtist,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = miniArtistStyle,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(miniRightEdgeFade(measuredMiniArtistWidthPx))
+                            .then(
+                                if (miniMarqueeActive) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(36.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
 
@@ -3537,7 +3605,19 @@ private fun UnifiedPlayerMetadataHeader(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                            .horizontalScroll(rememberScrollState())
+                            .then(
+                                if (isAtRestExpanded && !reducedMotion) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(40.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         artistSegments.forEach { segment ->
                             if (segment.isArtist) {
@@ -3587,11 +3667,18 @@ private fun UnifiedPlayerMetadataHeader(
                                 }
                             )
                             .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                            .basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 1500,
-                                repeatDelayMillis = 2000,
-                                velocity = 36.dp
+                            .then(
+                                if (isAtRestExpanded && !reducedMotion) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1500,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(40.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             )
                     )
                 }

@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -294,6 +295,7 @@ internal fun CompactPlayingHeader(
                             iterations = Int.MAX_VALUE,
                             initialDelayMillis = 1200,
                             repeatDelayMillis = 2000,
+                            spacing = MarqueeSpacing(36.dp),
                             velocity = 36.dp
                         )
                 )
@@ -302,7 +304,16 @@ internal fun CompactPlayingHeader(
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.onBackdropVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1200,
+                            repeatDelayMillis = 2000,
+                            spacing = MarqueeSpacing(36.dp),
+                            velocity = 36.dp
+                        )
                 )
             }
             IconButton(
@@ -1613,6 +1624,23 @@ internal fun UpNextQueuePanel(
                                                     iterations = Int.MAX_VALUE,
                                                     initialDelayMillis = 1200,
                                                     repeatDelayMillis = 2000,
+                                                    spacing = MarqueeSpacing(36.dp),
+                                                    velocity = 36.dp
+                                                )
+                                        )
+                                        Text(
+                                            text = item.cleanArtist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.onBackdropVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    initialDelayMillis = 1200,
+                                                    repeatDelayMillis = 2000,
+                                                    spacing = MarqueeSpacing(36.dp),
                                                     velocity = 36.dp
                                                 )
                                         )
@@ -1625,14 +1653,14 @@ internal fun UpNextQueuePanel(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        Text(
+                                            text = item.cleanArtist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.onBackdropVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text(
-                                        text = item.cleanArtist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.onBackdropVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
 
                                 IconButton(
