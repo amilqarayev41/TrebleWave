@@ -11,7 +11,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -254,7 +254,7 @@ data class PlayerContainerActions(
     val onFetchLyrics: (suspend (Track, LyricsProvider, Boolean) -> Result<TrackLyrics>)? = null,
     val onSelectLyricsProvider: (LyricsProvider) -> Unit = {},
     val onFetchRelated: (suspend (Track) -> Result<RelatedContent>)? = null,
-    val onFetchAnimatedCoverUrl: (suspend (Track) -> String?)? = null,
+    val onFetchAnimatedCoverUrl: (suspend (Track, Boolean) -> String?)? = null,
     val onPlayTrackFromRelated: (Track, List<Track>) -> Unit = { _, _ -> },
     val onOpenArtistFromRelated: (ArtistItem) -> Unit = {},
     val onOpenAlbumOrPlaylistFromRelated: (Playlist) -> Unit = {},
@@ -467,17 +467,22 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
     val audioOutputState = rememberAudioOutputState(context, config.preferredAudioDeviceId)
 
-    // Resolve optional animated cover art stream URL when toggle is enabled
-    var animatedCoverUrl by remember(track.videoId, config.animatedCoverArtEnabled) {
+    // Resolve optional animated cover art stream URL when toggle is enabled (prefer tall on edge-to-edge, square on classic)
+    var animatedCoverUrl by remember(track.videoId, config.animatedCoverArtEnabled, config.edgeToEdgeArtwork) {
         mutableStateOf<String?>(null)
     }
-    LaunchedEffect(track.videoId, config.animatedCoverArtEnabled, actions.onFetchAnimatedCoverUrl) {
+    LaunchedEffect(
+        track.videoId,
+        config.animatedCoverArtEnabled,
+        config.edgeToEdgeArtwork,
+        actions.onFetchAnimatedCoverUrl
+    ) {
         if (!config.animatedCoverArtEnabled) {
             animatedCoverUrl = null
             return@LaunchedEffect
         }
         val fetcher = actions.onFetchAnimatedCoverUrl ?: return@LaunchedEffect
-        animatedCoverUrl = fetcher(track)
+        animatedCoverUrl = fetcher(track, config.edgeToEdgeArtwork)
     }
 
     // Blurred full-screen artwork bitmap for Default background mode
@@ -1163,14 +1168,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     }
     val resolvedMiniPlayScreenXPx = screenWidthPx - collapsedHorizontalPaddingPx - with(density) { 28.dp.toPx() }
     val resolvedMiniPlayScreenYPx = travelPx + miniPlayerHeightPx * 0.5f
-    val titleMarqueeOffsetPx = remember(track.videoId, track.title) { Animatable(0f) }
     var isSubTabChromeHidden by remember { mutableStateOf(false) }
-
-    LaunchedEffect(effectiveProgress <= 0.04f) {
-        if (effectiveProgress <= 0.04f) {
-            titleMarqueeOffsetPx.snapTo(0f)
-        }
-    }
 
     val sharedArtworkGeometry = remember(
         miniPlayerHeightPx,
@@ -1348,7 +1346,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         isLoadingRelated = isLoadingRelated,
                         downloadProgressMap = downloadProgressMap
                     ),
-                    titleMarqueeOffsetPx = titleMarqueeOffsetPx,
                     config = config,
                     actions = actions,
                     positionMsFlow = positionMsFlow,
@@ -1433,7 +1430,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 compactSubTabProgress = compactSubTabProgress,
                 edgeToEdgeArtwork = config.edgeToEdgeArtwork,
                 isBottomChromeHidden = isSubTabChromeHidden && selectedTab != NowPlayingTab.PLAYER,
-                initialMarqueeOffsetPx = titleMarqueeOffsetPx.value,
                 geometry = sharedArtworkGeometry,
                 collapsedHorizontalPaddingPx = collapsedHorizontalPaddingPx,
                 travelPx = travelPx,
@@ -1737,7 +1733,6 @@ private fun ExpandedBackdropLayer(
 @Composable
 private fun ExpandedNowPlayingLayer(
     state: ExpandedNowPlayingState,
-    titleMarqueeOffsetPx: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     config: PlayerContainerConfig,
     actions: PlayerContainerActions,
     positionMsFlow: Flow<Long>,
@@ -1991,7 +1986,6 @@ private fun ExpandedNowPlayingLayer(
                     isAtRestExpanded = !state.isMorphingPlayer &&
                         selectedTab == NowPlayingTab.PLAYER &&
                         state.effectiveProgress >= 0.995f,
-                    titleMarqueeOffsetPx = titleMarqueeOffsetPx,
                     interactive = expandedControlsInteractive && selectedTab == NowPlayingTab.PLAYER,
                     onOpenTrackMenu = onOpenTrackMenu,
                     onToggleLike = { actions.onToggleLike(track) },
@@ -2800,7 +2794,6 @@ private fun ContinuousPlayerMorphOverlay(
     compactSubTabProgress: Float,
     edgeToEdgeArtwork: Boolean,
     isBottomChromeHidden: Boolean,
-    initialMarqueeOffsetPx: Float,
     geometry: SharedArtworkGeometry,
     collapsedHorizontalPaddingPx: Float,
     travelPx: Float,
@@ -2894,13 +2887,6 @@ private fun ContinuousPlayerMorphOverlay(
     val curTitleXPx = (lerpFloat(startTitleScreenXPx, endTitleScreenXPx, smoothstep(p)) - containerLeftPx)
         .coerceAtLeast(with(density) { 12.dp.toPx() })
 
-    // Smooth marquee preservation & reset back to character 0 on dismiss without mid-word snapping
-    val activeMarqueePx = if (!isCompactSubTab && initialMarqueeOffsetPx > 0.5f) {
-        initialMarqueeOffsetPx * smoothstep((p - 0.68f) / 0.32f)
-    } else {
-        0f
-    }
-
     // Pure straight-line screen-space interpolation for Play/Pause (ZERO horizontal or vertical jumps!)
     val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
     val playScale = lerpFloat(26f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
@@ -2942,25 +2928,8 @@ private fun ContinuousPlayerMorphOverlay(
                     color = titleColor,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = if (activeMarqueePx > 0.5f) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .then(
-                            if (activeMarqueePx > 0.5f) {
-                                Modifier.layout { measurable, constraints ->
-                                    val placeable = measurable.measure(
-                                        constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity)
-                                    )
-                                    layout(constraints.maxWidth, placeable.height) {
-                                        placeable.placeRelative(0, 0)
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .graphicsLayer {
-                            translationX = -activeMarqueePx
-                        }
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
             if (fullGapDp > 0.dp) {
@@ -3409,7 +3378,6 @@ private fun UnifiedPlayerMetadataHeader(
     secondaryAlpha: Float,
     actionButtonsTranslationY: Float,
     isAtRestExpanded: Boolean,
-    titleMarqueeOffsetPx: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     interactive: Boolean,
     onOpenTrackMenu: (Rect?) -> Unit,
     onToggleLike: () -> Unit,
@@ -3493,53 +3461,16 @@ private fun UnifiedPlayerMetadataHeader(
                 ).size.width.toFloat()
             }
 
-            var titleSlotWidthPx by remember { mutableFloatStateOf(0f) }
-            val titleOverflowPx = (measuredTitleWidthPx - titleSlotWidthPx).coerceAtLeast(0f)
-
-            // Smooth controllable marquee: pauses in place on dismiss so ContinuousPlayerMorphOverlay
-            // glides it cleanly back to 0 without mid-word snapping!
-            LaunchedEffect(track.videoId, track.title, isAtRestExpanded, titleOverflowPx, reducedMotion) {
-                if (!isAtRestExpanded || reducedMotion || titleOverflowPx <= 6f) return@LaunchedEffect
-                if (titleMarqueeOffsetPx.value < 1f) {
-                    delay(1_500L)
-                }
-                val speedPxPerSec = with(density) { 36.dp.toPx() }.coerceAtLeast(24f)
-                val targetPx = titleOverflowPx + with(density) { 18.dp.toPx() }
-                while (true) {
-                    val remaining = (targetPx - titleMarqueeOffsetPx.value).coerceAtLeast(0f)
-                    val durationMs = ((remaining / speedPxPerSec) * 1000f).roundToInt().coerceAtLeast(120)
-                    titleMarqueeOffsetPx.animateTo(
-                        targetValue = targetPx,
-                        animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
-                    )
-                    delay(1_200L)
-                    titleMarqueeOffsetPx.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-                    )
-                    delay(1_800L)
-                }
-            }
-
-            val leadingMarqueeFade = (titleMarqueeOffsetPx.value / with(density) { 12.dp.toPx() }).coerceIn(0f, 1f)
-
-            fun rightEdgeOnlyFade(
-                textWidthPx: Float,
-                leadingFadeStrength: Float = 0f
-            ): Modifier = Modifier
+            fun rightEdgeOnlyFade(textWidthPx: Float): Modifier = Modifier
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()
                     if (textWidthPx > size.width + 2f && size.width > 0f) {
                         val trailFadePx = 24.dp.toPx().coerceAtMost(size.width * 0.22f)
                         val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.22f)
-                        val leadFadePx = 14.dp.toPx().coerceAtMost(size.width * 0.14f)
-                        val leadFrac = (leadFadePx / size.width).coerceIn(0.02f, 0.14f)
-                        val leadStartColor = Color.Black.copy(alpha = (1f - leadingFadeStrength).coerceIn(0f, 1f))
                         drawRect(
                             brush = Brush.horizontalGradient(
-                                0.0f to leadStartColor,
-                                leadFrac to Color.Black,
+                                0.0f to Color.Black,
                                 (1f - trailFrac) to Color.Black,
                                 1.0f to Color.Transparent
                             ),
@@ -3555,10 +3486,14 @@ private fun UnifiedPlayerMetadataHeader(
                     .graphicsLayer { alpha = titleAlpha },
                 horizontalAlignment = Alignment.Start
             ) {
-                Box(
+                Text(
+                    text = track.title,
+                    style = titleStyle,
+                    color = palette.onBackdrop,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onSizeChanged { if (it.width > 0) titleSlotWidthPx = it.width.toFloat() }
                         .then(
                             if (onGoToAlbum != null && !track.isLocalFile) {
                                 Modifier.clickable(
@@ -3571,29 +3506,21 @@ private fun UnifiedPlayerMetadataHeader(
                                 Modifier
                             }
                         )
-                        .then(rightEdgeOnlyFade(measuredTitleWidthPx, leadingFadeStrength = leadingMarqueeFade))
-                        .clipToBounds()
-                ) {
-                    Text(
-                        text = track.title,
-                        style = titleStyle,
-                        color = palette.onBackdrop,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .layout { measurable, constraints ->
-                                val placeable = measurable.measure(
-                                    constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity)
+                        .then(rightEdgeOnlyFade(measuredTitleWidthPx))
+                        .then(
+                            if (isAtRestExpanded && !reducedMotion) {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1500,
+                                    repeatDelayMillis = 2000,
+                                    spacing = MarqueeSpacing(40.dp),
+                                    velocity = 36.dp
                                 )
-                                layout(constraints.maxWidth, placeable.height) {
-                                    placeable.placeRelative(0, 0)
-                                }
+                            } else {
+                                Modifier
                             }
-                            .graphicsLayer {
-                                translationX = -titleMarqueeOffsetPx.value
-                            }
-                    )
-                }
+                        )
+                )
 
                 Spacer(modifier = Modifier.height(2.dp))
 
