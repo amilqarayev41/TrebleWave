@@ -3424,6 +3424,7 @@ private fun SharedMorphingArtworkLayer(
             AnimatedCoverVideo(
                 hlsUrl = animatedCoverUrl,
                 isPlaying = isPlaying,
+                trackKey = track.videoId,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = animatedCoverVisibilityAlpha }

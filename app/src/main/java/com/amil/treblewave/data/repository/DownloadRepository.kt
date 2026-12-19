@@ -1,6 +1,7 @@
 package com.amil.treblewave.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -44,7 +45,8 @@ data class TrackDownloadProgress(
     val videoId: String,
     val state: DownloadState,
     val percentDownloaded: Float = 0f,
-    val bytesDownloaded: Long = 0L
+    val bytesDownloaded: Long = 0L,
+    val failureReason: String? = null
 )
 
 data class StorageBreakdown(
@@ -129,13 +131,33 @@ class DownloadRepository(
             val percent = download.percentDownloaded.takeIf { it != C.PERCENTAGE_UNSET.toFloat() }
                 ?.coerceIn(0f, 100f) ?: 0f
 
+            val failureReason = if (mappedState == DownloadState.FAILED) {
+                val resolvedReason = downloadUtil.getFailureReason(videoId)
+                    ?: DownloadUtil.classifyFailureReason(finalException)
+                Log.e(
+                    TAG,
+                    "Track download FAILED [videoId=$videoId, reason=$resolvedReason, " +
+                        "bytes=${download.bytesDownloaded}, percent=${"%.1f".format(percent)}%, " +
+                        "stopReason=${download.stopReason}, failReason=${download.failureReason}, " +
+                        "ex=${finalException?.javaClass?.simpleName}: ${finalException?.message}]",
+                    finalException
+                )
+                resolvedReason
+            } else {
+                if (mappedState == DownloadState.DOWNLOADED) {
+                    downloadUtil.clearFailureReason(videoId)
+                }
+                null
+            }
+
             _downloadProgress.update { current ->
                 current + (
                     videoId to TrackDownloadProgress(
                         videoId = videoId,
                         state = mappedState,
                         percentDownloaded = if (mappedState == DownloadState.DOWNLOADED) 100f else percent,
-                        bytesDownloaded = download.bytesDownloaded
+                        bytesDownloaded = download.bytesDownloaded,
+                        failureReason = failureReason
                     )
                 )
             }
@@ -167,7 +189,7 @@ class DownloadRepository(
             _downloadProgress.update { it - videoId }
             scope.launch {
                 trackDao.updateDownloadState(videoId, DownloadState.NOT_DOWNLOADED.name)
-                runCatching { downloadUtil.downloadCache.removeResource(videoId) }
+                runCatching { downloadUtil.removeOfflineAudio(videoId) }
                 artworkLoader.removeOfflineArtwork(videoId)
                 offlineLyricsStore?.delete(videoId)
                 refreshCacheSize()
@@ -276,8 +298,9 @@ class DownloadRepository(
         if (track.isLocalFile) return
         scope.launch {
             streamResolver.registerTrack(track)
-            // Evict any redundant cached copy from stream cache immediately
-            downloadUtil.evictFromStreamCache(track.videoId)
+            downloadUtil.clearFailureReason(track.videoId)
+            // Keep any active playback spans in streamAudioCache intact while downloading;
+            // redundant stream-cache eviction happens once the offline file is atomically committed.
             clearCachedOrderEntry(track.videoId)
 
             val existingEntity = trackDao.getTrackById(track.videoId)
@@ -332,16 +355,30 @@ class DownloadRepository(
                 .setData(track.title.toByteArray(Charsets.UTF_8))
                 .build()
 
-            runCatching {
+            // Start in foreground dataSync mode on Android 14/15 & HyperOS so the OS doesn't kill
+            // download sockets mid-transfer; gracefully fall back if background-restricted.
+            val startedForeground = runCatching {
                 DownloadService.sendAddDownload(
                     appContext,
                     OfflineDownloadService::class.java,
                     request,
-                    /* foreground = */ false
+                    /* foreground = */ true
                 )
-            }.onFailure {
-                downloadUtil.downloadManager.addDownload(request)
-                downloadUtil.downloadManager.resumeDownloads()
+            }.isSuccess
+
+            if (!startedForeground) {
+                runCatching {
+                    DownloadService.sendAddDownload(
+                        appContext,
+                        OfflineDownloadService::class.java,
+                        request,
+                        /* foreground = */ false
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Falling back to direct DownloadManager enqueue for ${track.videoId}: ${err.message}")
+                    downloadUtil.downloadManager.addDownload(request)
+                    downloadUtil.downloadManager.resumeDownloads()
+                }
             }
 
             refreshCacheSize()
@@ -394,7 +431,7 @@ class DownloadRepository(
             }
 
             runCatching {
-                downloadUtil.downloadCache.removeResource(videoId)
+                downloadUtil.removeOfflineAudio(videoId)
             }
             pruneOrphanedOfflineFiles()
             refreshCacheSize()
@@ -429,7 +466,7 @@ class DownloadRepository(
                     downloadUtil.downloadManager.removeDownload(videoId)
                 }
                 runCatching {
-                    downloadUtil.downloadCache.removeResource(videoId)
+                    downloadUtil.removeOfflineAudio(videoId)
                 }
             }
             pruneOrphanedOfflineFiles()
@@ -444,7 +481,7 @@ class DownloadRepository(
         scope.launch {
             tracks.forEach { track ->
                 trackDao.updateDownloadState(track.videoId, DownloadState.NOT_DOWNLOADED.name)
-                runCatching { downloadUtil.downloadCache.removeResource(track.videoId) }
+                runCatching { downloadUtil.removeOfflineAudio(track.videoId) }
                 artworkLoader.removeOfflineArtwork(track.videoId)
             }
             artworkLoader.clearAllOfflineArtwork()
@@ -617,7 +654,8 @@ class DownloadRepository(
                         videoId = videoId,
                         state = state,
                         percentDownloaded = if (state == DownloadState.DOWNLOADED) 100f else percent,
-                        bytesDownloaded = download.bytesDownloaded
+                        bytesDownloaded = download.bytesDownloaded,
+                        failureReason = if (state == DownloadState.FAILED) downloadUtil.getFailureReason(videoId) else null
                     )
                     trackDao.updateDownloadState(videoId, state.name)
 
@@ -655,11 +693,17 @@ class DownloadRepository(
                         val percent = download.percentDownloaded
                             .takeIf { it != C.PERCENTAGE_UNSET.toFloat() }
                             ?.coerceIn(0f, 100f) ?: 0f
+                        val existingReason = current[id]?.failureReason
                         updated[id] = TrackDownloadProgress(
                             videoId = id,
                             state = state,
                             percentDownloaded = percent,
-                            bytesDownloaded = download.bytesDownloaded
+                            bytesDownloaded = download.bytesDownloaded,
+                            failureReason = if (state == DownloadState.FAILED) {
+                                downloadUtil.getFailureReason(id) ?: existingReason
+                            } else {
+                                null
+                            }
                         )
                     }
                     updated
@@ -687,6 +731,7 @@ class DownloadRepository(
     }
 
     companion object {
+        private const val TAG = "DownloadRepository"
         private const val CACHED_ORDER_PREFS_NAME = "treblewave_cached_songs_order"
     }
 }

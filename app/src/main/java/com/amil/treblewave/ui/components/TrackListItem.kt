@@ -204,7 +204,14 @@ fun TrackListItem(
                                 if (pct > 0) add("${strings.labelDownloading.removeSuffix("...")} $pct%") else add(strings.labelDownloading)
                             }
                             DownloadState.DOWNLOADED -> add(strings.labelOffline)
-                            DownloadState.FAILED -> add(strings.labelDownloadFailed)
+                            DownloadState.FAILED -> {
+                                val reason = downloadProgress?.failureReason?.takeIf { it.isNotBlank() }
+                                if (reason != null) {
+                                    add("${strings.labelDownloadFailed} ($reason)")
+                                } else {
+                                    add(strings.labelDownloadFailed)
+                                }
+                            }
                             DownloadState.NOT_DOWNLOADED -> {
                                 if (isCachedOffline) add(strings.labelCached)
                             }
