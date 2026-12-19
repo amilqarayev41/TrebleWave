@@ -325,9 +325,9 @@ class MusicRepository(
         val cached = HomeFeedCache.load(appContext, accountCacheKey()) ?: return@withContext null
         val localRecents = getLocalRecentTracks()
         val mergedRecents = if (localRecents.isNotEmpty()) {
-            (localRecents + cached.recents).distinctBy { it.videoId }.take(16)
+            (localRecents + cached.recents).distinctBy { it.videoId }.take(20)
         } else {
-            cached.recents
+            cached.recents.take(20)
         }
         cached.copy(recents = mergedRecents)
     }
@@ -513,7 +513,7 @@ class MusicRepository(
                 .map(::resolveTrack)
             val recents = (localRecents + listenAgainTracks + resolvedHistoryTracks + resolvedLikedTracks.take(6) + resolvedHomeTracks)
                 .distinctBy { it.videoId }
-                .take(16)
+                .take(20)
 
             // 2. New releases (Strictly genuine new releases from FEmusic_new_releases_albums + explicit
             //    "New releases" / "New albums & singles" shelves; never old albums from 2006/2014!)
@@ -864,7 +864,7 @@ class MusicRepository(
         val moodFeatured = moodBrowse.playlists.filter { it.playlistId !in mixIds }.take(16)
 
         HomeFeed(
-            recents = (localRecents + mergedTracks).distinctBy { it.videoId }.take(16),
+            recents = (localRecents + mergedTracks).distinctBy { it.videoId }.take(20),
             newReleases = moodBrowse.shelves
                 .filter { it.title.contains("new", ignoreCase = true) }
                 .flatMap { it.albums + it.playlists }

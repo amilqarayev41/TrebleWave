@@ -664,13 +664,17 @@ class PlayerConnection(
         }
     }
 
+    private fun downgradeRepeatOneToAll(mediaController: MediaController? = controller) {
+        if (_uiState.value.repeatMode == Player.REPEAT_MODE_ONE || mediaController?.repeatMode == Player.REPEAT_MODE_ONE) {
+            mediaController?.repeatMode = Player.REPEAT_MODE_ALL
+            _uiState.update { it.copy(repeatMode = Player.REPEAT_MODE_ALL) }
+        }
+    }
+
     fun skipToNext() {
         if (activeQueue.isEmpty()) return
         val keepPlaying = isCurrentlyPlayingOrIntended()
-        if (_uiState.value.repeatMode == Player.REPEAT_MODE_ONE || controller?.repeatMode == Player.REPEAT_MODE_ONE) {
-            controller?.repeatMode = Player.REPEAT_MODE_ALL
-            _uiState.update { it.copy(repeatMode = Player.REPEAT_MODE_ALL) }
-        }
+        downgradeRepeatOneToAll()
         val nextIndex = currentQueueIndex + 1
         if (nextIndex in activeQueue.indices) {
             playNextInsertCount = (playNextInsertCount - 1).coerceAtLeast(0)
@@ -687,6 +691,7 @@ class PlayerConnection(
 
     /**
      * Button skip-to-previous behavior:
+     * - Transitions REPEAT_MODE_ONE -> REPEAT_MODE_ALL whenever triggered.
      * - If played > 5 seconds (or at start of queue), restarts the current song from 0:00.
      * - If played <= 5 seconds and a previous track exists, goes to the previous track.
      * Always preserves paused state when playback is currently paused.
@@ -694,6 +699,7 @@ class PlayerConnection(
     fun skipToPrevious() {
         val mediaController = controller ?: return
         val keepPlaying = isCurrentlyPlayingOrIntended()
+        downgradeRepeatOneToAll(mediaController)
         val livePos = if (isResolvingTrack) 0L else mediaController.currentPosition
         if (livePos > 5_000L || currentQueueIndex <= 0) {
             restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
@@ -706,12 +712,13 @@ class PlayerConnection(
 
     /**
      * Direct horizontal-swipe skip-to-previous behavior (Now Playing & Mini-Player):
-     * Always goes directly to the previous track regardless of current playback position,
-     * preserving paused state if playback is currently paused.
+     * Always transitions REPEAT_MODE_ONE -> REPEAT_MODE_ALL and goes directly to the previous track
+     * regardless of current playback position, preserving paused state if currently paused.
      */
     fun skipToPreviousDirect() {
         val mediaController = controller ?: return
         val keepPlaying = isCurrentlyPlayingOrIntended()
+        downgradeRepeatOneToAll(mediaController)
         if (currentQueueIndex > 0) {
             playNextInsertCount = 0
             val prevIndex = (currentQueueIndex - 1).coerceAtLeast(0)

@@ -654,7 +654,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 lyricsPillBg = Color.Black.copy(alpha = 0.28f),
                 activeRowBg = Color.White.copy(alpha = 0.14f),
                 draggedRowBg = Color(0xFF282832),
-                seekTrackInactive = Color.White.copy(alpha = 0.24f),
+                seekTrackInactive = Color(0x80FFFFFF),
                 seekTrackActive = Color.White,
                 useTextShadow = true
             )
@@ -1572,6 +1572,27 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             isPlaying = playerState.isPlaying,
             selectedTab = selectedTab
         )
+
+        // Subtle, compact top status-bar black fade keeping time, Wi-Fi, signal & battery icons legible
+        // over bright album covers on Now Playing (ramps in smoothly as sheet expands).
+        val topStatusScrimAlpha = ((effectiveProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+        if (topStatusScrimAlpha > 0.01f && npPalette.isDarkBackdrop) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { statusBarInsetTopPx.toDp() } + 24.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.44f * topStatusScrimAlpha),
+                                0.56f to Color.Black.copy(alpha = 0.16f * topStatusScrimAlpha),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
 
         // --- Layer 4: Single-Source-of-Truth Continuous Title/Artist + Play/Pause Morph (above artwork) ---
         if (isContinuousPlayerMorphing) {

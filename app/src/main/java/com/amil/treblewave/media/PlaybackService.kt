@@ -15,6 +15,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -246,7 +247,78 @@ class PlaybackService : MediaSessionService() {
             repeatMode = player.repeatMode
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            private fun downgradeRepeatOneIfNeeded() {
+                if (wrappedPlayer.repeatMode == Player.REPEAT_MODE_ONE) {
+                    wrappedPlayer.repeatMode = Player.REPEAT_MODE_ALL
+                }
+            }
+
+            override fun getAvailableCommands(): Player.Commands {
+                val base = super.getAvailableCommands()
+                return if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    base.buildUpon()
+                        .add(Player.COMMAND_SEEK_TO_NEXT)
+                        .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                        .build()
+                } else {
+                    base
+                }
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                if (playerConnection.uiState.value.queue.isNotEmpty() && (
+                        command == Player.COMMAND_SEEK_TO_NEXT ||
+                            command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ||
+                            command == Player.COMMAND_SEEK_TO_PREVIOUS ||
+                            command == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                        )
+                ) {
+                    return true
+                }
+                return super.isCommandAvailable(command)
+            }
+
+            override fun seekToNext() {
+                downgradeRepeatOneIfNeeded()
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToNext()
+                } else {
+                    super.seekToNext()
+                }
+            }
+
+            override fun seekToNextMediaItem() {
+                downgradeRepeatOneIfNeeded()
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToNext()
+                } else {
+                    super.seekToNextMediaItem()
+                }
+            }
+
+            override fun seekToPrevious() {
+                downgradeRepeatOneIfNeeded()
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToPrevious()
+                } else {
+                    super.seekToPrevious()
+                }
+            }
+
+            override fun seekToPreviousMediaItem() {
+                downgradeRepeatOneIfNeeded()
+                if (playerConnection.uiState.value.queue.isNotEmpty()) {
+                    playerConnection.skipToPrevious()
+                } else {
+                    super.seekToPreviousMediaItem()
+                }
+            }
+        }
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivityPendingIntent)
             .setBitmapLoader(artworkLoader)
             .setMediaButtonPreferences(initialButtons)
@@ -435,6 +507,9 @@ class PlaybackService : MediaSessionService() {
                 if (playerConnection.uiState.value.queue.isNotEmpty()) {
                     playerConnection.skipToNext()
                 } else if (::player.isInitialized && player.hasNextMediaItem()) {
+                    if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                        player.repeatMode = Player.REPEAT_MODE_ALL
+                    }
                     player.seekToNextMediaItem()
                     player.play()
                 }
@@ -444,6 +519,9 @@ class PlaybackService : MediaSessionService() {
                 if (playerConnection.uiState.value.queue.isNotEmpty()) {
                     playerConnection.skipToPrevious()
                 } else if (::player.isInitialized) {
+                    if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                        player.repeatMode = Player.REPEAT_MODE_ALL
+                    }
                     if (player.currentPosition > 3_000L || !player.hasPreviousMediaItem()) {
                         player.seekTo(0L)
                     } else {

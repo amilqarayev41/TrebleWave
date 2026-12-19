@@ -34,11 +34,13 @@ import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.motion.sharedContainerBounds
 import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -1059,6 +1061,7 @@ private data class QueueRowEntry(
     val track: Track
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UpNextQueuePanel(
     queue: List<Track>,
@@ -1079,6 +1082,7 @@ internal fun UpNextQueuePanel(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val itemMenuHandler = LocalItemContextMenuHandler.current
     val rowHeightPx = with(density) { 62.dp.toPx() }
     val edgeHotzonePx = with(density) { 78.dp.toPx() }
     val swipeTriggerPx = with(density) { 92.dp.toPx() }
@@ -1402,8 +1406,10 @@ internal fun UpNextQueuePanel(
                     val currentSwipeX = swipeOffset.value
                     val queueRevealDeadzonePx = with(density) { 6.dp.toPx() }
                     val showLeftDelete = currentSwipeX < -queueRevealDeadzonePx && !isBeingDragged && !isDismissing
-                    val swipeFrac = if (showLeftDelete) {
-                        ((-currentSwipeX - queueRevealDeadzonePx) / (swipeTriggerPx - queueRevealDeadzonePx).coerceAtLeast(1f))
+                    val showRightDelete = currentSwipeX > queueRevealDeadzonePx && !isBeingDragged && !isDismissing
+                    val showSwipeDelete = showLeftDelete || showRightDelete
+                    val swipeFrac = if (showSwipeDelete) {
+                        ((abs(currentSwipeX) - queueRevealDeadzonePx) / (swipeTriggerPx - queueRevealDeadzonePx).coerceAtLeast(1f))
                             .coerceIn(0f, 1f)
                     } else {
                         0f
@@ -1416,6 +1422,7 @@ internal fun UpNextQueuePanel(
                     }
 
                     var handleCoords by remember(entry.stableKey) { mutableStateOf<LayoutCoordinates?>(null) }
+                    var rowBoundsInWindow by remember(entry.stableKey) { mutableStateOf<Rect?>(null) }
 
                     Box(
                         modifier = Modifier
@@ -1443,6 +1450,7 @@ internal fun UpNextQueuePanel(
                                 }
                             }
                             .then(if (isDismissing || rowHeightFraction.value < 0.999f) Modifier.clipToBounds() else Modifier)
+                            .onGloballyPositioned { rowBoundsInWindow = it.boundsInWindow() }
                             .onSizeChanged {
                                 if (it.width > 0) rowWidthPx = it.width.toFloat()
                                 if (it.height > 0 && !isDismissing) rowHeightMeasuredPx = it.height.toFloat()
@@ -1454,13 +1462,14 @@ internal fun UpNextQueuePanel(
                                 scaleY = if (isBeingDragged) 1.02f else 1f
                             }
                     ) {
-                        // Left-swipe-only red delete reveal sized to the exact full height of the song row
-                        if (showLeftDelete) {
-                            val revealedWidthDp = with(density) { (-currentSwipeX).coerceAtLeast(0f).toDp() }
+                        // Two-way (swipe left OR right) full-height red delete reveal sized cleanly to the song row
+                        if (showSwipeDelete) {
+                            val revealedWidthDp = with(density) { abs(currentSwipeX).coerceAtLeast(0f).toDp() }
                             val fullRowHeightDp = with(density) { rowHeightMeasuredPx.toDp() }
+                            val isSwipingRight = showRightDelete
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.CenterEnd)
+                                    .align(if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd)
                                     .width(revealedWidthDp)
                                     .height(fullRowHeightDp)
                                     .clip(RoundedCornerShape(14.dp))
@@ -1469,8 +1478,11 @@ internal fun UpNextQueuePanel(
                                             alpha = (0.34f + 0.58f * swipeFrac).coerceIn(0f, 0.92f)
                                         )
                                     )
-                                    .padding(end = 18.dp),
-                                contentAlignment = Alignment.CenterEnd
+                                    .padding(
+                                        start = if (isSwipingRight) 18.dp else 0.dp,
+                                        end = if (isSwipingRight) 0.dp else 18.dp
+                                    ),
+                                contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd
                             ) {
                                 if (revealedWidthDp >= 32.dp) {
                                     Icon(
@@ -1506,82 +1518,109 @@ internal fun UpNextQueuePanel(
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         var lockedHorizontal = false
+                                        var didSettleSwipe = false
                                         var totalDx = 0f
                                         var totalDy = 0f
                                         var crossedThreshold = false
                                         velocityTracker.resetTracking()
                                         velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                                ?: event.changes.firstOrNull()
-                                                ?: break
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                    ?: break
 
-                                            if (!change.pressed) {
-                                                if (lockedHorizontal) {
-                                                    val vx = velocityTracker.calculateVelocity().x
-                                                    val cur = swipeOffset.value
-                                                    val shouldRemove = cur <= -swipeTriggerPx ||
-                                                        (vx < -950f && cur < -swipeTriggerPx * 0.45f)
-                                                    if (shouldRemove) {
-                                                        triggerSmoothRemove(-1f)
-                                                    } else {
-                                                        scope.launch {
-                                                            swipeOffset.animateTo(
-                                                                targetValue = 0f,
-                                                                animationSpec = tween(
-                                                                    durationMillis = if (reducedMotion) 0 else 185,
-                                                                    easing = FastOutSlowInEasing
-                                                                )
-                                                            )
+                                                if (!change.pressed) {
+                                                    if (lockedHorizontal) {
+                                                        didSettleSwipe = true
+                                                        val vx = velocityTracker.calculateVelocity().x
+                                                        val cur = swipeOffset.value
+                                                        val removeLeft = cur <= -swipeTriggerPx ||
+                                                            (vx < -950f && cur < -swipeTriggerPx * 0.45f)
+                                                        val removeRight = cur >= swipeTriggerPx ||
+                                                            (vx > 950f && cur > swipeTriggerPx * 0.45f)
+                                                        when {
+                                                            removeLeft -> triggerSmoothRemove(-1f)
+                                                            removeRight -> triggerSmoothRemove(1f)
+                                                            else -> {
+                                                                scope.launch {
+                                                                    swipeOffset.animateTo(
+                                                                        targetValue = 0f,
+                                                                        animationSpec = tween(
+                                                                            durationMillis = if (reducedMotion) 0 else 185,
+                                                                            easing = FastOutSlowInEasing
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                break
-                                            }
-
-                                            if (!lockedHorizontal && change.isConsumed) {
-                                                break
-                                            }
-
-                                            val delta = change.positionChange()
-                                            totalDx += delta.x
-                                            totalDy += delta.y
-
-                                            if (!lockedHorizontal) {
-                                                // Strict horizontal touch-slop lock for left-swipe remove;
-                                                // yield immediately on vertical movement so LazyColumn scroll is never blocked.
-                                                if (abs(totalDy) > touchSlop * 0.55f || totalDx > touchSlop * 0.7f) {
                                                     break
-                                                } else if (totalDx < -touchSlop * 1.25f && abs(totalDx) > abs(totalDy) * 1.8f) {
-                                                    lockedHorizontal = true
+                                                }
+
+                                                if (!lockedHorizontal && change.isConsumed) {
+                                                    break
+                                                }
+
+                                                val delta = change.positionChange()
+                                                totalDx += delta.x
+                                                totalDy += delta.y
+
+                                                if (!lockedHorizontal) {
+                                                    // Strict horizontal touch-slop lock for two-way swipe-to-remove;
+                                                    // yield immediately on vertical movement so LazyColumn scroll is never blocked.
+                                                    if (abs(totalDy) > touchSlop * 0.55f) {
+                                                        break
+                                                    } else if (abs(totalDx) > touchSlop * 1.25f && abs(totalDx) > abs(totalDy) * 1.8f) {
+                                                        lockedHorizontal = true
+                                                        change.consume()
+                                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                        scope.launch {
+                                                            swipeOffset.stop()
+                                                            swipeOffset.snapTo(totalDx)
+                                                        }
+                                                    }
+                                                } else {
                                                     change.consume()
                                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                                    scope.launch {
-                                                        swipeOffset.stop()
-                                                        swipeOffset.snapTo(totalDx.coerceAtMost(0f))
+                                                    val nextVal = swipeOffset.value + delta.x
+                                                    val nowCrossed = abs(nextVal) >= swipeTriggerPx
+                                                    if (nowCrossed && !crossedThreshold) {
+                                                        crossedThreshold = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    } else if (!nowCrossed && crossedThreshold) {
+                                                        crossedThreshold = false
                                                     }
+                                                    scope.launch { swipeOffset.snapTo(nextVal) }
                                                 }
-                                            } else {
-                                                change.consume()
-                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                                val nextVal = (swipeOffset.value + delta.x).coerceAtMost(0f)
-                                                val nowCrossed = nextVal <= -swipeTriggerPx
-                                                if (nowCrossed && !crossedThreshold) {
-                                                    crossedThreshold = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                } else if (!nowCrossed && crossedThreshold) {
-                                                    crossedThreshold = false
+                                            }
+                                        } finally {
+                                            if (lockedHorizontal && !didSettleSwipe && !isDismissing && swipeOffset.value != 0f) {
+                                                scope.launch {
+                                                    swipeOffset.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = tween(
+                                                            durationMillis = if (reducedMotion) 0 else 185,
+                                                            easing = FastOutSlowInEasing
+                                                        )
+                                                    )
                                                 }
-                                                scope.launch { swipeOffset.snapTo(nextVal) }
                                             }
                                         }
                                     }
                                 }
-                                .clickable(enabled = !isBeingDragged && !isDismissing) {
-                                    onSelectQueueIndex(latestIndex)
-                                }
+                                .combinedClickable(
+                                    enabled = !isBeingDragged && !isDismissing,
+                                    onClick = { onSelectQueueIndex(latestIndex) },
+                                    onLongClick = {
+                                        if (itemMenuHandler != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            itemMenuHandler.openTrack(item, rowBoundsInWindow)
+                                        }
+                                    }
+                                )
                         ) {
                             Row(
                                 modifier = Modifier

@@ -104,7 +104,7 @@ class HomeViewModel(
                     _uiState.update { state ->
                         val updatedRecents = (localRecents + state.feed.recents)
                             .distinctBy { it.videoId }
-                            .take(16)
+                            .take(20)
                         state.copy(feed = state.feed.copy(recents = updatedRecents))
                     }
                 }

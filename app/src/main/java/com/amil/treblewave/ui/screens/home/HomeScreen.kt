@@ -18,8 +18,11 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
-import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -396,15 +399,15 @@ fun HomeScreen(
                     else -> {
                         val feed = uiState.feed
                         val recentColumns = remember(feed.recents) {
-                            feed.recents.chunked(4)
+                            feed.recents.take(20).chunked(4)
                         }
                         val pullRefreshState = rememberPullToRefreshState()
 
                         val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                        val recentsRowState = rememberLazyListState()
-                        val recentsSnapFling = rememberSnapFlingBehavior(
-                            lazyListState = recentsRowState,
-                            snapPosition = SnapPosition.Start
+                        val recentsPagerState = rememberPagerState(pageCount = { recentColumns.size })
+                        val recentsSnapFling = PagerDefaults.flingBehavior(
+                            state = recentsPagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(1)
                         )
                         val isDarkHome = LocalIsDarkTheme.current
                         val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
@@ -469,40 +472,43 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // 1. Recents
+                                // 1. Recents (5 pages × 4 songs, strict 1-page-at-a-time snapping)
                                 if (recentColumns.isNotEmpty()) {
                                     item(key = "section_recents", contentType = "recents_shelf") {
                                         HomeSectionTitle(title = strings.sectionRecents)
                                         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                            val colWidth = maxWidth * 0.89f
-                                            val trailingSnapPadding = (maxWidth - colWidth).coerceAtLeast(16.dp)
-                                            LazyRow(
-                                                state = recentsRowState,
-                                                flingBehavior = recentsSnapFling,
+                                            val hasMultiplePages = recentColumns.size > 1
+                                            val colWidth = if (hasMultiplePages) maxWidth * 0.89f else maxWidth
+                                            val trailingSnapPadding = if (hasMultiplePages) {
+                                                (maxWidth - colWidth).coerceAtLeast(16.dp)
+                                            } else {
+                                                0.dp
+                                            }
+                                            HorizontalPager(
+                                                state = recentsPagerState,
+                                                pageSize = PageSize.Fixed(colWidth),
                                                 contentPadding = PaddingValues(end = trailingSnapPadding),
-                                                horizontalArrangement = Arrangement.spacedBy(0.dp)
-                                            ) {
-                                                items(
-                                                    items = recentColumns,
-                                                    key = { col -> "recent_col_${col.firstOrNull()?.videoId}" },
-                                                    contentType = { "recent_col" }
-                                                ) { columnTracks ->
-                                                    Column(
-                                                        modifier = Modifier.width(colWidth)
-                                                    ) {
-                                                        columnTracks.forEach { track ->
-                                                            TrackListItem(
-                                                                track = track,
-                                                                isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                                onTrackClick = { clicked ->
-                                                                    viewModel.onTrackSelected(clicked, feed.recents)
-                                                                },
-                                                                onToggleLike = viewModel::onToggleLike,
-                                                                onToggleDownload = viewModel::onToggleDownload,
-                                                                downloadProgress = downloadProgressMap[track.videoId],
-                                                                endPadding = 0.dp
-                                                            )
-                                                        }
+                                                flingBehavior = recentsSnapFling,
+                                                beyondViewportPageCount = 1,
+                                                key = { pageIdx ->
+                                                    "recent_col_${pageIdx}_${recentColumns.getOrNull(pageIdx)?.firstOrNull()?.videoId}"
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) { pageIdx ->
+                                                val columnTracks = recentColumns.getOrNull(pageIdx) ?: return@HorizontalPager
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    columnTracks.forEach { track ->
+                                                        TrackListItem(
+                                                            track = track,
+                                                            isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                            onTrackClick = { clicked ->
+                                                                viewModel.onTrackSelected(clicked, feed.recents)
+                                                            },
+                                                            onToggleLike = viewModel::onToggleLike,
+                                                            onToggleDownload = viewModel::onToggleDownload,
+                                                            downloadProgress = downloadProgressMap[track.videoId],
+                                                            endPadding = if (hasMultiplePages) 0.dp else 16.dp
+                                                        )
                                                     }
                                                 }
                                             }

@@ -1843,7 +1843,7 @@ private fun LibraryContentView(
             isSearchActive -> MaterialSymbolsRounded.Search to strings.searchNoResults
             selectedTab == LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone to strings.emptyDownloadsTitle
             selectedTab == LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen to strings.emptyLocalFilesTitle
-            selectedTab == LibraryTab.SONGS -> MaterialSymbolsRounded.Favorite to strings.emptyLikedSongsTitle
+            selectedTab == LibraryTab.SONGS -> MaterialSymbolsRounded.FavoriteFilled to strings.emptyLikedSongsTitle
             selectedTab == LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
             selectedTab == LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album to strings.tabAlbums
             selectedTab == LibraryTab.ARTISTS -> MaterialSymbolsRounded.Person to strings.tabArtists

@@ -7,8 +7,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,7 +39,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,8 +90,8 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
-import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
+import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
@@ -361,75 +364,89 @@ fun ArtistDetailPage(
                                 )
                             }
 
-                            if (topSongs.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(14.dp))
+                            if (topSongs.isNotEmpty() || onToggleSubscribe != null) {
+                                Spacer(modifier = Modifier.height(16.dp))
 
-                                // Action Row: [Play] [Shuffle] (both pill-shaped)
+                                // Centered Action Row: (Shuffle)  [ Play ]  (Subscribe)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val playInteraction = remember { MutableInteractionSource() }
-                                    Button(
-                                        onClick = { onPlayTopSongs(topSongs) },
-                                        interactionSource = playInteraction,
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = cs.onBackground,
-                                            contentColor = cs.background
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                            .pressScale(playInteraction)
-                                    ) {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = strings.actionPlay,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.SemiBold
+                                    if (topSongs.isNotEmpty()) {
+                                        LiquidGlassCircleButton(
+                                            onClick = {
+                                                if (onShuffleTopSongs != null) {
+                                                    onShuffleTopSongs(topSongs)
+                                                } else {
+                                                    onPlayTopSongs(topSongs.shuffled())
+                                                }
+                                            },
+                                            size = 48.dp,
+                                            contentColor = Color.White
+                                        ) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Shuffle,
+                                                contentDescription = strings.actionShuffle,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
+
+                                        val playInteraction = remember { MutableInteractionSource() }
+                                        Button(
+                                            onClick = { onPlayTopSongs(topSongs) },
+                                            interactionSource = playInteraction,
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color.White,
+                                                contentColor = Color(0xFF0E0E10)
                                             ),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .widthIn(min = 148.dp)
+                                                .pressScale(playInteraction)
+                                        ) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = strings.actionPlay,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
 
-                                    LiquidGlassActionPillButton(
-                                        onClick = {
-                                            if (onShuffleTopSongs != null) {
-                                                onShuffleTopSongs(topSongs)
-                                            } else {
-                                                onPlayTopSongs(topSongs.shuffled())
-                                            }
-                                        },
-                                        height = 44.dp,
-                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                                        contentColor = cs.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Shuffle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = strings.actionShuffle,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                    if (onToggleSubscribe != null) {
+                                        LiquidGlassCircleButton(
+                                            onClick = onToggleSubscribe,
+                                            size = 48.dp,
+                                            selected = isSubscribed,
+                                            contentColor = Color.White
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSubscribed) {
+                                                    MaterialSymbolsRounded.Check
+                                                } else {
+                                                    MaterialSymbolsRounded.PersonAdd
+                                                },
+                                                contentDescription = if (isSubscribed) {
+                                                    strings.actionSubscribed
+                                                } else {
+                                                    strings.actionSubscribe
+                                                },
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -451,13 +468,14 @@ fun ArtistDetailPage(
 
                     if (topSongs.isNotEmpty()) {
                         item(key = "top_songs_section", contentType = "top_songs_shelf") {
+                            // 5 pages × 4 songs, strict 1-page-at-a-time snapping
                             val topSongColumns = remember(topSongs) {
-                                topSongs.take(20).chunked(5)
+                                topSongs.take(20).chunked(4)
                             }
-                            val topSongsRowState = rememberLazyListState()
-                            val topSongsSnapFling = rememberSnapFlingBehavior(
-                                lazyListState = topSongsRowState,
-                                snapPosition = SnapPosition.Start
+                            val topSongsPagerState = rememberPagerState(pageCount = { topSongColumns.size })
+                            val topSongsSnapFling = PagerDefaults.flingBehavior(
+                                state = topSongsPagerState,
+                                pagerSnapDistance = PagerSnapDistance.atMost(1)
                             )
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
@@ -473,41 +491,38 @@ fun ArtistDetailPage(
                                     )
                                 )
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                    val colWidth = if (topSongColumns.size > 1) {
-                                        maxWidth * 0.89f
-                                    } else {
-                                        maxWidth
-                                    }
-                                    val trailingSnapPadding = if (topSongColumns.size > 1) {
+                                    val hasMultiplePages = topSongColumns.size > 1
+                                    val colWidth = if (hasMultiplePages) maxWidth * 0.89f else maxWidth
+                                    val trailingSnapPadding = if (hasMultiplePages) {
                                         (maxWidth - colWidth).coerceAtLeast(16.dp)
                                     } else {
                                         0.dp
                                     }
-                                    LazyRow(
-                                        state = topSongsRowState,
-                                        flingBehavior = topSongsSnapFling,
+                                    HorizontalPager(
+                                        state = topSongsPagerState,
+                                        pageSize = PageSize.Fixed(colWidth),
                                         contentPadding = PaddingValues(end = trailingSnapPadding),
-                                        horizontalArrangement = Arrangement.spacedBy(0.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            items = topSongColumns,
-                                            key = { colIdx, col -> "artist_top_col_${colIdx}_${col.firstOrNull()?.videoId}" },
-                                            contentType = { _, _ -> "top_songs_col" }
-                                        ) { colIdx, columnTracks ->
-                                            Column(modifier = Modifier.width(colWidth)) {
-                                                columnTracks.forEach { track ->
-                                                    TrackListItem(
-                                                        track = track,
-                                                        trackNumber = null,
-                                                        isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                        showDivider = false,
-                                                        onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
-                                                        onToggleLike = onToggleLike,
-                                                        onToggleDownload = onToggleDownload,
-                                                        downloadProgress = downloadProgressMap[track.videoId],
-                                                        endPadding = if (topSongColumns.size > 1) 0.dp else 16.dp
-                                                    )
-                                                }
+                                        flingBehavior = topSongsSnapFling,
+                                        beyondViewportPageCount = 1,
+                                        key = { pageIdx ->
+                                            "artist_top_col_${pageIdx}_${topSongColumns.getOrNull(pageIdx)?.firstOrNull()?.videoId}"
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { pageIdx ->
+                                        val columnTracks = topSongColumns.getOrNull(pageIdx) ?: return@HorizontalPager
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            columnTracks.forEach { track ->
+                                                TrackListItem(
+                                                    track = track,
+                                                    trackNumber = null,
+                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                    showDivider = false,
+                                                    onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
+                                                    onToggleLike = onToggleLike,
+                                                    onToggleDownload = onToggleDownload,
+                                                    downloadProgress = downloadProgressMap[track.videoId],
+                                                    endPadding = if (hasMultiplePages) 0.dp else 16.dp
+                                                )
                                             }
                                         }
                                     }

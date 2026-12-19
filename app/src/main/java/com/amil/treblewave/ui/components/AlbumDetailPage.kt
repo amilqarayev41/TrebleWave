@@ -994,8 +994,10 @@ fun AlbumDetailPage(
                                 }
                             }
 
-                            // Action Row: (Shuffle)  [ Play ]  (Save / Edit) — Download lives in the top-right 3-dot menu
-                            if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null) || canEditPlaylist) {
+                            // Action Row:
+                            // - Albums:    (Shuffle)  [ Play ]  (Save)     — Download lives in 3-dot menu
+                            // - Playlists: (Shuffle)  [ Play ]  (Download) — Edit, Add song, Share, Delete live in 3-dot menu
+                            if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null)) {
                                 Spacer(modifier = Modifier.height(18.dp))
                                 Row(
                                     modifier = Modifier
@@ -1059,24 +1061,70 @@ fun AlbumDetailPage(
                                         }
                                     }
 
-                                    // Circular Liquid Glass Edit (pen) button on editable Playlists
-                                    if (canEditPlaylist) {
-                                        LiquidGlassCircleButton(
-                                            onClick = {
-                                                dismissSearchKeyboardAndFocus()
-                                                showRenameDialog = true
-                                            },
-                                            size = 48.dp,
-                                            contentColor = Color.White
-                                        ) {
-                                            Icon(
-                                                imageVector = MaterialSymbolsRounded.Edit,
-                                                contentDescription = "Edit playlist",
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                    if (isPlaylist) {
+                                        // Circled Liquid Glass Download button on Playlist screens (Edit & rest live in 3-dot menu)
+                                        if (tracks.isNotEmpty()) {
+                                            LiquidGlassCircleButton(
+                                                onClick = {
+                                                    dismissSearchKeyboardAndFocus()
+                                                    if (isAllDownloaded && onDeleteDownloadedCollection != null) {
+                                                        showDeleteDownloadsConfirmDialog = true
+                                                    } else {
+                                                        onDownloadAll(tracks)
+                                                    }
+                                                },
+                                                size = 48.dp,
+                                                selected = isAllDownloaded || isPartiallyDownloaded,
+                                                contentColor = Color.White
+                                            ) {
+                                                when {
+                                                    isBatchDownloading -> {
+                                                        CircularProgressIndicator(
+                                                            progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
+                                                            modifier = Modifier.size(20.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = Color.White,
+                                                            trackColor = Color.White.copy(alpha = 0.25f)
+                                                        )
+                                                    }
+                                                    isAllDownloaded -> {
+                                                        Icon(
+                                                            imageVector = MaterialSymbolsRounded.DownloadDone,
+                                                            contentDescription = strings.labelOffline,
+                                                            modifier = Modifier.size(21.dp)
+                                                        )
+                                                    }
+                                                    isPartiallyDownloaded -> {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            CircularProgressIndicator(
+                                                                progress = {
+                                                                    (downloadedTracksCount.toFloat() / totalTracksCount.toFloat())
+                                                                        .coerceIn(0.08f, 0.95f)
+                                                                },
+                                                                modifier = Modifier.size(28.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = Color.White,
+                                                                trackColor = Color.White.copy(alpha = 0.25f)
+                                                            )
+                                                            Icon(
+                                                                imageVector = MaterialSymbolsRounded.Download,
+                                                                contentDescription = strings.menuDownloadPlaylist,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    else -> {
+                                                        Icon(
+                                                            imageVector = MaterialSymbolsRounded.Download,
+                                                            contentDescription = strings.menuDownloadPlaylist,
+                                                            modifier = Modifier.size(21.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else if (onToggleSaveAlbum != null) {
-                                        // Circular Liquid Glass Save-to-Library button
+                                        // Circled Liquid Glass Save-to-Library button on Album screens
                                         LiquidGlassCircleButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
