@@ -941,12 +941,6 @@ class DownloadUtil(
             }
         }
 
-        private data class ChunkResult(
-            val bytesReceived: Long,
-            val totalLength: Long,
-            val reachedEndOfFile: Boolean
-        )
-
         private fun downloadSingleChunk(
             streamInfo: StreamInfo,
             chunkStart: Long,
@@ -1217,6 +1211,12 @@ class DownloadUtil(
             removeOfflineAudio(request.id)
         }
     }
+
+    private data class ChunkResult(
+        val bytesReceived: Long,
+        val totalLength: Long,
+        val reachedEndOfFile: Boolean
+    )
 
     private data class StagingMeta(
         val totalLength: Long,

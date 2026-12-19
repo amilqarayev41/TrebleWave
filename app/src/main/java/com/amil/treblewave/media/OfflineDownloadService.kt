@@ -37,7 +37,7 @@ class OfflineDownloadService : DownloadService(
             action == ACTION_ADD_DOWNLOAD ||
             action == ACTION_RESUME_DOWNLOADS ||
             action == ACTION_START_DOWNLOADS ||
-            action == ACTION_RESTART ||
+            action == ACTION_RESTART_DOWNLOADS ||
             intent.getBooleanExtra(KEY_FOREGROUND, false)
 
         if (shouldPromoteForeground) {
@@ -117,5 +117,7 @@ class OfflineDownloadService : DownloadService(
         private const val FOREGROUND_NOTIFICATION_ID = 2001
         private const val ACTION_START_DOWNLOADS =
             "androidx.media3.exoplayer.offline.downloadService.action.INIT"
+        private const val ACTION_RESTART_DOWNLOADS =
+            "androidx.media3.exoplayer.offline.downloadService.action.RESTART"
     }
 }
