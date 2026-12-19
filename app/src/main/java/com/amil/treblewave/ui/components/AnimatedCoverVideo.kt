@@ -47,7 +47,9 @@ fun AnimatedCoverVideo(
     hlsUrl: String,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    trackKey: String = hlsUrl
+    trackKey: String = hlsUrl,
+    internalFadeEnabled: Boolean = true,
+    onReadyChanged: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -269,9 +271,19 @@ fun AnimatedCoverVideo(
         hasValidSurfaceBounds &&
         isTransformApplied
 
+    LaunchedEffect(isReadyToReveal) {
+        onReadyChanged?.invoke(isReadyToReveal)
+    }
+
+    DisposableEffect(trackKey, hlsUrl) {
+        onDispose {
+            onReadyChanged?.invoke(false)
+        }
+    }
+
     val videoAlpha by animateFloatAsState(
         targetValue = if (isReadyToReveal) 1f else 0f,
-        animationSpec = tween(durationMillis = if (isReadyToReveal) 320 else 0),
+        animationSpec = tween(durationMillis = if (isReadyToReveal && internalFadeEnabled) 320 else 0),
         label = "animated_cover_fade"
     )
 

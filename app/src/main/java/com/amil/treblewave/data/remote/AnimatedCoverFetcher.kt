@@ -44,6 +44,17 @@ import kotlin.math.abs
  *   the same album. The exact requested edition (Original when un-tagged) is ALWAYS scanned first;
  *   other versions of that same album are checked only if the preferred edition has no motion art.
  */
+/**
+ * Resolved animated album cover stream with orientation and optional editorial backdrop color
+ * (parsed from the catalog's `previewFrame.bgColor`) so full-bleed tall motion art can melt
+ * seamlessly into the Now Playing controls backdrop.
+ */
+data class AnimatedCoverResult(
+    val url: String,
+    val isTall: Boolean,
+    val backgroundHex: String? = null
+)
+
 class AnimatedCoverFetcher(
     context: Context,
     private val okHttpClient: OkHttpClient
@@ -59,23 +70,51 @@ class AnimatedCoverFetcher(
     private data class CacheEntry(
         val squareUrl: String?,
         val tallUrl: String?,
+        val squareBgHex: String? = null,
+        val tallBgHex: String? = null,
         val cachedAtMs: Long
     ) {
         val hasArtwork: Boolean
             get() = squareUrl != null || tallUrl != null
 
-        fun selectUrl(preferTall: Boolean): String? {
+        fun selectResult(preferTall: Boolean): AnimatedCoverResult? {
             return if (preferTall) {
-                tallUrl ?: squareUrl
+                when {
+                    tallUrl != null -> AnimatedCoverResult(
+                        url = tallUrl,
+                        isTall = true,
+                        backgroundHex = tallBgHex ?: squareBgHex
+                    )
+                    squareUrl != null -> AnimatedCoverResult(
+                        url = squareUrl,
+                        isTall = false,
+                        backgroundHex = squareBgHex ?: tallBgHex
+                    )
+                    else -> null
+                }
             } else {
-                squareUrl ?: tallUrl
+                when {
+                    squareUrl != null -> AnimatedCoverResult(
+                        url = squareUrl,
+                        isTall = false,
+                        backgroundHex = squareBgHex ?: tallBgHex
+                    )
+                    tallUrl != null -> AnimatedCoverResult(
+                        url = tallUrl,
+                        isTall = true,
+                        backgroundHex = tallBgHex ?: squareBgHex
+                    )
+                    else -> null
+                }
             }
         }
     }
 
     private data class MotionArtwork(
         val squareUrl: String? = null,
-        val tallUrl: String? = null
+        val tallUrl: String? = null,
+        val squareBgHex: String? = null,
+        val tallBgHex: String? = null
     ) {
         val hasAny: Boolean
             get() = squareUrl != null || tallUrl != null
@@ -111,7 +150,12 @@ class AnimatedCoverFetcher(
     suspend fun fetchAnimatedCoverUrl(
         track: Track,
         preferTall: Boolean = false
-    ): String? = withContext(Dispatchers.IO) {
+    ): String? = fetchAnimatedCover(track, preferTall = preferTall)?.url
+
+    suspend fun fetchAnimatedCover(
+        track: Track,
+        preferTall: Boolean = false
+    ): AnimatedCoverResult? = withContext(Dispatchers.IO) {
         if (track.isLocalFile || track.isPodcastEpisode) return@withContext null
 
         val rawArtist = track.cleanArtist.takeUnless {
@@ -134,12 +178,12 @@ class AnimatedCoverFetcher(
             title = cleanTitle
         )
         val now = System.currentTimeMillis()
-        getValidCachedEntry(cacheKey, now)?.let { return@withContext it.selectUrl(preferTall) }
+        getValidCachedEntry(cacheKey, now)?.let { return@withContext it.selectResult(preferTall) }
 
         val mutex = inFlightLocks.computeIfAbsent(cacheKey) { Mutex() }
         mutex.withLock {
             getValidCachedEntry(cacheKey, System.currentTimeMillis())?.let {
-                return@withLock it.selectUrl(preferTall)
+                return@withLock it.selectResult(preferTall)
             }
 
             val resolved = runCatching {
@@ -156,6 +200,8 @@ class AnimatedCoverFetcher(
             val entry = CacheEntry(
                 squareUrl = resolved?.squareUrl,
                 tallUrl = resolved?.tallUrl,
+                squareBgHex = resolved?.squareBgHex,
+                tallBgHex = resolved?.tallBgHex,
                 cachedAtMs = System.currentTimeMillis()
             )
             synchronized(memoryCache) {
@@ -164,7 +210,7 @@ class AnimatedCoverFetcher(
             if (entry.hasArtwork) {
                 persistDiskCacheAsync()
             }
-            entry.selectUrl(preferTall)
+            entry.selectResult(preferTall)
         }
     }
 
@@ -197,9 +243,20 @@ class AnimatedCoverFetcher(
                         val square = obj["sq"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
                         val tall = obj["tl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
                         if (square == null && tall == null) continue
+                        val squareBg = obj["sbg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 6 }
+                        val tallBg = obj["tbg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 6 }
                         val ts = obj["t"]?.jsonPrimitive?.longOrNull ?: continue
                         if (now - ts <= POSITIVE_TTL_MS) {
-                            memoryCache.put(key, CacheEntry(squareUrl = square, tallUrl = tall, cachedAtMs = ts))
+                            memoryCache.put(
+                                key,
+                                CacheEntry(
+                                    squareUrl = square,
+                                    tallUrl = tall,
+                                    squareBgHex = squareBg,
+                                    tallBgHex = tallBg,
+                                    cachedAtMs = ts
+                                )
+                            )
                         }
                     }
                 }
@@ -220,6 +277,8 @@ class AnimatedCoverFetcher(
                                 put("k", k)
                                 v.squareUrl?.let { put("sq", it) }
                                 v.tallUrl?.let { put("tl", it) }
+                                v.squareBgHex?.let { put("sbg", it) }
+                                v.tallBgHex?.let { put("tbg", it) }
                                 put("t", v.cachedAtMs)
                             }
                         }
@@ -714,6 +773,8 @@ class AnimatedCoverFetcher(
 
         var squareUrl: String? = null
         var tallUrl: String? = null
+        var squareBgHex: String? = null
+        var tallBgHex: String? = null
         val unclassified = LinkedHashSet<String>()
 
         for (match in matches) {
@@ -728,13 +789,20 @@ class AnimatedCoverFetcher(
 
             val lastSquareKeyIdx = SQUARE_KEY_MARKERS.maxOf { marker -> lookbehind.lastIndexOf(marker) }
             val lastTallKeyIdx = TALL_KEY_MARKERS.maxOf { marker -> lookbehind.lastIndexOf(marker) }
+            val bgHex = BG_COLOR_HEX_REGEX.findAll(lookbehind).lastOrNull()?.groupValues?.getOrNull(1)
 
             when {
                 lastTallKeyIdx > lastSquareKeyIdx && lastTallKeyIdx >= 0 -> {
-                    if (tallUrl == null) tallUrl = url
+                    if (tallUrl == null) {
+                        tallUrl = url
+                        if (bgHex != null) tallBgHex = bgHex
+                    }
                 }
                 lastSquareKeyIdx > lastTallKeyIdx && lastSquareKeyIdx >= 0 -> {
-                    if (squareUrl == null) squareUrl = url
+                    if (squareUrl == null) {
+                        squareUrl = url
+                        if (bgHex != null) squareBgHex = bgHex
+                    }
                 }
                 else -> {
                     unclassified.add(url)
@@ -760,7 +828,12 @@ class AnimatedCoverFetcher(
         }
 
         if (squareUrl == null && tallUrl == null) return null
-        return MotionArtwork(squareUrl = squareUrl, tallUrl = tallUrl)
+        return MotionArtwork(
+            squareUrl = squareUrl,
+            tallUrl = tallUrl,
+            squareBgHex = squareBgHex,
+            tallBgHex = tallBgHex
+        )
     }
 
     /**
@@ -1029,7 +1102,7 @@ class AnimatedCoverFetcher(
     }
 
     companion object {
-        private const val CACHE_VERSION = 3
+        private const val CACHE_VERSION = 4
         private const val US_STOREFRONT = "us"
         private const val MAX_EDITION_CANDIDATES = 8
         private const val MAX_STOREFRONT_PAGE_FETCHES = 6
@@ -1046,6 +1119,7 @@ class AnimatedCoverFetcher(
             RegexOption.IGNORE_CASE
         )
         private val HLS_RESOLUTION_REGEX = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
+        private val BG_COLOR_HEX_REGEX = Regex(""""bgColor"\s*:\s*"([0-9a-fA-F]{6})"""")
         private val ALBUM_PAGE_URL_REGEX = Regex(
             """https://music\.apple\.com/[a-z]{2}/album/[a-z0-9\-_%]+/\d+""",
             RegexOption.IGNORE_CASE

@@ -1513,8 +1513,8 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
                 appContainer.appPreferences.setLyricsProvider(provider)
             },
             onFetchRelated = appContainer.musicRepository::fetchRelatedContent,
-            onFetchAnimatedCoverUrl = { track, preferTall ->
-                appContainer.animatedCoverFetcher.fetchAnimatedCoverUrl(track, preferTall = preferTall)
+            onFetchAnimatedCover = { track, preferTall ->
+                appContainer.animatedCoverFetcher.fetchAnimatedCover(track, preferTall = preferTall)
             },
             onPlayTrackFromRelated = { track, queue ->
                 appContainer.playerConnection.playTrack(track, queue)
