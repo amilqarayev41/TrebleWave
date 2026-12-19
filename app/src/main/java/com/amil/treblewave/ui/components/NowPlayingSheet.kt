@@ -217,12 +217,17 @@ internal fun CompactPlayingHeader(
     onOpenTrackMenu: (Rect?) -> Unit,
     onDragDownDelta: (Float) -> Unit,
     onDragDownRelease: (Float) -> Unit,
+    prevTrack: Track? = null,
+    nextTrack: Track? = null,
     renderOwnArtwork: Boolean = false,
     contentAlpha: Float = 1f,
     titleTranslationY: Float = 0f,
+    horizontalSwipePx: Float = 0f,
     hideTitleForMorph: Boolean = false
 ) {
     var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var textSlotWidthPx by remember { mutableFloatStateOf(220f) }
+    val pageW = textSlotWidthPx.coerceAtLeast(160f)
 
     Column(
         modifier = Modifier
@@ -275,46 +280,122 @@ internal fun CompactPlayingHeader(
                 Spacer(modifier = Modifier.size(44.dp))
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
+                    .onSizeChanged { if (it.width > 0) textSlotWidthPx = it.width.toFloat() }
+                    .clipToBounds()
                     .graphicsLayer {
                         translationY = titleTranslationY
                         alpha = if (hideTitleForMorph) 0f else 1f
-                    }
+                    },
+                contentAlignment = Alignment.CenterStart
             ) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.onBackdrop,
-                    maxLines = 1,
-                    softWrap = false,
+                if (horizontalSwipePx > 1f && prevTrack != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = horizontalSwipePx - pageW
+                                alpha = (horizontalSwipePx / pageW).coerceIn(0.35f, 1f)
+                            }
+                    ) {
+                        Text(
+                            text = prevTrack.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onBackdrop,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = prevTrack.cleanArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onBackdropVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .basicMarquee(
-                            iterations = Int.MAX_VALUE,
-                            initialDelayMillis = 1200,
-                            repeatDelayMillis = 2000,
-                            spacing = MarqueeSpacing(36.dp),
-                            velocity = 36.dp
+                        .graphicsLayer {
+                            translationX = horizontalSwipePx
+                            alpha = (1f - (kotlin.math.abs(horizontalSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
+                        }
+                ) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.onBackdrop,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (kotlin.math.abs(horizontalSwipePx) < 1f) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1200,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(36.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                    Text(
+                        text = track.cleanArtist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.onBackdropVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (kotlin.math.abs(horizontalSwipePx) < 1f) {
+                                    Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 1200,
+                                        repeatDelayMillis = 2000,
+                                        spacing = MarqueeSpacing(36.dp),
+                                        velocity = 36.dp
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
+
+                if (horizontalSwipePx < -1f && nextTrack != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = horizontalSwipePx + pageW
+                                alpha = (-horizontalSwipePx / pageW).coerceIn(0.35f, 1f)
+                            }
+                    ) {
+                        Text(
+                            text = nextTrack.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onBackdrop,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                )
-                Text(
-                    text = track.cleanArtist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.onBackdropVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .basicMarquee(
-                            iterations = Int.MAX_VALUE,
-                            initialDelayMillis = 1200,
-                            repeatDelayMillis = 2000,
-                            spacing = MarqueeSpacing(36.dp),
-                            velocity = 36.dp
+                        Text(
+                            text = nextTrack.cleanArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onBackdropVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                )
+                    }
+                }
             }
             IconButton(
                 onClick = { onOpenTrackMenu(menuAnchorBounds) },

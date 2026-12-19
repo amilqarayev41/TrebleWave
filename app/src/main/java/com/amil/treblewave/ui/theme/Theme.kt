@@ -1,15 +1,12 @@
 package com.amil.treblewave.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -704,9 +700,10 @@ private fun lightSchemeFor(mode: ThemeMode): ColorScheme = when (mode) {
  */
 val InterFontFamily = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_bold, FontWeight.Medium),
-    Font(R.font.inter_bold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold)
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold)
 )
 
 /**
@@ -833,36 +830,25 @@ val TrebleWaveShapes = Shapes(
 
 @Composable
 fun YtmClientTheme(
-    appearanceMode: AppAppearanceMode = AppAppearanceMode.SYSTEM,
-    themeMode: ThemeMode = ThemeMode.DYNAMIC_YOU,
+    @Suppress("UNUSED_PARAMETER") appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
+    @Suppress("UNUSED_PARAMETER") themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     content: @Composable () -> Unit
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val darkTheme = when (appearanceMode) {
-        AppAppearanceMode.SYSTEM -> systemDark
-        AppAppearanceMode.DARK -> true
-        AppAppearanceMode.LIGHT -> false
-    }
-    val context = LocalContext.current
-    val dynamicScheme = if (themeMode == ThemeMode.DYNAMIC_YOU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        null
-    }
-
-    val colorScheme = colorSchemeFor(
-        mode = themeMode,
-        darkTheme = darkTheme,
-        dynamicScheme = dynamicScheme
-    )
+    // App theme is permanently locked to Pure Black AMOLED (#000000).
+    val darkTheme = true
+    val colorScheme = darkSchemeFor(ThemeMode.PURE_BLACK)
     TrebleWaveColors.syncFromColorScheme(colorScheme)
 
     CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = TrebleWaveTypography,
-            shapes = TrebleWaveShapes,
-            content = content
-        )
+            shapes = TrebleWaveShapes
+        ) {
+            ProvideTextStyle(
+                value = TrebleWaveTypography.bodyLarge,
+                content = content
+            )
+        }
     }
 }

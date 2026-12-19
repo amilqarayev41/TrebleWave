@@ -38,13 +38,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -86,6 +87,8 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
+import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
@@ -154,6 +157,8 @@ fun ArtistDetailPage(
     var isBioTruncated by remember(artistPage?.artistId, artistPage?.description) {
         mutableStateOf(false)
     }
+    var showArtistMenu by remember(artistPage?.artistId) { mutableStateOf(false) }
+    var artistMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
 
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
@@ -259,11 +264,15 @@ fun ArtistDetailPage(
                 val topSongs = artistPage.topSongs
                 val albums = artistPage.albums
                 val singlesAndEps = artistPage.singlesAndEps
+                val featuredOn = artistPage.featuredOn
                 val bannerUrl = artistPage.bannerUrl
                     ?: topSongs.firstOrNull()?.thumbnailUrl
                 val formattedSubscribers = remember(artistPage.subscriberCountText) {
                     InnerTubeParser.formatSubscriberCount(artistPage.subscriberCountText)
                 }
+                val monthlyListenersText = artistPage.monthlyListenersText
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
 
                 val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
                 LazyColumn(
@@ -350,26 +359,17 @@ fun ArtistDetailPage(
                                 )
                             }
 
-                            formattedSubscribers?.let { subs ->
-                                Text(
-                                    text = subs,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                                )
-                            }
+                            if (topSongs.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(14.dp))
 
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            // Action Row: [Play] [Shuffle] (Radio)  <--->  [Subscribe / Subscribed]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (topSongs.isNotEmpty()) {
+                                // Action Row: [Play] [Shuffle] (both pill-shaped)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     val playInteraction = remember { MutableInteractionSource() }
                                     Button(
                                         onClick = { onPlayTopSongs(topSongs) },
@@ -381,6 +381,7 @@ fun ArtistDetailPage(
                                         ),
                                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
                                         modifier = Modifier
+                                            .weight(1f)
                                             .height(44.dp)
                                             .pressScale(playInteraction)
                                     ) {
@@ -389,7 +390,7 @@ fun ArtistDetailPage(
                                             contentDescription = null,
                                             modifier = Modifier.size(19.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = strings.actionPlay,
                                             style = MaterialTheme.typography.labelLarge.copy(
@@ -400,7 +401,7 @@ fun ArtistDetailPage(
                                         )
                                     }
 
-                                    com.amil.treblewave.ui.theme.LiquidGlassCircleButton(
+                                    LiquidGlassActionPillButton(
                                         onClick = {
                                             if (onShuffleTopSongs != null) {
                                                 onShuffleTopSongs(topSongs)
@@ -408,91 +409,24 @@ fun ArtistDetailPage(
                                                 onPlayTopSongs(topSongs.shuffled())
                                             }
                                         },
-                                        size = 44.dp,
-                                        contentColor = cs.onSurface
+                                        height = 44.dp,
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                                        contentColor = cs.onSurface,
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Shuffle,
-                                            contentDescription = strings.actionShuffle,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    com.amil.treblewave.ui.theme.LiquidGlassCircleButton(
-                                        onClick = {
-                                            val seed = topSongs.firstOrNull() ?: return@LiquidGlassCircleButton
-                                            if (onStartArtistRadio != null) {
-                                                onStartArtistRadio(seed)
-                                            } else {
-                                                onPlayTopSongs(topSongs)
-                                            }
-                                        },
-                                        size = 44.dp,
-                                        contentColor = cs.onSurface
-                                    ) {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Radio,
-                                            contentDescription = strings.menuStartRadio,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.weight(1f))
-
-                                if (onToggleSubscribe != null) {
-                                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
-                                        onClick = onToggleSubscribe,
-                                        height = 44.dp,
-                                        selected = isSubscribed,
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                        contentColor = if (isSubscribed) cs.primary else cs.onSurface
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
                                             contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (isSubscribed) strings.actionSubscribed else strings.actionSubscribe,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            text = strings.actionShuffle,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
                                             maxLines = 1,
                                             softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-
-                            artistPage.description?.takeIf { it.isNotBlank() }?.let { bio ->
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    Text(
-                                        text = bio,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = if (isBioExpanded) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        onTextLayout = { layoutResult ->
-                                            if (!isBioExpanded && layoutResult.hasVisualOverflow) {
-                                                isBioTruncated = true
-                                            }
-                                        },
-                                        modifier = Modifier.clickable {
-                                            if (isBioTruncated || isBioExpanded) {
-                                                isBioExpanded = !isBioExpanded
-                                            }
-                                        }
-                                    )
-                                    if (isBioTruncated || isBioExpanded || bio.length > 140) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = if (isBioExpanded) strings.actionShowLess else strings.actionShowMore,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = cs.primary,
-                                            modifier = Modifier
-                                                .clickable { isBioExpanded = !isBioExpanded }
-                                                .padding(vertical = 2.dp)
                                         )
                                     }
                                 }
@@ -626,12 +560,39 @@ fun ArtistDetailPage(
                         }
                     }
 
+                    if (featuredOn.isNotEmpty()) {
+                        item(key = "discography_featured_on_section", contentType = "carousel") {
+                            DiscographyCarouselSection(
+                                title = "Featured On",
+                                items = featuredOn,
+                                onAlbumClick = onAlbumClick
+                            )
+                        }
+                    }
+
                     if (artistPage.similarArtists.isNotEmpty()) {
                         item(key = "artist_fans_also_like_section", contentType = "carousel") {
                             SimilarArtistsCarouselSection(
                                 title = strings.artistFansAlsoLike,
                                 artists = artistPage.similarArtists,
                                 onArtistClick = { similar -> onArtistClick?.invoke(similar) }
+                            )
+                        }
+                    }
+
+                    val bioText = artistPage.description?.trim()?.takeIf { it.isNotEmpty() }
+                    if (bioText != null || monthlyListenersText != null || formattedSubscribers != null) {
+                        item(key = "artist_about_section", contentType = "about") {
+                            ArtistAboutSection(
+                                monthlyListenersText = monthlyListenersText,
+                                subscriberCountText = formattedSubscribers,
+                                description = bioText,
+                                isBioExpanded = isBioExpanded,
+                                isBioTruncated = isBioTruncated,
+                                onBioTruncated = { isBioTruncated = true },
+                                onToggleBioExpanded = { isBioExpanded = !isBioExpanded },
+                                showMoreLabel = strings.actionShowMore,
+                                showLessLabel = strings.actionShowLess
                             )
                         }
                     }
@@ -738,6 +699,7 @@ fun ArtistDetailPage(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(42.dp)
+                            .onGloballyPositioned { artistMenuAnchorBounds = it.boundsInWindow() }
                             .then(
                                 if (liquidGlass) {
                                     Modifier.liquidGlassPill(
@@ -760,14 +722,95 @@ fun ArtistDetailPage(
                                         )
                                 }
                             )
-                            .clickable { shareArtist() }
+                            .clickable { showArtistMenu = true }
                     ) {
                         Icon(
-                            imageVector = MaterialSymbolsRounded.Share,
-                            contentDescription = strings.menuShare,
+                            imageVector = MaterialSymbolsRounded.MoreVert,
+                            contentDescription = "More options",
                             tint = buttonIconTint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(21.dp)
                         )
+                        LiquidGlassAnchoredDropdownMenu(
+                            expanded = showArtistMenu,
+                            onDismissRequest = { showArtistMenu = false },
+                            anchorBoundsInWindow = artistMenuAnchorBounds,
+                            minWidth = 210.dp,
+                            maxWidth = 264.dp,
+                            maxHeight = 280.dp
+                        ) {
+                            val menuItemColor = if (isDarkTheme) Color.White else Color.Black
+                            if (artistPage.topSongs.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.menuStartRadio,
+                                            color = menuItemColor
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Radio,
+                                            contentDescription = null,
+                                            tint = menuItemColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showArtistMenu = false
+                                        val seed = artistPage.topSongs.firstOrNull()
+                                        if (seed != null) {
+                                            if (onStartArtistRadio != null) {
+                                                onStartArtistRadio(seed)
+                                            } else {
+                                                onPlayTopSongs(artistPage.topSongs)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            if (onToggleSubscribe != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isSubscribed) strings.actionSubscribed else strings.actionSubscribe,
+                                            color = menuItemColor
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
+                                            contentDescription = null,
+                                            tint = menuItemColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showArtistMenu = false
+                                        onToggleSubscribe()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = strings.menuShare,
+                                        color = menuItemColor
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Share,
+                                        contentDescription = null,
+                                        tint = menuItemColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showArtistMenu = false
+                                    shareArtist()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -781,6 +824,148 @@ fun ArtistDetailPage(
                 onClose = { fullDiscographyRequest = null },
                 onAlbumClick = onAlbumClick
             )
+        }
+    }
+}
+
+private val LEADING_STAT_COUNT_REGEX = Regex("""^\s*([0-9][0-9.,]*\s*[KMBkmb]?\+?)""")
+
+@Composable
+private fun ArtistAboutSection(
+    monthlyListenersText: String?,
+    subscriberCountText: String?,
+    description: String?,
+    isBioExpanded: Boolean,
+    isBioTruncated: Boolean,
+    onBioTruncated: () -> Unit,
+    onToggleBioExpanded: () -> Unit,
+    showMoreLabel: String,
+    showLessLabel: String
+) {
+    val cs = MaterialTheme.colorScheme
+    val monthlyValue = remember(monthlyListenersText) {
+        monthlyListenersText?.let { raw ->
+            LEADING_STAT_COUNT_REGEX.find(raw)?.groupValues?.getOrNull(1)?.trim() ?: raw
+        }
+    }
+    val subscribersValue = remember(subscriberCountText) {
+        subscriberCountText?.let { raw ->
+            LEADING_STAT_COUNT_REGEX.find(raw)?.groupValues?.getOrNull(1)?.trim() ?: raw
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 26.dp)
+    ) {
+        Text(
+            text = "About",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = cs.onSurface
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = cs.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (monthlyValue != null || subscribersValue != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        if (monthlyValue != null) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = monthlyValue,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Monthly listeners",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (subscribersValue != null) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = subscribersValue,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Subscribers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if ((monthlyValue != null || subscribersValue != null) && !description.isNullOrBlank()) {
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                }
+
+                if (!description.isNullOrBlank()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            maxLines = if (isBioExpanded) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layoutResult ->
+                                if (!isBioExpanded && layoutResult.hasVisualOverflow) {
+                                    onBioTruncated()
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                if (isBioTruncated || isBioExpanded || description.length > 160) {
+                                    onToggleBioExpanded()
+                                }
+                            }
+                        )
+                        if (isBioTruncated || isBioExpanded || description.length > 160) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isBioExpanded) showLessLabel else showMoreLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clickable(onClick = onToggleBioExpanded)
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

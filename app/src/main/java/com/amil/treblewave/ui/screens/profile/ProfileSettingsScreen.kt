@@ -50,16 +50,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,12 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.LocalAudioScanner
-import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.PlayNextOrder
-import com.amil.treblewave.data.preferences.ThemeMode
 import com.amil.treblewave.data.preferences.UserSettings
 import com.amil.treblewave.data.repository.StorageBreakdown
 import com.amil.treblewave.data.spotify.SpotifyAuthState
@@ -105,7 +98,6 @@ import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
-import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
@@ -130,7 +122,6 @@ private enum class SettingsPickerDialog {
     MOBILE_QUALITY,
     DOWNLOAD_QUALITY,
     PLAY_NEXT_ORDER,
-    THEME_MODE,
     NOW_PLAYING_BG_STYLE,
     APP_LANGUAGE
 }
@@ -310,43 +301,6 @@ fun ProfileSettingsScreen(
         AudioQuality.LOW -> strings.qualityLow
     }
 
-    fun localizedThemeLabel(mode: ThemeMode): String = if (isDarkProfile) {
-        when (mode) {
-            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
-            ThemeMode.PURE_BLACK -> strings.themePureBlack
-            ThemeMode.DARK_GREY -> strings.themeDarkGrey
-            else -> mode.label
-        }
-    } else {
-        when (mode) {
-            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYou
-            ThemeMode.PURE_BLACK -> "Crisp Monochrome"
-            ThemeMode.DARK_GREY -> "Neutral Light"
-            else -> mode.label
-        }
-    }
-
-    fun localizedThemeSubtitle(mode: ThemeMode): String = if (isDarkProfile) {
-        when (mode) {
-            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
-            ThemeMode.PURE_BLACK -> strings.themePureBlackSub
-            ThemeMode.DARK_GREY -> strings.themeDarkGreySub
-            else -> mode.subtitle
-        }
-    } else {
-        when (mode) {
-            ThemeMode.DYNAMIC_YOU -> strings.themeMaterialYouSub
-            ThemeMode.PURE_BLACK -> "Clean light surfaces with crisp high-contrast accents"
-            ThemeMode.DARK_GREY -> "Cool #F2F2F7 canvas with crisp white cards"
-            ThemeMode.MIDNIGHT_BLUE -> "Light ocean-tinted surfaces with crisp sapphire accents"
-            ThemeMode.DEEP_EMERALD -> "Light sage-tinted surfaces with fresh emerald accents"
-            ThemeMode.ROYAL_AMETHYST -> "Light lavender-tinted surfaces with royal violet accents"
-            ThemeMode.CRIMSON_VELVET -> "Light rose-tinted surfaces with refined crimson accents"
-            ThemeMode.AMBER_ESPRESSO -> "Warm cream-tinted surfaces with golden amber accents"
-            ThemeMode.NORD_FROST -> "Cool frost-tinted surfaces with Arctic blue accents"
-        }
-    }
-
     fun localizedBgStyleLabel(style: NowPlayingBackgroundStyle): String = when (style) {
         NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefault
         NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimple
@@ -355,12 +309,6 @@ fun ProfileSettingsScreen(
     fun localizedBgStyleSubtitle(style: NowPlayingBackgroundStyle): String = when (style) {
         NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefaultSub
         NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimpleSub
-    }
-
-    fun localizedAppearanceLabel(mode: AppAppearanceMode): String = when (mode) {
-        AppAppearanceMode.SYSTEM -> strings.appearanceSystem
-        AppAppearanceMode.DARK -> strings.appearanceDark
-        AppAppearanceMode.LIGHT -> strings.appearanceLight
     }
 
     // --- Picker Dialogs ---
@@ -418,21 +366,6 @@ fun ProfileSettingsScreen(
                 closeLabel = strings.actionClose,
                 onSelect = { order ->
                     appPreferences.setPlayNextOrder(order)
-                    activePickerDialog = null
-                },
-                onDismiss = { activePickerDialog = null }
-            )
-        }
-
-        SettingsPickerDialog.THEME_MODE -> {
-            ThemePickerModal(
-                title = strings.themeModeTitle,
-                selected = settings.themeMode,
-                labelProvider = ::localizedThemeLabel,
-                subtitleProvider = ::localizedThemeSubtitle,
-                closeLabel = strings.actionClose,
-                onSelect = { mode ->
-                    appPreferences.setThemeMode(mode)
                     activePickerDialog = null
                 },
                 onDismiss = { activePickerDialog = null }
@@ -598,7 +531,7 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Bedtime,
                             title = strings.sectionAppearance,
-                            subtitle = "App theme, dark/light mode, language, Now Playing, Liquid Glass, top bar blur",
+                            subtitle = "App language, Now Playing, Liquid Glass, top bar blur",
                             valueLabel = null,
                             onClick = { activeSettingsGroup = SettingsGroup.APPEARANCE_LANGUAGE }
                         )
@@ -710,57 +643,7 @@ fun ProfileSettingsScreen(
                 ) {
                     when (selectedGroup) {
                         SettingsGroup.APPEARANCE_LANGUAGE -> {
-                            SettingsSectionCard(title = "Theme & Language") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        SettingsIconBadge(icon = MaterialSymbolsRounded.Bedtime)
-                                        Text(
-                                            text = strings.appearanceModeTitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = cs.onSurface
-                                        )
-                                    }
-
-                                    val modes = AppAppearanceMode.entries
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        modes.forEachIndexed { index, mode ->
-                                            val isSelected = settings.appearanceMode == mode
-                                            SegmentedButton(
-                                                selected = isSelected,
-                                                onClick = { appPreferences.setAppearanceMode(mode) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = modes.size
-                                                ),
-                                                label = {
-                                                    Text(
-                                                        text = localizedAppearanceLabel(mode),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                SettingsRowDivider()
-                                SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.Bedtime,
-                                    title = strings.themeModeTitle,
-                                    subtitle = localizedThemeSubtitle(settings.themeMode),
-                                    valueLabel = localizedThemeLabel(settings.themeMode),
-                                    onClick = { activePickerDialog = SettingsPickerDialog.THEME_MODE }
-                                )
-                                SettingsRowDivider()
+                            SettingsSectionCard(title = "Language") {
                                 val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.Language,
@@ -1794,127 +1677,6 @@ private fun StorageStatRow(
             color = cs.onSurface
         )
     }
-}
-
-@Composable
-private fun ThemePickerModal(
-    title: String,
-    selected: ThemeMode,
-    labelProvider: (ThemeMode) -> String,
-    subtitleProvider: (ThemeMode) -> String,
-    closeLabel: String = "Close",
-    onSelect: (ThemeMode) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val isDarkTheme = LocalIsDarkTheme.current
-    val context = LocalContext.current
-    val dynamicScheme = remember(isDarkTheme, context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (isDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            null
-        }
-    }
-
-    OpaqueModalDialog(
-        title = title,
-        onDismissRequest = onDismiss,
-        content = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ThemeMode.entries.forEach { mode ->
-                    val isSelected = mode == selected
-                    val preview = TrebleWaveColors.previewFor(
-                        mode = mode,
-                        darkTheme = isDarkTheme,
-                        dynamicScheme = dynamicScheme
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                            .background(
-                                if (isSelected) cs.secondaryContainer else cs.surfaceContainer
-                            )
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) preview.accent else cs.outlineVariant.copy(alpha = 0.5f),
-                                shape = MaterialTheme.shapes.large
-                            )
-                            .clickable { onSelect(mode) }
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // 3-circle M3 tonal swatch preview (Background, SurfaceContainer, Primary)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy((-5).dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.background)
-                                    .border(1.dp, cs.outline.copy(alpha = 0.45f), CircleShape)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.surface)
-                                    .border(1.dp, cs.outline.copy(alpha = 0.45f), CircleShape)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(preview.accent)
-                                    .border(1.dp, cs.outline.copy(alpha = 0.55f), CircleShape)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = labelProvider(mode),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) cs.onSecondaryContainer else cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = subtitleProvider(mode),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isSelected) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isSelected) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Check,
-                                contentDescription = "Selected",
-                                tint = cs.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        actions = {
-            TextButton(onClick = onDismiss) {
-                Text(closeLabel, color = cs.primary)
-            }
-        }
-    )
 }
 
 @Composable

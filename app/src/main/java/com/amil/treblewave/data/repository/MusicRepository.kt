@@ -1609,41 +1609,176 @@ class MusicRepository(
                 root = response,
                 fallbackArtist = fallbackArtist
             )
-            val expandedTopSongs = if (
-                parsedPage.topSongs.size < 20 &&
-                !parsedPage.topSongsBrowseId.isNullOrBlank()
-            ) {
-                val extra = runCatchingCancellable {
-                    val songsResp = runCatchingCancellable {
-                        innerTubeClient.browse(
-                            browseId = parsedPage.topSongsBrowseId,
-                            params = parsedPage.topSongsParams,
-                            includeAuth = false
-                        )
-                    }.getOrElse {
-                        innerTubeClient.browse(
-                            browseId = parsedPage.topSongsBrowseId,
-                            params = parsedPage.topSongsParams,
-                            includeAuth = true
-                        )
+            val (expandedTopSongs, featuredOnReleases) = coroutineScope {
+                val topSongsDeferred = async {
+                    if (
+                        parsedPage.topSongs.size < 20 &&
+                        !parsedPage.topSongsBrowseId.isNullOrBlank()
+                    ) {
+                        val extra = runCatchingCancellable {
+                            val songsResp = runCatchingCancellable {
+                                innerTubeClient.browse(
+                                    browseId = parsedPage.topSongsBrowseId,
+                                    params = parsedPage.topSongsParams,
+                                    includeAuth = false
+                                )
+                            }.getOrElse {
+                                innerTubeClient.browse(
+                                    browseId = parsedPage.topSongsBrowseId,
+                                    params = parsedPage.topSongsParams,
+                                    includeAuth = true
+                                )
+                            }
+                            InnerTubeParser.extractAllResponsiveTrackItems(
+                                element = songsResp["contents"],
+                                fallbackArtist = parsedPage.name
+                            )
+                        }.getOrDefault(emptyList())
+                        (parsedPage.topSongs + extra)
+                            .distinctBy { it.videoId }
+                            .take(20)
+                    } else {
+                        parsedPage.topSongs.take(20)
                     }
-                    InnerTubeParser.extractAllResponsiveTrackItems(
-                        element = songsResp["contents"],
-                        fallbackArtist = parsedPage.name
+                }
+                val featuredOnDeferred = async {
+                    fetchArtistFeaturedOnReleases(
+                        artistId = artistId,
+                        artistPage = parsedPage
                     )
-                }.getOrDefault(emptyList())
-                (parsedPage.topSongs + extra)
-                    .distinctBy { it.videoId }
-                    .take(20)
-            } else {
-                parsedPage.topSongs.take(20)
+                }
+                topSongsDeferred.await() to featuredOnDeferred.await()
             }
             val mergedTopSongs = mergeWithLocalState(expandedTopSongs)
             if (mergedTopSongs.isNotEmpty()) {
                 upsertTracksPreservingTimestamps(mergedTopSongs)
             }
-            parsedPage.copy(topSongs = mergedTopSongs)
+            parsedPage.copy(
+                topSongs = mergedTopSongs,
+                featuredOn = featuredOnReleases
+            )
         }
+    }
+
+    /**
+     * Resolves albums, singles, and EPs by other artists that feature [artistPage] by querying
+     * YouTube Music's public catalog for featured songs and featured album/single releases,
+     * strictly excluding the artist's own discography.
+     */
+    private suspend fun fetchArtistFeaturedOnReleases(
+        artistId: String,
+        artistPage: ArtistPage
+    ): List<Playlist> {
+        val artistName = artistPage.name.trim()
+        if (artistName.isBlank() || artistName.equals("Artist", ignoreCase = true)) {
+            return emptyList()
+        }
+
+        fun normalizeKey(raw: String): String = raw
+            .lowercase()
+            .replace(Regex("""\(.*?\)|\[.*?\]"""), " ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+
+        val normalizedSelfId = artistId.removePrefix("MPLA")
+        val normSelfName = normalizeKey(artistName)
+        if (normSelfName.length < 2) return emptyList()
+
+        val artistMentionRegex = Regex(
+            pattern = """(?<![a-z0-9])${Regex.escape(normSelfName)}(?![a-z0-9])"""
+        )
+
+        fun mentionsArtist(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val simplified = raw.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
+            return artistMentionRegex.containsMatchIn(simplified)
+        }
+
+        val ownAlbumIds = (artistPage.albums + artistPage.singlesAndEps)
+            .mapTo(mutableSetOf()) { it.playlistId }
+        val ownAlbumTitles = (artistPage.albums + artistPage.singlesAndEps)
+            .map { normalizeKey(it.title) }
+            .filter { it.isNotEmpty() }
+            .toHashSet()
+
+        val (featuredSongs, featuredAlbums) = coroutineScope {
+            val songsDeferred = async {
+                runCatchingCancellable {
+                    val resp = innerTubeClient.search(
+                        query = "feat. $artistName",
+                        params = InnerTubeClient.SONGS_SEARCH_PARAMS,
+                        includeAuth = false
+                    )
+                    InnerTubeParser.parseSearchResults(resp).songs
+                }.getOrDefault(emptyList())
+            }
+            val albumsDeferred = async {
+                runCatchingCancellable {
+                    val resp = innerTubeClient.search(
+                        query = "feat. $artistName",
+                        params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
+                        includeAuth = false
+                    )
+                    InnerTubeParser.parseSearchResults(resp).albums
+                }.getOrDefault(emptyList())
+            }
+            songsDeferred.await() to albumsDeferred.await()
+        }
+
+        val collected = mutableListOf<Playlist>()
+        val seenIds = mutableSetOf<String>()
+        val seenTitles = mutableSetOf<String>()
+
+        fun tryAdd(candidate: Playlist) {
+            if (collected.size >= 16) return
+            val id = candidate.playlistId
+            if (!id.startsWith("MPREb_") && !id.startsWith("OLAK5uy_")) return
+            if (id in ownAlbumIds || !seenIds.add(id)) return
+            val titleKey = normalizeKey(candidate.title)
+            if (titleKey.isEmpty() || titleKey in ownAlbumTitles || !seenTitles.add(titleKey)) return
+            collected.add(candidate)
+        }
+
+        for (track in featuredSongs) {
+            val albumId = track.albumId?.takeIf {
+                it.startsWith("MPREb_") || it.startsWith("OLAK5uy_")
+            } ?: continue
+            val albumTitle = track.cleanAlbum?.takeIf { it.isNotBlank() } ?: continue
+            val artists = Track.splitArtistNames(track.artist)
+            val primaryArtist = artists.firstOrNull().orEmpty()
+            val primaryNorm = normalizeKey(primaryArtist)
+            if (primaryNorm == normSelfName) continue
+            if (track.artistId?.removePrefix("MPLA") == normalizedSelfId) continue
+
+            val creditedAsSecondary = artists.drop(1).any { normalizeKey(it) == normSelfName }
+            val mentionedInTitle = mentionsArtist(track.title)
+            if (!creditedAsSecondary && !mentionedInTitle) continue
+
+            tryAdd(
+                Playlist(
+                    playlistId = albumId,
+                    title = albumTitle,
+                    subtitle = primaryArtist.ifBlank { track.cleanArtist },
+                    thumbnailUrl = track.thumbnailUrl,
+                    isAlbum = true,
+                    isExplicit = track.isExplicit
+                )
+            )
+        }
+
+        for (album in featuredAlbums) {
+            val artistParts = Track.splitArtistNames(album.cleanArtistSubtitle)
+            val primaryNorm = artistParts.firstOrNull()?.let(::normalizeKey).orEmpty()
+            if (primaryNorm == normSelfName) continue
+
+            val creditedAsSecondary = artistParts.drop(1).any { normalizeKey(it) == normSelfName }
+            val mentionedInTitle = mentionsArtist(album.title)
+            if (!creditedAsSecondary && !mentionedInTitle) continue
+
+            tryAdd(album.copy(isAlbum = true))
+        }
+
+        return collected
     }
 
     /**

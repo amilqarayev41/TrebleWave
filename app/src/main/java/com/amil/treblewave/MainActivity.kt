@@ -61,8 +61,8 @@ class MainActivity : ComponentActivity() {
             window.navigationBarColor = Color.TRANSPARENT
         }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         requestNotificationPermissionIfNeeded()
 

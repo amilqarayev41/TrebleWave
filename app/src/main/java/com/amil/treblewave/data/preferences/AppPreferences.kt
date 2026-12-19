@@ -223,8 +223,8 @@ data class UserSettings(
     val totalCacheLimitMb: Int = 1024, // 256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1 (Unlimited)
     val audioCacheLimitMb: Int = 870,
     val imageCacheLimitMb: Int = 154,
-    val appearanceMode: AppAppearanceMode = AppAppearanceMode.SYSTEM,
-    val themeMode: ThemeMode = ThemeMode.DYNAMIC_YOU,
+    val appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
+    val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
     val dynamicNowPlayingColors: Boolean = true,
@@ -502,14 +502,8 @@ class AppPreferences(context: Context) {
             totalCacheLimitMb = totalCache,
             audioCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 15) / 100).coerceAtLeast(64),
-            appearanceMode = AppAppearanceMode.fromNameOrDefault(
-                prefs.getString(KEY_APPEARANCE_MODE, null),
-                AppAppearanceMode.SYSTEM
-            ),
-            themeMode = ThemeMode.fromNameOrDefault(
-                prefs.getString(KEY_THEME_MODE, null),
-                ThemeMode.DYNAMIC_YOU
-            ),
+            appearanceMode = AppAppearanceMode.DARK,
+            themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 prefs.getString(KEY_NOW_PLAYING_BG_STYLE, null),
                 NowPlayingBackgroundStyle.DEFAULT
@@ -544,6 +538,8 @@ class AppPreferences(context: Context) {
 
     private fun persistSettings(updated: UserSettings) {
         val enforced = updated.copy(
+            appearanceMode = AppAppearanceMode.DARK,
+            themeMode = ThemeMode.PURE_BLACK,
             dynamicNowPlayingColors = true,
             highResArtwork = true,
             eqPreampDb = 0f,
@@ -614,8 +610,10 @@ class AppPreferences(context: Context) {
     }
     fun setAudioCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
     fun setImageCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
-    fun setAppearanceMode(mode: AppAppearanceMode) = updateSettings { it.copy(appearanceMode = mode) }
-    fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
+    fun setAppearanceMode(@Suppress("UNUSED_PARAMETER") mode: AppAppearanceMode) =
+        updateSettings { it.copy(appearanceMode = AppAppearanceMode.DARK) }
+    fun setThemeMode(@Suppress("UNUSED_PARAMETER") mode: ThemeMode) =
+        updateSettings { it.copy(themeMode = ThemeMode.PURE_BLACK) }
     fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
         updateSettings { it.copy(nowPlayingBackgroundStyle = style) }
     fun setLyricsProvider(provider: LyricsProvider) =
@@ -826,14 +824,8 @@ class AppPreferences(context: Context) {
             totalCacheLimitMb = importedTotalCache,
             audioCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 15) / 100).coerceAtLeast(64),
-            appearanceMode = AppAppearanceMode.fromNameOrDefault(
-                settingsObj["appearanceMode"]?.jsonPrimitive?.contentOrNull,
-                current.appearanceMode
-            ),
-            themeMode = ThemeMode.fromNameOrDefault(
-                settingsObj["themeMode"]?.jsonPrimitive?.contentOrNull,
-                current.themeMode
-            ),
+            appearanceMode = AppAppearanceMode.DARK,
+            themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 settingsObj["nowPlayingBackgroundStyle"]?.jsonPrimitive?.contentOrNull,
                 current.nowPlayingBackgroundStyle

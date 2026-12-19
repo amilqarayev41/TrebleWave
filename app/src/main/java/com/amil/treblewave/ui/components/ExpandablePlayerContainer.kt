@@ -727,6 +727,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     var miniTextPageWidthPx by remember { mutableFloatStateOf(with(density) { 220.dp.toPx() }) }
     val latestMiniTextPageWidthPx by rememberUpdatedState(miniTextPageWidthPx.coerceAtLeast(160f))
     val artworkSwipeAnim = remember(track.videoId) { Animatable(0f) }
+    val compactHeaderSwipeAnim = remember(track.videoId) { Animatable(0f) }
     val prevTrack = remember(playerState.queue, playerState.currentQueueIndex) {
         playerState.queue.getOrNull(playerState.currentQueueIndex - 1)
     }
@@ -866,6 +867,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         (effectiveProgress / 0.38f).coerceIn(0f, 1f)
     )
     val subTabHeaderHeightPx = statusBarInsetTopPx + with(density) { 116.dp.toPx() }
+    val compactSongRowBottomPx = statusBarInsetTopPx + with(density) { 74.dp.toPx() }
+    val compactHeaderSwipePageWidthPx = (screenWidthPx - with(density) { 126.dp.toPx() }).coerceAtLeast(160f)
 
     // Strict axis-locked gesture detector in SCREEN coordinates (zero self-feedback while container moves!)
     // Also handles swipe-down from the CompactPlayingHeader when in Lyrics/Queue/Related and guarantees
@@ -893,6 +896,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             val startedOnPlayerTab = latestSelectedTab == NowPlayingTab.PLAYER
             val startedOnSubTabHeader = !startedCollapsed && !startedOnPlayerTab &&
                 startLocalPos.y <= subTabHeaderHeightPx
+            val startedOnCompactSongRow = !startedCollapsed && !startedOnPlayerTab &&
+                startLocalPos.y <= compactSongRowBottomPx
             // When expanded on Queue/Lyrics/Related outside the compact header, do not intercept vertical scrolling
             if (!startedCollapsed && !startedOnPlayerTab && !startedOnSubTabHeader) {
                 return@awaitEachGesture
@@ -909,6 +914,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
             var axis = UnifiedDragAxis.NONE
             var didSettleVertical = false
+            var didSettleHorizontal = false
             var totalDx = 0f
             var totalDy = 0f
             velocityTracker.resetTracking()
@@ -936,6 +942,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                 settlePlayerSheet(vy, startedFromCollapsed = startedCollapsed)
                             }
                             UnifiedDragAxis.HORIZONTAL -> {
+                                didSettleHorizontal = true
                                 if (startedCollapsed) {
                                     val vx = velocityTracker.calculateVelocity().x
                                     val pageW = latestMiniTextPageWidthPx
@@ -974,6 +981,47 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                         else -> {
                                             scope.launch {
                                                 miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
+                                        }
+                                    }
+                                } else if (startedOnCompactSongRow) {
+                                    val vx = velocityTracker.calculateVelocity().x
+                                    val pageW = compactHeaderSwipePageWidthPx
+                                    val offset = compactHeaderSwipeAnim.value
+                                    val triggerThreshold = pageW * 0.25f
+                                    val goNext = (offset < -triggerThreshold || (vx < -600f && offset < -18f)) && latestHasNext
+                                    val goPrev = (offset > triggerThreshold || (vx > 600f && offset > 18f)) && latestHasPrev
+                                    val goPrevRestart = (offset > triggerThreshold || (vx > 600f && offset > 18f)) && !latestHasPrev
+                                    when {
+                                        goNext -> {
+                                            scope.launch {
+                                                compactHeaderSwipeAnim.animateTo(
+                                                    targetValue = -pageW,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 135)
+                                                )
+                                                actions.onSkipNext()
+                                                compactHeaderSwipeAnim.snapTo(0f)
+                                            }
+                                        }
+                                        goPrev -> {
+                                            scope.launch {
+                                                compactHeaderSwipeAnim.animateTo(
+                                                    targetValue = pageW,
+                                                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 135)
+                                                )
+                                                actions.onSwipePrevious()
+                                                compactHeaderSwipeAnim.snapTo(0f)
+                                            }
+                                        }
+                                        goPrevRestart -> {
+                                            actions.onSwipePrevious()
+                                            scope.launch {
+                                                compactHeaderSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                                            }
+                                        }
+                                        else -> {
+                                            scope.launch {
+                                                compactHeaderSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
                                             }
                                         }
                                     }
@@ -1086,6 +1134,22 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                         change.consume()
                                         velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
                                     }
+                                    startedOnCompactSongRow && abs(totalDx) > abs(totalDy) -> {
+                                        axis = UnifiedDragAxis.HORIZONTAL
+                                        val pageW = compactHeaderSwipePageWidthPx
+                                        val resistance = when {
+                                            totalDx > 0f && !latestHasPrev -> 0.25f
+                                            totalDx < 0f && !latestHasNext -> 0.25f
+                                            else -> 1f
+                                        }
+                                        val initialVal = (totalDx * resistance).coerceIn(-pageW, pageW)
+                                        scope.launch {
+                                            compactHeaderSwipeAnim.stop()
+                                            compactHeaderSwipeAnim.snapTo(initialVal)
+                                        }
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, currentScreenPos)
+                                    }
                                     (startedOnPlayerTab || startedOnSubTabHeader) && abs(totalDy) >= abs(totalDx) -> {
                                         axis = UnifiedDragAxis.VERTICAL
                                         isVerticalDragActive = true
@@ -1119,6 +1183,16 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                     }
                                     val nextVal = (cur + screenDelta.x * resistance).coerceIn(-pageW, pageW)
                                     scope.launch { miniTextSwipeAnim.snapTo(nextVal) }
+                                } else if (startedOnCompactSongRow) {
+                                    val pageW = compactHeaderSwipePageWidthPx
+                                    val cur = compactHeaderSwipeAnim.value
+                                    val resistance = when {
+                                        (cur + screenDelta.x) > 0f && !latestHasPrev -> 0.25f
+                                        (cur + screenDelta.x) < 0f && !latestHasNext -> 0.25f
+                                        else -> 1f
+                                    }
+                                    val nextVal = (cur + screenDelta.x * resistance).coerceIn(-pageW, pageW)
+                                    scope.launch { compactHeaderSwipeAnim.snapTo(nextVal) }
                                 } else {
                                     val cur = artworkSwipeAnim.value
                                     val resistance = when {
@@ -1142,6 +1216,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     if (!didSettleVertical) {
                         val vy = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
                         settlePlayerSheet(vy, startedFromCollapsed = startedCollapsed)
+                    }
+                } else if (axis == UnifiedDragAxis.HORIZONTAL && !didSettleHorizontal) {
+                    scope.launch {
+                        when {
+                            startedCollapsed -> miniTextSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                            startedOnCompactSongRow -> compactHeaderSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                            else -> artworkSwipeAnim.animateTo(0f, TrebleMotion.spatialDefault(reducedMotion))
+                        }
                     }
                 }
             }
@@ -1392,6 +1474,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 ExpandedNowPlayingLayer(
                     state = ExpandedNowPlayingState(
                         track = track,
+                        prevTrack = prevTrack,
+                        nextTrack = nextTrack,
+                        compactHeaderSwipePx = if (effectiveProgress > 0.85f && selectedTab != NowPlayingTab.PLAYER) {
+                            compactHeaderSwipeAnim.value
+                        } else {
+                            0f
+                        },
                         playerState = playerState,
                         durationMs = durationMs,
                         effectiveProgress = effectiveProgress,
@@ -1516,6 +1605,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
 private class ExpandedNowPlayingState(
     val track: Track,
+    val prevTrack: Track?,
+    val nextTrack: Track?,
+    val compactHeaderSwipePx: Float,
     val playerState: PlayerUiState,
     val durationMs: Long,
     val effectiveProgress: Float,
@@ -2236,6 +2328,8 @@ private fun ExpandedNowPlayingLayer(
             ) {
                 CompactPlayingHeader(
                     track = track,
+                    prevTrack = state.prevTrack,
+                    nextTrack = state.nextTrack,
                     palette = npPalette,
                     onClickHeader = {
                         if (expandedControlsInteractive && subTabHeaderAlpha > 0.35f) {
@@ -2252,6 +2346,7 @@ private fun ExpandedNowPlayingLayer(
                     renderOwnArtwork = false,
                     contentAlpha = subTabHeaderAlpha * subTabDismissFade,
                     titleTranslationY = headerTitleSlidePx,
+                    horizontalSwipePx = state.compactHeaderSwipePx,
                     hideTitleForMorph = state.isMorphingPlayer
                 )
                 if (activeHeaderHasSwitcher) {
@@ -2486,7 +2581,7 @@ private fun NowPlayingLiveLyricsPreviewRow(
         Icon(
             imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
             contentDescription = "Open lyrics",
-            tint = palette.onBackdropVariant,
+            tint = if (palette.isDarkBackdrop) Color(0x80FFFFFF) else palette.onBackdropVariant,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -2578,19 +2673,26 @@ private fun PersistentPlaybackChrome(
                 onTapSeekMs = onSeekDirect,
                 enabled = interactive
             )
+            val timestampColor = if (palette.isDarkBackdrop) Color(0x80FFFFFF) else palette.onBackdropVariant
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = formatMillis(displayPositionMs),
-                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
-                    color = palette.onBackdropVariant
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Normal,
+                        shadow = subtleTextShadow
+                    ),
+                    color = timestampColor
                 )
                 Text(
                     text = formatMillis(durationMs),
-                    style = MaterialTheme.typography.labelMedium.copy(shadow = subtleTextShadow),
-                    color = palette.onBackdropVariant
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Normal,
+                        shadow = subtleTextShadow
+                    ),
+                    color = timestampColor
                 )
             }
         }
@@ -2810,8 +2912,8 @@ private fun TransportSideToggleButton(
     val reducedMotion = LocalReducedMotion.current
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val activeTint = cs.primary
-    val inactiveTint = palette.onBackdropVariant.copy(alpha = 0.65f)
+    val activeTint = if (palette.isDarkBackdrop) Color.White else cs.primary
+    val inactiveTint = if (palette.isDarkBackdrop) Color(0x80FFFFFF) else palette.onBackdropVariant
     val iconTint by animateColorAsState(
         targetValue = if (isActive) activeTint else inactiveTint,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),

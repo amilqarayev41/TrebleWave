@@ -1671,6 +1671,19 @@ object InnerTubeParser {
         val description = headerObj?.get("description")?.jsonObject?.get("runs")?.jsonArray
             ?.let(::joinRunsText)
 
+        val monthlyListenersText = headerObj?.get("monthlyListenerCount")?.jsonObject
+            ?.get("runs")?.jsonArray
+            ?.let(::joinRunsText)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: fallbackArtist?.subtitle
+                ?.trim()
+                ?.takeIf {
+                    it.contains("monthly", ignoreCase = true) ||
+                        it.contains("listener", ignoreCase = true) ||
+                        it.contains("audience", ignoreCase = true)
+                }
+
         val subRenderer = headerObj?.get("subscriptionButton")?.jsonObject
             ?.get("subscribeButtonRenderer")?.jsonObject
         val rawSubscriberText = (
@@ -1678,7 +1691,11 @@ object InnerTubeParser {
                 ?: subRenderer?.get("longSubscriberCountText")?.jsonObject?.get("runs")?.jsonArray
                 ?: subRenderer?.get("shortSubscriberCountText")?.jsonObject?.get("runs")?.jsonArray
             )?.let(::joinRunsText)
-            ?: fallbackArtist?.subtitle
+            ?: fallbackArtist?.subtitle?.takeIf {
+                !it.contains("monthly", ignoreCase = true) &&
+                    !it.contains("listener", ignoreCase = true) &&
+                    !it.contains("audience", ignoreCase = true)
+            }
         val subscriberCountText = formatSubscriberCount(rawSubscriberText)
 
         val bannerUrl = headerObj?.let(::extractBestThumbnailUrl)
@@ -1846,6 +1863,7 @@ object InnerTubeParser {
             artistId = artistId,
             name = name,
             description = description,
+            monthlyListenersText = monthlyListenersText,
             subscriberCountText = subscriberCountText,
             bannerUrl = bannerUrl,
             topSongs = topSongs,

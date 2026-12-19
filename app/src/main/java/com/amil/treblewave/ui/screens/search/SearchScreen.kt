@@ -1,6 +1,7 @@
 package com.amil.treblewave.ui.screens.search
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -93,6 +95,7 @@ import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
@@ -102,7 +105,6 @@ import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.horizontalEdgeFade
 import com.amil.treblewave.ui.theme.liquidGlassPill
-import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 
 private const val INITIAL_SECTION_LIMIT = 5
@@ -496,18 +498,6 @@ fun SearchScreen(
                                     }
                                 }
                             }
-                        }
-
-                        // 2. Live Autocomplete Search Suggestions while typing
-                        if (uiState.showSuggestions && uiState.suggestions.isNotEmpty() && uiState.query.isNotBlank()) {
-                            LiveSuggestionsPanel(
-                                suggestions = uiState.suggestions.take(6),
-                                onSuggestionClick = { suggestion ->
-                                    keyboardController?.hide()
-                                    viewModel.onSuggestionSelected(suggestion)
-                                },
-                                onFillClick = viewModel::onFillSuggestion
-                            )
                         }
                     }
                 }
@@ -1027,6 +1017,27 @@ fun SearchScreen(
                     ) {
                         floatingSearchHeader()
                     }
+
+                    // Live Autocomplete Search Suggestions floating below the search bar
+                    // with real optical Liquid Glass backdrop refraction matching playlist menus
+                    AnimatedVisibility(
+                        visible = uiState.showSuggestions && uiState.suggestions.isNotEmpty() && uiState.query.isNotBlank(),
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(110)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = searchBarClearanceDp)
+                    ) {
+                        LiveSuggestionsPanel(
+                            suggestions = uiState.suggestions.take(6),
+                            backdrop = searchBackdrop,
+                            onSuggestionClick = { suggestion ->
+                                keyboardController?.hide()
+                                viewModel.onSuggestionSelected(suggestion)
+                            },
+                            onFillClick = viewModel::onFillSuggestion
+                        )
+                    }
                 }
             }
         }
@@ -1036,30 +1047,42 @@ fun SearchScreen(
 @Composable
 private fun LiveSuggestionsPanel(
     suggestions: List<String>,
+    backdrop: LiquidGlassBackdropState,
     onSuggestionClick: (String) -> Unit,
-    onFillClick: (String) -> Unit
+    onFillClick: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val panelShape = RoundedCornerShape(20.dp)
-    Surface(
-        modifier = Modifier
+    Box(
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .shadow(
+                elevation = if (liquidGlass) (if (isDark) 16.dp else 10.dp) else 6.dp,
+                shape = panelShape,
+                clip = false,
+                ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+            )
             .then(
                 if (liquidGlass) {
-                    Modifier
-                        .clip(panelShape)
-                        .liquidGlassSheen(isDark = isDark, strength = 0.85f)
+                    Modifier.liquidGlassPill(
+                        shape = panelShape,
+                        fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                        isDark = isDark,
+                        backdrop = backdrop,
+                        cornerRadius = 20.dp,
+                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                    )
                 } else {
                     Modifier
+                        .clip(panelShape)
+                        .background(cs.surfaceContainerHigh)
                 }
-            ),
-        shape = panelShape,
-        color = if (liquidGlass) LiquidGlassStyle.menuFill(cs, isDark) else cs.surfaceContainer,
-        border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp) else null,
-        tonalElevation = if (liquidGlass) 0.dp else 2.dp
+            )
     ) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
             suggestions.forEachIndexed { index, suggestion ->
