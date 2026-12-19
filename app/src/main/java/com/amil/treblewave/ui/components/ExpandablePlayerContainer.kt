@@ -1350,7 +1350,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     trackVideoId = track.videoId,
                     animatedCover = tallEditorialCover,
                     isPlaying = playerState.isPlaying,
-                    backgroundStyle = config.backgroundStyle,
+                    useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
                     screenWidthPx = screenWidthPx,
                     screenHeightPx = screenHeightPx,
                     controlsTopPx = unifiedControlsTopPx,
@@ -3309,7 +3309,7 @@ private fun TallEditorialAnimatedCoverLayer(
     trackVideoId: String,
     animatedCover: AnimatedCoverResult,
     isPlaying: Boolean,
-    backgroundStyle: NowPlayingBackgroundStyle,
+    useSolidBlackBackdrop: Boolean,
     screenWidthPx: Float,
     screenHeightPx: Float,
     controlsTopPx: Float,
@@ -3333,8 +3333,8 @@ private fun TallEditorialAnimatedCoverLayer(
     val videoLowFadeFrac = lerpFloat(titleStartInVideoFrac, 1f, 0.78f)
 
     val titleStartInScreenFrac = (controlsTopPx / screenHeightPx.coerceAtLeast(1f)).coerceIn(0.38f, 0.62f)
-    val editorialTintColor = remember(animatedCover.backgroundHex, fallbackAmbientColor, backgroundStyle) {
-        if (backgroundStyle == NowPlayingBackgroundStyle.BLACK) {
+    val editorialTintColor = remember(animatedCover.backgroundHex, fallbackAmbientColor, useSolidBlackBackdrop) {
+        if (useSolidBlackBackdrop) {
             Color.Black
         } else {
             resolveEditorialBackdropColor(animatedCover.backgroundHex, fallbackAmbientColor)
