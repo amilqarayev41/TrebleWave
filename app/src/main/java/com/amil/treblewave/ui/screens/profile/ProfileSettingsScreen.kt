@@ -58,9 +58,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,8 +163,8 @@ fun ProfileSettingsScreen(
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var switchAccountMode by remember { mutableStateOf(false) }
-    var showEqualizerScreen by remember { mutableStateOf(false) }
-    var showSpotifyScreen by remember { mutableStateOf(false) }
+    var showEqualizerScreen by rememberSaveable { mutableStateOf(false) }
+    var showSpotifyScreen by rememberSaveable { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -190,7 +192,10 @@ fun ProfileSettingsScreen(
         }
     }
 
-    var activeSettingsGroup by remember { mutableStateOf<SettingsGroup?>(null) }
+    var activeSettingsGroupName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeSettingsGroup = activeSettingsGroupName?.let { savedName ->
+        SettingsGroup.entries.firstOrNull { it.name == savedName }
+    }
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
@@ -202,12 +207,14 @@ fun ProfileSettingsScreen(
             !showWebViewLogin &&
             !isNowPlayingExpanded
     ) {
-        activeSettingsGroup = null
+        activeSettingsGroupName = null
     }
 
+    var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
-        if (retapTrigger > 0) {
-            activeSettingsGroup = null
+        if (retapTrigger > lastHandledRetap) {
+            lastHandledRetap = retapTrigger
+            activeSettingsGroupName = null
             showEqualizerScreen = false
             showWebViewLogin = false
             showSpotifyScreen = false
@@ -533,7 +540,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionAppearance,
                             subtitle = "App language, Now Playing, Liquid Glass, top bar blur",
                             valueLabel = null,
-                            onClick = { activeSettingsGroup = SettingsGroup.APPEARANCE_LANGUAGE }
+                            onClick = { activeSettingsGroupName = SettingsGroup.APPEARANCE_LANGUAGE.name }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -541,7 +548,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionAudioPlayback,
                             subtitle = "Streaming quality, 10-band equalizer, gapless, normalization, Bluetooth",
                             valueLabel = null,
-                            onClick = { activeSettingsGroup = SettingsGroup.AUDIO_PLAYBACK }
+                            onClick = { activeSettingsGroupName = SettingsGroup.AUDIO_PLAYBACK.name }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -549,7 +556,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionDownloadsStorage,
                             subtitle = "Download quality, Wi-Fi only, cache limit, storage usage",
                             valueLabel = null,
-                            onClick = { activeSettingsGroup = SettingsGroup.DOWNLOADS_STORAGE }
+                            onClick = { activeSettingsGroupName = SettingsGroup.DOWNLOADS_STORAGE.name }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -557,7 +564,7 @@ fun ProfileSettingsScreen(
                             title = "Local Files",
                             subtitle = "Music folders, filter short clips under 30 seconds",
                             valueLabel = null,
-                            onClick = { activeSettingsGroup = SettingsGroup.LOCAL_FILES }
+                            onClick = { activeSettingsGroupName = SettingsGroup.LOCAL_FILES.name }
                         )
                         SettingsRowDivider()
                         val spotifySubtitle = when (val st = spotifyAuthState) {
@@ -581,7 +588,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionSystemIntegration,
                             subtitle = "Open supported links, check for updates & version info",
                             valueLabel = updateBadge,
-                            onClick = { activeSettingsGroup = SettingsGroup.SYSTEM_UPDATES }
+                            onClick = { activeSettingsGroupName = SettingsGroup.SYSTEM_UPDATES.name }
                         )
                     }
                 }
@@ -974,7 +981,7 @@ fun ProfileSettingsScreen(
                                         Modifier.clip(CircleShape)
                                     }
                                 )
-                                .clickable { activeSettingsGroup = null },
+                                .clickable { activeSettingsGroupName = null },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

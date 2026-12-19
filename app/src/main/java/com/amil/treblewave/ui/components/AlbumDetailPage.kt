@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -150,6 +151,13 @@ private fun formatPlaylistDuration(totalSeconds: Long): String? {
 val LocalEdgeToEdgePlaylistCover = androidx.compose.runtime.staticCompositionLocalOf { true }
 val LocalAnimatedCoverArtEnabled = androidx.compose.runtime.staticCompositionLocalOf { false }
 val LocalAnimatedCoverFetcher = androidx.compose.runtime.staticCompositionLocalOf<AnimatedCoverFetcher?> { null }
+
+class FloatingChromeScrimController {
+    var color by mutableStateOf(Color.Black)
+}
+
+val LocalFloatingChromeScrimController =
+    androidx.compose.runtime.staticCompositionLocalOf<FloatingChromeScrimController?> { null }
 
 /**
  * Extracts a rich, dark-adapted background color from a playlist or album cover so the cover art
@@ -616,14 +624,27 @@ fun AlbumDetailPage(
     val pageTopColor = animatedBackdropColor
     val pageMidColor = lerp(animatedBackdropColor, Color(0xFF0A0A0C), 0.34f)
     val pageBottomColor = lerp(animatedBackdropColor, Color(0xFF060608), 0.56f)
+    // Keep the top 52% solid pageTopColor so the hero cover's 100% bottom fade merges with zero seam
     val pageBackdropBrush = remember(pageTopColor, pageMidColor, pageBottomColor) {
         Brush.verticalGradient(
             colorStops = arrayOf(
                 0.0f to pageTopColor,
-                0.42f to pageMidColor,
+                0.52f to pageTopColor,
+                0.78f to pageMidColor,
                 1.0f to pageBottomColor
             )
         )
+    }
+    val bottomScrimController = LocalFloatingChromeScrimController.current
+    LaunchedEffect(bottomScrimController, pageBottomColor, albumPage != null) {
+        if (albumPage != null) {
+            bottomScrimController?.color = pageBottomColor
+        }
+    }
+    DisposableEffect(bottomScrimController) {
+        onDispose {
+            bottomScrimController?.color = Color.Black
+        }
     }
     val readablePageColorScheme = remember(cs, pageTopColor) {
         cs.copy(
@@ -809,23 +830,25 @@ fun AlbumDetailPage(
                                         )
                                     }
 
-                                    // Top subtle scrim for status bar & floating circular buttons
+                                    // Soft top status-bar scrim keeping clock, Wi-Fi, signal, battery & top buttons crisp over bright covers
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(112.dp)
+                                            .height(136.dp)
                                             .align(Alignment.TopCenter)
                                             .background(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
-                                                        0.0f to Color.Black.copy(alpha = 0.34f),
+                                                        0.0f to Color.Black.copy(alpha = 0.68f),
+                                                        0.34f to Color.Black.copy(alpha = 0.44f),
+                                                        0.68f to Color.Black.copy(alpha = 0.16f),
                                                         1.0f to Color.Transparent
                                                     )
                                                 )
                                             )
                                     )
 
-                                    // Bottom smooth gradient dissolving seamlessly into the artwork-matched page color
+                                    // Seamless multi-stop ease-out bottom dissolve to 100% pageTopColor (zero horizontal seam)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -833,36 +856,25 @@ fun AlbumDetailPage(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
                                                         0.0f to Color.Transparent,
-                                                        0.48f to Color.Transparent,
-                                                        0.74f to pageTopColor.copy(alpha = 0.72f),
-                                                        0.90f to pageTopColor.copy(alpha = 0.96f),
+                                                        0.44f to Color.Transparent,
+                                                        0.58f to pageTopColor.copy(alpha = 0.14f),
+                                                        0.70f to pageTopColor.copy(alpha = 0.36f),
+                                                        0.80f to pageTopColor.copy(alpha = 0.62f),
+                                                        0.89f to pageTopColor.copy(alpha = 0.84f),
+                                                        0.95f to pageTopColor.copy(alpha = 0.96f),
                                                         1.0f to pageTopColor
                                                     )
                                                 )
                                             )
                                     )
-
-                                    Text(
-                                        text = albumPage.title,
-                                        style = MaterialTheme.typography.displaySmall.copy(
-                                            fontSize = 31.sp,
-                                            lineHeight = 35.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
-                                    )
                                 }
+                                Spacer(modifier = Modifier.height(6.dp))
                             } else {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .statusBarsPadding()
-                                        .padding(top = 60.dp, start = 16.dp, end = 16.dp, bottom = 6.dp),
+                                        .padding(top = 60.dp, start = 16.dp, end = 16.dp, bottom = 14.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Surface(
@@ -902,71 +914,82 @@ fun AlbumDetailPage(
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(18.dp))
-                                    Text(
-                                        text = albumPage.title,
-                                        style = MaterialTheme.typography.headlineMedium.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
                                 }
                             }
 
-                            // Clickable artist subtitle line on Album screens
-                            if (!isPlaylist && cleanArtistHeader != null) {
+                            // Horizontally centered Album/Playlist title, artist, and metadata cleanly below the cover
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Text(
-                                    text = cleanArtistHeader,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                        cs.primary
-                                    } else {
-                                        cs.onSurface
-                                    },
-                                    maxLines = 1,
+                                    text = albumPage.title,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontSize = 27.sp,
+                                        lineHeight = 32.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                                        .then(
-                                            if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                                Modifier.clickable {
-                                                    dismissSearchKeyboardAndFocus()
-                                                    onArtistClick(
-                                                        ArtistItem(
-                                                            artistId = artistId,
-                                                            name = cleanArtistHeader
-                                                        )
-                                                    )
-                                                }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            }
 
-                            if (metadataLine.isNotEmpty() || (!isPlaylist && albumPage.isExplicit)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!isPlaylist && albumPage.isExplicit) {
-                                        ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
-                                    }
-                                    if (metadataLine.isNotEmpty()) {
-                                        Text(
-                                            text = metadataLine,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = cs.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                // Clickable centered artist subtitle line on Album screens
+                                if (!isPlaylist && cleanArtistHeader != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = cleanArtistHeader,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .then(
+                                                if (!artistId.isNullOrBlank() && onArtistClick != null) {
+                                                    Modifier.clickable {
+                                                        dismissSearchKeyboardAndFocus()
+                                                        onArtistClick(
+                                                            ArtistItem(
+                                                                artistId = artistId,
+                                                                name = cleanArtistHeader
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+
+                                if (metadataLine.isNotEmpty() || (!isPlaylist && albumPage.isExplicit)) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (!isPlaylist && albumPage.isExplicit) {
+                                            ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                                        }
+                                        if (metadataLine.isNotEmpty()) {
+                                            Text(
+                                                text = metadataLine,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.72f),
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1358,6 +1381,7 @@ fun AlbumDetailPage(
                                 TrackListItem(
                                     track = track,
                                     trackNumber = if (isPlaylist) null else index + 1,
+                                    showThumbnail = isPlaylist,
                                     isCurrentTrack = currentPlayingVideoId == track.videoId,
                                     showDivider = false,
                                     onTrackClick = { clicked ->

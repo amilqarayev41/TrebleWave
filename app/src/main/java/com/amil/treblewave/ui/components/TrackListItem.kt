@@ -131,19 +131,36 @@ fun TrackListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = endPadding, top = 8.dp, bottom = 8.dp),
+                .padding(
+                    start = 16.dp,
+                    end = endPadding,
+                    top = if (showThumbnail) 8.dp else 10.dp,
+                    bottom = if (showThumbnail) 8.dp else 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trackNumber != null) {
-                Text(
-                    text = trackNumber.toString(),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = if (isCurrentTrack) cs.primary else cs.onSurfaceVariant,
-                    modifier = Modifier.width(28.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier.width(28.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (!showThumbnail && isCurrentTrack) {
+                        AnimatedEqualizerBars(
+                            color = cs.primary,
+                            barWidth = 2.8.dp,
+                            maxHeight = 15.dp
+                        )
+                    } else {
+                        Text(
+                            text = trackNumber.toString(),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isCurrentTrack) cs.primary else cs.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(if (showThumbnail) 6.dp else 10.dp))
             }
 
             if (showThumbnail) {

@@ -60,6 +60,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -119,8 +120,10 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val homeListState = rememberLazyListState()
 
+    var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
-        if (retapTrigger > 0) {
+        if (retapTrigger > lastHandledRetap) {
+            lastHandledRetap = retapTrigger
             homeListState.animateScrollToItem(0)
         }
     }

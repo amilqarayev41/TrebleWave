@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -129,9 +130,11 @@ fun SearchScreen(
     val strings = LocalAppStrings.current
     val resultsListState = rememberLazyListState()
 
-    // Double-tapping the Search bottom nav button automatically focuses the search bar & shows keyboard
+    // Double-tapping the active Search bottom nav button automatically focuses the search bar & shows keyboard
+    var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
-        if (retapTrigger > 0) {
+        if (retapTrigger > lastHandledRetap) {
+            lastHandledRetap = retapTrigger
             kotlinx.coroutines.delay(60L)
             runCatching { searchFocusRequester.requestFocus() }
             keyboardController?.show()

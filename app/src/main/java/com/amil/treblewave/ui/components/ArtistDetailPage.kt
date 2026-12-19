@@ -306,27 +306,25 @@ fun ArtistDetailPage(
                                         )
                                 )
 
-                                // Top subtle scrim for status bar & floating circular buttons
+                                // Top status-bar scrim for legibility over bright artist banners
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(108.dp)
+                                        .height(132.dp)
                                         .align(Alignment.TopCenter)
                                         .background(
                                             Brush.verticalGradient(
                                                 colorStops = arrayOf(
-                                                    0.0f to if (isDarkTheme) {
-                                                        Color.Black.copy(alpha = 0.34f)
-                                                    } else {
-                                                        cs.background.copy(alpha = 0.42f)
-                                                    },
+                                                    0.0f to Color.Black.copy(alpha = 0.64f),
+                                                    0.36f to Color.Black.copy(alpha = 0.38f),
+                                                    0.70f to Color.Black.copy(alpha = 0.14f),
                                                     1.0f to Color.Transparent
                                                 )
                                             )
                                         )
                                 )
 
-                                // Smooth bottom gradient dissolving seamlessly into cs.background
+                                // Smooth multi-stop ease-out bottom dissolve seamlessly into cs.background
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -335,8 +333,10 @@ fun ArtistDetailPage(
                                                 colorStops = arrayOf(
                                                     0.0f to Color.Transparent,
                                                     0.42f to Color.Transparent,
-                                                    0.70f to cs.background.copy(alpha = 0.70f),
-                                                    0.88f to cs.background.copy(alpha = 0.96f),
+                                                    0.58f to cs.background.copy(alpha = 0.18f),
+                                                    0.72f to cs.background.copy(alpha = 0.48f),
+                                                    0.84f to cs.background.copy(alpha = 0.80f),
+                                                    0.94f to cs.background.copy(alpha = 0.96f),
                                                     1.0f to cs.background
                                                 )
                                             )
@@ -351,11 +351,13 @@ fun ArtistDetailPage(
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = cs.onBackground,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                                        .fillMaxWidth()
+                                        .align(Alignment.BottomCenter)
+                                        .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
                                 )
                             }
 

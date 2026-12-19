@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -114,12 +115,14 @@ import com.amil.treblewave.ui.components.ArtistOptionsBottomSheet
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
 import com.amil.treblewave.ui.components.EditPlaylistDetailsDialog
+import com.amil.treblewave.ui.components.FloatingChromeScrimController
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalAnimatedCoverArtEnabled
 import com.amil.treblewave.ui.components.LocalAnimatedCoverFetcher
 import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
+import com.amil.treblewave.ui.components.LocalFloatingChromeScrimController
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -641,6 +644,7 @@ fun YtmNavHost(
     val overlayMenuBackdrop = rememberLiquidGlassBackdropState()
     val modalBlurController = remember { ModalBlurController() }
     val menuOverlayState = remember { LiquidGlassMenuOverlayState() }
+    val floatingChromeScrimController = remember { FloatingChromeScrimController() }
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -648,6 +652,7 @@ fun YtmNavHost(
             LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
             LocalAnimatedCoverArtEnabled provides userSettings.animatedCoverArtEnabled,
             LocalAnimatedCoverFetcher provides appContainer.animatedCoverFetcher,
+            LocalFloatingChromeScrimController provides floatingChromeScrimController,
             LocalArtistDiscographyFetcher provides { browseId, params, artistName ->
                 appContainer.musicRepository.fetchArtistDiscography(
                     browseId = browseId,
@@ -1275,6 +1280,39 @@ fun YtmNavHost(
                             .background(Color.Black.copy(alpha = dimAlpha))
                     )
                 }
+
+                // Smooth vertical fade scrim behind the floating Mini-Player and Bottom Navigation Bar
+                // (zIndex 43) so scrolling list items dissolve cleanly instead of slicing through the
+                // gap between pills or peeking below the nav bar.
+                val animatedBottomScrimColor by animateColorAsState(
+                    targetValue = floatingChromeScrimController.color,
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 320),
+                    label = "floating_bottom_chrome_scrim_color"
+                )
+                val bottomChromeScrimHeightDp = floatingBottomInsetDp + 34.dp
+                val bottomChromeScrimBrush = remember(animatedBottomScrimColor) {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.24f to animatedBottomScrimColor.copy(alpha = 0.44f),
+                            0.50f to animatedBottomScrimColor.copy(alpha = 0.84f),
+                            0.74f to animatedBottomScrimColor.copy(alpha = 0.96f),
+                            1.0f to animatedBottomScrimColor
+                        )
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(43f)
+                        .fillMaxWidth()
+                        .height(bottomChromeScrimHeightDp)
+                        .graphicsLayer {
+                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
+                            alpha = (1f - navHideFrac).coerceIn(0f, 1f)
+                        }
+                        .background(bottomChromeScrimBrush)
+                )
 
                 // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): slides & fades out smoothly
                 // right from expansionProgress > 0f so light upward drags stay clean over the nav area.

@@ -300,8 +300,10 @@ fun LibraryScreen(
         }
     }
 
+    var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
-        if (retapTrigger > 0) {
+        if (retapTrigger > lastHandledRetap) {
+            lastHandledRetap = retapTrigger
             if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
                 localFilesListState.animateScrollToItem(0)
             } else if (uiState.isGridView) {
