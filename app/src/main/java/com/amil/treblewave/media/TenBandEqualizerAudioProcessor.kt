@@ -10,19 +10,17 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.tanh
 
 /**
  * Real-time 10-band ISO octave graphic equalizer implemented as a Media3 [AudioProcessor]
  * using Robert Bristow-Johnson 2nd-order peaking biquad IIR filters (`Q = 1.414`).
  *
- * Applies the user's manual preamp gain (`-24 dB` .. `+24 dB`, zero automatic headroom cut)
- * followed by the 10-band biquad stack and a smooth stereo-linked peak limiter to protect
- * against harsh digital clipping at extreme boosts.
+ * Pure manual gain architecture: applies only the user's manual preamp (`-24 dB` .. `+24 dB`)
+ * followed by the 10-band peaking biquad stack and direct PCM full-scale clamping — zero
+ * automatic preamp attenuation and zero envelope-following gain ducking.
  */
 @OptIn(UnstableApi::class)
 class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
@@ -68,12 +66,6 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
     private var x2: Array<DoubleArray> = emptyArray()
     private var y1: Array<DoubleArray> = emptyArray()
     private var y2: Array<DoubleArray> = emptyArray()
-    private var frameBuffer: DoubleArray = DoubleArray(2)
-
-    // Stereo-linked dynamic peak limiter state
-    private var limiterEnvelope: Double = 0.0
-    private var limiterAttackCoeff: Double = computeCoeff(LIMITER_ATTACK_SEC, 48_000)
-    private var limiterReleaseCoeff: Double = computeCoeff(LIMITER_RELEASE_SEC, 48_000)
 
     private var currentSampleRate: Int = 48_000
     private var currentChannelCount: Int = 2
@@ -115,17 +107,13 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         currentEncoding = inputAudioFormat.encoding
         currentSampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
         currentChannelCount = inputAudioFormat.channelCount.coerceIn(1, 8)
-        limiterAttackCoeff = computeCoeff(LIMITER_ATTACK_SEC, currentSampleRate)
-        limiterReleaseCoeff = computeCoeff(LIMITER_RELEASE_SEC, currentSampleRate)
         compiledFilters = compileFilters(desiredConfig.get(), currentSampleRate)
         allocateFilterStates(currentChannelCount)
-        limiterEnvelope = 0.0
         return inputAudioFormat
     }
 
     override fun onFlush() {
         allocateFilterStates(currentChannelCount)
-        limiterEnvelope = 0.0
     }
 
     override fun onReset() {
@@ -133,7 +121,6 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         x2 = emptyArray()
         y1 = emptyArray()
         y2 = emptyArray()
-        limiterEnvelope = 0.0
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -158,94 +145,63 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         }
 
         val channels = currentChannelCount
-        if (x1.size != channels || frameBuffer.size != channels) {
+        if (x1.size != channels) {
             allocateFilterStates(channels)
         }
 
         val bands = activeFilters.bands
         val preamp = activeFilters.preampLinear
         val isFloatPcm = currentEncoding == C.ENCODING_PCM_FLOAT
-        val bytesPerSample = if (isFloatPcm) 4 else 2
-        val bytesPerFrame = bytesPerSample * channels
-        val frameCount = remaining / bytesPerFrame
-        val attack = limiterAttackCoeff
-        val release = limiterReleaseCoeff
-        var env = limiterEnvelope
-        val buf = frameBuffer
+        val sampleCount = if (isFloatPcm) remaining / 4 else remaining / 2
+        var ch = 0
 
-        for (f in 0 until frameCount) {
-            var framePeak = 0.0
-
-            // 1. Run all active biquads per channel for this interleaved frame
-            for (ch in 0 until channels) {
-                var sample = if (isFloatPcm) {
-                    inputBuffer.float.toDouble() * preamp
-                } else {
-                    (inputBuffer.short.toDouble() / 32768.0) * preamp
-                }
-
-                val chX1 = x1[ch]
-                val chX2 = x2[ch]
-                val chY1 = y1[ch]
-                val chY2 = y2[ch]
-
-                for (b in 0 until BAND_COUNT) {
-                    val coeff = bands[b]
-                    if (!coeff.active) continue
-                    val x0 = sample
-                    val y0 = coeff.b0 * x0 +
-                        coeff.b1 * chX1[b] +
-                        coeff.b2 * chX2[b] -
-                        coeff.a1 * chY1[b] -
-                        coeff.a2 * chY2[b]
-
-                    chX2[b] = chX1[b]
-                    chX1[b] = x0
-                    chY2[b] = chY1[b]
-                    chY1[b] = if (y0.isFinite()) y0 else 0.0
-                    sample = chY1[b]
-                }
-
-                buf[ch] = sample
-                val mag = abs(sample)
-                if (mag > framePeak) framePeak = mag
-            }
-
-            // 2. Stereo-linked smooth peak limiter: unity gain below -1.1 dBFS, smooth soft-knee above
-            val coeff = if (framePeak > env) attack else release
-            env = coeff * env + (1.0 - coeff) * framePeak
-
-            val limiterGain = if (env > LIMITER_THRESHOLD) {
-                val excess = env - LIMITER_THRESHOLD
-                val compressedPeak = LIMITER_THRESHOLD + LIMITER_KNEE * tanh(excess / LIMITER_KNEE)
-                (compressedPeak / env).coerceIn(0.05, 1.0)
+        for (i in 0 until sampleCount) {
+            var sample = if (isFloatPcm) {
+                inputBuffer.float.toDouble() * preamp
             } else {
-                1.0
+                (inputBuffer.short.toDouble() / 32768.0) * preamp
             }
 
-            // 3. Apply shared gain & write interleaved frame with transparent safety ceiling
-            for (ch in 0 until channels) {
-                var out = buf[ch] * limiterGain
-                val absOut = abs(out)
-                if (absOut > SAFETY_THRESHOLD) {
-                    val sign = if (out >= 0.0) 1.0 else -1.0
-                    out = sign * (SAFETY_THRESHOLD + SAFETY_HEADROOM * tanh((absOut - SAFETY_THRESHOLD) / SAFETY_HEADROOM))
-                }
-                if (isFloatPcm) {
-                    outputBuffer.putFloat(out.toFloat().coerceIn(-1f, 1f))
-                } else {
-                    val outInt = (out * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    outputBuffer.putShort(outInt.toShort())
-                }
+            val chX1 = x1[ch]
+            val chX2 = x2[ch]
+            val chY1 = y1[ch]
+            val chY2 = y2[ch]
+
+            for (b in 0 until BAND_COUNT) {
+                val coeff = bands[b]
+                if (!coeff.active) continue
+                val x0 = sample
+                val y0 = coeff.b0 * x0 +
+                    coeff.b1 * chX1[b] +
+                    coeff.b2 * chX2[b] -
+                    coeff.a1 * chY1[b] -
+                    coeff.a2 * chY2[b]
+
+                chX2[b] = chX1[b]
+                chX1[b] = x0
+                chY2[b] = chY1[b]
+                chY1[b] = if (y0.isFinite()) y0 else 0.0
+                sample = chY1[b]
             }
+
+            // Direct full-scale PCM clamp (zero automatic gain reduction or envelope ducking)
+            if (isFloatPcm) {
+                outputBuffer.putFloat(sample.coerceIn(-1.0, 1.0).toFloat())
+            } else {
+                val outInt = (sample.coerceIn(-1.0, 1.0) * 32767.0)
+                    .roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                outputBuffer.putShort(outInt.toShort())
+            }
+
+            ch++
+            if (ch >= channels) ch = 0
         }
 
-        // Preserve any trailing partial-frame bytes cleanly (should be 0 for standard PCM)
         while (inputBuffer.hasRemaining()) {
             outputBuffer.put(inputBuffer.get())
         }
 
-        limiterEnvelope = if (env.isFinite()) max(0.0, env) else 0.0
         outputBuffer.flip()
     }
 
@@ -255,7 +211,6 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         x2 = Array(safeChannels) { DoubleArray(BAND_COUNT) }
         y1 = Array(safeChannels) { DoubleArray(BAND_COUNT) }
         y2 = Array(safeChannels) { DoubleArray(BAND_COUNT) }
-        frameBuffer = DoubleArray(safeChannels)
     }
 
     private fun compileFilters(config: FilterConfig, sampleRate: Int): CompiledFilters {
@@ -318,18 +273,6 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         const val MIN_PREAMP_DB = -24f
         const val MAX_PREAMP_DB = 24f
         private const val DEFAULT_Q = 1.41421356 // 1-octave Q for ISO 10-band graphic EQ
-
-        private const val LIMITER_THRESHOLD = 0.88   // -1.1 dBFS
-        private const val LIMITER_KNEE = 0.105       // Smooth ceiling ~0.985 (-0.13 dBFS)
-        private const val LIMITER_ATTACK_SEC = 0.0004
-        private const val LIMITER_RELEASE_SEC = 0.140
-        private const val SAFETY_THRESHOLD = 0.97
-        private const val SAFETY_HEADROOM = 0.029
-
-        private fun computeCoeff(timeSec: Double, sampleRate: Int): Double {
-            val sr = sampleRate.coerceAtLeast(8_000).toDouble()
-            return exp(-1.0 / (timeSec * sr))
-        }
 
         val BAND_FREQUENCIES_HZ = floatArrayOf(
             31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
