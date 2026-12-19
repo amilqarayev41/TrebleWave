@@ -171,6 +171,10 @@ class AnimatedCoverFetcher(
 
         ensureDiskCacheLoaded()
 
+        val albumBrowseKey = track.albumId
+            ?.takeIf { it.startsWith("MPREb_") || it.startsWith("OLAK5uy_") }
+            ?.let { "albId:$it" }
+
         val cacheKey = buildCacheKey(
             artist = primaryArtist.ifBlank { fullArtist },
             album = cleanAlbum,
@@ -178,11 +182,22 @@ class AnimatedCoverFetcher(
             title = cleanTitle
         )
         val now = System.currentTimeMillis()
+        albumBrowseKey?.let { key ->
+            getValidCachedEntry(key, now)?.takeIf { it.hasArtwork }?.let {
+                return@withContext it.selectResult(preferTall)
+            }
+        }
         getValidCachedEntry(cacheKey, now)?.let { return@withContext it.selectResult(preferTall) }
 
-        val mutex = inFlightLocks.computeIfAbsent(cacheKey) { Mutex() }
+        val mutex = inFlightLocks.computeIfAbsent(albumBrowseKey ?: cacheKey) { Mutex() }
         mutex.withLock {
-            getValidCachedEntry(cacheKey, System.currentTimeMillis())?.let {
+            val lockedNow = System.currentTimeMillis()
+            albumBrowseKey?.let { key ->
+                getValidCachedEntry(key, lockedNow)?.takeIf { it.hasArtwork }?.let {
+                    return@withLock it.selectResult(preferTall)
+                }
+            }
+            getValidCachedEntry(cacheKey, lockedNow)?.let {
                 return@withLock it.selectResult(preferTall)
             }
 
@@ -190,6 +205,7 @@ class AnimatedCoverFetcher(
                 resolveMotionArtwork(
                     primaryArtist = primaryArtist,
                     fullArtist = fullArtist,
+                    rawArtist = rawArtist,
                     rawAlbum = rawAlbum,
                     album = cleanAlbum,
                     requestedEdition = requestedEdition,
@@ -206,6 +222,9 @@ class AnimatedCoverFetcher(
             )
             synchronized(memoryCache) {
                 memoryCache.put(cacheKey, entry)
+                if (entry.hasArtwork && albumBrowseKey != null) {
+                    memoryCache.put(albumBrowseKey, entry)
+                }
             }
             if (entry.hasArtwork) {
                 persistDiskCacheAsync()
@@ -298,12 +317,13 @@ class AnimatedCoverFetcher(
     private fun resolveMotionArtwork(
         primaryArtist: String,
         fullArtist: String,
+        rawArtist: String,
         rawAlbum: String,
         album: String,
         requestedEdition: EditionKind,
         title: String
     ): MotionArtwork? {
-        val artistAliases = buildArtistAliases(primaryArtist, fullArtist)
+        val artistAliases = buildArtistAliases(primaryArtist, fullArtist, rawArtist)
         val normArtistAliases = artistAliases.map(::normalizeToken).filter { it.isNotBlank() }.distinct()
         val normAlbum = normalizeToken(album)
         val normTitle = normalizeToken(title)
@@ -320,25 +340,13 @@ class AnimatedCoverFetcher(
         val visitedUrls = HashSet<String>()
         var totalPageFetches = 0
 
-        for (storefront in storefronts) {
-            if (totalPageFetches >= MAX_TOTAL_PAGE_FETCHES) break
-
-            val candidates = collectAlbumCandidates(
-                storefront = storefront,
-                artistAliases = artistAliases,
-                normArtistAliases = normArtistAliases,
-                rawAlbum = rawAlbum,
-                album = album,
-                normAlbum = normAlbum,
-                requestedEdition = requestedEdition,
-                title = title,
-                normTitle = normTitle
-            )
-            if (candidates.isEmpty()) continue
-
-            // Lock sibling discovery to the canonical album name we actually matched.
-            val lockedNormAlbum = normAlbum.ifBlank { candidates.first().normalizedAlbumName }
-
+        fun scanCandidatesForStorefront(
+            storefront: String,
+            candidates: List<AlbumCandidate>,
+            lockedNormAlbum: String,
+            edition: EditionKind
+        ): MotionArtwork? {
+            if (candidates.isEmpty()) return null
             val queue = ArrayDeque<String>()
             val queuedAlbumIds = HashSet<String>()
             for (cand in candidates.take(MAX_EDITION_CANDIDATES)) {
@@ -377,10 +385,7 @@ class AnimatedCoverFetcher(
                     }
                 }
 
-                // Many catalog searches return a "cleaned" edition whose HTML links directly to
-                // explicit / deluxe / expanded / anniversary sibling editions of the SAME album.
-                // Priority: enqueue exact-base siblings at the front (e.g. cleaned -> explicit),
-                // and edition-suffixed siblings at the back so Original editions are always tried first.
+                // Follow sibling versions of the SAME album (e.g. cleaned -> explicit / deluxe / expanded).
                 val siblingLinks = extractSiblingEditionUrls(
                     html = html,
                     currentUrl = pageUrl,
@@ -389,11 +394,74 @@ class AnimatedCoverFetcher(
                 for ((siblingUrl, isExactBaseSlug) in siblingLinks) {
                     val siblingId = extractAlbumId(siblingUrl) ?: continue
                     if (queuedAlbumIds.add(siblingId) && !visitedUrls.contains(siblingUrl)) {
-                        if (isExactBaseSlug && requestedEdition == EditionKind.STANDARD) {
+                        if (isExactBaseSlug && edition == EditionKind.STANDARD) {
                             queue.addFirst(siblingUrl)
                         } else {
                             queue.addLast(siblingUrl)
                         }
+                    }
+                }
+            }
+            return null
+        }
+
+        // Pre-release singles (e.g. "Broski" from "Not Now I'm Busy") often arrive from YouTube Music
+        // with `album == title` (or `... - Single`) where the single release has no animated artwork
+        // but the parent studio album does.
+        val isLikelyPreReleaseSingle = normAlbum.isNotBlank() &&
+            normTitle.isNotBlank() &&
+            (normAlbum == normTitle || isSingleAlbumTag(rawAlbum))
+
+        for (storefront in storefronts) {
+            if (totalPageFetches >= MAX_TOTAL_PAGE_FETCHES) break
+
+            val candidates = collectAlbumCandidates(
+                storefront = storefront,
+                artistAliases = artistAliases,
+                normArtistAliases = normArtistAliases,
+                rawAlbum = rawAlbum,
+                album = album,
+                normAlbum = normAlbum,
+                requestedEdition = requestedEdition,
+                title = title,
+                normTitle = normTitle,
+                requireFullStudioAlbum = false
+            )
+            if (candidates.isNotEmpty()) {
+                val lockedNormAlbum = normAlbum.ifBlank { candidates.first().normalizedAlbumName }
+                scanCandidatesForStorefront(
+                    storefront = storefront,
+                    candidates = candidates,
+                    lockedNormAlbum = lockedNormAlbum,
+                    edition = requestedEdition
+                )?.let { return it }
+            }
+
+            // If this track had a self-titled / single album tag (e.g. "Broski") and the single
+            // had no animated artwork, promote to the track's parent studio album (e.g. "Not Now I'm Busy")
+            // verified strictly by track title + artist + non-compilation full studio album (>= 4 tracks).
+            if (isLikelyPreReleaseSingle && totalPageFetches < MAX_TOTAL_PAGE_FETCHES) {
+                val parentCandidates = collectAlbumCandidates(
+                    storefront = storefront,
+                    artistAliases = artistAliases,
+                    normArtistAliases = normArtistAliases,
+                    rawAlbum = "",
+                    album = "",
+                    normAlbum = "",
+                    requestedEdition = EditionKind.STANDARD,
+                    title = title,
+                    normTitle = normTitle,
+                    requireFullStudioAlbum = true
+                )
+                if (parentCandidates.isNotEmpty()) {
+                    val parentNormAlbum = parentCandidates.first().normalizedAlbumName
+                    if (parentNormAlbum.isNotBlank() && parentNormAlbum != normAlbum) {
+                        scanCandidatesForStorefront(
+                            storefront = storefront,
+                            candidates = parentCandidates,
+                            lockedNormAlbum = parentNormAlbum,
+                            edition = EditionKind.STANDARD
+                        )?.let { return it }
                     }
                 }
             }
@@ -410,7 +478,8 @@ class AnimatedCoverFetcher(
         normAlbum: String,
         requestedEdition: EditionKind,
         title: String,
-        normTitle: String
+        normTitle: String,
+        requireFullStudioAlbum: Boolean
     ): List<AlbumCandidate> {
         val byAlbumId = LinkedHashMap<String, AlbumCandidate>()
         val matchedArtistIds = LinkedHashSet<Long>()
@@ -440,7 +509,8 @@ class AnimatedCoverFetcher(
                         normAlbumFilter = normAlbum,
                         normTrackTarget = "",
                         requestedEdition = requestedEdition,
-                        allowSpecialKeywords = allowSpecialKeywords
+                        allowSpecialKeywords = allowSpecialKeywords,
+                        requireFullStudioAlbum = requireFullStudioAlbum
                     )
                 )
                 if (byAlbumId.size >= 4) break
@@ -455,14 +525,16 @@ class AnimatedCoverFetcher(
                         normAlbumFilter = normAlbum,
                         normTrackTarget = "",
                         requestedEdition = requestedEdition,
-                        allowSpecialKeywords = allowSpecialKeywords
+                        allowSpecialKeywords = allowSpecialKeywords,
+                        requireFullStudioAlbum = requireFullStudioAlbum
                     )
                 )
             }
         }
 
         // 2. Track search:
-        //    - When album metadata is absent: discover the track's true studio album/single.
+        //    - When album metadata is absent (or promoting a pre-release single): discover the
+        //      track's true full studio album first (preferring full studio albums over - Single).
         //    - When album metadata IS present: ONLY runs if we still haven't found an album match
         //      or artistId, and STILL enforces strict normAlbumFilter so unrelated albums (like
         //      Greatest Hits / Curtain Call 2 / sequels) can NEVER leak into candidates.
@@ -487,7 +559,8 @@ class AnimatedCoverFetcher(
                         normAlbumFilter = normAlbum,
                         normTrackTarget = normTitle,
                         requestedEdition = requestedEdition,
-                        allowSpecialKeywords = allowSpecialKeywords
+                        allowSpecialKeywords = allowSpecialKeywords,
+                        requireFullStudioAlbum = requireFullStudioAlbum
                     )
                 )
                 if (byAlbumId.isNotEmpty()) break
@@ -511,25 +584,23 @@ class AnimatedCoverFetcher(
             chosenAlbum
         }
 
-        // 3. Expand ALL versions of THAT exact album via artist catalog lookup:
-        //    Catalog search often surfaces only the "cleaned" version of explicit albums (or even
-        //    a sequel like "SAVAGE MODE II" ahead of "Savage Mode"). Looking up the matched
-        //    artistId returns every Explicit, Original, Deluxe, Expanded, and Anniversary edition
-        //    of the artist's discography, which we filter strictly to `lockedAlbum`.
-        val topArtistId = matchedArtistIds.firstOrNull()
-        if (topArtistId != null && lockedAlbum.isNotBlank()) {
-            val expanded = lookupArtistAlbumEditions(
-                artistId = topArtistId,
-                storefront = storefront,
-                normArtistAliases = normArtistAliases,
-                lockedNormAlbum = lockedAlbum,
-                requestedEdition = requestedEdition,
-                allowSpecialKeywords = allowSpecialKeywords
-            )
-            for (item in expanded) {
-                val existing = byAlbumId[item.albumId]
-                if (existing == null || item.score > existing.score) {
-                    byAlbumId[item.albumId] = item
+        // 3. Expand ALL versions of THAT exact album via artist catalog lookup (up to top 2
+        //    matched artistIds so collab tracks still find the album artist's discography):
+        if (matchedArtistIds.isNotEmpty() && lockedAlbum.isNotBlank()) {
+            for (artistId in matchedArtistIds.take(2)) {
+                val expanded = lookupArtistAlbumEditions(
+                    artistId = artistId,
+                    storefront = storefront,
+                    normArtistAliases = normArtistAliases,
+                    lockedNormAlbum = lockedAlbum,
+                    requestedEdition = requestedEdition,
+                    allowSpecialKeywords = allowSpecialKeywords
+                )
+                for (item in expanded) {
+                    val existing = byAlbumId[item.albumId]
+                    if (existing == null || item.score > existing.score) {
+                        byAlbumId[item.albumId] = item
+                    }
                 }
             }
         }
@@ -545,16 +616,18 @@ class AnimatedCoverFetcher(
         normAlbumFilter: String,
         normTrackTarget: String,
         requestedEdition: EditionKind,
-        allowSpecialKeywords: Set<String>
+        allowSpecialKeywords: Set<String>,
+        requireFullStudioAlbum: Boolean
     ): SearchOutcome {
         if (term.isBlank()) return SearchOutcome(emptyList(), emptySet())
+        val limit = if (entity == "song") 15 else 10
         val url = "https://itunes.apple.com/search" +
             "?term=${Uri.encode(term)}" +
             "&media=music" +
             "&entity=$entity" +
             "&country=$storefront" +
             "&explicit=Yes" +
-            "&limit=10"
+            "&limit=$limit"
         val body = executeJsonGet(url) ?: return SearchOutcome(emptyList(), emptySet())
 
         return runCatching {
@@ -582,7 +655,8 @@ class AnimatedCoverFetcher(
                     normAlbumFilter = normAlbumFilter,
                     normTrackTarget = normTrackTarget,
                     requestedEdition = requestedEdition,
-                    allowSpecialKeywords = allowSpecialKeywords
+                    allowSpecialKeywords = allowSpecialKeywords,
+                    requireFullStudioAlbum = requireFullStudioAlbum
                 )?.let { candidates.add(it) }
             }
             SearchOutcome(candidates, artistIds)
@@ -622,7 +696,8 @@ class AnimatedCoverFetcher(
                     normAlbumFilter = lockedNormAlbum,
                     normTrackTarget = "",
                     requestedEdition = requestedEdition,
-                    allowSpecialKeywords = allowSpecialKeywords
+                    allowSpecialKeywords = allowSpecialKeywords,
+                    requireFullStudioAlbum = false
                 )
             }
         }.getOrDefault(emptyList())
@@ -635,7 +710,8 @@ class AnimatedCoverFetcher(
         normAlbumFilter: String,
         normTrackTarget: String,
         requestedEdition: EditionKind,
-        allowSpecialKeywords: Set<String>
+        allowSpecialKeywords: Set<String>,
+        requireFullStudioAlbum: Boolean
     ): AlbumCandidate? {
         val rawViewUrl = obj["collectionViewUrl"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.startsWith("https://") }
@@ -646,6 +722,8 @@ class AnimatedCoverFetcher(
         val rawCollection = obj["collectionName"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val rawTrack = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val lowerCollection = rawCollection.lowercase(Locale.US)
+        val trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0
+        val isSingleOrEp = isSingleAlbumTag(rawCollection) || trackCount in 1..3
 
         // Reject knockoffs (karaoke/tribute/instrumental/lofi) and, when no explicit album was
         // requested, reject compilations/greatest-hits/soundtracks so studio tracks don't resolve
@@ -656,6 +734,9 @@ class AnimatedCoverFetcher(
         if (normAlbumFilter.isBlank() &&
             COMPILATION_KEYWORDS.any { kw -> kw !in allowSpecialKeywords && lowerCollection.contains(kw) }
         ) {
+            return null
+        }
+        if (requireFullStudioAlbum && isSingleOrEp) {
             return null
         }
 
@@ -674,6 +755,18 @@ class AnimatedCoverFetcher(
 
         val candidateEdition = extractEditionKind(rawCollection)
         var score = artistScore + targetScore
+
+        // When discovering a song's album without an explicit album tag, strongly prefer its
+        // full parent studio album (e.g. "Not Now I'm Busy", 17 tracks) over pre-release "- Single"
+        // releases (e.g. "Broski - Single", 1 track) so every track from an album resolves the
+        // same album artwork consistently.
+        if (normAlbumFilter.isBlank() && entity == "song") {
+            score += when {
+                !isSingleOrEp && trackCount >= 4 -> 60
+                !isSingleOrEp -> 35
+                else -> -20
+            }
+        }
 
         // Always try the exact requested edition FIRST (Original/Standard first when un-tagged,
         // or Deluxe/Expanded/Anniversary first when explicitly requested). Other versions of the
@@ -980,7 +1073,11 @@ class AnimatedCoverFetcher(
         return ARTIST_ALIAS_GROUPS.firstOrNull { group -> norm in group }?.first() ?: norm
     }
 
-    private fun buildArtistAliases(primaryArtist: String, fullArtist: String): List<String> {
+    private fun buildArtistAliases(
+        primaryArtist: String,
+        fullArtist: String,
+        rawArtist: String
+    ): List<String> {
         val ordered = LinkedHashSet<String>()
         val seenNorm = HashSet<String>()
         fun addUnique(value: String) {
@@ -1004,8 +1101,22 @@ class AnimatedCoverFetcher(
                 }
             }
         }
+        // Also include secondary credited artists (e.g. "YoungBoy Never Broke Again & Joyner Lucas")
+        // so collab tracks on an album still match the primary album artist's catalog.
+        val splitArtists = cleanArtistFull(rawArtist)
+            .split(ARTIST_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        for (artistPart in splitArtists) {
+            addUnique(artistPart)
+        }
         addUnique(fullArtist)
         return ordered.toList()
+    }
+
+    private fun isSingleAlbumTag(rawAlbum: String): Boolean {
+        if (rawAlbum.isBlank()) return false
+        return SINGLE_OR_EP_SUFFIX_REGEX.containsMatchIn(rawAlbum.trim())
     }
 
     private fun extractEditionKind(rawAlbum: String): EditionKind {
@@ -1102,7 +1213,7 @@ class AnimatedCoverFetcher(
     }
 
     companion object {
-        private const val CACHE_VERSION = 4
+        private const val CACHE_VERSION = 5
         private const val US_STOREFRONT = "us"
         private const val MAX_EDITION_CANDIDATES = 8
         private const val MAX_STOREFRONT_PAGE_FETCHES = 6
@@ -1148,6 +1259,10 @@ class AnimatedCoverFetcher(
         private val DELUXE_TAG_REGEX = Regex("""\b(super\s+)?deluxe\b""", RegexOption.IGNORE_CASE)
         private val OTHER_EDITION_TAG_REGEX = Regex(
             """\b(special|collector'?s?|platinum|legacy|tour|complete|bonus\s+track)\s*(edition|version)?\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SINGLE_OR_EP_SUFFIX_REGEX = Regex(
+            """(?:\s*[-–—]\s*(?:single|ep)|\((?:single|ep)\)|\[(?:single|ep)\])\s*$""",
             RegexOption.IGNORE_CASE
         )
 
