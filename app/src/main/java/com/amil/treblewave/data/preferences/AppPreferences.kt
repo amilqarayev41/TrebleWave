@@ -524,7 +524,7 @@ class AppPreferences(context: Context) {
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
                 ?: TenBandEqPreset.FLAT.presetName,
             eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
-            eqPreampDb = 0f,
+            eqPreampDb = prefs.getFloat(KEY_EQ_PREAMP_DB, 0f).coerceIn(-24f, 24f),
             hideShortLocalAudio = prefs.getBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, false),
             localAudioDirectories = loadLocalAudioDirectories()
         )
@@ -542,7 +542,7 @@ class AppPreferences(context: Context) {
             themeMode = ThemeMode.PURE_BLACK,
             dynamicNowPlayingColors = true,
             highResArtwork = true,
-            eqPreampDb = 0f,
+            eqPreampDb = updated.eqPreampDb.coerceIn(-24f, 24f),
             localAudioDirectories = updated.localAudioDirectories
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
@@ -577,7 +577,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
             .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
-            .putFloat(KEY_EQ_PREAMP_DB, 0f)
+            .putFloat(KEY_EQ_PREAMP_DB, enforced.eqPreampDb)
             .putBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, enforced.hideShortLocalAudio)
             .putString(KEY_LOCAL_AUDIO_DIRECTORIES, enforced.localAudioDirectories.joinToString("\n"))
             .apply()
@@ -686,7 +686,7 @@ class AppPreferences(context: Context) {
     }
 
     fun setEqPreampDb(preampDb: Float) = updateSettings {
-        it.copy(eqPreampDb = preampDb.coerceIn(-6f, 6f))
+        it.copy(eqPreampDb = preampDb.coerceIn(-24f, 24f))
     }
 
     fun resetEqualizerToFlat() = updateSettings {
@@ -858,7 +858,8 @@ class AppPreferences(context: Context) {
             eqPresetName = settingsObj["eqPresetName"]?.jsonPrimitive?.contentOrNull
                 ?: current.eqPresetName,
             eqBandGainsDb = importedBands,
-            eqPreampDb = 0f,
+            eqPreampDb = (settingsObj["eqPreampDb"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: current.eqPreampDb)
+                .coerceIn(-24f, 24f),
             hideShortLocalAudio = settingsObj["hideShortLocalAudio"]?.jsonPrimitive?.booleanOrNull
                 ?: current.hideShortLocalAudio,
             localAudioDirectories = importedLocalDirs

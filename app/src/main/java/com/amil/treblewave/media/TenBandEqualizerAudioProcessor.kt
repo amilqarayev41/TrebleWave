@@ -20,9 +20,9 @@ import kotlin.math.tanh
  * Real-time 10-band ISO octave graphic equalizer implemented as a Media3 [AudioProcessor]
  * using Robert Bristow-Johnson 2nd-order peaking biquad IIR filters (`Q = 1.414`).
  *
- * Uses gentle perceptual loudness-preserving gain trim combined with a smooth stereo-linked
- * dynamic peak limiter so boosting bands sounds punchy without collapsing overall volume,
- * cutting bands preserves perceived loudness, and high boosts never clip or distort.
+ * Applies the user's manual preamp gain (`-24 dB` .. `+24 dB`, zero automatic headroom cut)
+ * followed by the 10-band biquad stack and a smooth stereo-linked peak limiter to protect
+ * against harsh digital clipping at extreme boosts.
  */
 @OptIn(UnstableApi::class)
 class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
@@ -87,33 +87,13 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         val normalizedBands = List(BAND_COUNT) { idx ->
             (bandGainsDb.getOrNull(idx) ?: 0f).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
-        val anyBandNonZero = normalizedBands.any { abs(it) >= 0.05f }
-
-        // Perceptual loudness-preserving trim:
-        // Instead of attenuating the entire track by -peakBoostDb (which makes boosting one band
-        // drop overall volume dramatically), compensate softly using the loudness-weighted mean
-        // across all 10 bands, and let the smooth stereo-linked peak limiter protect transients.
-        val weightedMeanDb = if (enabled && anyBandNonZero) {
-            var sum = 0.0
-            for (i in 0 until BAND_COUNT) {
-                sum += normalizedBands[i].toDouble() * BAND_LOUDNESS_WEIGHTS[i]
-            }
-            sum
-        } else {
-            0.0
-        }
-        val perceptualTrimDb = if (enabled && anyBandNonZero) {
-            (-weightedMeanDb * 0.50).coerceIn(-3.0, 2.5)
-        } else {
-            0.0
-        }
+        // Pure manual preamp (-24 dB .. +24 dB) with zero automatic headroom attenuation.
         val manualPreampDb = if (enabled) {
             preampDb.toDouble().coerceIn(MIN_PREAMP_DB.toDouble(), MAX_PREAMP_DB.toDouble())
         } else {
             0.0
         }
-        val totalPreampDb = (perceptualTrimDb + manualPreampDb).coerceIn(-9.0, 6.0)
-        val preampLinear = 10.0.pow(totalPreampDb / 20.0)
+        val preampLinear = 10.0.pow(manualPreampDb / 20.0)
 
         val newConfig = FilterConfig(
             enabled = enabled,
@@ -335,14 +315,9 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         const val BAND_COUNT = 10
         const val MIN_GAIN_DB = -12f
         const val MAX_GAIN_DB = 12f
-        const val MIN_PREAMP_DB = -6f
-        const val MAX_PREAMP_DB = 6f
+        const val MIN_PREAMP_DB = -24f
+        const val MAX_PREAMP_DB = 24f
         private const val DEFAULT_Q = 1.41421356 // 1-octave Q for ISO 10-band graphic EQ
-
-        // Perceptual loudness weights emphasizing vocal/midrange energy (125 Hz - 4 kHz)
-        private val BAND_LOUDNESS_WEIGHTS = doubleArrayOf(
-            0.06, 0.09, 0.11, 0.13, 0.15, 0.15, 0.12, 0.09, 0.06, 0.04
-        )
 
         private const val LIMITER_THRESHOLD = 0.88   // -1.1 dBFS
         private const val LIMITER_KNEE = 0.105       // Smooth ceiling ~0.985 (-0.13 dBFS)

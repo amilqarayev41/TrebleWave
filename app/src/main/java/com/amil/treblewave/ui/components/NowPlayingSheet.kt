@@ -1106,6 +1106,7 @@ private data class QueueRowEntry(
 @Composable
 internal fun UpNextQueuePanel(
     queue: List<Track>,
+    queueItemIds: List<Long> = emptyList(),
     currentQueueIndex: Int,
     palette: NowPlayingPalette,
     onClearQueue: () -> Unit,
@@ -1202,15 +1203,21 @@ internal fun UpNextQueuePanel(
         }
     }
 
-    // Build stable keys per occurrence of a videoId so swapping two rows mid-drag
-    // never changes a row's composable key or cancels its active pointerInput gesture.
-    val queueEntries = remember(queue) {
+    // Use each queue slot's immutable unique instanceId as its stable composable key so:
+    // 1. Swiping/removing one duplicate never shifts keys onto the surviving original copy.
+    // 2. Dragging/reordering rows mid-gesture never cancels active pointerInput gestures.
+    val queueEntries = remember(queue, queueItemIds) {
         val counts = mutableMapOf<String, Int>()
-        queue.map { track ->
+        queue.mapIndexed { idx, track ->
+            val instId = queueItemIds.getOrNull(idx)
             val occ = (counts[track.videoId] ?: 0) + 1
             counts[track.videoId] = occ
             QueueRowEntry(
-                stableKey = "queue_item_${track.videoId}_$occ",
+                stableKey = if (instId != null) {
+                    "queue_inst_$instId"
+                } else {
+                    "queue_item_${track.videoId}_$occ"
+                },
                 track = track
             )
         }

@@ -909,7 +909,10 @@ fun ApplyLiquidGlassWindowBlur(
                 window.attributes = lp
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isStatusBarContrastEnforced = false
+                @Suppress("DEPRECATION")
+                run {
+                    window.isStatusBarContrastEnforced = false
+                }
                 window.isNavigationBarContrastEnforced = false
             }
             @Suppress("DEPRECATION")

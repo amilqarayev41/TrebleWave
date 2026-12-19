@@ -280,6 +280,105 @@ fun EqualizerScreen(
                     }
                 }
             }
+
+            // 5. Manual Preamp Slider (-24 dB .. +24 dB)
+            val preampDb = settings.eqPreampDb.coerceIn(
+                TenBandEqualizerAudioProcessor.MIN_PREAMP_DB,
+                TenBandEqualizerAudioProcessor.MAX_PREAMP_DB
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (enabled) 1f else 0.55f),
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.equalizerPreampLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurface
+                        )
+                        val preampLabel = when {
+                            preampDb > 0.05f -> String.format(Locale.US, "+%.1f dB", preampDb)
+                            preampDb < -0.05f -> String.format(Locale.US, "%.1f dB", preampDb)
+                            else -> "0.0 dB"
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (enabled && kotlin.math.abs(preampDb) > 0.05f) {
+                                cs.primaryContainer
+                            } else {
+                                cs.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = enabled && kotlin.math.abs(preampDb) > 0.05f) {
+                                    appPreferences.setEqPreampDb(0f)
+                                }
+                        ) {
+                            Text(
+                                text = preampLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (enabled && kotlin.math.abs(preampDb) > 0.05f) {
+                                    cs.onPrimaryContainer
+                                } else {
+                                    cs.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Slider(
+                        value = preampDb,
+                        onValueChange = { raw ->
+                            val snapped = (raw * 2f).roundToInt() / 2f
+                            appPreferences.setEqPreampDb(
+                                if (kotlin.math.abs(snapped) < 0.25f) 0f else snapped
+                            )
+                        },
+                        valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB,
+                        enabled = enabled,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "-24 dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = "0 dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = "+24 dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         // Progressive Blur Top App Bar overlay (ramps from 0 at scroll 0 so Enable Equalizer stays sharp)

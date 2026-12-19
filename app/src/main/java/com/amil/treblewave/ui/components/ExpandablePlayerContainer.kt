@@ -2253,6 +2253,7 @@ private fun ExpandedNowPlayingLayer(
                         NowPlayingTab.UP_NEXT -> {
                             UpNextQueuePanel(
                                 queue = playerState.queue,
+                                queueItemIds = playerState.queueItemIds,
                                 currentQueueIndex = playerState.currentQueueIndex,
                                 palette = npPalette,
                                 onClearQueue = actions.onClearQueue,

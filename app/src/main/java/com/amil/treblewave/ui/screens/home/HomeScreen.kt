@@ -1350,7 +1350,7 @@ private fun HomeAlbumCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = album.title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1396,7 +1396,7 @@ private fun HomePlaylistCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = playlist.title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
