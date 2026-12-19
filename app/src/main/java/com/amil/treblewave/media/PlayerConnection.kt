@@ -907,12 +907,6 @@ class PlayerConnection(
             return
         }
 
-        val existingIndex = activeQueue.indexOfFirst { it.videoId == track.videoId }
-        if (existingIndex == currentQueueIndex) return
-        if (existingIndex >= 0) {
-            removeQueueItem(existingIndex)
-        }
-
         val maxAfterCurrent = (activeQueue.size - 1 - currentQueueIndex).coerceAtLeast(0)
         playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
 
@@ -929,6 +923,7 @@ class PlayerConnection(
             }
         }
 
+        // Always insert a fresh duplicate at insertIndex, keeping any existing occurrence untouched
         activeQueue.add(insertIndex, track)
         originalUnshuffledQueue.add(
             insertIndex.coerceIn(0, originalUnshuffledQueue.size),
@@ -937,7 +932,12 @@ class PlayerConnection(
 
         val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
         registerTrackInLookup(track, pid)
-        controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
+        isMutatingQueue = true
+        try {
+            controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
+        } finally {
+            isMutatingQueue = false
+        }
 
         _uiState.update {
             it.copy(
@@ -1047,7 +1047,17 @@ class PlayerConnection(
         val removingFromPriorityBlock = playNextInsertCount > 0 &&
             index in (currentQueueIndex + 1)..(currentQueueIndex + playNextInsertCount)
         val removed = activeQueue.removeAt(index)
-        originalUnshuffledQueue.removeAll { it.videoId == removed.videoId }
+        if (!_uiState.value.shuffleEnabled &&
+            index in originalUnshuffledQueue.indices &&
+            originalUnshuffledQueue[index].videoId == removed.videoId
+        ) {
+            originalUnshuffledQueue.removeAt(index)
+        } else {
+            val origIdx = originalUnshuffledQueue.indexOfFirst { it.videoId == removed.videoId }
+            if (origIdx >= 0) {
+                originalUnshuffledQueue.removeAt(origIdx)
+            }
+        }
 
         if (removingFromPriorityBlock || removingCurrent) {
             playNextInsertCount = (playNextInsertCount - 1).coerceAtLeast(0)
@@ -1362,9 +1372,19 @@ class PlayerConnection(
             trackLookup[item.mediaId] ?: item.toFallbackTrack()
         }
 
-        // Sync currentQueueIndex when ExoPlayer advances automatically to the next track
+        // Sync currentQueueIndex when ExoPlayer advances automatically to the next track.
+        // Prefer player.currentMediaItemIndex so duplicate queue entries (from Play Next) resolve
+        // to the exact active slot instead of snapping back to the first matching videoId.
         if (resolvedTrack != null && activeQueue.isNotEmpty()) {
-            val idxInQueue = activeQueue.indexOfFirst { it.videoId == resolvedTrack.videoId }
+            val playerIdx = player.currentMediaItemIndex
+            val idxInQueue = if (playerIdx in activeQueue.indices &&
+                (activeQueue[playerIdx].videoId == resolvedTrack.videoId ||
+                    trackToPlaybackId[activeQueue[playerIdx].videoId] == currentItem?.mediaId)
+            ) {
+                playerIdx
+            } else {
+                activeQueue.indexOfFirst { it.videoId == resolvedTrack.videoId }
+            }
             if (idxInQueue >= 0 && idxInQueue != currentQueueIndex) {
                 playNextInsertCount = if (idxInQueue == currentQueueIndex + 1) {
                     (playNextInsertCount - 1).coerceAtLeast(0)

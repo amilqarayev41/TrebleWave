@@ -12,7 +12,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
@@ -89,6 +91,7 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.components.AlbumDetailPage
 import com.amil.treblewave.ui.components.ArtistDetailPage
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.FullDiscographyView
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.TrackListItem
@@ -507,6 +510,7 @@ fun HomeScreen(
                                                             onToggleLike = viewModel::onToggleLike,
                                                             onToggleDownload = viewModel::onToggleDownload,
                                                             downloadProgress = downloadProgressMap[track.videoId],
+                                                            titleFontWeight = FontWeight.Bold,
                                                             endPadding = if (hasMultiplePages) 0.dp else 16.dp
                                                         )
                                                     }
@@ -1227,21 +1231,52 @@ private fun TopPickSongCard(
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.titleSmall,
-            color = if (isCurrentTrack) cs.primary else cs.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (isCurrentTrack) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = cs.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 1200,
+                        repeatDelayMillis = 2000,
+                        spacing = MarqueeSpacing(32.dp),
+                        velocity = 36.dp
+                    )
+            )
+        } else {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = track.cleanArtist,
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (track.isExplicit) {
+                ExplicitBadge(
+                    size = 13.dp,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
+            Text(
+                text = track.cleanArtist,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
@@ -1276,7 +1311,7 @@ private fun FavouriteArtistCircleItem(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = artist.name,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = cs.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,

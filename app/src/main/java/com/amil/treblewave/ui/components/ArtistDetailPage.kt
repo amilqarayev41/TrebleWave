@@ -1155,7 +1155,7 @@ private fun SimilarArtistsCarouselSection(
                     Text(
                         text = similar.name,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = cs.onSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 2,

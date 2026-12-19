@@ -1,18 +1,24 @@
 package com.amil.treblewave.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,10 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +48,13 @@ import androidx.compose.ui.window.DialogProperties
 import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
+import com.amil.treblewave.ui.theme.LiquidGlassDialogOverlayEntry
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.liquidGlassSheen
 import java.io.File
 import java.util.Locale
 
@@ -56,38 +72,26 @@ fun UpdateAvailableDialog(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     val strings = LocalAppStrings.current
     val release = state.release
     val formattedChangelog = remember(release.changelog) {
         formatReleaseChangelog(release.changelog)
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (!state.isDownloading) {
-                onDismiss()
-            }
-        },
-        properties = DialogProperties(
-            dismissOnBackPress = !state.isDownloading,
-            dismissOnClickOutside = !state.isDownloading,
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = cs.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 16.dp,
+    val dismissAction: () -> Unit = {
+        if (!state.isDownloading) {
+            onDismiss()
+        }
+    }
+
+    val dialogBody: @Composable () -> Unit = {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp)
+                .padding(horizontal = 22.dp, vertical = 22.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 22.dp)
-            ) {
                 // Header: Icon badge + Title + Version pill
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -160,7 +164,11 @@ fun UpdateAvailableDialog(
 
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceContainerLow,
+                    color = if (liquidGlass) {
+                        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                    } else {
+                        cs.surfaceContainerLow
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 64.dp, max = 250.dp)
@@ -358,6 +366,85 @@ fun UpdateAvailableDialog(
                             )
                         }
                     }
+                }
+            }
+    }
+
+    val host = LocalLiquidGlassDialogOverlay.current
+    if (host != null) {
+        val token = remember { Any() }
+        SideEffect {
+            host.show(
+                LiquidGlassDialogOverlayEntry(
+                    token = token,
+                    minWidth = 280.dp,
+                    maxWidth = 440.dp,
+                    cornerRadius = 28.dp,
+                    dismissOnClickOutside = !state.isDownloading,
+                    dismissOnBackPress = !state.isDownloading,
+                    onDismissRequest = dismissAction,
+                    content = { dialogBody() }
+                )
+            )
+        }
+        DisposableEffect(host) {
+            onDispose {
+                host.dismiss(token)
+            }
+        }
+        return
+    }
+
+    Dialog(
+        onDismissRequest = dismissAction,
+        properties = DialogProperties(
+            dismissOnBackPress = !state.isDownloading,
+            dismissOnClickOutside = !state.isDownloading,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ApplyLiquidGlassWindowBlur(
+            enabled = liquidGlass,
+            isDark = isDark,
+            blurRadiusPx = 64,
+            dimAmount = if (liquidGlass) (if (isDark) 0.56f else 0.40f) else 0.60f
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (liquidGlass) (if (isDark) 0.34f else 0.20f) else 0.60f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = dismissAction
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = if (liquidGlass) LiquidGlassStyle.dialogFill(cs, isDark) else cs.surfaceContainerHigh,
+                tonalElevation = if (liquidGlass) 0.dp else 6.dp,
+                shadowElevation = 16.dp,
+                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDark) else null,
+                modifier = Modifier
+                    .widthIn(min = 280.dp, max = 440.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDark, strength = 0.85f) else Modifier)
+                ) {
+                    dialogBody()
                 }
             }
         }

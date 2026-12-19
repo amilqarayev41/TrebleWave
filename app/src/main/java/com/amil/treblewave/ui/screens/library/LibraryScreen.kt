@@ -22,7 +22,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -2264,6 +2266,7 @@ private fun LibraryGridCard(
                 subtitle = "${strings.labelSong} • ${track.cleanArtist}",
                 placeholderIcon = MaterialSymbolsRounded.MusicNote,
                 isHighlighted = isCurrent,
+                isExplicit = track.isExplicit,
                 onClick = { onPlayTrack(track, entry.queue) },
                 onLongClick = { anchor -> onOpenTrackMenu(track, anchor) }
             )
@@ -2280,6 +2283,7 @@ private fun SquareLibraryGridCard(
     placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector,
     isHighlighted: Boolean,
     isPinned: Boolean = false,
+    isExplicit: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
@@ -2327,17 +2331,37 @@ private fun SquareLibraryGridCard(
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = if (isHighlighted) cs.primary else cs.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        val gridTitleStyle = MaterialTheme.typography.titleMedium.copy(
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
         )
-        if (subtitle.isNotBlank() || isPinned) {
+        if (isHighlighted) {
+            Text(
+                text = title,
+                style = gridTitleStyle,
+                color = cs.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 1200,
+                        repeatDelayMillis = 2000,
+                        spacing = MarqueeSpacing(32.dp),
+                        velocity = 36.dp
+                    )
+            )
+        } else {
+            Text(
+                text = title,
+                style = gridTitleStyle,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (subtitle.isNotBlank() || isPinned || isExplicit) {
             Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isPinned) {
@@ -2348,6 +2372,12 @@ private fun SquareLibraryGridCard(
                         modifier = Modifier
                             .padding(end = 4.dp)
                             .size(13.dp)
+                    )
+                }
+                if (isExplicit) {
+                    com.amil.treblewave.ui.components.ExplicitBadge(
+                        size = 13.dp,
+                        modifier = Modifier.padding(end = 4.dp)
                     )
                 }
                 if (subtitle.isNotBlank()) {

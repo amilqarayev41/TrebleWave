@@ -65,6 +65,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -168,12 +169,15 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Rect
 import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassDialogHostOverlay
+import com.amil.treblewave.ui.theme.LiquidGlassDialogOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassMenuHostOverlay
 import com.amil.treblewave.ui.theme.LiquidGlassMenuOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalLiquidGlassMenuOverlay
 import com.amil.treblewave.ui.theme.LocalModalBackdropBlurController
@@ -189,6 +193,9 @@ import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -644,6 +651,8 @@ fun YtmNavHost(
     val overlayMenuBackdrop = rememberLiquidGlassBackdropState()
     val modalBlurController = remember { ModalBlurController() }
     val menuOverlayState = remember { LiquidGlassMenuOverlayState() }
+    val dialogOverlayState = remember { LiquidGlassDialogOverlayState() }
+    val artistPickerCache = remember { mutableStateMapOf<String, ArtistItem>() }
     val floatingChromeScrimController = remember { FloatingChromeScrimController() }
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
@@ -671,36 +680,78 @@ fun YtmNavHost(
             LocalProgressiveBlurTopBarEnabled provides userSettings.progressiveBlurTopBarEnabled,
             LocalLiquidGlassBackdrop provides liquidGlassBackdrop,
             LocalModalBackdropBlurController provides modalBlurController,
-            LocalLiquidGlassMenuOverlay provides menuOverlayState
+            LocalLiquidGlassMenuOverlay provides menuOverlayState,
+            LocalLiquidGlassDialogOverlay provides dialogOverlayState
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
                 val cs = MaterialTheme.colorScheme
+                // Concurrently resolve each artist's real profile photo & artistId (cached per session)
+                LaunchedEffect(track.videoId, artists) {
+                    coroutineScope {
+                        artists.mapIndexed { idx, rawName ->
+                            val trimmed = rawName.trim()
+                            val cacheKey = trimmed.lowercase()
+                            async {
+                                if (trimmed.isBlank() || artistPickerCache.containsKey(cacheKey)) return@async
+                                val searchHit = runCatching {
+                                    appContainer.musicRepository.searchAll(
+                                        query = trimmed,
+                                        filter = SearchFilter.ARTISTS
+                                    ).getOrNull()?.artists?.let { list ->
+                                        list.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                                            ?: list.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }
+                                            ?: list.firstOrNull()
+                                    }
+                                }.getOrNull()
+                                if (searchHit != null) {
+                                    artistPickerCache[cacheKey] = searchHit
+                                } else if (idx == 0) {
+                                    val fallback = runCatching {
+                                        appContainer.musicRepository.resolveArtistForTrack(track).getOrNull()
+                                    }.getOrNull()
+                                    if (fallback != null) {
+                                        artistPickerCache[cacheKey] = fallback
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
                 OpaqueModalDialog(
                     title = "Choose artist",
                     onDismissRequest = { artistPickerTarget = null },
                     content = {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             artists.forEach { artistName ->
+                                val resolvedArtist = artistPickerCache[artistName.trim().lowercase()]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             artistPickerTarget = null
-                                            navigateToSpecificArtist(track, artistName)
+                                            if (resolvedArtist != null && resolvedArtist.artistId.isNotBlank()) {
+                                                collapseNowPlaying()
+                                                openArtistDestination(resolvedArtist)
+                                            } else {
+                                                navigateToSpecificArtist(track, artistName)
+                                            }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Person,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(22.dp)
+                                    ArtworkImage(
+                                        videoId = null,
+                                        thumbnailUrl = resolvedArtist?.highResThumbnailUrl ?: resolvedArtist?.thumbnailUrl,
+                                        contentDescription = artistName,
+                                        cornerRadius = 20.dp,
+                                        targetSizePx = 192,
+                                        placeholderIcon = MaterialSymbolsRounded.Person,
+                                        modifier = Modifier.size(40.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
@@ -1125,7 +1176,9 @@ fun YtmNavHost(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = overlayMenuBackdrop,
-                            enabled = userSettings.liquidGlassEnabled && menuOverlayState.isOverlayVisible
+                            enabled = userSettings.liquidGlassEnabled && (
+                                menuOverlayState.isOverlayVisible || dialogOverlayState.isOverlayVisible
+                                )
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
@@ -1431,6 +1484,13 @@ fun YtmNavHost(
                 // In-window optical Liquid Glass menu host so every dropdown menu refracts live pixels
                 LiquidGlassMenuHostOverlay(
                     state = menuOverlayState,
+                    backdrop = overlayMenuBackdrop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // In-window edge-to-edge optical Liquid Glass dialog host (dims across status bar + refracts live pixels)
+                LiquidGlassDialogHostOverlay(
+                    state = dialogOverlayState,
                     backdrop = overlayMenuBackdrop,
                     modifier = Modifier.fillMaxSize()
                 )

@@ -3122,18 +3122,39 @@ private fun ContinuousPlayerMorphOverlay(
             if (fullGapDp > 0.dp) {
                 Spacer(modifier = Modifier.height(fullGapDp))
             }
-            Text(
-                text = track.cleanArtist,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = fullArtistSp.sp,
-                    lineHeight = fullArtistLineSp.sp,
-                    fontWeight = FontWeight.Normal
-                ),
-                color = artistColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
+            val morphExplicitAlpha = ((p - 0.68f) / 0.32f).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (track.isExplicit && morphExplicitAlpha > 0.01f) {
+                    val badgeSlotDp = (if (isCompactSubTab) 18.dp else 21.dp) * morphExplicitAlpha
+                    Box(
+                        modifier = Modifier
+                            .width(badgeSlotDp)
+                            .graphicsLayer { alpha = morphExplicitAlpha },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        ExplicitBadge(
+                            size = if (isCompactSubTab) 13.dp else 15.dp,
+                            containerColor = artistColor.copy(alpha = 0.85f),
+                            contentColor = Color(0xFF101014)
+                        )
+                    }
+                }
+                Text(
+                    text = track.cleanArtist,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = fullArtistSp.sp,
+                        lineHeight = fullArtistLineSp.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    color = artistColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         if (playAlpha > 0.01f) {
@@ -3243,7 +3264,7 @@ private fun CollapsedMiniPlayerLayer(
                     ) {
                         Text(
                             text = prevTrack.title,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3259,7 +3280,7 @@ private fun CollapsedMiniPlayerLayer(
                 }
 
                 val miniMarqueeActive = interactive && !reducedMotion && abs(miniTextSwipePx) < 1f
-                val miniTitleStyle = MaterialTheme.typography.titleSmall
+                val miniTitleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                 val miniArtistStyle = MaterialTheme.typography.bodySmall
                 val miniTextMeasurer = rememberTextMeasurer()
                 val measuredMiniTitleWidthPx = remember(track.title, miniTitleStyle) {
@@ -3365,7 +3386,7 @@ private fun CollapsedMiniPlayerLayer(
                     ) {
                         Text(
                             text = nextTrack.title,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3905,88 +3926,103 @@ private fun UnifiedPlayerMetadataHeader(
                     Track.splitArtistNames(track.cleanArtist)
                 }
 
-                if (distinctArtists.size > 1 && onGoToArtistByName != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                            .then(
-                                if (isAtRestExpanded && !reducedMotion) {
-                                    Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500,
-                                        repeatDelayMillis = 2000,
-                                        spacing = MarqueeSpacing(40.dp),
-                                        velocity = 36.dp
+                // Stationary ExplicitBadge on the left so long artist names scroll cleanly in a loop without moving the badge
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (track.isExplicit) {
+                        ExplicitBadge(
+                            size = 15.dp,
+                            containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                            contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+
+                    if (distinctArtists.size > 1 && onGoToArtistByName != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
+                                .then(
+                                    if (isAtRestExpanded && !reducedMotion) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1500,
+                                            repeatDelayMillis = 2000,
+                                            spacing = MarqueeSpacing(40.dp),
+                                            velocity = 36.dp
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            artistSegments.forEach { segment ->
+                                if (segment.isArtist) {
+                                    Text(
+                                        text = segment.text,
+                                        style = artistStyle,
+                                        color = palette.onBackdropVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.clickable(
+                                            enabled = interactive,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { onGoToArtistByName(segment.text) }
+                                        )
                                     )
                                 } else {
-                                    Modifier
-                                }
-                            )
-                    ) {
-                        artistSegments.forEach { segment ->
-                            if (segment.isArtist) {
-                                Text(
-                                    text = segment.text,
-                                    style = artistStyle,
-                                    color = palette.onBackdropVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.clickable(
-                                        enabled = interactive,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { onGoToArtistByName(segment.text) }
+                                    Text(
+                                        text = segment.text,
+                                        style = artistStyle,
+                                        color = palette.onBackdropVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                )
-                            } else {
-                                Text(
-                                    text = segment.text,
-                                    style = artistStyle,
-                                    color = palette.onBackdropVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                }
                             }
                         }
+                    } else {
+                        Text(
+                            text = track.cleanArtist,
+                            style = artistStyle,
+                            color = palette.onBackdropVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
+                                        Modifier.clickable(
+                                            enabled = interactive,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = onGoToArtist
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(rightEdgeOnlyFade(measuredArtistWidthPx))
+                                .then(
+                                    if (isAtRestExpanded && !reducedMotion) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1500,
+                                            repeatDelayMillis = 2000,
+                                            spacing = MarqueeSpacing(40.dp),
+                                            velocity = 36.dp
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
                     }
-                } else {
-                    Text(
-                        text = track.cleanArtist,
-                        style = artistStyle,
-                        color = palette.onBackdropVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (onGoToArtist != null && !track.cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
-                                    Modifier.clickable(
-                                        enabled = interactive,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = onGoToArtist
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .then(rightEdgeOnlyFade(measuredArtistWidthPx))
-                            .then(
-                                if (isAtRestExpanded && !reducedMotion) {
-                                    Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500,
-                                        repeatDelayMillis = 2000,
-                                        spacing = MarqueeSpacing(40.dp),
-                                        velocity = 36.dp
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    )
                 }
             }
 

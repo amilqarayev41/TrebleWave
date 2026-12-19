@@ -4,7 +4,9 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
@@ -891,8 +893,33 @@ fun ApplyLiquidGlassWindowBlur(
     SideEffect {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
         runCatching {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window.setDimAmount(dimAmount)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                window.attributes = lp
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
+            @Suppress("DEPRECATION")
+            run {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
+            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+            insetsController.isAppearanceLightStatusBars = !isDark
+            insetsController.isAppearanceLightNavigationBars = !isDark
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (enabled) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -1126,6 +1153,206 @@ class LiquidGlassMenuOverlayState {
 }
 
 val LocalLiquidGlassMenuOverlay = compositionLocalOf<LiquidGlassMenuOverlayState?> { null }
+
+/**
+ * In-window modal pop-up dialog entry rendered edge-to-edge inside the main Activity window
+ * (covering & dimming seamlessly across the status bar and navigation bar with zero cutout gap)
+ * and sampling the live [LiquidGlassBackdropState] through [liquidGlassPill].
+ */
+data class LiquidGlassDialogOverlayEntry(
+    val token: Any,
+    val minWidth: Dp = 280.dp,
+    val maxWidth: Dp = 420.dp,
+    val cornerRadius: Dp = 28.dp,
+    val dismissOnClickOutside: Boolean = true,
+    val dismissOnBackPress: Boolean = true,
+    val onDismissRequest: () -> Unit,
+    val content: @Composable ColumnScope.() -> Unit
+)
+
+@Stable
+class LiquidGlassDialogOverlayState {
+    internal var activeEntry: LiquidGlassDialogOverlayEntry? by mutableStateOf(null)
+        private set
+
+    internal var isOverlayVisible: Boolean by mutableStateOf(false)
+
+    val hasActiveDialog: Boolean
+        get() = activeEntry != null
+
+    fun show(entry: LiquidGlassDialogOverlayEntry) {
+        activeEntry = entry
+        isOverlayVisible = true
+    }
+
+    fun dismiss(token: Any) {
+        if (activeEntry?.token === token) {
+            activeEntry = null
+        }
+    }
+}
+
+val LocalLiquidGlassDialogOverlay = compositionLocalOf<LiquidGlassDialogOverlayState?> { null }
+
+/**
+ * Root-level edge-to-edge Liquid Glass modal pop-up dialog host.
+ * Renders directly in the main Activity window above both [Scaffold], [ExpandablePlayerContainer],
+ * and [LiquidGlassMenuHostOverlay], so every pop-up dialog:
+ * 1. Dims and blurs seamlessly across the entire display including behind the status bar & cutout.
+ * 2. Uses true live-refractive optical Liquid Glass ([liquidGlassPill]) matching the dropdown menus.
+ */
+@Composable
+fun LiquidGlassDialogHostOverlay(
+    state: LiquidGlassDialogOverlayState,
+    backdrop: LiquidGlassBackdropState?,
+    modifier: Modifier = Modifier
+) {
+    val activeEntry = state.activeEntry
+    var renderedEntry by remember { mutableStateOf<LiquidGlassDialogOverlayEntry?>(null) }
+    val openProgress = remember { Animatable(0f) }
+
+    RegisterLiquidGlassModalBlur(active = activeEntry != null)
+
+    LaunchedEffect(activeEntry?.token) {
+        if (activeEntry != null) {
+            val isSwitching = renderedEntry != null && renderedEntry?.token !== activeEntry.token
+            renderedEntry = activeEntry
+            state.isOverlayVisible = true
+            if (isSwitching) {
+                openProgress.snapTo(0f)
+            }
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 440f
+                )
+            )
+        } else if (renderedEntry != null) {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 160,
+                    easing = FastOutSlowInEasing
+                )
+            )
+            renderedEntry = null
+            state.isOverlayVisible = false
+        }
+    }
+
+    SideEffect {
+        if (activeEntry != null && renderedEntry?.token === activeEntry.token) {
+            renderedEntry = activeEntry
+        }
+    }
+
+    val entry = renderedEntry ?: return
+    val p = openProgress.value
+    val pClamped = p.coerceIn(0f, 1f)
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val shape = RoundedCornerShape(entry.cornerRadius)
+
+    if (activeEntry != null && entry.dismissOnBackPress) {
+        BackHandler(onBack = entry.onDismissRequest)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-bleed edge-to-edge dim scrim reaching physical y = 0 (dimming across status bar & cutout)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Color.Black.copy(
+                        alpha = (if (liquidGlass) (if (isDark) 0.56f else 0.40f) else 0.60f) * pClamped
+                    )
+                )
+                .then(
+                    if (activeEntry != null && entry.dismissOnClickOutside) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = entry.onDismissRequest
+                        )
+                    } else {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                    }
+                )
+        )
+
+        var cardOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(min = entry.minWidth, max = entry.maxWidth)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        cardOriginInWindow = coords.positionInWindow()
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val safeP = p.coerceAtLeast(0f)
+                            val scale = 0.86f + 0.14f * safeP
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (safeP / 0.50f).coerceIn(0f, 1f)
+                            transformOrigin = TransformOrigin.Center
+                        }
+                        .shadow(
+                            elevation = if (liquidGlass) (if (isDark) 20.dp else 12.dp) * pClamped else 12.dp * pClamped,
+                            shape = shape,
+                            clip = false,
+                            ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                            spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                        )
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = shape,
+                                    fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                    isDark = isDark,
+                                    backdrop = backdrop,
+                                    cornerRadius = entry.cornerRadius,
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                    explicitOriginInWindow = cardOriginInWindow
+                                )
+                            } else {
+                                Modifier
+                                    .clip(shape)
+                                    .background(cs.surfaceContainerHigh)
+                            }
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { /* consume taps inside modal card */ }
+                        )
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides cs.onSurface) {
+                        entry.content(this)
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Root-level overlay rendered in-window above both the main [Scaffold] and the expandable player

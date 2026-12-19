@@ -309,13 +309,27 @@ internal fun CompactPlayingHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = prevTrack.cleanArtist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.onBackdropVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (prevTrack.isExplicit) {
+                                ExplicitBadge(
+                                    size = 13.dp,
+                                    containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                                    contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.padding(end = 5.dp)
+                                )
+                            }
+                            Text(
+                                text = prevTrack.cleanArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onBackdropVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -349,28 +363,41 @@ internal fun CompactPlayingHeader(
                                 }
                             )
                     )
-                    Text(
-                        text = track.cleanArtist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.onBackdropVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (kotlin.math.abs(horizontalSwipePx) < 1f) {
-                                    Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1200,
-                                        repeatDelayMillis = 2000,
-                                        spacing = MarqueeSpacing(36.dp),
-                                        velocity = 36.dp
-                                    )
-                                } else {
-                                    Modifier
-                                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (track.isExplicit) {
+                            ExplicitBadge(
+                                size = 13.dp,
+                                containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                                contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.padding(end = 5.dp)
                             )
-                    )
+                        }
+                        Text(
+                            text = track.cleanArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onBackdropVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (kotlin.math.abs(horizontalSwipePx) < 1f) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1200,
+                                            repeatDelayMillis = 2000,
+                                            spacing = MarqueeSpacing(36.dp),
+                                            velocity = 36.dp
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                    }
                 }
 
                 if (horizontalSwipePx < -1f && nextTrack != null) {
@@ -389,13 +416,27 @@ internal fun CompactPlayingHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = nextTrack.cleanArtist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.onBackdropVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (nextTrack.isExplicit) {
+                                ExplicitBadge(
+                                    size = 13.dp,
+                                    containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                                    contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.padding(end = 5.dp)
+                                )
+                            }
+                            Text(
+                                text = nextTrack.cleanArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onBackdropVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -1748,22 +1789,35 @@ internal fun UpNextQueuePanel(
                                                     velocity = 36.dp
                                                 )
                                         )
-                                        Text(
-                                            text = item.cleanArtist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = palette.onBackdropVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .basicMarquee(
-                                                    iterations = Int.MAX_VALUE,
-                                                    initialDelayMillis = 1200,
-                                                    repeatDelayMillis = 2000,
-                                                    spacing = MarqueeSpacing(36.dp),
-                                                    velocity = 36.dp
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (item.isExplicit) {
+                                                ExplicitBadge(
+                                                    size = 13.dp,
+                                                    containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                                                    contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier.padding(end = 5.dp)
                                                 )
-                                        )
+                                            }
+                                            Text(
+                                                text = item.cleanArtist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.onBackdropVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .basicMarquee(
+                                                        iterations = Int.MAX_VALUE,
+                                                        initialDelayMillis = 1200,
+                                                        repeatDelayMillis = 2000,
+                                                        spacing = MarqueeSpacing(36.dp),
+                                                        velocity = 36.dp
+                                                    )
+                                            )
+                                        }
                                     } else {
                                         Text(
                                             text = item.title,
@@ -1773,13 +1827,27 @@ internal fun UpNextQueuePanel(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = item.cleanArtist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = palette.onBackdropVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (item.isExplicit) {
+                                                ExplicitBadge(
+                                                    size = 13.dp,
+                                                    containerColor = palette.onBackdropVariant.copy(alpha = 0.85f),
+                                                    contentColor = if (palette.isDarkBackdrop) Color(0xFF101014) else MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier.padding(end = 5.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = item.cleanArtist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.onBackdropVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
 
