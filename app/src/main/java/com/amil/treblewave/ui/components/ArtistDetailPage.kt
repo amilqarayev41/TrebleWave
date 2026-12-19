@@ -563,9 +563,22 @@ fun ArtistDetailPage(
                     if (featuredOn.isNotEmpty()) {
                         item(key = "discography_featured_on_section", contentType = "carousel") {
                             DiscographyCarouselSection(
-                                title = "Featured On",
+                                title = "Featured on",
                                 items = featuredOn,
-                                onAlbumClick = onAlbumClick
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    val req = FullDiscographyRequest(
+                                        title = "Featured on",
+                                        initialItems = featuredOn,
+                                        browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage.artistId}",
+                                        params = artistPage.name
+                                    )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
+                                    }
+                                }
                             )
                         }
                     }

@@ -115,6 +115,8 @@ import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.CollectionOptionsBottomSheet
 import com.amil.treblewave.ui.components.EditPlaylistDetailsDialog
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
+import com.amil.treblewave.ui.components.LocalAnimatedCoverArtEnabled
+import com.amil.treblewave.ui.components.LocalAnimatedCoverFetcher
 import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
@@ -644,6 +646,8 @@ fun YtmNavHost(
         CompositionLocalProvider(
             LocalArtworkLoader provides appContainer.artworkLoader,
             LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
+            LocalAnimatedCoverArtEnabled provides userSettings.animatedCoverArtEnabled,
+            LocalAnimatedCoverFetcher provides appContainer.animatedCoverFetcher,
             LocalArtistDiscographyFetcher provides { browseId, params, artistName ->
                 appContainer.musicRepository.fetchArtistDiscography(
                     browseId = browseId,

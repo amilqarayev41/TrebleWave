@@ -1,10 +1,12 @@
 package com.amil.treblewave.ui.components
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -97,10 +99,11 @@ import com.amil.treblewave.ui.i18n.AppStrings
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.data.remote.AnimatedCoverFetcher
+import com.amil.treblewave.data.remote.AnimatedCoverResult
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
-import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
@@ -109,7 +112,11 @@ import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
 
 private val TRACK_OR_SONG_COUNT_REGEX = Regex("""\b\d+\s+(track|song)s?\b""", RegexOption.IGNORE_CASE)
 
@@ -127,21 +134,141 @@ private fun PlaylistTrackSortOrder.localizedLabel(strings: AppStrings): String =
     PlaylistTrackSortOrder.ARTIST -> strings.sortArtistAsc
 }
 
-private fun formatPlaylistDuration(totalSeconds: Long, strings: AppStrings): String? {
+private fun formatPlaylistDuration(totalSeconds: Long): String? {
     if (totalSeconds <= 0L) return null
+    if (totalSeconds < 60L) return "${totalSeconds}s"
     val totalMinutes = ((totalSeconds + 30L) / 60L).coerceAtLeast(1L)
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
-    val hourWord = if (hours == 1L) strings.durationHourSingular else strings.durationHoursUnit
-    val minuteWord = if (minutes == 1L) strings.durationMinuteSingular else strings.durationMinutesUnit
     return when {
-        hours > 0L && minutes > 0L -> "$hours $hourWord, $minutes $minuteWord"
-        hours > 0L -> "$hours $hourWord"
-        else -> "$minutes $minuteWord"
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+        hours > 0L -> "${hours}h"
+        else -> "${minutes}m"
     }
 }
 
 val LocalEdgeToEdgePlaylistCover = androidx.compose.runtime.staticCompositionLocalOf { true }
+val LocalAnimatedCoverArtEnabled = androidx.compose.runtime.staticCompositionLocalOf { false }
+val LocalAnimatedCoverFetcher = androidx.compose.runtime.staticCompositionLocalOf<AnimatedCoverFetcher?> { null }
+
+/**
+ * Extracts a rich, dark-adapted background color from a playlist or album cover so the cover art
+ * dissolves seamlessly into the page background while strictly preserving high contrast for text,
+ * metadata, icons, and small track thumbnails.
+ */
+private fun extractCollectionBackdropColor(
+    bitmap: Bitmap?,
+    editorialBgHex: String? = null
+): Color {
+    val defaultBackdrop = Color(0xFF141418)
+
+    fun clampForDarkReadability(rgbInt: Int): Color {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(rgbInt, hsv)
+        val hue = hsv[0]
+        val sat = hsv[1]
+        val value = hsv[2]
+        if (sat < 0.10f) {
+            // Monochrome/grayscale cover -> sleek neutral deep charcoal
+            hsv[1] = (sat * 0.6f).coerceIn(0f, 0.06f)
+            hsv[2] = (value * 0.24f).coerceIn(0.10f, 0.17f)
+            return Color(android.graphics.Color.HSVToColor(hsv))
+        }
+        hsv[0] = hue
+        hsv[1] = (sat * 1.12f).coerceIn(0.16f, 0.66f)
+        hsv[2] = (value * 0.56f).coerceIn(0.20f, 0.36f)
+        var argb = android.graphics.Color.HSVToColor(hsv)
+        // Guard perceptual luminance <= 0.21 so white & 72%-white text stay crisp on bright yellow/cyan hues
+        val r = ((argb shr 16) and 0xFF) / 255f
+        val g = ((argb shr 8) and 0xFF) / 255f
+        val b = (argb and 0xFF) / 255f
+        val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+        if (lum > 0.21f) {
+            hsv[2] = (hsv[2] * (0.20f / lum)).coerceAtLeast(0.14f)
+            argb = android.graphics.Color.HSVToColor(hsv)
+        }
+        return Color(argb)
+    }
+
+    editorialBgHex?.trim()?.takeIf { it.isNotEmpty() }?.let { hex ->
+        val normalizedHex = if (hex.startsWith("#")) hex else "#$hex"
+        runCatching { android.graphics.Color.parseColor(normalizedHex) }.getOrNull()?.let { parsed ->
+            return clampForDarkReadability(parsed)
+        }
+    }
+
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) {
+        return defaultBackdrop
+    }
+
+    return runCatching {
+        val w = bitmap.width
+        val h = bitmap.height
+        val stepX = (w / 12).coerceAtLeast(1)
+        val stepY = (h / 12).coerceAtLeast(1)
+        var rSum = 0.0
+        var gSum = 0.0
+        var bSum = 0.0
+        var weightSum = 0.0
+        var fallbackR = 0.0
+        var fallbackG = 0.0
+        var fallbackB = 0.0
+        var fallbackCount = 0
+
+        var x = stepX / 2
+        while (x < w) {
+            var y = stepY / 2
+            while (y < h) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                fallbackR += r
+                fallbackG += g
+                fallbackB += b
+                fallbackCount++
+
+                val maxCh = max(r, max(g, b))
+                val minCh = min(r, min(g, b))
+                val chroma = maxCh - minCh
+                if (maxCh in 24..244) {
+                    // Weight lower portion of the cover slightly higher so the cover bottom melts seamlessly
+                    val bottomBias = if (y > (h * 55) / 100) 1.55 else 1.0
+                    val chromaWeight = when {
+                        chroma > 60 -> 4.0
+                        chroma > 28 -> 2.4
+                        else -> 0.8
+                    }
+                    val weight = bottomBias * chromaWeight
+                    rSum += r * weight
+                    gSum += g * weight
+                    bSum += b * weight
+                    weightSum += weight
+                }
+                y += stepY
+            }
+            x += stepX
+        }
+
+        val avgR: Int
+        val avgG: Int
+        val avgB: Int
+        if (weightSum > 0.0) {
+            avgR = (rSum / weightSum).toInt().coerceIn(0, 255)
+            avgG = (gSum / weightSum).toInt().coerceIn(0, 255)
+            avgB = (bSum / weightSum).toInt().coerceIn(0, 255)
+        } else if (fallbackCount > 0) {
+            avgR = (fallbackR / fallbackCount).toInt().coerceIn(0, 255)
+            avgG = (fallbackG / fallbackCount).toInt().coerceIn(0, 255)
+            avgB = (fallbackB / fallbackCount).toInt().coerceIn(0, 255)
+        } else {
+            return@runCatching defaultBackdrop
+        }
+
+        val avgRgb = (0xFF shl 24) or (avgR shl 16) or (avgG shl 8) or avgB
+        clampForDarkReadability(avgRgb)
+    }.getOrDefault(defaultBackdrop)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -404,10 +531,113 @@ fun AlbumDetailPage(
         0f
     }
 
+    val artworkLoader = LocalArtworkLoader.current
+    val animatedCoverArtEnabled = LocalAnimatedCoverArtEnabled.current
+    val animatedCoverFetcher = LocalAnimatedCoverFetcher.current
+
+    val resolvedCoverUrl = albumPage?.thumbnailUrl ?: tracks.firstOrNull()?.thumbnailUrl
+    val playlistCoverId = remember(albumPage?.albumId) {
+        albumPage?.albumId?.takeIf { it.isNotBlank() }
+            ?.let { com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(it) }
+    }
+    val hasDedicatedCover = !albumPage?.thumbnailUrl.isNullOrBlank() ||
+        (playlistCoverId != null && artworkLoader?.hasLocalArtwork(playlistCoverId) == true)
+    val coverVideoIdKey = if (hasDedicatedCover && playlistCoverId != null) {
+        playlistCoverId
+    } else {
+        tracks.firstOrNull()?.videoId
+    }
+
+    // Resolve looping animated album artwork on Album pages when the Animated Cover Art toggle is enabled
+    var animatedCoverResult by remember(albumPage?.albumId, isPlaylist, animatedCoverArtEnabled) {
+        mutableStateOf<AnimatedCoverResult?>(null)
+    }
+    LaunchedEffect(
+        albumPage?.albumId,
+        albumPage?.title,
+        albumPage?.artistName,
+        tracks.firstOrNull()?.videoId,
+        isPlaylist,
+        animatedCoverArtEnabled,
+        animatedCoverFetcher
+    ) {
+        if (isPlaylist || !animatedCoverArtEnabled || animatedCoverFetcher == null || albumPage == null) {
+            animatedCoverResult = null
+            return@LaunchedEffect
+        }
+        val firstTrack = tracks.firstOrNull()
+        val cleanArtist = albumPage.artistName
+            .trim()
+            .takeIf { it.isNotEmpty() && !TRACK_OR_SONG_COUNT_REGEX.matches(it) }
+            ?: firstTrack?.cleanArtist.orEmpty()
+        val lookupTrack = Track(
+            videoId = firstTrack?.videoId ?: albumPage.albumId,
+            title = firstTrack?.title ?: albumPage.title,
+            artist = cleanArtist.ifBlank { albumPage.artistName },
+            album = albumPage.title,
+            artistId = albumPage.artistId ?: firstTrack?.artistId,
+            albumId = albumPage.albumId,
+            thumbnailUrl = resolvedCoverUrl
+        )
+        animatedCoverResult = animatedCoverFetcher.fetchAnimatedCover(
+            track = lookupTrack,
+            preferTall = false
+        )
+    }
+
+    // Adaptive artwork-matched backdrop color so album & playlist covers blend seamlessly into the page
+    var rawBackdropColor by remember(albumPage?.albumId, coverVideoIdKey, resolvedCoverUrl) {
+        mutableStateOf(
+            extractCollectionBackdropColor(
+                bitmap = artworkLoader?.getMemoryCached(coverVideoIdKey, resolvedCoverUrl, 256),
+                editorialBgHex = animatedCoverResult?.backgroundHex
+            )
+        )
+    }
+    LaunchedEffect(albumPage?.albumId, coverVideoIdKey, resolvedCoverUrl, animatedCoverResult?.backgroundHex, artworkLoader) {
+        val editorialHex = animatedCoverResult?.backgroundHex
+        if (!editorialHex.isNullOrBlank()) {
+            rawBackdropColor = extractCollectionBackdropColor(bitmap = null, editorialBgHex = editorialHex)
+            return@LaunchedEffect
+        }
+        val cached = artworkLoader?.getMemoryCached(coverVideoIdKey, resolvedCoverUrl, 256)
+        val bitmap = cached ?: artworkLoader?.loadBitmapForTrack(coverVideoIdKey, resolvedCoverUrl, 256)
+        if (bitmap != null) {
+            rawBackdropColor = withContext(Dispatchers.Default) {
+                extractCollectionBackdropColor(bitmap = bitmap, editorialBgHex = null)
+            }
+        }
+    }
+    val animatedBackdropColor by animateColorAsState(
+        targetValue = if (albumPage != null) rawBackdropColor else cs.background,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
+        label = "collection_backdrop_color"
+    )
+    val pageTopColor = animatedBackdropColor
+    val pageMidColor = lerp(animatedBackdropColor, Color(0xFF0A0A0C), 0.34f)
+    val pageBottomColor = lerp(animatedBackdropColor, Color(0xFF060608), 0.56f)
+    val pageBackdropBrush = remember(pageTopColor, pageMidColor, pageBottomColor) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to pageTopColor,
+                0.42f to pageMidColor,
+                1.0f to pageBottomColor
+            )
+        )
+    }
+    val readablePageColorScheme = remember(cs, pageTopColor) {
+        cs.copy(
+            onBackground = Color.White,
+            onSurface = Color.White,
+            onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+            outlineVariant = Color.White.copy(alpha = 0.16f)
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(cs.background)
+            .background(pageBackdropBrush)
     ) {
         when {
             isLoading && (albumPage == null || albumPage.tracks.isEmpty()) -> {
@@ -450,8 +680,7 @@ fun AlbumDetailPage(
             }
 
             albumPage != null -> {
-                val coverUrl = albumPage.thumbnailUrl
-                    ?: tracks.firstOrNull()?.thumbnailUrl
+                val coverUrl = resolvedCoverUrl
 
                 val displayedTracks = remember(tracks, inPlaylistSearchQuery, sortOrder) {
                     val trimmedQuery = inPlaylistSearchQuery.trim()
@@ -477,8 +706,8 @@ fun AlbumDetailPage(
                 val totalDurationSeconds = remember(tracks) {
                     tracks.sumOf { (it.durationSeconds ?: 0).toLong().coerceAtLeast(0L) }
                 }
-                val formattedDuration = remember(totalDurationSeconds, strings) {
-                    formatPlaylistDuration(totalDurationSeconds, strings)
+                val formattedDuration = remember(totalDurationSeconds) {
+                    formatPlaylistDuration(totalDurationSeconds)
                 }
                 val artistId = albumPage.artistId
                 val cleanArtistHeader = albumPage.artistName
@@ -532,28 +761,17 @@ fun AlbumDetailPage(
                 }
 
                 val trackActionHandler = LocalTrackActionHandler.current
+                MaterialTheme(colorScheme = readablePageColorScheme) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar),
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                        .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
-                    // 1. Hero cover art (edge-to-edge full-bleed or optional classic rounded square) + title + metadata + actions
+                    // 1. Hero cover art (full-screen or classic rounded square) + title + metadata + actions
                     item(key = "collection_hero_header", contentType = "collection_hero") {
-                        val artworkLoader = LocalArtworkLoader.current
-                        val playlistCoverId = remember(albumPage.albumId) {
-                            albumPage.albumId.takeIf { it.isNotBlank() }
-                                ?.let { com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(it) }
-                        }
-                        val hasDedicatedCover = !albumPage.thumbnailUrl.isNullOrBlank() ||
-                            (playlistCoverId != null && artworkLoader?.hasLocalArtwork(playlistCoverId) == true)
-                        val coverVideoIdKey = if (hasDedicatedCover && playlistCoverId != null) {
-                            playlistCoverId
-                        } else {
-                            tracks.firstOrNull()?.videoId
-                        }
-
                         Column(modifier = Modifier.fillMaxWidth()) {
                             if (edgeToEdgeCover) {
                                 Box(
@@ -561,7 +779,7 @@ fun AlbumDetailPage(
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
                                         .clipToBounds()
-                                        .background(cs.surfaceContainerHigh)
+                                        .background(pageTopColor)
                                 ) {
                                     ArtworkImage(
                                         videoId = coverVideoIdKey,
@@ -582,6 +800,15 @@ fun AlbumDetailPage(
                                             )
                                     )
 
+                                    if (!isPlaylist && animatedCoverArtEnabled && animatedCoverResult != null) {
+                                        AnimatedCoverVideo(
+                                            hlsUrl = animatedCoverResult!!.url,
+                                            isPlaying = !isNowPlayingExpanded,
+                                            trackKey = "album_${albumPage.albumId}",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+
                                     // Top subtle scrim for status bar & floating circular buttons
                                     Box(
                                         modifier = Modifier
@@ -591,18 +818,14 @@ fun AlbumDetailPage(
                                             .background(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
-                                                        0.0f to if (isDarkTheme) {
-                                                            Color.Black.copy(alpha = 0.34f)
-                                                        } else {
-                                                            cs.background.copy(alpha = 0.42f)
-                                                        },
+                                                        0.0f to Color.Black.copy(alpha = 0.34f),
                                                         1.0f to Color.Transparent
                                                     )
                                                 )
                                             )
                                     )
 
-                                    // Bottom smooth gradient dissolving seamlessly into cs.background
+                                    // Bottom smooth gradient dissolving seamlessly into the artwork-matched page color
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -610,10 +833,10 @@ fun AlbumDetailPage(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
                                                         0.0f to Color.Transparent,
-                                                        0.46f to Color.Transparent,
-                                                        0.72f to cs.background.copy(alpha = 0.68f),
-                                                        0.89f to cs.background.copy(alpha = 0.96f),
-                                                        1.0f to cs.background
+                                                        0.48f to Color.Transparent,
+                                                        0.74f to pageTopColor.copy(alpha = 0.72f),
+                                                        0.90f to pageTopColor.copy(alpha = 0.96f),
+                                                        1.0f to pageTopColor
                                                     )
                                                 )
                                             )
@@ -626,7 +849,7 @@ fun AlbumDetailPage(
                                             lineHeight = 35.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
-                                        color = cs.onBackground,
+                                        color = Color.White,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
@@ -644,28 +867,40 @@ fun AlbumDetailPage(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        shadowElevation = 8.dp,
-                                        color = cs.surfaceContainerHigh,
+                                        shadowElevation = 10.dp,
+                                        color = pageTopColor,
                                         modifier = Modifier.size(216.dp)
                                     ) {
-                                        ArtworkImage(
-                                            videoId = coverVideoIdKey,
-                                            thumbnailUrl = coverUrl,
-                                            contentDescription = albumPage.title,
-                                            cornerRadius = 16.dp,
-                                            targetSizePx = 1080,
-                                            placeholderIcon = if (isPlaylist) {
-                                                MaterialSymbolsRounded.QueueMusic
-                                            } else {
-                                                MaterialSymbolsRounded.Album
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .sharedArtworkElement(
-                                                    key = sharedArtworkKey,
-                                                    animatedVisibilityScope = animatedVisibilityScope
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            ArtworkImage(
+                                                videoId = coverVideoIdKey,
+                                                thumbnailUrl = coverUrl,
+                                                contentDescription = albumPage.title,
+                                                cornerRadius = 16.dp,
+                                                targetSizePx = 1080,
+                                                placeholderIcon = if (isPlaylist) {
+                                                    MaterialSymbolsRounded.QueueMusic
+                                                } else {
+                                                    MaterialSymbolsRounded.Album
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .sharedArtworkElement(
+                                                        key = sharedArtworkKey,
+                                                        animatedVisibilityScope = animatedVisibilityScope
+                                                    )
+                                            )
+                                            if (!isPlaylist && animatedCoverArtEnabled && animatedCoverResult != null) {
+                                                AnimatedCoverVideo(
+                                                    hlsUrl = animatedCoverResult!!.url,
+                                                    isPlaying = !isNowPlayingExpanded,
+                                                    trackKey = "album_${albumPage.albumId}",
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(RoundedCornerShape(16.dp))
                                                 )
-                                        )
+                                            }
+                                        }
                                     }
                                     Spacer(modifier = Modifier.height(18.dp))
                                     Text(
@@ -673,7 +908,7 @@ fun AlbumDetailPage(
                                         style = MaterialTheme.typography.headlineMedium.copy(
                                             fontWeight = FontWeight.Bold
                                         ),
-                                        color = cs.onBackground,
+                                        color = Color.White,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
@@ -736,48 +971,7 @@ fun AlbumDetailPage(
                                 }
                             }
 
-                            val descriptionText = albumPage.description?.trim()?.takeIf { it.isNotBlank() }
-                            if (descriptionText != null) {
-                                var isDescExpanded by remember(albumPage.albumId, descriptionText) { mutableStateOf(false) }
-                                var isDescTruncated by remember(albumPage.albumId, descriptionText) { mutableStateOf(false) }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = descriptionText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant.copy(alpha = 0.88f),
-                                        maxLines = if (isDescExpanded) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        onTextLayout = { layoutResult ->
-                                            if (!isDescExpanded && layoutResult.hasVisualOverflow) {
-                                                isDescTruncated = true
-                                            }
-                                        },
-                                        modifier = Modifier.clickable {
-                                            if (isDescTruncated || isDescExpanded || descriptionText.length > 140) {
-                                                isDescExpanded = !isDescExpanded
-                                            }
-                                        }
-                                    )
-                                    if (isDescTruncated || isDescExpanded || descriptionText.length > 140) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = if (isDescExpanded) strings.actionShowLess else strings.actionShowMore,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = cs.primary,
-                                            modifier = Modifier
-                                                .clickable { isDescExpanded = !isDescExpanded }
-                                                .padding(vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Action Row: [Play] [Shuffle]  <--->  (Edit on Playlists) (Save on Albums) (Download)
+                            // Action Row: (Shuffle)  [ Play ]  (Save / Edit) — Download lives in the top-right 3-dot menu
                             if (tracks.isNotEmpty() || (!isPlaylist && onToggleSaveAlbum != null) || canEditPlaylist) {
                                 Spacer(modifier = Modifier.height(18.dp))
                                 Row(
@@ -785,9 +979,28 @@ fun AlbumDetailPage(
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
                                 ) {
                                     if (tracks.isNotEmpty()) {
+                                        LiquidGlassCircleButton(
+                                            onClick = {
+                                                dismissSearchKeyboardAndFocus()
+                                                if (onShuffleAll != null) {
+                                                    onShuffleAll(activeQueue)
+                                                } else {
+                                                    onPlayAll(activeQueue.shuffled())
+                                                }
+                                            },
+                                            size = 48.dp,
+                                            contentColor = Color.White
+                                        ) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Shuffle,
+                                                contentDescription = strings.actionShuffle,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
+
                                         val playInteraction = remember { MutableInteractionSource() }
                                         Button(
                                             onClick = {
@@ -797,18 +1010,19 @@ fun AlbumDetailPage(
                                             interactionSource = playInteraction,
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = cs.onBackground,
-                                                contentColor = cs.background
+                                                containerColor = Color.White,
+                                                contentColor = Color(0xFF0E0E10)
                                             ),
-                                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
+                                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
                                             modifier = Modifier
-                                                .height(46.dp)
+                                                .height(48.dp)
+                                                .widthIn(min = 148.dp)
                                                 .pressScale(playInteraction)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(21.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
@@ -820,38 +1034,7 @@ fun AlbumDetailPage(
                                                 softWrap = false
                                             )
                                         }
-
-                                        LiquidGlassActionPillButton(
-                                            onClick = {
-                                                dismissSearchKeyboardAndFocus()
-                                                if (onShuffleAll != null) {
-                                                    onShuffleAll(activeQueue)
-                                                } else {
-                                                    onPlayAll(activeQueue.shuffled())
-                                                }
-                                            },
-                                            height = 46.dp,
-                                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                                            contentColor = cs.onSurface
-                                        ) {
-                                            Icon(
-                                                imageVector = MaterialSymbolsRounded.Shuffle,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = strings.actionShuffle,
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontWeight = FontWeight.Medium
-                                                ),
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
                                     }
-
-                                    Spacer(modifier = Modifier.weight(1f))
 
                                     // Circular Liquid Glass Edit (pen) button on editable Playlists
                                     if (canEditPlaylist) {
@@ -860,8 +1043,8 @@ fun AlbumDetailPage(
                                                 dismissSearchKeyboardAndFocus()
                                                 showRenameDialog = true
                                             },
-                                            size = 46.dp,
-                                            contentColor = cs.onSurface
+                                            size = 48.dp,
+                                            contentColor = Color.White
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Edit,
@@ -869,18 +1052,16 @@ fun AlbumDetailPage(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                    }
-
-                                    // Circular Liquid Glass Save-to-Library button on Album screens
-                                    if (!isPlaylist && onToggleSaveAlbum != null) {
+                                    } else if (onToggleSaveAlbum != null) {
+                                        // Circular Liquid Glass Save-to-Library button
                                         LiquidGlassCircleButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onToggleSaveAlbum()
                                             },
-                                            size = 46.dp,
+                                            size = 48.dp,
                                             selected = isSaved,
-                                            contentColor = if (isSaved) cs.primary else cs.onSurface
+                                            contentColor = Color.White
                                         ) {
                                             Icon(
                                                 imageVector = if (isSaved) {
@@ -891,68 +1072,6 @@ fun AlbumDetailPage(
                                                 contentDescription = if (isSaved) strings.actionSaved else strings.actionSave,
                                                 modifier = Modifier.size(21.dp)
                                             )
-                                        }
-                                    }
-
-                                    // Circular Liquid Glass Download button
-                                    if (tracks.isNotEmpty()) {
-                                        LiquidGlassCircleButton(
-                                            onClick = {
-                                                dismissSearchKeyboardAndFocus()
-                                                if (isAllDownloaded && onDeleteDownloadedCollection != null) {
-                                                    showDeleteDownloadsConfirmDialog = true
-                                                } else {
-                                                    onDownloadAll(tracks)
-                                                }
-                                            },
-                                            size = 46.dp,
-                                            selected = isAllDownloaded || isPartiallyDownloaded,
-                                            contentColor = if (isAllDownloaded || isPartiallyDownloaded) cs.primary else cs.onSurface
-                                        ) {
-                                            when {
-                                                isBatchDownloading -> {
-                                                    CircularProgressIndicator(
-                                                        progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
-                                                        modifier = Modifier.size(20.dp),
-                                                        strokeWidth = 2.dp,
-                                                        color = cs.primary,
-                                                        trackColor = cs.surfaceContainerHighest
-                                                    )
-                                                }
-                                                isAllDownloaded -> {
-                                                    Icon(
-                                                        imageVector = MaterialSymbolsRounded.DownloadDone,
-                                                        contentDescription = strings.labelOffline,
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                                isPartiallyDownloaded -> {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        CircularProgressIndicator(
-                                                            progress = {
-                                                                (downloadedTracksCount.toFloat() / totalTracksCount.toFloat())
-                                                                    .coerceIn(0.08f, 0.95f)
-                                                            },
-                                                            modifier = Modifier.size(28.dp),
-                                                            strokeWidth = 2.dp,
-                                                            color = cs.primary,
-                                                            trackColor = cs.surfaceContainerHighest
-                                                        )
-                                                        Icon(
-                                                            imageVector = MaterialSymbolsRounded.Download,
-                                                            contentDescription = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
-                                                }
-                                                else -> {
-                                                    Icon(
-                                                        imageVector = MaterialSymbolsRounded.Download,
-                                                        contentDescription = if (isPlaylist) strings.menuDownloadPlaylist else strings.menuDownloadAlbum,
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -972,7 +1091,7 @@ fun AlbumDetailPage(
                                     if (searchOpen) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = cs.surfaceContainerHigh,
+                                            color = Color.White.copy(alpha = 0.11f),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1266,6 +1385,20 @@ fun AlbumDetailPage(
                             )
                         }
                     }
+
+                    // 5. Relocated About section at the bottom of the Album / Playlist page
+                    val aboutDescription = albumPage.description?.trim()?.takeIf { it.isNotEmpty() }
+                    if (aboutDescription != null) {
+                        item(key = "collection_about_section", contentType = "about") {
+                            CollectionAboutSection(
+                                keyId = albumPage.albumId,
+                                description = aboutDescription,
+                                showMoreLabel = strings.actionShowMore,
+                                showLessLabel = strings.actionShowLess
+                            )
+                        }
+                    }
+                }
                 }
             }
         }
@@ -1298,7 +1431,7 @@ fun AlbumDetailPage(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
-            solidBackgroundColor = cs.background,
+            solidBackgroundColor = pageTopColor,
             scrimTopAlpha = if (isDarkTheme) 0.82f else 0.88f,
             extraFadeHeight = 20.dp,
             blurRadius = 26.dp,
@@ -1485,28 +1618,7 @@ fun AlbumDetailPage(
                 )
             }
             if (tracks.isNotEmpty()) {
-                if ((downloadedTracksCount > 0 || isBatchDownloading) && onDeleteDownloadedCollection != null) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
-                                color = overflowItemColor
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.FileDownloadOff,
-                                contentDescription = null,
-                                tint = overflowItemColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            showDeleteDownloadsConfirmDialog = true
-                        }
-                    )
-                } else {
+                if (!isAllDownloaded && !isBatchDownloading) {
                     DropdownMenuItem(
                         text = {
                             Text(
@@ -1525,6 +1637,56 @@ fun AlbumDetailPage(
                         onClick = {
                             showOverflowMenu = false
                             onDownloadAll(tracks)
+                        }
+                    )
+                } else if (isBatchDownloading) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "${strings.labelDownloading.removeSuffix("...")} (${aggregateDownloadPercent.toInt()}%)",
+                                color = overflowItemColor
+                            )
+                        },
+                        leadingIcon = {
+                            CircularProgressIndicator(
+                                progress = { (aggregateDownloadPercent / 100f).coerceIn(0.05f, 1f) },
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = overflowItemColor,
+                                trackColor = overflowItemColor.copy(alpha = 0.25f)
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            if (onDeleteDownloadedCollection != null) {
+                                showDeleteDownloadsConfirmDialog = true
+                            }
+                        }
+                    )
+                }
+                if ((isAllDownloaded || isPartiallyDownloaded) && onDeleteDownloadedCollection != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isPlaylist) strings.menuDeleteDownloadedPlaylist else strings.menuDeleteDownloadedAlbum,
+                                color = overflowItemColor
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isAllDownloaded) {
+                                    MaterialSymbolsRounded.FileDownloadOff
+                                } else {
+                                    MaterialSymbolsRounded.DownloadDone
+                                },
+                                contentDescription = null,
+                                tint = overflowItemColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showDeleteDownloadsConfirmDialog = true
                         }
                     )
                 }
@@ -1818,6 +1980,74 @@ private fun AddSongToPlaylistBottomSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionAboutSection(
+    keyId: String,
+    description: String,
+    showMoreLabel: String,
+    showLessLabel: String
+) {
+    var isExpanded by remember(keyId, description) { mutableStateOf(false) }
+    var isTruncated by remember(keyId, description) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 24.dp)
+    ) {
+        Text(
+            text = "About",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White.copy(alpha = 0.08f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+            ) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = if (isExpanded) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { layoutResult ->
+                        if (!isExpanded && layoutResult.hasVisualOverflow) {
+                            isTruncated = true
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        if (isTruncated || isExpanded || description.length > 160) {
+                            isExpanded = !isExpanded
+                        }
+                    }
+                )
+                if (isTruncated || isExpanded || description.length > 160) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (isExpanded) showLessLabel else showMoreLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clickable { isExpanded = !isExpanded }
+                            .padding(vertical = 2.dp)
+                    )
                 }
             }
         }

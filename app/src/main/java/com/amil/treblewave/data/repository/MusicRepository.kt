@@ -101,6 +101,10 @@ class MusicRepository(
     @Volatile
     private var lastHistoryReportedAtMs: Long = 0L
 
+    // Caches each visited artist's own album/single IDs & normalized titles so "Featured on -> Show all"
+    // strictly excludes the artist's own discography without an extra artist browse call.
+    private val artistOwnDiscographyCache = ConcurrentHashMap<String, Pair<Set<String>, Set<String>>>()
+
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
         return if (state is AuthState.SignedIn) {
@@ -1642,9 +1646,20 @@ class MusicRepository(
                     }
                 }
                 val featuredOnDeferred = async {
+                    val ownIds = (parsedPage.albums + parsedPage.singlesAndEps)
+                        .mapTo(hashSetOf()) { it.playlistId }
+                    val ownTitles = (parsedPage.albums + parsedPage.singlesAndEps)
+                        .map { normalizeFeaturedKey(it.title) }
+                        .filter { it.isNotEmpty() }
+                        .toHashSet()
+                    artistOwnDiscographyCache[artistId.removePrefix("MPLA")] = ownIds to ownTitles
                     fetchArtistFeaturedOnReleases(
                         artistId = artistId,
-                        artistPage = parsedPage
+                        artistName = parsedPage.name,
+                        ownAlbumIds = ownIds,
+                        ownAlbumTitles = ownTitles,
+                        maxResults = 16,
+                        maxExtraPages = 0
                     )
                 }
                 topSongsDeferred.await() to featuredOnDeferred.await()
@@ -1660,28 +1675,33 @@ class MusicRepository(
         }
     }
 
+    private fun normalizeFeaturedKey(raw: String): String = raw
+        .lowercase()
+        .replace(Regex("""\(.*?\)|\[.*?\]"""), " ")
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+
     /**
-     * Resolves albums, singles, and EPs by other artists that feature [artistPage] by querying
+     * Resolves albums, singles, and EPs by other artists that feature [artistName] by querying
      * YouTube Music's public catalog for featured songs and featured album/single releases,
-     * strictly excluding the artist's own discography.
+     * strictly excluding the artist's own discography. Supports search continuation pagination
+     * when [maxExtraPages] > 0 (used by the "Featured on -> Show all" full grid view).
      */
     private suspend fun fetchArtistFeaturedOnReleases(
         artistId: String,
-        artistPage: ArtistPage
+        artistName: String,
+        ownAlbumIds: Set<String>,
+        ownAlbumTitles: Set<String>,
+        maxResults: Int = 16,
+        maxExtraPages: Int = 0
     ): List<Playlist> {
-        val artistName = artistPage.name.trim()
-        if (artistName.isBlank() || artistName.equals("Artist", ignoreCase = true)) {
+        val trimmedName = artistName.trim()
+        if (trimmedName.isBlank() || trimmedName.equals("Artist", ignoreCase = true)) {
             return emptyList()
         }
 
-        fun normalizeKey(raw: String): String = raw
-            .lowercase()
-            .replace(Regex("""\(.*?\)|\[.*?\]"""), " ")
-            .replace(Regex("""[^a-z0-9]+"""), " ")
-            .trim()
-
         val normalizedSelfId = artistId.removePrefix("MPLA")
-        val normSelfName = normalizeKey(artistName)
+        val normSelfName = normalizeFeaturedKey(trimmedName)
         if (normSelfName.length < 2) return emptyList()
 
         val artistMentionRegex = Regex(
@@ -1694,35 +1714,89 @@ class MusicRepository(
             return artistMentionRegex.containsMatchIn(simplified)
         }
 
-        val ownAlbumIds = (artistPage.albums + artistPage.singlesAndEps)
-            .mapTo(mutableSetOf()) { it.playlistId }
-        val ownAlbumTitles = (artistPage.albums + artistPage.singlesAndEps)
-            .map { normalizeKey(it.title) }
-            .filter { it.isNotEmpty() }
-            .toHashSet()
+        suspend fun searchSongsPaged(query: String, extraPages: Int): List<Track> {
+            return runCatchingCancellable {
+                val firstRoot = innerTubeClient.search(
+                    query = query,
+                    params = InnerTubeClient.SONGS_SEARCH_PARAMS,
+                    includeAuth = false
+                )
+                val allSongs = InnerTubeParser.parseSearchResults(firstRoot, filterHint = SearchFilter.SONGS)
+                    .songs.toMutableList()
+                val seenVids = allSongs.mapTo(hashSetOf()) { it.videoId }
+                var nextToken = InnerTubeParser.extractContinuationToken(firstRoot)
+                val visited = hashSetOf<String>()
+                var page = 0
+                while (!nextToken.isNullOrBlank() && visited.add(nextToken) && page < extraPages) {
+                    page++
+                    val nextRoot = runCatchingCancellable {
+                        innerTubeClient.searchContinuation(nextToken, includeAuth = false)
+                    }.getOrNull() ?: break
+                    val more = InnerTubeParser.parseSearchResults(nextRoot, filterHint = SearchFilter.SONGS).songs
+                    var added = false
+                    for (t in more) {
+                        if (seenVids.add(t.videoId)) {
+                            allSongs.add(t)
+                            added = true
+                        }
+                    }
+                    if (!added) break
+                    nextToken = InnerTubeParser.extractContinuationToken(nextRoot)
+                }
+                allSongs
+            }.getOrDefault(emptyList())
+        }
+
+        suspend fun searchAlbumsPaged(query: String, extraPages: Int): List<Playlist> {
+            return runCatchingCancellable {
+                val firstRoot = innerTubeClient.search(
+                    query = query,
+                    params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
+                    includeAuth = false
+                )
+                val allAlbums = InnerTubeParser.parseSearchResults(firstRoot, filterHint = SearchFilter.ALBUMS)
+                    .albums.toMutableList()
+                val seenAlbIds = allAlbums.mapTo(hashSetOf()) { it.playlistId }
+                var nextToken = InnerTubeParser.extractContinuationToken(firstRoot)
+                val visited = hashSetOf<String>()
+                var page = 0
+                while (!nextToken.isNullOrBlank() && visited.add(nextToken) && page < extraPages) {
+                    page++
+                    val nextRoot = runCatchingCancellable {
+                        innerTubeClient.searchContinuation(nextToken, includeAuth = false)
+                    }.getOrNull() ?: break
+                    val more = InnerTubeParser.parseSearchResults(nextRoot, filterHint = SearchFilter.ALBUMS).albums
+                    var added = false
+                    for (a in more) {
+                        if (seenAlbIds.add(a.playlistId)) {
+                            allAlbums.add(a)
+                            added = true
+                        }
+                    }
+                    if (!added) break
+                    nextToken = InnerTubeParser.extractContinuationToken(nextRoot)
+                }
+                allAlbums
+            }.getOrDefault(emptyList())
+        }
 
         val (featuredSongs, featuredAlbums) = coroutineScope {
-            val songsDeferred = async {
-                runCatchingCancellable {
-                    val resp = innerTubeClient.search(
-                        query = "feat. $artistName",
-                        params = InnerTubeClient.SONGS_SEARCH_PARAMS,
-                        includeAuth = false
-                    )
-                    InnerTubeParser.parseSearchResults(resp).songs
-                }.getOrDefault(emptyList())
+            val featSongsDeferred = async {
+                searchSongsPaged("feat. $trimmedName", maxExtraPages)
+            }
+            val withSongsDeferred = if (maxExtraPages > 0) {
+                async { searchSongsPaged("with $trimmedName", (maxExtraPages - 1).coerceAtLeast(1)) }
+            } else {
+                null
             }
             val albumsDeferred = async {
-                runCatchingCancellable {
-                    val resp = innerTubeClient.search(
-                        query = "feat. $artistName",
-                        params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
-                        includeAuth = false
-                    )
-                    InnerTubeParser.parseSearchResults(resp).albums
-                }.getOrDefault(emptyList())
+                searchAlbumsPaged("feat. $trimmedName", maxExtraPages)
             }
-            songsDeferred.await() to albumsDeferred.await()
+            val combinedSongs = buildList {
+                addAll(featSongsDeferred.await())
+                if (withSongsDeferred != null) addAll(withSongsDeferred.await())
+            }
+            combinedSongs to albumsDeferred.await()
         }
 
         val collected = mutableListOf<Playlist>()
@@ -1730,11 +1804,11 @@ class MusicRepository(
         val seenTitles = mutableSetOf<String>()
 
         fun tryAdd(candidate: Playlist) {
-            if (collected.size >= 16) return
+            if (collected.size >= maxResults) return
             val id = candidate.playlistId
             if (!id.startsWith("MPREb_") && !id.startsWith("OLAK5uy_")) return
             if (id in ownAlbumIds || !seenIds.add(id)) return
-            val titleKey = normalizeKey(candidate.title)
+            val titleKey = normalizeFeaturedKey(candidate.title)
             if (titleKey.isEmpty() || titleKey in ownAlbumTitles || !seenTitles.add(titleKey)) return
             collected.add(candidate)
         }
@@ -1746,11 +1820,11 @@ class MusicRepository(
             val albumTitle = track.cleanAlbum?.takeIf { it.isNotBlank() } ?: continue
             val artists = Track.splitArtistNames(track.artist)
             val primaryArtist = artists.firstOrNull().orEmpty()
-            val primaryNorm = normalizeKey(primaryArtist)
+            val primaryNorm = normalizeFeaturedKey(primaryArtist)
             if (primaryNorm == normSelfName) continue
             if (track.artistId?.removePrefix("MPLA") == normalizedSelfId) continue
 
-            val creditedAsSecondary = artists.drop(1).any { normalizeKey(it) == normSelfName }
+            val creditedAsSecondary = artists.drop(1).any { normalizeFeaturedKey(it) == normSelfName }
             val mentionedInTitle = mentionsArtist(track.title)
             if (!creditedAsSecondary && !mentionedInTitle) continue
 
@@ -1768,10 +1842,10 @@ class MusicRepository(
 
         for (album in featuredAlbums) {
             val artistParts = Track.splitArtistNames(album.cleanArtistSubtitle)
-            val primaryNorm = artistParts.firstOrNull()?.let(::normalizeKey).orEmpty()
+            val primaryNorm = artistParts.firstOrNull()?.let(::normalizeFeaturedKey).orEmpty()
             if (primaryNorm == normSelfName) continue
 
-            val creditedAsSecondary = artistParts.drop(1).any { normalizeKey(it) == normSelfName }
+            val creditedAsSecondary = artistParts.drop(1).any { normalizeFeaturedKey(it) == normSelfName }
             val mentionedInTitle = mentionsArtist(album.title)
             if (!creditedAsSecondary && !mentionedInTitle) continue
 
@@ -1782,15 +1856,29 @@ class MusicRepository(
     }
 
     /**
-     * Fetches the complete discography (all Albums or all Singles & EPs) for an artist
-     * via the browse endpoint returned by YouTube Music's artist carousel header, paginating
-     * continuation tokens so every release is returned.
+     * Fetches the complete discography (all Albums, all Singles & EPs, or all Featured on releases)
+     * for an artist, paginating continuation tokens so every release is returned.
      */
     suspend fun fetchArtistDiscography(
         browseId: String,
         params: String?,
         fallbackArtist: String? = null
     ): Result<List<Playlist>> {
+        if (browseId.startsWith(ARTIST_FEATURED_ON_BROWSE_PREFIX)) {
+            return runCatchingCancellable {
+                val targetArtistId = browseId.removePrefix(ARTIST_FEATURED_ON_BROWSE_PREFIX)
+                val targetName = params?.takeIf { it.isNotBlank() } ?: fallbackArtist.orEmpty()
+                val cachedOwn = artistOwnDiscographyCache[targetArtistId.removePrefix("MPLA")]
+                fetchArtistFeaturedOnReleases(
+                    artistId = targetArtistId,
+                    artistName = targetName,
+                    ownAlbumIds = cachedOwn?.first.orEmpty(),
+                    ownAlbumTitles = cachedOwn?.second.orEmpty(),
+                    maxResults = 60,
+                    maxExtraPages = 3
+                )
+            }
+        }
         return runCatchingCancellable {
             val response = runCatchingCancellable {
                 innerTubeClient.browse(browseId = browseId, params = params, includeAuth = false)
@@ -3599,6 +3687,7 @@ class MusicRepository(
 
     companion object {
         const val LOCAL_PLAYLIST_PREFIX = "LOCAL_PL_"
+        const val ARTIST_FEATURED_ON_BROWSE_PREFIX = "FEATURED_ON:"
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"
         private const val KEY_PLAY_HISTORY_LOG = "play_history_timestamp_log"
