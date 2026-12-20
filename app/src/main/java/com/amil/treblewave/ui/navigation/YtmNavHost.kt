@@ -142,6 +142,7 @@ import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.components.PlayerContainerActions
 import com.amil.treblewave.ui.components.PlayerContainerConfig
 import com.amil.treblewave.ui.components.PlayerSheetAnchor
+import com.amil.treblewave.ui.components.SongInfoDialog
 import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
 import com.amil.treblewave.ui.components.UpdateAvailableDialog
@@ -287,6 +288,7 @@ fun YtmNavHost(
     var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
+    var songInfoTargetTrack by remember { mutableStateOf<Track?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
@@ -619,6 +621,9 @@ fun YtmNavHost(
                     putExtra(Intent.EXTRA_TEXT, shareText)
                 }
                 context.startActivity(Intent.createChooser(sendIntent, "Share song"))
+            },
+            onShowSongInfo = { track ->
+                songInfoTargetTrack = track
             }
         )
     }
@@ -780,6 +785,15 @@ fun YtmNavHost(
                 )
             }
 
+            // Optical Liquid Glass "Song info" modal (album, release date, streams, likes, credits, source)
+            songInfoTargetTrack?.let { infoTrack ->
+                SongInfoDialog(
+                    track = infoTrack,
+                    onFetchSongInfo = { appContainer.musicRepository.fetchSongInfo(it) },
+                    onDismiss = { songInfoTargetTrack = null }
+                )
+            }
+
             // Global long-press context menu for Track cards / videos
             contextMenuTrack?.let { rawTrack ->
                 val liveTrack = rawTrack.copy(isLiked = rawTrack.videoId in likedTrackIds)
@@ -832,6 +846,10 @@ fun YtmNavHost(
                     onShareTrack = {
                         contextMenuTrack = null
                         trackActionHandler.onShareTrack(liveTrack)
+                    },
+                    onShowSongInfo = {
+                        contextMenuTrack = null
+                        trackActionHandler.onShowSongInfo(liveTrack)
                     },
                     anchorBoundsInWindow = contextMenuAnchorBounds
                 )

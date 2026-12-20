@@ -1909,6 +1909,12 @@ private fun PlayerModalSheets(
                     handler.onShareTrack(track)
                 }
             },
+            onShowSongInfo = actionHandler?.let { handler ->
+                {
+                    onDismissTrackOptions()
+                    handler.onShowSongInfo(track)
+                }
+            },
             anchorBoundsInWindow = trackMenuAnchorBounds
         )
     }
@@ -2301,6 +2307,7 @@ private fun ExpandedNowPlayingLayer(
 
         // --- Layer B: Sub-Tab Viewport (Lyrics / Up Next / Related) with raised bottom alpha fade mask ---
         if (showSubTabLayer && subTabBodyAlpha > 0.01f) {
+            val isLyricsSelectActive = state.isLyricsSelectionMode && selectedTab == NowPlayingTab.LYRICS
             val chromeVisibleFraction = (1f - chromeHideProgress).coerceIn(0f, 1f) * subTabProgress.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -2315,21 +2322,29 @@ private fun ExpandedNowPlayingLayer(
                         drawContent()
                         val h = size.height
                         if (h > 12f) {
-                            // Dissolve tracks & lyric lines completely ABOVE the progress bar & timestamps
+                            // Dissolve tracks & lyric lines completely ABOVE the progress bar OR selection bar
                             val controlsTopFromBottomPx = measuredBottomChromeHeightPx + navBarInsetBottomPx
                             val dissolveBandPx = 88.dp.toPx()
                             val visibleClearEndY = (h - controlsTopFromBottomPx - 8.dp.toPx()).coerceAtLeast(h * 0.34f)
                             val visibleFadeStartY = (visibleClearEndY - dissolveBandPx).coerceAtLeast(h * 0.22f)
 
-                            val hiddenClearEndY = h
-                            val hiddenFadeStartY = (h - 30.dp.toPx()).coerceAtLeast(h * 0.85f)
+                            val hiddenClearEndY = if (isLyricsSelectActive) {
+                                (h - (88.dp.toPx() + navBarInsetBottomPx)).coerceAtLeast(h * 0.45f)
+                            } else {
+                                h
+                            }
+                            val hiddenFadeStartY = if (isLyricsSelectActive) {
+                                (hiddenClearEndY - 64.dp.toPx()).coerceAtLeast(h * 0.32f)
+                            } else {
+                                (h - 30.dp.toPx()).coerceAtLeast(h * 0.85f)
+                            }
 
                             val clearEndY = lerpFloat(hiddenClearEndY, visibleClearEndY, chromeVisibleFraction)
                             val fadeStartY = lerpFloat(hiddenFadeStartY, visibleFadeStartY, chromeVisibleFraction)
                             val startFrac = (fadeStartY / h).coerceIn(0.20f, 0.96f)
                             val endFrac = (clearEndY / h).coerceIn(startFrac + 0.02f, 1.0f)
                             val span = (endFrac - startFrac).coerceAtLeast(0.02f)
-                            val endAlpha = lerpFloat(0.18f, 0f, chromeVisibleFraction)
+                            val endAlpha = if (isLyricsSelectActive) 0f else lerpFloat(0.18f, 0f, chromeVisibleFraction)
 
                             drawRect(
                                 brush = Brush.verticalGradient(
@@ -2487,7 +2502,8 @@ private fun ExpandedNowPlayingLayer(
                     contentAlpha = subTabHeaderAlpha * subTabDismissFade,
                     titleTranslationY = headerTitleSlidePx,
                     horizontalSwipePx = state.compactHeaderSwipePx,
-                    hideTitleForMorph = state.isMorphingPlayer
+                    hideTitleForMorph = state.isMorphingPlayer,
+                    showOverflowMenu = !(state.isLyricsSelectionMode && selectedTab == NowPlayingTab.LYRICS)
                 )
                 if (activeHeaderHasSwitcher) {
                     Box(modifier = Modifier.graphicsLayer { alpha = subTabSwitcherAlpha * subTabDismissFade }) {
@@ -2674,17 +2690,18 @@ private fun ExpandedNowPlayingLayer(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.35f to scrimColor.copy(alpha = 0.72f),
-                            1.0f to scrimColor.copy(alpha = 0.96f)
+                            0.00f to Color.Transparent,
+                            0.24f to Color.Black.copy(alpha = 0.68f),
+                            0.52f to Color.Black.copy(alpha = 0.92f),
+                            1.00f to Color.Black
                         )
                     )
+                    .padding(top = 28.dp)
                     .navigationBarsPadding()
             ) {
                 LyricsSelectionActionBar(
                     selectedCount = state.selectedLyricIndices.size,
                     limitHitNonce = state.lyricsSelectionLimitHitNonce,
-                    isDarkBackdrop = npPalette.isDarkBackdrop,
                     onCancel = onCancelLyricsSelectionMode,
                     onContinue = onConfirmLyricsSelection
                 )

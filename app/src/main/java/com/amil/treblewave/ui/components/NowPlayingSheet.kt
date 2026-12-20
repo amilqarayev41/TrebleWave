@@ -226,7 +226,8 @@ internal fun CompactPlayingHeader(
     contentAlpha: Float = 1f,
     titleTranslationY: Float = 0f,
     horizontalSwipePx: Float = 0f,
-    hideTitleForMorph: Boolean = false
+    hideTitleForMorph: Boolean = false,
+    showOverflowMenu: Boolean = true
 ) {
     var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     var textSlotWidthPx by remember { mutableFloatStateOf(220f) }
@@ -441,18 +442,20 @@ internal fun CompactPlayingHeader(
                     }
                 }
             }
-            IconButton(
-                onClick = { onOpenTrackMenu(menuAnchorBounds) },
-                modifier = Modifier
-                    .size(38.dp)
-                    .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.MoreVert,
-                    contentDescription = "Track options",
-                    tint = palette.onBackdrop,
-                    modifier = Modifier.size(22.dp)
-                )
+            if (showOverflowMenu) {
+                IconButton(
+                    onClick = { onOpenTrackMenu(menuAnchorBounds) },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.MoreVert,
+                        contentDescription = "Track options",
+                        tint = palette.onBackdrop,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
         HorizontalDivider(color = palette.divider)
@@ -2350,7 +2353,7 @@ internal fun LyricsPanel(
             }
         }
 
-        // Floating Lyrics top bar: Provider switcher + Share button (or Selection Mode hint pill)
+        // Floating Lyrics top bar: Provider switcher + Share button (or centered Selection Mode hint pill)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -2358,35 +2361,25 @@ internal fun LyricsPanel(
                 .graphicsLayer { alpha = providerBarAlpha }
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = if (isSelectionMode) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             if (isSelectionMode) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (liquidGlass) {
-                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true)
-                    } else {
-                        palette.chipSelectedContainer
-                    },
-                    contentColor = palette.onBackdrop,
-                    border = if (liquidGlass) {
-                        LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
-                    } else {
-                        BorderStroke(1.dp, palette.divider)
-                    },
+                    color = Color(0xFF1A1A1A).copy(alpha = 0.86f),
+                    contentColor = Color.White,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier.height(34.dp)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
-                            .padding(horizontal = 14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "Tap up to $MAX_LYRICS_SHARE_LINES lines to share",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.onBackdrop,
+                            color = Color.White,
                             maxLines = 1,
                             softWrap = false
                         )

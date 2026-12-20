@@ -72,7 +72,6 @@ import com.amil.treblewave.R
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.Dispatchers
@@ -323,7 +322,6 @@ internal fun LyricsShareCard(
 internal fun LyricsSelectionActionBar(
     selectedCount: Int,
     limitHitNonce: Int,
-    isDarkBackdrop: Boolean,
     onCancel: () -> Unit,
     onContinue: () -> Unit,
     modifier: Modifier = Modifier
@@ -362,24 +360,22 @@ internal fun LyricsSelectionActionBar(
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 12.dp),
         shape = barShape,
-        color = if (liquidGlass) {
-            LiquidGlassStyle.playerGlassControlFill(isDarkBackdrop = isDarkBackdrop, selected = false)
-                .copy(alpha = 0.84f)
-        } else {
-            Color(0xFF18181E).copy(alpha = 0.92f)
-        },
+        color = Color(0xFF1A1A1A).copy(alpha = 0.90f),
         contentColor = Color.White,
-        border = if (liquidGlass) {
-            LiquidGlassStyle.rimBorder(isDark = true)
-        } else {
-            androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-        },
-        shadowElevation = 10.dp
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 12.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true) else Modifier)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (liquidGlass) 0.06f else 0.02f),
+                            Color.Transparent
+                        )
+                    )
+                )
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -389,7 +385,7 @@ internal fun LyricsSelectionActionBar(
                 onClick = onCancel,
                 shape = RoundedCornerShape(50),
                 color = Color.Transparent,
-                contentColor = Color.White.copy(alpha = 0.88f)
+                contentColor = Color.White.copy(alpha = 0.92f)
             ) {
                 Text(
                     text = "Cancel",
@@ -416,29 +412,29 @@ internal fun LyricsSelectionActionBar(
                 }
             )
 
-            // Primary Next / Share CTA
+            // Primary Next CTA with forward arrow (reserving share icon for preview Share action)
             Surface(
                 onClick = { if (canProceed) onContinue() },
                 enabled = canProceed,
                 shape = RoundedCornerShape(50),
-                color = if (canProceed) Color.White else Color.White.copy(alpha = 0.22f),
-                contentColor = if (canProceed) Color(0xFF101014) else Color.White.copy(alpha = 0.45f)
+                color = if (canProceed) Color.White else Color.White.copy(alpha = 0.14f),
+                contentColor = if (canProceed) Color(0xFF101014) else Color.White.copy(alpha = 0.42f)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
                     Text(
                         text = "Next",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
+                    )
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -582,7 +578,7 @@ internal fun LyricsSharePreviewOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0A0E).copy(alpha = 0.96f))
+            .background(Color(0xFF0A0A0A))
             .clickable(
                 interactionSource = shieldInteraction,
                 indication = null,
@@ -739,19 +735,18 @@ private fun ShareOverlayCircleIconButton(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (liquidGlass) {
-            LiquidGlassStyle.playerGlassControlFill(isDarkBackdrop = true, selected = false)
-        } else {
-            Color.White.copy(alpha = 0.12f)
-        },
+        color = Color(0xFF1C1C20),
         contentColor = Color.White,
-        border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = true) else null,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = Color.White.copy(alpha = if (liquidGlass) 0.16f else 0.12f)
+        ),
         modifier = Modifier.size(40.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true) else Modifier),
+                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true, strength = 0.55f) else Modifier),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -823,19 +818,18 @@ private fun ShareGlassPillButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(50),
-        color = if (liquidGlass) {
-            LiquidGlassStyle.playerGlassControlFill(isDarkBackdrop = true, selected = false)
-        } else {
-            Color.White.copy(alpha = 0.14f)
-        },
+        color = Color(0xFF1C1C20),
         contentColor = Color.White,
-        border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = true) else null,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = Color.White.copy(alpha = if (liquidGlass) 0.16f else 0.12f)
+        ),
         modifier = modifier.height(50.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true) else Modifier)
+                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true, strength = 0.55f) else Modifier)
                 .padding(PaddingValues(horizontal = 12.dp)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center

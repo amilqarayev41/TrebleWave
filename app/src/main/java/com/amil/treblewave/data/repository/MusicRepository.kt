@@ -18,6 +18,7 @@ import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.data.remote.LyricsFetcher
+import com.amil.treblewave.data.remote.SongInfoParser
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
@@ -30,6 +31,7 @@ import com.amil.treblewave.domain.model.RelatedContent
 import com.amil.treblewave.domain.model.SearchFilter
 import com.amil.treblewave.domain.model.SearchResults
 import com.amil.treblewave.domain.model.SearchTopResult
+import com.amil.treblewave.domain.model.SongInfo
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
 import com.amil.treblewave.media.ArtworkLoader
@@ -104,6 +106,7 @@ class MusicRepository(
     // Caches each visited artist's own album/single IDs & normalized titles so "Featured on -> Show all"
     // strictly excludes the artist's own discography without an extra artist browse call.
     private val artistOwnDiscographyCache = ConcurrentHashMap<String, Pair<Set<String>, Set<String>>>()
+    private val songInfoCache = ConcurrentHashMap<String, SongInfo>()
 
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
@@ -3648,6 +3651,119 @@ class MusicRepository(
             isAlbum = true,
             isExplicit = track.isExplicit
         )
+    }
+
+    /**
+     * Fetches comprehensive song metadata & credits (album, release date, streaming count,
+     * like count, artists, composition & lyrics, production & engineering, and information source)
+     * from YouTube Music's `MPTC` track credits endpoint and YouTube's `/next` endpoint,
+     * falling back to an official ATV counterpart when invoked on a music video (`OMV`).
+     */
+    suspend fun fetchSongInfo(track: Track): Result<SongInfo> = runCatchingCancellable {
+        if (track.isLocalFile) {
+            return@runCatchingCancellable SongInfo(
+                videoId = track.videoId,
+                title = track.title,
+                albumName = track.cleanAlbum,
+                artists = Track.parseArtistSegments(track.cleanArtist)
+                    .filter { it.isArtist }
+                    .map { it.text.trim() }
+                    .filter { it.isNotEmpty() }
+                    .ifEmpty { listOf(track.cleanArtist) },
+                informationSource = "Local device file"
+            )
+        }
+
+        songInfoCache[track.videoId]?.let { cached ->
+            return@runCatchingCancellable cached
+        }
+
+        val resolved = coroutineScope {
+            val mptcDeferred = async {
+                runCatching {
+                    innerTubeClient.browse("MPTC${track.videoId}", includeAuth = false)
+                }.getOrNull()
+            }
+            val ytWebNextDeferred = async {
+                runCatching {
+                    innerTubeClient.youtubeWebNext(track.videoId)
+                }.getOrNull()
+            }
+            val ytmNextDeferred = async {
+                runCatching {
+                    innerTubeClient.next(
+                        videoId = track.videoId,
+                        playlistId = "RDAMVM${track.videoId}",
+                        includeAuth = false
+                    )
+                }.getOrNull()
+            }
+
+            val primaryMptc = SongInfoParser.parseMptcCredits(mptcDeferred.await())
+            val primaryWeb = SongInfoParser.parseYoutubeWebNext(ytWebNextDeferred.await())
+            val ytmNextRoot = ytmNextDeferred.await()
+
+            var albumTitle = ytmNextRoot?.let {
+                InnerTubeParser.extractTrackAlbumFromNext(it, track.videoId)?.second
+            }
+
+            var fallbackMptc: com.amil.treblewave.data.remote.ParsedMptcCredits? = null
+            var fallbackWeb: com.amil.treblewave.data.remote.ParsedYoutubeWebInfo? = null
+
+            val needsAtvEnrichment = !primaryMptc.hasAnyCredits ||
+                (primaryWeb.ddexComposition.isEmpty() && primaryWeb.ddexProduction.isEmpty()) ||
+                (albumTitle.isNullOrBlank() && track.cleanAlbum.isNullOrBlank())
+
+            if (needsAtvEnrichment && ytmNextRoot != null) {
+                val counterpartAtvId = InnerTubeParser.extractCounterpartAtvVideoId(
+                    root = ytmNextRoot,
+                    targetVideoId = track.videoId
+                )
+                if (!counterpartAtvId.isNullOrBlank() && counterpartAtvId != track.videoId) {
+                    val atvMptcDef = async {
+                        runCatching {
+                            innerTubeClient.browse("MPTC$counterpartAtvId", includeAuth = false)
+                        }.getOrNull()
+                    }
+                    val atvWebDef = async {
+                        runCatching {
+                            innerTubeClient.youtubeWebNext(counterpartAtvId)
+                        }.getOrNull()
+                    }
+                    val atvNextDef = if (albumTitle.isNullOrBlank() && track.cleanAlbum.isNullOrBlank()) {
+                        async {
+                            runCatching {
+                                innerTubeClient.next(
+                                    videoId = counterpartAtvId,
+                                    playlistId = "RDAMVM$counterpartAtvId",
+                                    includeAuth = false
+                                )
+                            }.getOrNull()
+                        }
+                    } else null
+
+                    fallbackMptc = SongInfoParser.parseMptcCredits(atvMptcDef.await())
+                    fallbackWeb = SongInfoParser.parseYoutubeWebNext(atvWebDef.await())
+                    if (albumTitle.isNullOrBlank()) {
+                        albumTitle = atvNextDef?.await()?.let {
+                            InnerTubeParser.extractTrackAlbumFromNext(it, counterpartAtvId)?.second
+                        }
+                    }
+                }
+            }
+
+            SongInfoParser.buildSongInfo(
+                track = track,
+                primaryMptc = primaryMptc,
+                fallbackMptc = fallbackMptc,
+                primaryWeb = primaryWeb,
+                fallbackWeb = fallbackWeb,
+                ytmNextAlbumTitle = albumTitle
+            )
+        }
+
+        songInfoCache[track.videoId] = resolved
+        resolved
     }
 
     private suspend fun mergeWithLocalState(remoteTracks: List<Track>): List<Track> {

@@ -83,7 +83,8 @@ data class TrackActionHandler(
     val onGoToArtist: (Track) -> Unit,
     val onGoToAlbum: (Track) -> Unit,
     val onStartRadio: (Track) -> Unit,
-    val onShareTrack: (Track) -> Unit
+    val onShareTrack: (Track) -> Unit,
+    val onShowSongInfo: (Track) -> Unit = {}
 )
 
 val LocalTrackActionHandler = staticCompositionLocalOf<TrackActionHandler?> { null }
@@ -423,6 +424,12 @@ fun TrackListItem(
                                 showMenuDropdown = false
                                 handler.onShareTrack(track)
                             }
+                        },
+                        onShowSongInfo = actionHandler?.let { handler ->
+                            {
+                                showMenuDropdown = false
+                                handler.onShowSongInfo(track)
+                            }
                         }
                     )
                 }
@@ -459,7 +466,8 @@ fun TrackOptionsBottomSheet(
     onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
-    onShareTrack: (() -> Unit)? = null
+    onShareTrack: (() -> Unit)? = null,
+    onShowSongInfo: (() -> Unit)? = null
 ) {
     LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
@@ -493,7 +501,8 @@ fun TrackOptionsBottomSheet(
                 onToggleAutoplay = onToggleAutoplay,
                 onSleepTimerClick = onSleepTimerClick,
                 sleepTimerBadge = sleepTimerBadge,
-                onShareTrack = onShareTrack
+                onShareTrack = onShareTrack,
+                onShowSongInfo = onShowSongInfo
             )
         }
     }
@@ -518,7 +527,8 @@ private fun TrackOptionsDropdownItems(
     onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
-    onShareTrack: (() -> Unit)? = null
+    onShareTrack: (() -> Unit)? = null,
+    onShowSongInfo: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
@@ -695,6 +705,15 @@ private fun TrackOptionsDropdownItems(
             label = strings.menuGoToAlbum,
             tint = dropdownItemColor,
             onClick = onGoToAlbum
+        )
+    }
+
+    if (onShowSongInfo != null) {
+        TrackDropdownRow(
+            icon = MaterialSymbolsRounded.Info,
+            label = "Song info",
+            tint = dropdownItemColor,
+            onClick = onShowSongInfo
         )
     }
 

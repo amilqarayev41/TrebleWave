@@ -1111,6 +1111,36 @@ class InnerTubeClient(
     }
 
     /**
+     * Queries standard YouTube InnerTube `/next` (`www.youtube.com/youtubei/v1/next`)
+     * to retrieve exact view/stream count, like count, release date, and DDEX credits
+     * for the "Song info" popup.
+     */
+    suspend fun youtubeWebNext(videoId: String): JsonObject = withContext(Dispatchers.IO) {
+        val visitorData = ensureVisitorData()
+        val payload = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB")
+                    put("clientVersion", YT_WEB_VERSION)
+                    put("hl", "en")
+                    put("gl", "US")
+                    visitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
+            }
+            put("videoId", videoId)
+        }
+        postJson(
+            url = "$YT_BASE_URL/next?prettyPrint=false",
+            body = payload,
+            userAgent = WEB_REMIX_USER_AGENT,
+            clientNameId = "1",
+            clientVersion = YT_WEB_VERSION,
+            includeAuth = false,
+            visitorDataOverride = visitorData
+        )
+    }
+
+    /**
      * Queries LRCLIB (`https://lrclib.net/api/search`) for time-coded synced LRC lyrics
      * and returns `(syncedLyricsLrc, plainLyrics)` for the best matching entry.
      */
