@@ -37,6 +37,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -2018,24 +2019,45 @@ internal fun LyricsPanel(
     onSeekTo: (Long) -> Unit,
     onScrollDirectionChange: (hideBottomChrome: Boolean) -> Unit = {},
     isBottomChromeVisible: Boolean = true,
-    bottomContentPadding: Dp = 200.dp
+    bottomContentPadding: Dp = 200.dp,
+    isSelectionMode: Boolean = false,
+    selectedLineIndices: Set<Int> = emptySet(),
+    onEnterSelectionMode: () -> Unit = {},
+    onToggleSelectLine: (Int) -> Unit = {}
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
     var chromeInteractionNonce by remember(trackKey) { mutableStateOf(0) }
     var isProviderBarDimmed by remember(trackKey) { mutableStateOf(false) }
     val latestOnScrollDirectionChange by rememberUpdatedState(onScrollDirectionChange)
+    val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
 
-    LaunchedEffect(trackKey, isPlaying, isLoading, chromeInteractionNonce, lyrics?.hasSyncedLyrics) {
+    val plainLines = remember(trackKey, lyrics?.plainLyrics) {
+        lyrics?.plainLyrics
+            ?.replace("\r\n", "\n")
+            ?.replace('\r', '\n')
+            ?.split('\n')
+            ?: emptyList()
+    }
+    val hasShareableLyrics = remember(lyrics, plainLines) {
+        when {
+            lyrics == null || lyrics.isEmpty -> false
+            lyrics.hasSyncedLyrics -> lyrics.syncedLines.any { isShareableLyricLine(it.text) }
+            else -> plainLines.any { isShareableLyricLine(it) }
+        }
+    }
+
+    LaunchedEffect(trackKey, isPlaying, isLoading, chromeInteractionNonce, lyrics?.hasSyncedLyrics, isSelectionMode) {
         isProviderBarDimmed = false
-        if (isPlaying && !isLoading && lyrics?.hasSyncedLyrics == true) {
+        if (!isSelectionMode && isPlaying && !isLoading && lyrics?.hasSyncedLyrics == true) {
             delay(3_000L)
             isProviderBarDimmed = true
         }
     }
 
     val providerBarAlpha by animateFloatAsState(
-        targetValue = if (isProviderBarDimmed) 0.40f else 1.0f,
+        targetValue = if (isProviderBarDimmed && !isSelectionMode) 0.40f else 1.0f,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (isProviderBarDimmed) 420 else 160),
         label = "lyrics_provider_bar_dim"
     )
@@ -2081,7 +2103,7 @@ internal fun LyricsPanel(
             private var lastToggleElapsedMs = 0L
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
+                if (source == NestedScrollSource.UserInput && !latestIsSelectionMode) {
                     val dy = available.y
                     if (abs(dy) < plainMinDeltaPx) return Offset.Zero
                     if (dy < 0f) {
@@ -2212,6 +2234,10 @@ internal fun LyricsPanel(
                     isBottomChromeVisible = isBottomChromeVisible,
                     bottomContentPadding = bottomContentPadding,
                     topContentPadding = 60.dp,
+                    isSelectionMode = isSelectionMode,
+                    selectedLineIndices = selectedLineIndices,
+                    onToggleSelectLine = onToggleSelectLine,
+                    syncPillEndPadding = if (hasShareableLyrics) 62.dp else 20.dp,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2228,27 +2254,86 @@ internal fun LyricsPanel(
                         null
                     }
                 }
+                val plainPillShape = remember { RoundedCornerShape(14.dp) }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(plainScrollChromeConnection)
                         .then(plainVerticalEdgeFadeModifier),
                     contentPadding = PaddingValues(
-                        start = 24.dp,
-                        end = 24.dp,
                         top = 108.dp,
                         bottom = bottomContentPadding
-                    )
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (isSelectionMode) 6.dp else 4.dp)
                 ) {
-                    item(key = "plain_lyrics_body") {
-                        Text(
-                            text = lyrics.plainLyrics.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                lineHeight = 25.sp,
-                                shadow = plainLyricShadow
-                            ),
-                            color = palette.onBackdrop.copy(alpha = 0.94f)
-                        )
+                    itemsIndexed(
+                        items = plainLines,
+                        key = { idx, _ -> "plain_${trackKey}_$idx" }
+                    ) { idx, rawLine ->
+                        val trimmed = rawLine.trim()
+                        if (trimmed.isEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                        } else {
+                            val isSelectable = remember(trimmed) { isShareableLyricLine(trimmed) }
+                            val isSelected = isSelectionMode && idx in selectedLineIndices
+                            val lineAlpha by animateFloatAsState(
+                                targetValue = when {
+                                    !isSelectionMode -> 0.94f
+                                    isSelected -> 1.0f
+                                    !isSelectable -> 0.24f
+                                    else -> 0.46f
+                                },
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                                label = "plain_lyric_sel_alpha"
+                            )
+                            val selBg by animateColorAsState(
+                                targetValue = if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                                label = "plain_lyric_sel_bg"
+                            )
+                            val selBorder by animateColorAsState(
+                                targetValue = if (isSelected) Color.White.copy(alpha = 0.26f) else Color.Transparent,
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                                label = "plain_lyric_sel_border"
+                            )
+                            val lineInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .graphicsLayer { alpha = lineAlpha }
+                                    .background(selBg, plainPillShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(1.dp, selBorder, plainPillShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .then(
+                                        if (isSelectionMode && isSelectable) {
+                                            Modifier.clickable(
+                                                interactionSource = lineInteraction,
+                                                indication = null,
+                                                onClick = { onToggleSelectLine(idx) }
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = if (isSelectionMode) 6.dp else 1.dp)
+                            ) {
+                                Text(
+                                    text = rawLine,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        lineHeight = 25.sp,
+                                        shadow = plainLyricShadow
+                                    ),
+                                    color = palette.onBackdrop
+                                )
+                            }
+                        }
                     }
                     lyrics.source?.takeIf { it.isNotBlank() }?.let { src ->
                         item(key = "plain_lyrics_footer") {
@@ -2256,7 +2341,8 @@ internal fun LyricsPanel(
                             Text(
                                 text = src,
                                 style = MaterialTheme.typography.labelSmall.copy(shadow = plainLyricShadow),
-                                color = palette.onBackdropMuted
+                                color = palette.onBackdropMuted,
+                                modifier = Modifier.padding(horizontal = 24.dp)
                             )
                         }
                     }
@@ -2264,7 +2350,7 @@ internal fun LyricsPanel(
             }
         }
 
-        // Floating Lyrics Provider Switcher overlay (auto-dims during synced playback)
+        // Floating Lyrics top bar: Provider switcher + Share button (or Selection Mode hint pill)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -2274,15 +2360,85 @@ internal fun LyricsPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            LyricsProviderChipDropdown(
-                activeProvider = activeProvider,
-                isLoading = isLoading,
-                palette = palette,
-                onSelectProvider = { chosen ->
-                    chromeInteractionNonce++
-                    onSelectProvider(chosen)
+            if (isSelectionMode) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (liquidGlass) {
+                        LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true)
+                    } else {
+                        palette.chipSelectedContainer
+                    },
+                    contentColor = palette.onBackdrop,
+                    border = if (liquidGlass) {
+                        LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
+                    } else {
+                        BorderStroke(1.dp, palette.divider)
+                    },
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Tap up to $MAX_LYRICS_SHARE_LINES lines to share",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.onBackdrop,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
-            )
+            } else {
+                LyricsProviderChipDropdown(
+                    activeProvider = activeProvider,
+                    isLoading = isLoading,
+                    palette = palette,
+                    onSelectProvider = { chosen ->
+                        chromeInteractionNonce++
+                        onSelectProvider(chosen)
+                    }
+                )
+
+                if (hasShareableLyrics) {
+                    Surface(
+                        onClick = {
+                            chromeInteractionNonce++
+                            onEnterSelectionMode()
+                        },
+                        shape = CircleShape,
+                        color = if (liquidGlass) {
+                            LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
+                        } else {
+                            palette.chipContainer
+                        },
+                        contentColor = palette.onBackdrop,
+                        border = if (liquidGlass) {
+                            LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
+                        } else {
+                            BorderStroke(1.dp, palette.divider)
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Share,
+                                contentDescription = "Share lyrics",
+                                tint = palette.onBackdrop,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

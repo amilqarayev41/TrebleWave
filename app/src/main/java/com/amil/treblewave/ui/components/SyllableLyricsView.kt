@@ -3,6 +3,7 @@ package com.amil.treblewave.ui.components
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -16,6 +17,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -158,6 +161,10 @@ internal fun SyllableLyricsView(
     bottomContentPadding: Dp = 220.dp,
     topContentPadding: Dp = 64.dp,
     playbackSpeed: Float = 1f,
+    isSelectionMode: Boolean = false,
+    selectedLineIndices: Set<Int> = emptySet(),
+    onToggleSelectLine: (Int) -> Unit = {},
+    syncPillEndPadding: Dp = 20.dp,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -244,8 +251,17 @@ internal fun SyllableLyricsView(
         derivedStateOf { (listState.firstVisibleItemIndex - 1).coerceAtLeast(0) }
     }
 
-    // Un-blur every line instantly while user touches, manually scrolls, or browses ahead
-    val suppressBlur = isAutoScrollPaused || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
+    // Pause auto-scroll while Selection Mode is active so lines stay anchored while picking
+    LaunchedEffect(isSelectionMode) {
+        if (isSelectionMode) {
+            isAutoScrollPaused = true
+        } else {
+            isAutoScrollPaused = false
+        }
+    }
+
+    // Un-blur every line instantly while user touches, manually scrolls, browses ahead, or selects lines
+    val suppressBlur = isAutoScrollPaused || isSelectionMode || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
 
     // Top alpha mask clears the 0..46.dp Auto/Sync pill row completely, then ramps crisply into full
     // opacity by 62.dp so the active line anchored right at 60.dp sits cleanly as the FIRST visible line.
@@ -279,6 +295,7 @@ internal fun SyllableLyricsView(
     }
 
     val latestIsProgrammatic by rememberUpdatedState(isProgrammaticScroll)
+    val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
     val latestOnScrollDir by rememberUpdatedState(onScrollDirectionChange)
     val hideThresholdPx = with(density) { 30.dp.toPx() }
     val showThresholdPx = with(density) { 44.dp.toPx() }
@@ -290,7 +307,7 @@ internal fun SyllableLyricsView(
             private var lastToggleElapsedMs = 0L
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && !latestIsProgrammatic) {
+                if (source == NestedScrollSource.UserInput && !latestIsProgrammatic && !latestIsSelectionMode) {
                     val dy = available.y
                     if (abs(dy) < minDeltaDeadzonePx) return Offset.Zero
                     if (dy < 0f) {
@@ -444,16 +461,17 @@ internal fun SyllableLyricsView(
             }
         }
 
-        LaunchedEffect(isAutoScrollPaused, lastManualScrollTimestamp, listState.isScrollInProgress) {
-            if (isAutoScrollPaused && !listState.isScrollInProgress) {
+        LaunchedEffect(isAutoScrollPaused, lastManualScrollTimestamp, listState.isScrollInProgress, isSelectionMode) {
+            if (!isSelectionMode && isAutoScrollPaused && !listState.isScrollInProgress) {
                 delay(4_500L)
                 isAutoScrollPaused = false
                 scrollToActiveLine(primaryActiveIndex)
             }
         }
 
-        LaunchedEffect(primaryActiveIndex, trackKey, hasInitialPositioned) {
+        LaunchedEffect(primaryActiveIndex, trackKey, hasInitialPositioned, isSelectionMode) {
             if (hasInitialPositioned &&
+                !isSelectionMode &&
                 !isAutoScrollPaused &&
                 !listState.isScrollInProgress &&
                 primaryActiveIndex >= 0 &&
@@ -464,8 +482,9 @@ internal fun SyllableLyricsView(
         }
 
         // Gently re-center active lyric when bottom controls show/hide so multi-line lyrics glide clear of the scrubber
-        LaunchedEffect(isBottomChromeVisible) {
+        LaunchedEffect(isBottomChromeVisible, isSelectionMode) {
             if (hasInitialPositioned &&
+                !isSelectionMode &&
                 !isAutoScrollPaused &&
                 !isUserTouching &&
                 !listState.isScrollInProgress &&
@@ -523,7 +542,7 @@ internal fun SyllableLyricsView(
             // Item 0: Optional intro breathing dots when song starts with an instrumental intro
             item(key = "lyrics_intro_dots", contentType = "intro_dots") {
                 AnimatedVisibility(
-                    visible = showIntroDots,
+                    visible = showIntroDots && !isSelectionMode,
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(240)) + shrinkVertically(tween(260))
                 ) {
@@ -599,6 +618,9 @@ internal fun SyllableLyricsView(
                     currentPositionMs < bgFinishMs + 4_500L
                 val holdBackgroundSlot = line.hasBackgroundVocal && (bgContentActive || isDepartingAboveFocal)
 
+                val isSelectableLine = remember(line.text) { isShareableLyricLine(line.text) }
+                val isSelectedLine = isSelectionMode && index in selectedLineIndices
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = if (line.isOppositeVoice) Alignment.End else Alignment.Start
@@ -610,8 +632,8 @@ internal fun SyllableLyricsView(
                         isPast = isPast,
                         distanceFromActive = distance,
                         suppressBlur = suppressBlur,
-                        showBackgroundSlot = holdBackgroundSlot,
-                        backgroundVisibleAlpha = if (bgContentActive) 1f else 0f,
+                        showBackgroundSlot = holdBackgroundSlot && !isSelectionMode,
+                        backgroundVisibleAlpha = if (bgContentActive && !isSelectionMode) 1f else 0f,
                         reportedPositionMs = currentPositionMs,
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
@@ -622,7 +644,17 @@ internal fun SyllableLyricsView(
                         onBackdropVariant = onBackdropVariant,
                         baseShadow = baseShadow,
                         reducedMotion = reducedMotion,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelectedLine,
+                        isSelectable = isSelectableLine,
                         onClickLine = {
+                            if (isSelectionMode) {
+                                if (isSelectableLine) {
+                                    onUserInteraction()
+                                    onToggleSelectLine(index)
+                                }
+                                return@LyricLineItem
+                            }
                             val nowTap = SystemClock.elapsedRealtime()
                             if (nowTap - lastTapSeekElapsedMs < 120L) return@LyricLineItem
                             lastTapSeekElapsedMs = nowTap
@@ -641,7 +673,7 @@ internal fun SyllableLyricsView(
 
                     if (gapAfterMs >= 4_200L && nextLineStartMs != null) {
                         AnimatedVisibility(
-                            visible = isInInterludeAfter,
+                            visible = isInInterludeAfter && !isSelectionMode,
                             enter = fadeIn(tween(300)) + expandVertically(
                                 expandFrom = Alignment.Top,
                                 clip = false,
@@ -683,14 +715,14 @@ internal fun SyllableLyricsView(
             }
         }
 
-        // Floating "Sync" pill when manual scroll has paused auto-scroll
+        // Floating "Sync" pill when manual scroll has paused auto-scroll (hidden during Selection Mode)
         AnimatedVisibility(
-            visible = isAutoScrollPaused,
+            visible = isAutoScrollPaused && !isSelectionMode,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.90f, animationSpec = tween(160)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 20.dp)
+                .padding(top = 8.dp, end = syncPillEndPadding)
         ) {
             val pillShape = RoundedCornerShape(50)
             Surface(
@@ -753,28 +785,43 @@ private fun LyricLineItem(
     onBackdropVariant: Color,
     baseShadow: Shadow?,
     reducedMotion: Boolean,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isSelectable: Boolean = true,
     onClickLine: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isNativeSyllableActive = isActive && line.isNativeSyllableSynced && line.words.isNotEmpty() && line.text.isNotBlank()
+    val isNativeSyllableActive = !isSelectionMode && isActive && line.isNativeSyllableSynced && line.words.isNotEmpty() && line.text.isNotBlank()
     val rightAlign = line.isOppositeVoice
 
-    val targetScale = when {
-        isActive -> 1.0f
-        suppressBlur -> 0.94f
-        distanceFromActive == 1 -> 0.92f
-        else -> 0.88f
+    val targetScale = if (isSelectionMode) {
+        if (isSelected) 1.0f else 0.96f
+    } else {
+        when {
+            isActive -> 1.0f
+            suppressBlur -> 0.94f
+            distanceFromActive == 1 -> 0.92f
+            else -> 0.88f
+        }
     }
-    val targetAlpha = when {
-        isActive -> 1.0f
-        suppressBlur -> if (isPast) 0.58f else 0.76f
-        distanceFromActive <= 1 -> if (isPast) 0.44f else 0.54f
-        distanceFromActive == 2 -> if (isPast) 0.34f else 0.40f
-        distanceFromActive == 3 -> 0.26f
-        else -> 0.20f
+    val targetAlpha = if (isSelectionMode) {
+        when {
+            isSelected -> 1.0f
+            !isSelectable -> 0.20f
+            else -> 0.46f
+        }
+    } else {
+        when {
+            isActive -> 1.0f
+            suppressBlur -> if (isPast) 0.58f else 0.76f
+            distanceFromActive <= 1 -> if (isPast) 0.44f else 0.54f
+            distanceFromActive == 2 -> if (isPast) 0.34f else 0.40f
+            distanceFromActive == 3 -> 0.26f
+            else -> 0.20f
+        }
     }
     val targetBlurDp = when {
-        reducedMotion || suppressBlur || isActive || distanceFromActive <= 0 -> 0.dp
+        isSelectionMode || reducedMotion || suppressBlur || isActive || distanceFromActive <= 0 -> 0.dp
         distanceFromActive == 1 -> 1.7.dp
         distanceFromActive == 2 -> 3.2.dp
         distanceFromActive == 3 -> 4.8.dp
@@ -817,6 +864,18 @@ private fun LyricLineItem(
         label = "lyric_bg_alpha"
     )
 
+    val selectionBgColor by animateColorAsState(
+        targetValue = if (isSelectionMode && isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160),
+        label = "lyric_sel_bg"
+    )
+    val selectionBorderColor by animateColorAsState(
+        targetValue = if (isSelectionMode && isSelected) Color.White.copy(alpha = 0.26f) else Color.Transparent,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160),
+        label = "lyric_sel_border"
+    )
+    val selectionPillShape = remember { RoundedCornerShape(14.dp) }
+
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && animatedBlurDp > 0.1.dp) {
         Modifier.blur(radius = animatedBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
@@ -835,21 +894,34 @@ private fun LyricLineItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(interactionSource = interactionSource, pressedScale = 0.97f)
+            .pressScale(
+                interactionSource = interactionSource,
+                pressedScale = if (isSelectionMode && !isSelectable) 1f else 0.97f
+            )
             .clickable(
+                enabled = !isSelectionMode || isSelectable,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClickLine
             )
             .then(blurModifier)
-            .padding(horizontal = 24.dp, vertical = 3.dp)
+            .padding(horizontal = 12.dp, vertical = 1.dp)
             .graphicsLayer {
                 scaleX = animatedScale
                 scaleY = animatedScale
                 alpha = animatedAlpha
                 clip = false
                 transformOrigin = TransformOrigin(if (rightAlign) 1f else 0f, 0.5f)
-            },
+            }
+            .background(selectionBgColor, selectionPillShape)
+            .then(
+                if (isSelectionMode && isSelected) {
+                    Modifier.border(1.dp, selectionBorderColor, selectionPillShape)
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = if (isSelectionMode) 6.dp else 2.dp),
         horizontalAlignment = if (rightAlign) Alignment.End else Alignment.Start
     ) {
         // Main vocal line (27.sp Bold, tight 33.sp lineHeight, -0.3.sp letter spacing)
@@ -871,6 +943,7 @@ private fun LyricLineItem(
                 reducedMotion = reducedMotion
             )
         } else {
+            val isHighlighted = if (isSelectionMode) isSelected else isActive
             Text(
                 text = displayText,
                 fontFamily = InterFontFamily,
@@ -879,8 +952,8 @@ private fun LyricLineItem(
                 letterSpacing = (-0.3).sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = if (rightAlign) TextAlign.End else TextAlign.Start,
-                color = if (isActive) onBackdrop else onBackdropVariant,
-                style = TextStyle(shadow = if (isActive) baseShadow else null),
+                color = if (isHighlighted) onBackdrop else onBackdropVariant,
+                style = TextStyle(shadow = if (isHighlighted) baseShadow else null),
                 modifier = Modifier.fillMaxWidth()
             )
         }

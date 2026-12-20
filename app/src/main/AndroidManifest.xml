@@ -22,6 +22,15 @@
     <!-- In-App Self-Update Installation -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Package visibility for Instagram Stories lyrics sharing -->
+    <queries>
+        <package android:name="com.instagram.android" />
+        <intent>
+            <action android:name="com.instagram.share.ADD_TO_STORY" />
+            <data android:mimeType="image/png" />
+        </intent>
+    </queries>
+
     <application
         android:name=".YtmApplication"
         android:allowBackup="true"
@@ -165,7 +174,7 @@
             </intent-filter>
         </service>
 
-        <!-- FileProvider for In-App Self-Update APK Installation -->
+        <!-- FileProvider for In-App Self-Update APK Installation & Shared Lyrics Cards -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

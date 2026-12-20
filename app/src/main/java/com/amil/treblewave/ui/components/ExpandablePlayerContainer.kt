@@ -76,6 +76,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +104,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -117,6 +119,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
@@ -338,6 +341,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val artworkLoader = LocalArtworkLoader.current
     val actionHandler = LocalTrackActionHandler.current
     val focusManager = LocalFocusManager.current
+    val hapticFeedback = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val cs = MaterialTheme.colorScheme
     val isDarkTheme = LocalIsDarkTheme.current
@@ -459,11 +463,24 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     var showTrackOptionsSheet by remember { mutableStateOf(false) }
     var showAudioOutputSheet by remember { mutableStateOf(false) }
     var trackMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var isLyricsSelectionMode by remember(track.videoId) { mutableStateOf(false) }
+    var selectedLyricIndices by remember(track.videoId) { mutableStateOf<Set<Int>>(emptySet()) }
+    var lyricsSelectionLimitHitNonce by remember(track.videoId) { mutableIntStateOf(0) }
+    var lyricsSharePreviewLines by remember(track.videoId) { mutableStateOf<List<String>?>(null) }
 
     // Return to main PLAYER tab automatically after fully collapsing
     LaunchedEffect(anchoredState.currentValue) {
         if (anchoredState.currentValue == PlayerSheetAnchor.Collapsed && selectedTab != NowPlayingTab.PLAYER) {
             selectedTab = NowPlayingTab.PLAYER
+        }
+    }
+
+    // Reset lyrics share selection when switching tabs or collapsing Now Playing
+    LaunchedEffect(selectedTab, anchoredState.currentValue) {
+        if (selectedTab != NowPlayingTab.LYRICS || anchoredState.currentValue == PlayerSheetAnchor.Collapsed) {
+            isLyricsSelectionMode = false
+            selectedLyricIndices = emptySet()
+            lyricsSharePreviewLines = null
         }
     }
 
@@ -556,6 +573,31 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             isLoadingLyrics = false
         }
     }
+    LaunchedEffect(trackLyrics) {
+        if (isLyricsSelectionMode) {
+            selectedLyricIndices = emptySet()
+            lyricsSharePreviewLines = null
+        }
+    }
+
+    fun resolveSelectedLyricLines(): List<String> {
+        val lyr = trackLyrics ?: return emptyList()
+        val sortedIndices = selectedLyricIndices.sorted()
+        return if (lyr.hasSyncedLyrics) {
+            sortedIndices.mapNotNull { idx ->
+                lyr.syncedLines.getOrNull(idx)?.text?.trim()?.takeIf { isShareableLyricLine(it) }
+            }
+        } else {
+            val plainLines = lyr.plainLyrics
+                ?.replace("\r\n", "\n")
+                ?.replace('\r', '\n')
+                ?.split('\n')
+                ?: emptyList()
+            sortedIndices.mapNotNull { idx ->
+                plainLines.getOrNull(idx)?.trim()?.takeIf { isShareableLyricLine(it) }
+            }
+        }
+    }
 
     // Related content state for current track
     var relatedContent by remember(track.videoId) { mutableStateOf<RelatedContent?>(null) }
@@ -589,9 +631,18 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     // Standard Android Back: compose conditionally inside `if (isBackEnabled)` so
     // the callback ALWAYS registers at the top of Android's LIFO OnBackPressedDispatcher
     // ahead of deeper screen BackHandlers (Artist/Album/Settings/Equalizer).
-    val isBackEnabled by remember(anchoredState, showSleepTimerSheet, showTrackOptionsSheet, showAudioOutputSheet) {
+    val isBackEnabled by remember(
+        anchoredState,
+        showSleepTimerSheet,
+        showTrackOptionsSheet,
+        showAudioOutputSheet,
+        isLyricsSelectionMode,
+        lyricsSharePreviewLines
+    ) {
         derivedStateOf {
-            showSleepTimerSheet ||
+            lyricsSharePreviewLines != null ||
+                isLyricsSelectionMode ||
+                showSleepTimerSheet ||
                 showTrackOptionsSheet ||
                 showAudioOutputSheet ||
                 expansionProgress > 0.02f ||
@@ -602,6 +653,11 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     if (isBackEnabled) {
         BackHandler(enabled = true) {
             when {
+                lyricsSharePreviewLines != null -> lyricsSharePreviewLines = null
+                isLyricsSelectionMode -> {
+                    isLyricsSelectionMode = false
+                    selectedLyricIndices = emptySet()
+                }
                 showTrackOptionsSheet -> showTrackOptionsSheet = false
                 showAudioOutputSheet -> showAudioOutputSheet = false
                 showSleepTimerSheet -> showSleepTimerSheet = false
@@ -1505,7 +1561,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         activeLyricsProvider = activeLyricsProvider,
                         relatedContent = relatedContent,
                         isLoadingRelated = isLoadingRelated,
-                        downloadProgressMap = downloadProgressMap
+                        downloadProgressMap = downloadProgressMap,
+                        isLyricsSelectionMode = isLyricsSelectionMode,
+                        selectedLyricIndices = selectedLyricIndices,
+                        lyricsSelectionLimitHitNonce = lyricsSelectionLimitHitNonce
                     ),
                     config = config,
                     actions = actions,
@@ -1517,6 +1576,30 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         activeLyricsProvider = chosen
                         explicitProviderPick = true
                         actions.onSelectLyricsProvider(chosen)
+                    },
+                    onEnterLyricsSelectionMode = {
+                        selectedLyricIndices = emptySet()
+                        isLyricsSelectionMode = true
+                    },
+                    onCancelLyricsSelectionMode = {
+                        isLyricsSelectionMode = false
+                        selectedLyricIndices = emptySet()
+                    },
+                    onToggleSelectLyricLine = { lineIdx ->
+                        if (lineIdx in selectedLyricIndices) {
+                            selectedLyricIndices = selectedLyricIndices - lineIdx
+                        } else if (selectedLyricIndices.size < MAX_LYRICS_SHARE_LINES) {
+                            selectedLyricIndices = selectedLyricIndices + lineIdx
+                        } else {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            lyricsSelectionLimitHitNonce++
+                        }
+                    },
+                    onConfirmLyricsSelection = {
+                        val lines = resolveSelectedLyricLines()
+                        if (lines.isNotEmpty()) {
+                            lyricsSharePreviewLines = lines
+                        }
                     },
                     onOpenTrackMenu = { anchor ->
                         trackMenuAnchorBounds = anchor
@@ -1617,6 +1700,34 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
     }
+
+    // Full-screen 9:16 Lyrics Share Card Preview overlay (above Now Playing & system gestures)
+    val previewLines = lyricsSharePreviewLines
+    var cachedPreviewLines by remember(track.videoId) { mutableStateOf<List<String>>(emptyList()) }
+    if (previewLines != null && previewLines.isNotEmpty()) {
+        cachedPreviewLines = previewLines
+    }
+    AnimatedVisibility(
+        visible = previewLines != null && effectiveProgress >= 0.90f,
+        enter = fadeIn(tween(if (reducedMotion) 0 else 200)),
+        exit = fadeOut(tween(if (reducedMotion) 0 else 160)),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(65f)
+    ) {
+        if (cachedPreviewLines.isNotEmpty()) {
+            LyricsSharePreviewOverlay(
+                track = track,
+                selectedLines = cachedPreviewLines,
+                onBackToSelection = { lyricsSharePreviewLines = null },
+                onDismissAll = {
+                    lyricsSharePreviewLines = null
+                    isLyricsSelectionMode = false
+                    selectedLyricIndices = emptySet()
+                }
+            )
+        }
+    }
 }
 
 private class ExpandedNowPlayingState(
@@ -1644,7 +1755,10 @@ private class ExpandedNowPlayingState(
     val activeLyricsProvider: LyricsProvider,
     val relatedContent: RelatedContent?,
     val isLoadingRelated: Boolean,
-    val downloadProgressMap: Map<String, TrackDownloadProgress>
+    val downloadProgressMap: Map<String, TrackDownloadProgress>,
+    val isLyricsSelectionMode: Boolean,
+    val selectedLyricIndices: Set<Int>,
+    val lyricsSelectionLimitHitNonce: Int
 )
 
 private class SharedArtworkGeometry(
@@ -1912,6 +2026,10 @@ private fun ExpandedNowPlayingLayer(
     resolvedGoToAlbum: ((Track) -> Unit)?,
     onSelectTab: (NowPlayingTab) -> Unit,
     onSelectLyricsProvider: (LyricsProvider) -> Unit,
+    onEnterLyricsSelectionMode: () -> Unit,
+    onCancelLyricsSelectionMode: () -> Unit,
+    onToggleSelectLyricLine: (Int) -> Unit,
+    onConfirmLyricsSelection: () -> Unit,
     onOpenTrackMenu: (Rect?) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onCollapsePlayer: () -> Unit,
@@ -2030,7 +2148,8 @@ private fun ExpandedNowPlayingLayer(
         }
     }
 
-    val effectiveHideChrome = hideBottomChrome && selectedTab != NowPlayingTab.PLAYER
+    val effectiveHideChrome = (hideBottomChrome || (state.isLyricsSelectionMode && selectedTab == NowPlayingTab.LYRICS)) &&
+        selectedTab != NowPlayingTab.PLAYER
     val chromeHideProgress by animateFloatAsState(
         targetValue = if (effectiveHideChrome) 1f else 0f,
         animationSpec = if (reducedMotion) {
@@ -2291,7 +2410,11 @@ private fun ExpandedNowPlayingLayer(
                                     }
                                 },
                                 isBottomChromeVisible = !effectiveHideChrome,
-                                bottomContentPadding = subTabBottomPaddingDp
+                                bottomContentPadding = if (state.isLyricsSelectionMode) 116.dp else subTabBottomPaddingDp,
+                                isSelectionMode = state.isLyricsSelectionMode,
+                                selectedLineIndices = state.selectedLyricIndices,
+                                onEnterSelectionMode = onEnterLyricsSelectionMode,
+                                onToggleSelectLine = onToggleSelectLyricLine
                             )
                         }
 
@@ -2527,6 +2650,45 @@ private fun ExpandedNowPlayingLayer(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
             )
+        }
+
+        // --- Layer D3: Compact Lyrics Share Selection Bar (replaces playback chrome in Selection Mode) ---
+        AnimatedVisibility(
+            visible = state.isLyricsSelectionMode &&
+                selectedTab == NowPlayingTab.LYRICS &&
+                state.effectiveProgress >= 0.90f,
+            enter = fadeIn(tween(if (reducedMotion) 0 else 200)) + slideInVertically(
+                animationSpec = tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing),
+                initialOffsetY = { it / 2 }
+            ),
+            exit = fadeOut(tween(if (reducedMotion) 0 else 160)) + slideOutVertically(
+                animationSpec = tween(if (reducedMotion) 0 else 180, easing = FastOutSlowInEasing),
+                targetOffsetY = { it / 2 }
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.35f to scrimColor.copy(alpha = 0.72f),
+                            1.0f to scrimColor.copy(alpha = 0.96f)
+                        )
+                    )
+                    .navigationBarsPadding()
+            ) {
+                LyricsSelectionActionBar(
+                    selectedCount = state.selectedLyricIndices.size,
+                    limitHitNonce = state.lyricsSelectionLimitHitNonce,
+                    isDarkBackdrop = npPalette.isDarkBackdrop,
+                    onCancel = onCancelLyricsSelectionMode,
+                    onContinue = onConfirmLyricsSelection
+                )
+            }
         }
     }
 }
