@@ -215,7 +215,7 @@ internal fun buildBlurredStoryBackdropBitmap(
         val luminance = computeBitmapLuminance(safeSource)
         val brightnessScale = (0.92f - (luminance - 0.34f).coerceAtLeast(0f) * 0.44f)
             .coerceIn(0.56f, 0.92f)
-        val satMatrix = ColorMatrix().apply { setToSaturation(1.22f) }
+        val satMatrix = ColorMatrix().apply { setSaturation(1.22f) }
         val brightMatrix = ColorMatrix(
             floatArrayOf(
                 brightnessScale, 0f, 0f, 0f, 0f,
