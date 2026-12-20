@@ -108,6 +108,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -117,6 +118,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -1277,11 +1280,12 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         )
     }
 
-    // Strictly mutually exclusive unified morph flag across ALL tabs (PLAYER, LYRICS, QUEUE, RELATED):
-    // - Collapsed rest (p <= 0.002): CollapsedMiniPlayerLayer ONLY
-    // - Active drag/animation (0.002 < p < 0.998): ContinuousPlayerMorphOverlay ONLY
+    // Single-source-of-truth layer ownership across ALL tabs (PLAYER, LYRICS, QUEUE, RELATED):
+    // - Collapsed rest + entire morph (p < 0.998): UnifiedMiniAndMorphControlsLayer ONLY
+    //   (Zero composable swap on touch/drag start -> zero 1-frame resize or position snap!)
     // - Expanded rest (p >= 0.998): ExpandedNowPlayingLayer Title/Artist & Play/Pause ONLY
     val isContinuousPlayerMorphing = effectiveProgress > 0.002f && effectiveProgress < 0.998f
+    val showUnifiedMiniAndMorph = effectiveProgress < 0.998f
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -1536,27 +1540,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             }
         }
 
-        // --- Layer 3: Collapsed Mini-Player Controls Layer (strictly hidden during any morph -> zero ghost text) ---
-        if (!isContinuousPlayerMorphing && effectiveProgress <= 0.002f) {
-            CollapsedMiniPlayerLayer(
-                track = track,
-                prevTrack = prevTrack,
-                nextTrack = nextTrack,
-                isPlaying = playerState.isPlaying,
-                isBuffering = playerState.isBuffering,
-                miniAlpha = 1f,
-                interactive = miniControlsInteractive,
-                miniTextSwipePx = miniTextSwipeAnim.value,
-                miniTextPageWidthPx = miniTextPageWidthPx,
-                reducedMotion = reducedMotion,
-                onPageWidthChanged = { miniTextPageWidthPx = it },
-                onExpand = ::expandPlayer,
-                onTogglePlayPause = actions.onTogglePlayPause,
-                modifier = Modifier.align(Alignment.TopStart)
-            )
-        }
-
-        // --- Layer 3B: SINGLE SHARED MORPHING ALBUM ARTWORK (Direct diagonal path!) ---
+        // --- Layer 3: SINGLE SHARED MORPHING ALBUM ARTWORK (Direct diagonal path!) ---
         SharedMorphingArtworkLayer(
             track = track,
             prevTrack = prevTrack,
@@ -1594,16 +1578,24 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 4: Single-Source-of-Truth Continuous Title/Artist + Play/Pause Morph (above artwork) ---
-        if (isContinuousPlayerMorphing) {
-            ContinuousPlayerMorphOverlay(
+        // --- Layer 4: SINGLE Unified Resting Mini-Player + Continuous Morph Overlay (above artwork) ---
+        // Rendered continuously for all `effectiveProgress < 0.998f` (including resting `0f`) so
+        // touching or dragging upward never swaps composables, never resizes text, and never jumps.
+        if (showUnifiedMiniAndMorph) {
+            UnifiedMiniAndMorphControlsLayer(
                 track = track,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
                 isPlaying = playerState.isPlaying,
                 isBuffering = playerState.isBuffering,
                 effectiveProgress = effectiveProgress,
                 compactSubTabProgress = compactSubTabProgress,
                 edgeToEdgeArtwork = config.edgeToEdgeArtwork,
                 isBottomChromeHidden = isSubTabChromeHidden && selectedTab != NowPlayingTab.PLAYER,
+                interactive = miniControlsInteractive,
+                miniTextSwipePx = miniTextSwipeAnim.value,
+                miniTextPageWidthPx = miniTextPageWidthPx,
+                reducedMotion = reducedMotion,
                 geometry = sharedArtworkGeometry,
                 collapsedHorizontalPaddingPx = collapsedHorizontalPaddingPx,
                 travelPx = travelPx,
@@ -1618,7 +1610,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 collapsedTitleColor = cs.onSurface,
                 collapsedArtistColor = cs.onSurfaceVariant,
                 expandedTitleColor = npPalette.onBackdrop,
-                expandedArtistColor = npPalette.onBackdropVariant
+                expandedArtistColor = npPalette.onBackdropVariant,
+                onPageWidthChanged = { miniTextPageWidthPx = it },
+                onExpand = ::expandPlayer,
+                onTogglePlayPause = actions.onTogglePlayPause
             )
         }
     }
@@ -2966,22 +2961,31 @@ private fun TransportSideToggleButton(
 }
 
 /**
- * Single-source-of-truth morph overlay for Track Title/Artist and Play/Pause across ALL tabs:
- * - Solid `alpha = 1f` with strictly mutually exclusive handoff (zero ghost text, zero 4-bar Pause).
- * - Interpolates Title/Artist along a direct, continuous, un-truncated path between mini-player
- *   and full-player header (or compact header when dismissing from Lyrics/Queue) while gliding any
- *   active marquee scroll smoothly back to character 0 without mid-word snapping.
- * - Locks Play/Pause vertically onto the exact same baseline as Prev/Next throughout the drag.
+ * Single unified resting Mini-Player (`progress == 0f`) AND continuous morphing overlay (`0f..0.998f`):
+ * - Eliminates the `progress == 0f` composable swap completely so the resting Mini-Player IS the
+ *   `p == 0f` state of the morph — guaranteeing zero 1-frame resize, zero font-scale snap, and
+ *   zero Play/Pause shrink or position jump on touch-down or initial upward drag.
+ * - Uses unbounded custom layout measurement for both Title/Artist and the `60.dp` Play/Pause icon
+ *   so the `51.dp` collapsed pill height NEVER squashes or clamps child constraints.
+ * - Independently GPU-scales Title (`13.sp -> 21.sp`) and Artist (`11.sp -> 16.sp`) with
+ *   `PlatformTextStyle(includeFontPadding = false)` and exact top-left `TransformOrigin(0f, 0f)`
+ *   so vertical centering and pixel-for-pixel handoff at both `0f` and `1f` are exact.
  */
 @Composable
-private fun ContinuousPlayerMorphOverlay(
+private fun UnifiedMiniAndMorphControlsLayer(
     track: Track,
+    prevTrack: Track?,
+    nextTrack: Track?,
     isPlaying: Boolean,
     isBuffering: Boolean,
     effectiveProgress: Float,
     compactSubTabProgress: Float,
     edgeToEdgeArtwork: Boolean,
     isBottomChromeHidden: Boolean,
+    interactive: Boolean,
+    miniTextSwipePx: Float,
+    miniTextPageWidthPx: Float,
+    reducedMotion: Boolean,
     geometry: SharedArtworkGeometry,
     collapsedHorizontalPaddingPx: Float,
     travelPx: Float,
@@ -2996,7 +3000,10 @@ private fun ContinuousPlayerMorphOverlay(
     collapsedTitleColor: Color,
     collapsedArtistColor: Color,
     expandedTitleColor: Color,
-    expandedArtistColor: Color
+    expandedArtistColor: Color,
+    onPageWidthChanged: (Float) -> Unit,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit
 ) {
     val density = LocalDensity.current
     val p = effectiveProgress.coerceIn(0f, 1f)
@@ -3023,22 +3030,34 @@ private fun ContinuousPlayerMorphOverlay(
     val artTopPx = lerpFloat(collapsedArtYPx, expandedArtYPx, p)
     val artBottomPx = artTopPx + artSizePx
 
-    // Title & Artist GPU-scaled geometry using pure continuous screen-space curves (ZERO boolean jumps!)
+    // Independent exact GPU scales for Title (13.sp -> 21.sp / 16.sp) & Artist (11.sp -> 16.sp / 12.sp)
     val fullTitleSp = if (isCompactSubTab) 16f else 21f
     val fullTitleLineSp = if (isCompactSubTab) 22f else 28f
     val fullArtistSp = if (isCompactSubTab) 12f else 16f
     val fullArtistLineSp = if (isCompactSubTab) 16f else 22f
-    val fullGapDp = if (isCompactSubTab) 0.dp else 2.dp
-    val fullBlockHeightPx = with(density) { (if (isCompactSubTab) 38.dp else 52.dp).toPx() }
-
-    val textScale = lerpFloat(14f / fullTitleSp, 1f, p)
-    val curScaledHalfHeightPx = fullBlockHeightPx * textScale * 0.5f
+    val miniTitleSp = 13f
+    val miniArtistSp = 11f
+    val titleScale = lerpFloat(miniTitleSp / fullTitleSp, 1f, p)
+    val artistScale = lerpFloat(miniArtistSp / fullArtistSp, 1f, p)
+    val fullGapPx = with(density) { (if (isCompactSubTab) 0.dp else 2.dp).toPx() }
+    val visualGapPx = lerpFloat(0f, fullGapPx, p)
 
     val startTitleScreenXPx = collapsedHorizontalPaddingPx + with(density) { 56.dp.toPx() }
     val startCenterScreenYPx = travelPx + geometry.miniPlayerHeightPx * 0.5f
 
+    val miniVisualTextWidthPx = (
+        geometry.screenWidthPx -
+            2f * collapsedHorizontalPaddingPx -
+            with(density) { 108.dp.toPx() }
+        ).coerceAtLeast(with(density) { 100.dp.toPx() })
+
+    SideEffect {
+        if (miniVisualTextWidthPx > 0f && abs(miniVisualTextWidthPx - miniTextPageWidthPx) > 1f) {
+            onPageWidthChanged(miniVisualTextWidthPx)
+        }
+    }
+
     val playerEndTitleScreenXPx = with(density) { 24.dp.toPx() }
-    val playerEndCenterScreenYPx = expandedControlsTopPx + fullBlockHeightPx * 0.5f
     val playerEndTextWidthPx = (geometry.screenWidthPx - with(density) { 154.dp.toPx() })
         .coerceAtLeast(with(density) { 120.dp.toPx() })
 
@@ -3048,35 +3067,18 @@ private fun ContinuousPlayerMorphOverlay(
         .coerceAtLeast(with(density) { 120.dp.toPx() })
 
     val endTitleScreenXPx = lerpFloat(playerEndTitleScreenXPx, compactEndTitleScreenXPx, subTab)
-    val endCenterScreenYPx = lerpFloat(playerEndCenterScreenYPx, compactEndCenterScreenYPx, subTab)
-    val fullTextWidthPx = lerpFloat(playerEndTextWidthPx, compactEndTextWidthPx, subTab)
-    val fullTextWidthDp = with(density) { fullTextWidthPx.toDp() }
+    val endVisualTextWidthPx = lerpFloat(playerEndTextWidthPx, compactEndTextWidthPx, subTab)
+    val targetVisualWidthPx = lerpFloat(miniVisualTextWidthPx, endVisualTextWidthPx, p)
+    val titleLayoutWidthPx = (targetVisualWidthPx / titleScale.coerceAtLeast(0.1f)).roundToInt().coerceAtLeast(1)
+    val artistLayoutWidthPx = (targetVisualWidthPx / artistScale.coerceAtLeast(0.1f)).roundToInt().coerceAtLeast(1)
 
-    // Continuous smooth Y curve: blends gently clear of artBottom without any step discontinuity
-    val curCenterYPx = if (isCompactSubTab) {
-        (lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx)
-            .coerceIn(
-                curScaledHalfHeightPx + 4f,
-                (containerHeightPx - curScaledHalfHeightPx - 4f).coerceAtLeast(curScaledHalfHeightPx + 4f)
-            )
-    } else {
-        val baseLocalY = lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx
-        val belowArtLocalY = artBottomPx + with(density) { 10.dp.toPx() } + curScaledHalfHeightPx
-        val clearWeight = smoothstep((p / 0.28f).coerceIn(0f, 1f)) *
-            (1f - smoothstep(((p - 0.78f) / 0.22f).coerceIn(0f, 1f)))
-        val smoothLocalY = lerpFloat(baseLocalY, max(baseLocalY, belowArtLocalY), clearWeight)
-        val maxSafeCenterY = (containerHeightPx - curScaledHalfHeightPx - with(density) { 6.dp.toPx() })
-            .coerceAtLeast(geometry.miniPlayerHeightPx * 0.5f)
-        smoothLocalY.coerceAtMost(maxSafeCenterY)
-    }
-
-    val curTitleTopPx = curCenterYPx - fullBlockHeightPx * 0.5f
     // Pure continuous horizontal interpolation in screen space (ZERO sideways snap!)
     val curTitleXPx = (lerpFloat(startTitleScreenXPx, endTitleScreenXPx, smoothstep(p)) - containerLeftPx)
         .coerceAtLeast(with(density) { 12.dp.toPx() })
 
     // Pure straight-line screen-space interpolation for Play/Pause (ZERO horizontal or vertical jumps!)
     val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
+    val playHitBoxPx = with(density) { 40.dp.toPx() }
     val playScale = lerpFloat(26f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
     val curPlayScreenXPx = lerpFloat(miniPlayScreenXPx, expandedPlayCenterXPx, p)
     val curPlayScreenYPx = lerpFloat(miniPlayScreenYPx, expandedPlayCenterYPx, p)
@@ -3089,361 +3091,384 @@ private fun ContinuousPlayerMorphOverlay(
         1f
     }
 
+    val titleStyle = MaterialTheme.typography.headlineSmall.copy(
+        fontSize = fullTitleSp.sp,
+        lineHeight = fullTitleLineSp.sp,
+        fontWeight = if (isCompactSubTab) FontWeight.Medium else FontWeight.Bold,
+        letterSpacing = 0.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false)
+    )
+    val artistStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = fullArtistSp.sp,
+        lineHeight = fullArtistLineSp.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = 0.35.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false)
+    )
+
+    val textMeasurer = rememberTextMeasurer()
+    val measuredTitleWidthPx = remember(track.title, titleStyle) {
+        textMeasurer.measure(
+            text = track.title,
+            style = titleStyle,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+    }
+    val measuredArtistWidthPx = remember(track.cleanArtist, artistStyle) {
+        textMeasurer.measure(
+            text = track.cleanArtist,
+            style = artistStyle,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+    }
+
+    val activeSwipePx = if (p <= 0.02f) miniTextSwipePx else 0f
+    val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
+    val miniMarqueeActive = p <= 0.001f && interactive && !reducedMotion && abs(activeSwipePx) < 1f
+    val swipeFadeAlpha = if (abs(activeSwipePx) > 0.5f) {
+        (1f - (abs(activeSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
+    } else {
+        1f
+    }
+
+    fun scaledRightEdgeFade(textWidthPx: Float, scale: Float): Modifier = Modifier
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            if (textWidthPx > size.width + 2f && size.width > 0f) {
+                val trailFadePx = (18.dp.toPx() / scale.coerceAtLeast(0.1f)).coerceAtMost(size.width * 0.22f)
+                val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.22f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.Black,
+                        (1f - trailFrac) to Color.Black,
+                        1.0f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+        }
+
+    val miniTapSource = remember { MutableInteractionSource() }
+    val miniPlaySource = remember { MutableInteractionSource() }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .offset { IntOffset(curTitleXPx.roundToInt(), curTitleTopPx.roundToInt()) }
-                .width(fullTextWidthDp)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                    scaleX = textScale
-                    scaleY = textScale
-                },
-            verticalArrangement = Arrangement.Center
-        ) {
+        // 1. Full resting Mini-Player tap-to-expand target (active only while collapsed; zero press visual shift)
+        if (interactive) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clipToBounds()
-            ) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = fullTitleSp.sp,
-                        lineHeight = fullTitleLineSp.sp,
-                        fontWeight = if (isCompactSubTab) FontWeight.Medium else FontWeight.Bold
-                    ),
-                    color = titleColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (fullGapDp > 0.dp) {
-                Spacer(modifier = Modifier.height(fullGapDp))
-            }
-            val morphExplicitAlpha = ((p - 0.68f) / 0.32f).coerceIn(0f, 1f)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (track.isExplicit && morphExplicitAlpha > 0.01f) {
-                    val badgeSlotDp = (if (isCompactSubTab) 18.dp else 21.dp) * morphExplicitAlpha
-                    Box(
-                        modifier = Modifier
-                            .width(badgeSlotDp)
-                            .graphicsLayer { alpha = morphExplicitAlpha },
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        ExplicitBadge(
-                            size = if (isCompactSubTab) 13.dp else 15.dp,
-                            containerColor = artistColor.copy(alpha = 0.85f),
-                            contentColor = Color(0xFF101014)
-                        )
-                    }
-                }
-                Text(
-                    text = track.cleanArtist,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = fullArtistSp.sp,
-                        lineHeight = fullArtistLineSp.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    color = artistColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        if (playAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (curPlayLocalXPx - playBoxPx * 0.5f).roundToInt(),
-                            y = (curPlayLocalYPx - playBoxPx * 0.5f).roundToInt()
-                        )
-                    }
-                    .size(SHARED_PLAY_ICON_SIZE)
-                    .graphicsLayer {
-                        scaleX = playScale
-                        scaleY = playScale
-                        alpha = playAlpha
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(SHARED_BUFFERING_ICON_SIZE),
-                        strokeWidth = 3.5.dp,
-                        color = titleColor
+                    .height(MINI_PLAYER_HEIGHT)
+                    .clickable(
+                        interactionSource = miniTapSource,
+                        indication = null,
+                        onClick = onExpand
                     )
-                } else {
-                    Icon(
-                        imageVector = if (isPlaying) {
-                            MaterialSymbolsRounded.Pause
-                        } else {
-                            MaterialSymbolsRounded.PlayArrow
-                        },
-                        contentDescription = null,
-                        tint = titleColor,
-                        modifier = Modifier.size(SHARED_PLAY_ICON_SIZE)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CollapsedMiniPlayerLayer(
-    track: Track,
-    prevTrack: Track?,
-    nextTrack: Track?,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    miniAlpha: Float,
-    interactive: Boolean,
-    miniTextSwipePx: Float,
-    miniTextPageWidthPx: Float,
-    reducedMotion: Boolean,
-    onPageWidthChanged: (Float) -> Unit,
-    onExpand: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val cs = MaterialTheme.colorScheme
-    val miniTapSource = remember { MutableInteractionSource() }
-    val miniPlaySource = remember { MutableInteractionSource() }
-    val pageW = miniTextPageWidthPx.coerceAtLeast(160f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(MINI_PLAYER_HEIGHT)
-            .graphicsLayer { alpha = miniAlpha }
-            .clickable(
-                enabled = interactive,
-                interactionSource = miniTapSource,
-                indication = null,
-                onClick = onExpand
             )
-    ) {
-        Row(
+        }
+
+        // 2. Clipped horizontal viewport matching the exact live visual text slot [curTitleXPx .. +targetVisualWidthPx]
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 12.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .offset { IntOffset(curTitleXPx.roundToInt(), 0) }
+                .size(
+                    width = with(density) { targetVisualWidthPx.toDp() },
+                    height = with(density) { containerHeightPx.toDp() }
+                )
+                .clipToBounds()
         ) {
-            // Reserve exact 34.dp slot where the single shared morphing artwork docks at 0f
-            Spacer(modifier = Modifier.size(34.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .onSizeChanged { size ->
-                        if (size.width > 0) {
-                            onPageWidthChanged(size.width.toFloat())
-                        }
-                    }
-                    .clipToBounds(),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (miniTextSwipePx > 1f && prevTrack != null) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                translationX = miniTextSwipePx - pageW
-                                alpha = (miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
-                            },
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = prevTrack.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = prevTrack.cleanArtist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                val miniMarqueeActive = interactive && !reducedMotion && abs(miniTextSwipePx) < 1f
-                val miniTitleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                val miniArtistStyle = MaterialTheme.typography.bodySmall
-                val miniTextMeasurer = rememberTextMeasurer()
-                val measuredMiniTitleWidthPx = remember(track.title, miniTitleStyle) {
-                    miniTextMeasurer.measure(
-                        text = track.title,
-                        style = miniTitleStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    ).size.width.toFloat()
-                }
-                val measuredMiniArtistWidthPx = remember(track.cleanArtist, miniArtistStyle) {
-                    miniTextMeasurer.measure(
-                        text = track.cleanArtist,
-                        style = miniArtistStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    ).size.width.toFloat()
-                }
-                fun miniRightEdgeFade(textWidthPx: Float): Modifier = Modifier
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        if (textWidthPx > size.width + 2f && size.width > 0f) {
-                            val trailFadePx = 18.dp.toPx().coerceAtMost(size.width * 0.18f)
-                            val trailFrac = (trailFadePx / size.width).coerceIn(0.03f, 0.18f)
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to Color.Black,
-                                    (1f - trailFrac) to Color.Black,
-                                    1.0f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
-                    }
-
+            // Optional Prev track horizontal-swipe peek at rest
+            if (p <= 0.02f && activeSwipePx > 1f && prevTrack != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(MINI_PLAYER_HEIGHT)
                         .graphicsLayer {
-                            translationX = miniTextSwipePx
-                            alpha = (1f - (abs(miniTextSwipePx) / pageW) * 0.45f).coerceIn(0.55f, 1f)
+                            translationX = activeSwipePx - pageW
+                            alpha = (activeSwipePx / pageW).coerceIn(0.35f, 1f)
                         },
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = track.title,
-                        style = miniTitleStyle,
-                        color = cs.onSurface,
+                        text = prevTrack.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = collapsedTitleColor,
                         maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(miniRightEdgeFade(measuredMiniTitleWidthPx))
-                            .then(
-                                if (miniMarqueeActive) {
-                                    Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500,
-                                        repeatDelayMillis = 2000,
-                                        spacing = MarqueeSpacing(36.dp),
-                                        velocity = 36.dp
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = track.cleanArtist,
-                        style = miniArtistStyle,
-                        color = cs.onSurfaceVariant,
+                        text = prevTrack.cleanArtist,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = collapsedArtistColor,
                         maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(miniRightEdgeFade(measuredMiniArtistWidthPx))
-                            .then(
-                                if (miniMarqueeActive) {
-                                    Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 1500,
-                                        repeatDelayMillis = 2000,
-                                        spacing = MarqueeSpacing(36.dp),
-                                        velocity = 36.dp
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                if (miniTextSwipePx < -1f && nextTrack != null) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                translationX = miniTextSwipePx + pageW
-                                alpha = (-miniTextSwipePx / pageW).coerceIn(0.35f, 1f)
-                            },
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = nextTrack.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = nextTrack.cleanArtist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            // Single clean borderless Play / Pause button
-            IconButton(
-                onClick = { if (interactive) onTogglePlayPause() },
-                enabled = interactive,
-                interactionSource = miniPlaySource,
-                modifier = Modifier
-                    .size(40.dp)
-                    .pressScale(interactionSource = miniPlaySource, pressedScale = 0.88f)
-            ) {
-                if (isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = cs.onSurface
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = isPlaying,
-                        transitionSpec = {
-                            val dur = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3
-                            (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
-                                .togetherWith(
-                                    fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+            // Current Track Title & Artist measured UNBOUNDED vertically and placed with exact GPU scaling
+            Layout(
+                content = {
+                    // Child 0: Title (unscaled fullTitleSp, GPU-scaled around top-left (0, 0))
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = titleScale
+                                scaleY = titleScale
+                                translationX = activeSwipePx
+                                alpha = swipeFadeAlpha
+                            }
+                    ) {
+                        Text(
+                            text = track.title,
+                            style = titleStyle,
+                            color = titleColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(scaledRightEdgeFade(measuredTitleWidthPx, titleScale))
+                                .then(
+                                    if (miniMarqueeActive) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1500,
+                                            repeatDelayMillis = 2000,
+                                            spacing = MarqueeSpacing((36f / titleScale).dp),
+                                            velocity = (36f / titleScale).dp
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
                                 )
-                        },
-                        label = "unified_mini_play_pause_morph"
-                    ) { playing ->
-                        Icon(
-                            imageVector = if (playing) {
-                                MaterialSymbolsRounded.Pause
-                            } else {
-                                MaterialSymbolsRounded.PlayArrow
+                        )
+                    }
+
+                    // Child 1: Artist (+ ExplicitBadge smoothly revealed ONLY near full expansion, never on Mini-Player)
+                    val morphExplicitAlpha = ((p - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = artistScale
+                                scaleY = artistScale
+                                translationX = activeSwipePx
+                                alpha = swipeFadeAlpha
                             },
-                            contentDescription = if (playing) "Pause" else "Play",
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(26.dp)
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (track.isExplicit && morphExplicitAlpha > 0.01f) {
+                            val badgeSlotDp = (if (isCompactSubTab) 18.dp else 21.dp) * morphExplicitAlpha
+                            Box(
+                                modifier = Modifier
+                                    .width(badgeSlotDp)
+                                    .graphicsLayer { alpha = morphExplicitAlpha },
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                ExplicitBadge(
+                                    size = if (isCompactSubTab) 13.dp else 15.dp,
+                                    containerColor = artistColor.copy(alpha = 0.85f),
+                                    contentColor = Color(0xFF101014)
+                                )
+                            }
+                        }
+                        Text(
+                            text = track.cleanArtist,
+                            style = artistStyle,
+                            color = artistColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(scaledRightEdgeFade(measuredArtistWidthPx, artistScale))
+                                .then(
+                                    if (miniMarqueeActive) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1500,
+                                            repeatDelayMillis = 2000,
+                                            spacing = MarqueeSpacing((36f / artistScale).dp),
+                                            velocity = (36f / artistScale).dp
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         )
                     }
                 }
+            ) { measurables, constraints ->
+                val titlePlaceable = measurables[0].measure(
+                    Constraints(
+                        minWidth = titleLayoutWidthPx,
+                        maxWidth = titleLayoutWidthPx,
+                        minHeight = 0,
+                        maxHeight = Constraints.Infinity
+                    )
+                )
+                val artistPlaceable = measurables[1].measure(
+                    Constraints(
+                        minWidth = artistLayoutWidthPx,
+                        maxWidth = artistLayoutWidthPx,
+                        minHeight = 0,
+                        maxHeight = Constraints.Infinity
+                    )
+                )
+
+                val visualTitleH = titlePlaceable.height * titleScale
+                val visualArtistH = artistPlaceable.height * artistScale
+                val totalVisualH = visualTitleH + visualGapPx + visualArtistH
+                val curScaledHalfHeightPx = totalVisualH * 0.5f
+
+                val playerEndCenterScreenYPx = expandedControlsTopPx + curScaledHalfHeightPx
+                val endCenterScreenYPx = lerpFloat(playerEndCenterScreenYPx, compactEndCenterScreenYPx, subTab)
+
+                val curCenterYPx = if (isCompactSubTab) {
+                    (lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx)
+                        .coerceIn(
+                            curScaledHalfHeightPx + 4f,
+                            (containerHeightPx - curScaledHalfHeightPx - 4f).coerceAtLeast(curScaledHalfHeightPx + 4f)
+                        )
+                } else {
+                    val baseLocalY = lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx
+                    val belowArtLocalY = artBottomPx + with(density) { 10.dp.toPx() } + curScaledHalfHeightPx
+                    val clearWeight = smoothstep((p / 0.28f).coerceIn(0f, 1f)) *
+                        (1f - smoothstep(((p - 0.78f) / 0.22f).coerceIn(0f, 1f)))
+                    val smoothLocalY = lerpFloat(baseLocalY, max(baseLocalY, belowArtLocalY), clearWeight)
+                    val maxSafeCenterY = (containerHeightPx - curScaledHalfHeightPx - with(density) { 6.dp.toPx() })
+                        .coerceAtLeast(geometry.miniPlayerHeightPx * 0.5f)
+                    smoothLocalY.coerceAtMost(maxSafeCenterY)
+                }
+
+                val titleTopY = curCenterYPx - curScaledHalfHeightPx
+                val artistTopY = titleTopY + visualTitleH + visualGapPx
+
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    titlePlaceable.placeRelative(x = 0, y = titleTopY.roundToInt())
+                    artistPlaceable.placeRelative(x = 0, y = artistTopY.roundToInt())
+                }
+            }
+
+            // Optional Next track horizontal-swipe peek at rest
+            if (p <= 0.02f && activeSwipePx < -1f && nextTrack != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(MINI_PLAYER_HEIGHT)
+                        .graphicsLayer {
+                            translationX = activeSwipePx + pageW
+                            alpha = (-activeSwipePx / pageW).coerceIn(0.35f, 1f)
+                        },
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = nextTrack.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = collapsedTitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = nextTrack.cleanArtist,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = collapsedArtistColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // 3. Single Unified Play/Pause Icon (measured UNBOUNDED at exact 60.dp so 51.dp pill NEVER clamps/shrinks it!)
+        if (playAlpha > 0.01f) {
+            Layout(
+                modifier = Modifier.fillMaxSize(),
+                content = {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = playScale
+                                scaleY = playScale
+                                alpha = playAlpha
+                                transformOrigin = TransformOrigin.Center
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(SHARED_BUFFERING_ICON_SIZE),
+                                strokeWidth = 3.5.dp,
+                                color = titleColor
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = isPlaying,
+                                transitionSpec = {
+                                    val dur = if (reducedMotion || p > 0.02f) 0 else TrebleMotion.DURATION_SHORT_3
+                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.82f, animationSpec = tween(dur)))
+                                        .togetherWith(
+                                            fadeOut(tween(dur)) + scaleOut(targetScale = 0.82f, animationSpec = tween(dur))
+                                        )
+                                },
+                                label = "unified_play_pause_icon_morph"
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) {
+                                        MaterialSymbolsRounded.Pause
+                                    } else {
+                                        MaterialSymbolsRounded.PlayArrow
+                                    },
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = titleColor,
+                                    modifier = Modifier.size(SHARED_PLAY_ICON_SIZE)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { measurables, constraints ->
+                val side = playBoxPx.roundToInt().coerceAtLeast(1)
+                val placeable = measurables[0].measure(Constraints.fixed(side, side))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.placeRelative(
+                        x = (curPlayLocalXPx - side * 0.5f).roundToInt(),
+                        y = (curPlayLocalYPx - side * 0.5f).roundToInt()
+                    )
+                }
+            }
+
+            // Dedicated 40.dp Play/Pause tap hitbox active only while collapsed (native bounds, zero pressScale shrink)
+            if (interactive) {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (curPlayLocalXPx - playHitBoxPx * 0.5f).roundToInt(),
+                                y = (curPlayLocalYPx - playHitBoxPx * 0.5f).roundToInt()
+                            )
+                        }
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = miniPlaySource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onTogglePlayPause
+                        )
+                )
             }
         }
     }
@@ -3832,13 +3857,17 @@ private fun UnifiedPlayerMetadataHeader(
                 fontSize = 21.sp,
                 lineHeight = 28.sp,
                 fontWeight = FontWeight.Bold,
-                shadow = subtleTextShadow
+                letterSpacing = 0.sp,
+                shadow = subtleTextShadow,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             )
             val artistStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.Normal,
-                shadow = subtleTextShadow
+                letterSpacing = 0.35.sp,
+                shadow = subtleTextShadow,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             )
             val measuredTitleWidthPx = remember(track.title, titleStyle) {
                 textMeasurer.measure(
