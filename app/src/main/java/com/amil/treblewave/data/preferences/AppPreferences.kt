@@ -3,6 +3,10 @@ package com.amil.treblewave.data.preferences
 import android.content.Context
 import android.content.SharedPreferences
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.media.EqMode
+import com.amil.treblewave.media.FilterType
+import com.amil.treblewave.media.ParametricBand
+import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -150,6 +155,74 @@ enum class TenBandEqPreset(
     }
 }
 
+/**
+ * Built-in manual parametric equalizer presets (5 evenly spaced bands across 20 Hz – 20 kHz).
+ */
+enum class ParametricEqPreset(
+    val presetName: String,
+    val bands: List<ParametricBand>
+) {
+    FLAT(
+        "Flat",
+        listOf(
+            ParametricBand(id = 1, enabled = true, type = FilterType.LOW_SHELF, frequencyHz = 60f, gainDb = 0f, q = 0.71f),
+            ParametricBand(id = 2, enabled = true, type = FilterType.PEAKING, frequencyHz = 250f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 3, enabled = true, type = FilterType.PEAKING, frequencyHz = 1000f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 4, enabled = true, type = FilterType.PEAKING, frequencyHz = 4000f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 5, enabled = true, type = FilterType.HIGH_SHELF, frequencyHz = 12000f, gainDb = 0f, q = 0.71f)
+        )
+    ),
+    WARM(
+        "Warm",
+        listOf(
+            ParametricBand(id = 1, enabled = true, type = FilterType.LOW_SHELF, frequencyHz = 90f, gainDb = 3.0f, q = 0.71f),
+            ParametricBand(id = 2, enabled = true, type = FilterType.PEAKING, frequencyHz = 260f, gainDb = 1.5f, q = 1.1f),
+            ParametricBand(id = 3, enabled = true, type = FilterType.PEAKING, frequencyHz = 1000f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 4, enabled = true, type = FilterType.PEAKING, frequencyHz = 3500f, gainDb = -1.0f, q = 1.2f),
+            ParametricBand(id = 5, enabled = true, type = FilterType.HIGH_SHELF, frequencyHz = 10000f, gainDb = -2.0f, q = 0.71f)
+        )
+    ),
+    BASS_SHELF(
+        "Bass Shelf",
+        listOf(
+            ParametricBand(id = 1, enabled = true, type = FilterType.LOW_SHELF, frequencyHz = 85f, gainDb = 5.0f, q = 0.71f),
+            ParametricBand(id = 2, enabled = true, type = FilterType.PEAKING, frequencyHz = 250f, gainDb = -1.5f, q = 1.2f),
+            ParametricBand(id = 3, enabled = true, type = FilterType.PEAKING, frequencyHz = 1000f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 4, enabled = true, type = FilterType.PEAKING, frequencyHz = 3500f, gainDb = 1.0f, q = 1.2f),
+            ParametricBand(id = 5, enabled = true, type = FilterType.HIGH_SHELF, frequencyHz = 12000f, gainDb = 1.0f, q = 0.71f)
+        )
+    ),
+    VOCAL_CLARITY(
+        "Vocal Clarity",
+        listOf(
+            ParametricBand(id = 1, enabled = true, type = FilterType.HIGH_PASS, frequencyHz = 35f, gainDb = 0f, q = 0.71f),
+            ParametricBand(id = 2, enabled = true, type = FilterType.PEAKING, frequencyHz = 240f, gainDb = -2.0f, q = 1.2f),
+            ParametricBand(id = 3, enabled = true, type = FilterType.PEAKING, frequencyHz = 1800f, gainDb = 3.5f, q = 1.3f),
+            ParametricBand(id = 4, enabled = true, type = FilterType.PEAKING, frequencyHz = 4200f, gainDb = 2.5f, q = 1.5f),
+            ParametricBand(id = 5, enabled = true, type = FilterType.HIGH_SHELF, frequencyHz = 11000f, gainDb = 1.0f, q = 0.71f)
+        )
+    ),
+    TREBLE_AIR(
+        "Treble Air",
+        listOf(
+            ParametricBand(id = 1, enabled = true, type = FilterType.LOW_SHELF, frequencyHz = 75f, gainDb = 1.5f, q = 0.71f),
+            ParametricBand(id = 2, enabled = true, type = FilterType.PEAKING, frequencyHz = 300f, gainDb = -0.5f, q = 1.0f),
+            ParametricBand(id = 3, enabled = true, type = FilterType.PEAKING, frequencyHz = 1200f, gainDb = 0f, q = 1.0f),
+            ParametricBand(id = 4, enabled = true, type = FilterType.PEAKING, frequencyHz = 4500f, gainDb = 2.0f, q = 1.2f),
+            ParametricBand(id = 5, enabled = true, type = FilterType.HIGH_SHELF, frequencyHz = 10000f, gainDb = 4.0f, q = 0.71f)
+        )
+    );
+
+    companion object {
+        const val CUSTOM_PRESET_NAME = "Custom"
+
+        fun findByName(name: String?): ParametricEqPreset? {
+            if (name.isNullOrBlank()) return null
+            return entries.firstOrNull { it.presetName.equals(name, ignoreCase = true) }
+        }
+    }
+}
+
 enum class NowPlayingBackgroundStyle(
     val label: String,
     val subtitle: String
@@ -236,9 +309,13 @@ data class UserSettings(
     val animatedCoverArtEnabled: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
+    val eqMode: EqMode = EqMode.GRAPHIC,
+    val eqAutoPreamp: Boolean = true,
     val eqPresetName: String = TenBandEqPreset.FLAT.presetName,
     val eqBandGainsDb: List<Float> = TenBandEqPreset.FLAT.gainsDb,
     val eqPreampDb: Float = 0f,
+    val parametricPresetName: String = ParametricEqPreset.FLAT.presetName,
+    val parametricBands: List<ParametricBand> = ParametricEqPreset.FLAT.bands,
     val hideShortLocalAudio: Boolean = false,
     val localAudioDirectories: List<String> = emptyList()
 ) {
@@ -466,6 +543,66 @@ class AppPreferences(context: Context) {
         }.joinToString(",")
     }
 
+    private fun parseParametricBandsJsonArray(arr: JsonArray?): List<ParametricBand>? {
+        if (arr == null || arr.isEmpty()) return null
+        val parsed = mutableListOf<ParametricBand>()
+        val usedIds = HashSet<Int>()
+        var nextFallbackId = 1
+        for (elem in arr) {
+            val obj = elem as? JsonObject ?: continue
+            var id = obj["id"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: nextFallbackId
+            while (id in usedIds) id++
+            usedIds.add(id)
+            nextFallbackId = maxOf(nextFallbackId, id + 1)
+
+            val enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: true
+            val type = FilterType.fromNameOrDefault(obj["type"]?.jsonPrimitive?.contentOrNull)
+            val freq = obj["frequencyHz"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 1000f
+            val gain = obj["gainDb"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+            val q = obj["q"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 1.0f
+            parsed.add(
+                ParametricBand(
+                    id = id,
+                    enabled = enabled,
+                    type = type,
+                    frequencyHz = freq,
+                    gainDb = gain,
+                    q = q
+                ).sanitized()
+            )
+            if (parsed.size >= TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS) break
+        }
+        return parsed.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseParametricBands(raw: String?): List<ParametricBand> {
+        if (raw.isNullOrBlank()) return ParametricEqPreset.FLAT.bands
+        return runCatching {
+            val arr = json.parseToJsonElement(raw) as? JsonArray
+            parseParametricBandsJsonArray(arr) ?: ParametricEqPreset.FLAT.bands
+        }.getOrElse { ParametricEqPreset.FLAT.bands }
+    }
+
+    private fun serializeParametricBands(bands: List<ParametricBand>): String {
+        val safeBands = bands
+            .take(TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS)
+            .ifEmpty { ParametricEqPreset.FLAT.bands }
+        val arr = buildJsonArray {
+            for (band in safeBands) {
+                val b = band.sanitized()
+                addJsonObject {
+                    put("id", b.id)
+                    put("enabled", b.enabled)
+                    put("type", b.type.name)
+                    put("frequencyHz", b.frequencyHz.toDouble())
+                    put("gainDb", b.gainDb.toDouble())
+                    put("q", b.q.toDouble())
+                }
+            }
+        }
+        return json.encodeToString(JsonArray.serializer(), arr)
+    }
+
     private fun loadSettings(): UserSettings {
         val legacyAudio = prefs.getInt(KEY_AUDIO_CACHE_LIMIT_MB, 512)
         val legacyImage = prefs.getInt(KEY_IMAGE_CACHE_LIMIT_MB, 250)
@@ -521,10 +658,17 @@ class AppPreferences(context: Context) {
             animatedCoverArtEnabled = prefs.getBoolean(KEY_ANIMATED_COVER_ART_ENABLED, true),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
+            eqMode = EqMode.fromNameOrDefault(prefs.getString(KEY_EQ_MODE, null), EqMode.GRAPHIC),
+            eqAutoPreamp = prefs.getBoolean(KEY_EQ_AUTO_PREAMP, true),
             eqPresetName = prefs.getString(KEY_EQ_PRESET_NAME, TenBandEqPreset.FLAT.presetName)
                 ?: TenBandEqPreset.FLAT.presetName,
             eqBandGainsDb = parseEqBands(prefs.getString(KEY_EQ_BANDS_DB, null)),
             eqPreampDb = prefs.getFloat(KEY_EQ_PREAMP_DB, 0f).coerceIn(-24f, 24f),
+            parametricPresetName = prefs.getString(
+                KEY_PARAMETRIC_PRESET_NAME,
+                ParametricEqPreset.FLAT.presetName
+            ) ?: ParametricEqPreset.FLAT.presetName,
+            parametricBands = parseParametricBands(prefs.getString(KEY_PARAMETRIC_BANDS_JSON, null)),
             hideShortLocalAudio = prefs.getBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, false),
             localAudioDirectories = loadLocalAudioDirectories()
         )
@@ -543,6 +687,10 @@ class AppPreferences(context: Context) {
             dynamicNowPlayingColors = true,
             highResArtwork = true,
             eqPreampDb = updated.eqPreampDb.coerceIn(-24f, 24f),
+            parametricBands = updated.parametricBands
+                .take(TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS)
+                .map { it.sanitized() }
+                .ifEmpty { ParametricEqPreset.FLAT.bands },
             localAudioDirectories = updated.localAudioDirectories
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
@@ -575,9 +723,13 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_ANIMATED_COVER_ART_ENABLED, enforced.animatedCoverArtEnabled)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
+            .putString(KEY_EQ_MODE, enforced.eqMode.name)
+            .putBoolean(KEY_EQ_AUTO_PREAMP, enforced.eqAutoPreamp)
             .putString(KEY_EQ_PRESET_NAME, enforced.eqPresetName)
             .putString(KEY_EQ_BANDS_DB, serializeEqBands(enforced.eqBandGainsDb))
             .putFloat(KEY_EQ_PREAMP_DB, enforced.eqPreampDb)
+            .putString(KEY_PARAMETRIC_PRESET_NAME, enforced.parametricPresetName)
+            .putString(KEY_PARAMETRIC_BANDS_JSON, serializeParametricBands(enforced.parametricBands))
             .putBoolean(KEY_HIDE_SHORT_LOCAL_AUDIO, enforced.hideShortLocalAudio)
             .putString(KEY_LOCAL_AUDIO_DIRECTORIES, enforced.localAudioDirectories.joinToString("\n"))
             .apply()
@@ -665,6 +817,10 @@ class AppPreferences(context: Context) {
 
     fun setEqEnabled(enabled: Boolean) = updateSettings { it.copy(eqEnabled = enabled) }
 
+    fun setEqMode(mode: EqMode) = updateSettings { it.copy(eqMode = mode) }
+
+    fun setEqAutoPreamp(enabled: Boolean) = updateSettings { it.copy(eqAutoPreamp = enabled) }
+
     fun applyEqPreset(preset: TenBandEqPreset) = updateSettings {
         it.copy(
             eqEnabled = true,
@@ -685,16 +841,105 @@ class AppPreferences(context: Context) {
         )
     }
 
+    fun applyParametricPreset(preset: ParametricEqPreset) = updateSettings {
+        it.copy(
+            eqEnabled = true,
+            eqMode = EqMode.PARAMETRIC,
+            parametricPresetName = preset.presetName,
+            parametricBands = preset.bands.map { b -> b.sanitized() }
+        )
+    }
+
+    fun updateParametricBand(updatedBand: ParametricBand) = updateSettings { current ->
+        val safe = updatedBand.sanitized()
+        val updatedList = current.parametricBands.map { existing ->
+            if (existing.id == safe.id) safe else existing
+        }
+        current.copy(
+            eqEnabled = true,
+            parametricPresetName = ParametricEqPreset.CUSTOM_PRESET_NAME,
+            parametricBands = updatedList
+        )
+    }
+
+    fun addParametricBand(): Int? {
+        val current = _settings.value
+        if (current.parametricBands.size >= TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS) {
+            return null
+        }
+        val nextId = (current.parametricBands.maxOfOrNull { it.id } ?: 0) + 1
+        // Place the new band cleanly in the largest logarithmic frequency gap between 40 Hz and 16 kHz
+        val sortedLogFreqs = (
+            listOf(kotlin.math.ln(35.0), kotlin.math.ln(16000.0)) +
+                current.parametricBands.map { kotlin.math.ln(it.frequencyHz.toDouble().coerceIn(20.0, 20000.0)) }
+            ).sorted()
+        var bestMidLog = kotlin.math.ln(1000.0)
+        var bestGap = -1.0
+        for (i in 0 until sortedLogFreqs.lastIndex) {
+            val gap = sortedLogFreqs[i + 1] - sortedLogFreqs[i]
+            if (gap > bestGap) {
+                bestGap = gap
+                bestMidLog = (sortedLogFreqs[i] + sortedLogFreqs[i + 1]) * 0.5
+            }
+        }
+        val newFreq = kotlin.math.exp(bestMidLog).toFloat().coerceIn(
+            TenBandEqualizerAudioProcessor.MIN_PARAMETRIC_FREQ_HZ,
+            TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_FREQ_HZ
+        )
+        val newBand = ParametricBand(
+            id = nextId,
+            enabled = true,
+            type = FilterType.PEAKING,
+            frequencyHz = newFreq,
+            gainDb = 0f,
+            q = 1.0f
+        ).sanitized()
+        updateSettings { state ->
+            state.copy(
+                eqEnabled = true,
+                parametricPresetName = ParametricEqPreset.CUSTOM_PRESET_NAME,
+                parametricBands = state.parametricBands + newBand
+            )
+        }
+        return nextId
+    }
+
+    fun removeParametricBand(bandId: Int) = updateSettings { current ->
+        if (current.parametricBands.size <= 1) return@updateSettings current
+        val remaining = current.parametricBands.filterNot { it.id == bandId }
+        if (remaining.isEmpty()) return@updateSettings current
+        current.copy(
+            parametricPresetName = ParametricEqPreset.CUSTOM_PRESET_NAME,
+            parametricBands = remaining
+        )
+    }
+
+    fun resetParametricToFlat() = updateSettings {
+        it.copy(
+            parametricPresetName = ParametricEqPreset.FLAT.presetName,
+            parametricBands = ParametricEqPreset.FLAT.bands,
+            eqPreampDb = 0f
+        )
+    }
+
     fun setEqPreampDb(preampDb: Float) = updateSettings {
         it.copy(eqPreampDb = preampDb.coerceIn(-24f, 24f))
     }
 
     fun resetEqualizerToFlat() = updateSettings {
-        it.copy(
-            eqPresetName = TenBandEqPreset.FLAT.presetName,
-            eqBandGainsDb = TenBandEqPreset.FLAT.gainsDb,
-            eqPreampDb = 0f
-        )
+        if (it.eqMode == EqMode.PARAMETRIC) {
+            it.copy(
+                parametricPresetName = ParametricEqPreset.FLAT.presetName,
+                parametricBands = ParametricEqPreset.FLAT.bands,
+                eqPreampDb = 0f
+            )
+        } else {
+            it.copy(
+                eqPresetName = TenBandEqPreset.FLAT.presetName,
+                eqBandGainsDb = TenBandEqPreset.FLAT.gainsDb,
+                eqPreampDb = 0f
+            )
+        }
     }
 
     private fun loadSyncLogs(): List<String> {
@@ -722,7 +967,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 5)
+            put("schemaVersion", 6)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -751,14 +996,30 @@ class AppPreferences(context: Context) {
                 put("animatedCoverArtEnabled", s.animatedCoverArtEnabled)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
+                put("eqMode", s.eqMode.name)
+                put("eqAutoPreamp", s.eqAutoPreamp)
                 put("eqPresetName", s.eqPresetName)
                 put("eqPreampDb", s.eqPreampDb.toDouble())
+                put("parametricPresetName", s.parametricPresetName)
                 put("hideShortLocalAudio", s.hideShortLocalAudio)
                 putJsonArray("localAudioDirectories") {
                     s.localAudioDirectories.forEach { add(JsonPrimitive(it)) }
                 }
                 putJsonArray("eqBandGainsDb") {
                     s.eqBandGainsDb.forEach { add(JsonPrimitive(it.toDouble())) }
+                }
+                putJsonArray("parametricBands") {
+                    for (band in s.parametricBands) {
+                        val b = band.sanitized()
+                        addJsonObject {
+                            put("id", b.id)
+                            put("enabled", b.enabled)
+                            put("type", b.type.name)
+                            put("frequencyHz", b.frequencyHz.toDouble())
+                            put("gainDb", b.gainDb.toDouble())
+                            put("q", b.q.toDouble())
+                        }
+                    }
                 }
             }
             putJsonArray("localPlaylists") {
@@ -788,6 +1049,9 @@ class AppPreferences(context: Context) {
             ?.mapNotNull { it.jsonPrimitive.floatOrNull?.coerceIn(-12f, 12f) }
             ?.takeIf { it.size == 10 }
             ?: current.eqBandGainsDb
+        val importedParametricBands = parseParametricBandsJsonArray(
+            settingsObj["parametricBands"] as? JsonArray
+        ) ?: current.parametricBands
         val importedLocalDirs = (settingsObj["localAudioDirectories"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { d -> d.isNotEmpty() } }
             ?.distinct()
@@ -855,11 +1119,20 @@ class AppPreferences(context: Context) {
             ),
             eqEnabled = settingsObj["eqEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.eqEnabled,
+            eqMode = EqMode.fromNameOrDefault(
+                settingsObj["eqMode"]?.jsonPrimitive?.contentOrNull,
+                current.eqMode
+            ),
+            eqAutoPreamp = settingsObj["eqAutoPreamp"]?.jsonPrimitive?.booleanOrNull
+                ?: current.eqAutoPreamp,
             eqPresetName = settingsObj["eqPresetName"]?.jsonPrimitive?.contentOrNull
                 ?: current.eqPresetName,
             eqBandGainsDb = importedBands,
             eqPreampDb = (settingsObj["eqPreampDb"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: current.eqPreampDb)
                 .coerceIn(-24f, 24f),
+            parametricPresetName = settingsObj["parametricPresetName"]?.jsonPrimitive?.contentOrNull
+                ?: current.parametricPresetName,
+            parametricBands = importedParametricBands,
             hideShortLocalAudio = settingsObj["hideShortLocalAudio"]?.jsonPrimitive?.booleanOrNull
                 ?: current.hideShortLocalAudio,
             localAudioDirectories = importedLocalDirs
@@ -913,9 +1186,13 @@ class AppPreferences(context: Context) {
         private const val KEY_ANIMATED_COVER_ART_ENABLED = "animated_cover_art_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"
+        private const val KEY_EQ_MODE = "eq_mode"
+        private const val KEY_EQ_AUTO_PREAMP = "eq_auto_preamp"
         private const val KEY_EQ_PRESET_NAME = "eq_preset_name"
         private const val KEY_EQ_BANDS_DB = "eq_bands_db"
         private const val KEY_EQ_PREAMP_DB = "eq_preamp_db"
+        private const val KEY_PARAMETRIC_PRESET_NAME = "parametric_preset_name"
+        private const val KEY_PARAMETRIC_BANDS_JSON = "parametric_bands_json"
         private const val KEY_HIDE_SHORT_LOCAL_AUDIO = "hide_short_local_audio"
         private const val KEY_LOCAL_AUDIO_DIRECTORIES = "local_audio_directories"
         private const val KEY_SYNC_LOGS = "sync_diagnostics_logs"

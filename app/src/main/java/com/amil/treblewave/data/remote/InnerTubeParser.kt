@@ -4854,7 +4854,8 @@ object InnerTubeParser {
         videoId: String,
         root: JsonObject,
         userAgent: String,
-        quality: AudioQuality = AudioQuality.HIGH
+        quality: AudioQuality = AudioQuality.HIGH,
+        preferM4aFallback: Boolean = false
     ): Result<StreamInfo> {
         val playabilityObj = root["playabilityStatus"]?.jsonObject
         val status = playabilityObj?.get("status")?.jsonPrimitive?.contentOrNull
@@ -4897,6 +4898,14 @@ object InnerTubeParser {
         fun codecPriority(format: JsonObject): Int {
             val mime = format["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val itag = format["itag"]?.jsonPrimitive?.intOrNull
+            if (preferM4aFallback) {
+                return when {
+                    itag == 140 || itag == 141 -> 4
+                    mime.contains("mp4a", ignoreCase = true) -> 3
+                    mime.contains("opus", ignoreCase = true) -> 1
+                    else -> 0
+                }
+            }
             return when {
                 itag == 251 && quality == AudioQuality.HIGH -> 3
                 mime.contains("opus", ignoreCase = true) -> 2
@@ -4905,9 +4914,19 @@ object InnerTubeParser {
             }
         }
 
+        val selectableFormats = if (preferM4aFallback) {
+            audioFormats.filter { format ->
+                val mime = format["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val itag = format["itag"]?.jsonPrimitive?.intOrNull
+                itag == 140 || itag == 141 || itag == 139 || mime.contains("mp4a", ignoreCase = true)
+            }.ifEmpty { audioFormats }
+        } else {
+            audioFormats
+        }
+
         val bestAudioFormat = when (quality) {
             AudioQuality.HIGH -> {
-                audioFormats.maxWithOrNull(
+                selectableFormats.maxWithOrNull(
                     compareBy<JsonObject> { codecPriority(it) }
                         .thenBy { formatBitrate(it) }
                 )
@@ -4915,7 +4934,7 @@ object InnerTubeParser {
 
             AudioQuality.MEDIUM -> {
                 val target = AudioQuality.MEDIUM.targetBitrateBps
-                audioFormats.minWithOrNull(
+                selectableFormats.minWithOrNull(
                     compareBy<JsonObject> {
                         val br = formatBitrate(it)
                         val distance = kotlin.math.abs(br - target)
@@ -4926,7 +4945,7 @@ object InnerTubeParser {
             }
 
             AudioQuality.LOW -> {
-                audioFormats.minWithOrNull(
+                selectableFormats.minWithOrNull(
                     compareBy<JsonObject> {
                         val br = formatBitrate(it)
                         if (br <= 0) Int.MAX_VALUE else br

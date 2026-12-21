@@ -393,23 +393,37 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
     }
 
-    // Error banner floats cleanly above the mini-player (or above floating nav bar if no track)
+    // Error banner floats above mini-player when collapsed, and cleanly below the status bar when
+    // Now Playing is expanded so mid-playback errors are always readable & dismissible.
     if (playerState.errorMessage != null) {
+        val showAtTop = expansionProgress >= 0.5f
         val errorBottomOffsetPx = if (rawTrack != null) {
             collapsedBottomOffsetPx + miniPlayerHeightPx + with(density) { 8.dp.toPx() }
         } else {
             collapsedBottomOffsetPx
         }
+        val bannerAlpha = if (showAtTop) {
+            ((expansionProgress - 0.5f) / 0.25f).coerceIn(0f, 1f)
+        } else {
+            (1f - (expansionProgress - 0.25f) / 0.25f).coerceIn(0f, 1f)
+        }
         Surface(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .zIndex(52f)
+                .align(if (showAtTop) Alignment.TopCenter else Alignment.BottomCenter)
+                .zIndex(62f)
                 .fillMaxWidth()
-                .padding(horizontal = MINI_PLAYER_HORIZONTAL_PADDING)
-                .padding(bottom = with(density) { errorBottomOffsetPx.toDp() })
-                .graphicsLayer {
-                    alpha = (1f - expansionProgress / 0.20f).coerceIn(0f, 1f)
-                },
+                .then(
+                    if (showAtTop) {
+                        Modifier
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    } else {
+                        Modifier
+                            .padding(horizontal = MINI_PLAYER_HORIZONTAL_PADDING)
+                            .padding(bottom = with(density) { errorBottomOffsetPx.toDp() })
+                    }
+                )
+                .graphicsLayer { alpha = bannerAlpha },
             shape = MaterialTheme.shapes.large,
             color = cs.errorContainer,
             contentColor = cs.onErrorContainer,
@@ -1450,13 +1464,11 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         } else {
             0f
         }
-        val tallGestureGate = if (
-            isTallEditorialCandidate &&
-            selectedTab == NowPlayingTab.PLAYER &&
-            compactSubTabProgress < 0.25f
-        ) {
-            ((effectiveProgress - 0.74f) / 0.26f).coerceIn(0f, 1f) *
-                (1f - compactSubTabProgress / 0.25f).coerceIn(0f, 1f)
+        val subTabAnimatedFade = FastOutSlowInEasing.transform(
+            (1f - compactSubTabProgress / 0.42f).coerceIn(0f, 1f)
+        )
+        val tallGestureGate = if (isTallEditorialCandidate) {
+            ((effectiveProgress - 0.74f) / 0.26f).coerceIn(0f, 1f) * subTabAnimatedFade
         } else {
             0f
         }
@@ -1469,9 +1481,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val tallEditorialCover = animatedCover?.takeIf { isTallEditorialCandidate }
         if (
             tallEditorialCover != null &&
-            effectiveProgress > 0.35f &&
-            selectedTab == NowPlayingTab.PLAYER &&
-            compactSubTabProgress < 0.25f
+            effectiveProgress > 0.35f
         ) {
             Box(
                 modifier = Modifier.layout { measurable, constraints ->
@@ -1491,7 +1501,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 TallEditorialAnimatedCoverLayer(
                     trackVideoId = track.videoId,
                     animatedCover = tallEditorialCover,
-                    isPlaying = playerState.isPlaying,
+                    isPlaying = playerState.isPlaying && compactSubTabProgress < 0.55f,
                     useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
                     screenWidthPx = screenWidthPx,
                     screenHeightPx = screenHeightPx,
@@ -1636,8 +1646,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             animatedCoverArtEnabled = config.animatedCoverArtEnabled,
             squareAnimatedCoverUrl = animatedCover?.takeUnless { it.isTall }?.url,
             currentCoverAlpha = (1f - tallEditorialVisualAlpha).coerceIn(0f, 1f),
-            isPlaying = playerState.isPlaying,
-            selectedTab = selectedTab
+            isPlaying = playerState.isPlaying
         )
 
         // Subtle, compact top status-bar black fade keeping time, Wi-Fi, signal & battery icons legible
@@ -3779,8 +3788,7 @@ private fun SharedMorphingArtworkLayer(
     animatedCoverArtEnabled: Boolean,
     squareAnimatedCoverUrl: String?,
     currentCoverAlpha: Float,
-    isPlaying: Boolean,
-    selectedTab: NowPlayingTab
+    isPlaying: Boolean
 ) {
     val density = LocalDensity.current
     val collapsedArtSizePx = with(density) { 34.dp.toPx() }
@@ -3934,27 +3942,27 @@ private fun SharedMorphingArtworkLayer(
 
         // Optional muted looping square-only Animated Cover Art (tall editorial covers render in
         // TallEditorialAnimatedCoverLayer behind Layer 2 controls).
+        // Fade smoothly off compactSubTabProgress (matching mini-player expand/collapse feel)
+        // while keeping the texture warm across Now Playing <-> Lyrics/Queue transitions.
+        val subTabSquareFade = FastOutSlowInEasing.transform(
+            (1f - compactSubTabProgress / 0.42f).coerceIn(0f, 1f)
+        )
         val squareAnimatedVisibilityAlpha = if (
             animatedCoverArtEnabled &&
-            squareAnimatedCoverUrl != null &&
-            selectedTab == NowPlayingTab.PLAYER &&
-            compactSubTabProgress < 0.15f
+            squareAnimatedCoverUrl != null
         ) {
-            ((effectiveProgress - 0.72f) / 0.28f).coerceIn(0f, 1f) *
-                (1f - compactSubTabProgress / 0.15f).coerceIn(0f, 1f)
+            ((effectiveProgress - 0.72f) / 0.28f).coerceIn(0f, 1f) * subTabSquareFade
         } else {
             0f
         }
         if (
             animatedCoverArtEnabled &&
             squareAnimatedCoverUrl != null &&
-            effectiveProgress > 0.35f &&
-            selectedTab == NowPlayingTab.PLAYER &&
-            compactSubTabProgress < 0.15f
+            effectiveProgress > 0.35f
         ) {
             AnimatedCoverVideo(
                 hlsUrl = squareAnimatedCoverUrl,
-                isPlaying = isPlaying,
+                isPlaying = isPlaying && compactSubTabProgress < 0.55f,
                 trackKey = track.videoId,
                 modifier = Modifier
                     .fillMaxSize()

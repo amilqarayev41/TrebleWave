@@ -408,9 +408,15 @@ class DownloadUtil(
         val chunkedFactory = DataSource.Factory {
             ChunkedRangeDataSource(
                 okHttpClient = httpClient,
-                onReResolveStream = { videoId, allowAtvReplacement ->
-                    streamResolver.rotateClientProfileForVideo(videoId)
+                onReResolveStream = { videoId, allowAtvReplacement, failedHttpCode, failedItag ->
                     runBlocking {
+                        if (failedHttpCode == 403 || failedHttpCode == 429) {
+                            streamResolver.refreshVisitorData()
+                            if (isOpusItag(failedItag)) {
+                                streamResolver.markPreferM4aFallback(videoId)
+                            }
+                        }
+                        streamResolver.rotateClientProfileForVideo(videoId)
                         streamResolver.resolveAudioStream(
                             videoId = videoId,
                             allowAtvReplacement = allowAtvReplacement,
@@ -691,7 +697,9 @@ class DownloadUtil(
             var activeItag = extractItag(streamInfo.streamUrl)
             var activeMime = streamInfo.mimeType
             var totalLength = streamInfo.contentLength?.takeIf { it > 0L } ?: C.LENGTH_UNSET.toLong()
-            var useQueryRangeParam = false
+            // Prefer YouTube's native `&range=start-end` query param on googlevideo.com URLs
+            // (avoids GVS HTTP 403 rejections that trigger on chunk 1/2 with `Range:` headers).
+            var useQueryRangeParam = isGoogleVideoUrl(streamInfo.streamUrl)
 
             // Validate any existing .part staging file for safe resume vs format mismatch.
             val existingMeta = readStagingMeta(metaFile)
@@ -744,7 +752,7 @@ class DownloadUtil(
                         activeItag = refreshedItag
                         activeMime = refreshed.mimeType
                         if (refreshedTotal > 0L) totalLength = refreshedTotal
-                        useQueryRangeParam = false
+                        useQueryRangeParam = isGoogleVideoUrl(refreshed.streamUrl)
                         writeStagingMeta(metaFile, StagingMeta(totalLength, activeItag, activeMime))
                     }
 
@@ -859,15 +867,13 @@ class DownloadUtil(
                             throw finalFail
                         }
 
-                        // Step 1 on googlevideo HTTP 403/416: try switching Range header -> &range= query param once
-                        // before rotating client profile (many mobile proxies / CDN nodes prefer &range=).
-                        val canSwitchToQueryRange = !useQueryRangeParam &&
-                            isGoogleVideoUrl(streamInfo.streamUrl) &&
+                        // Step 1 on googlevideo HTTP 403/416: toggle between `&range=` query param and `Range:` header once
+                        val canToggleRangeMode = isGoogleVideoUrl(streamInfo.streamUrl) &&
                             (httpCode == 403 || httpCode == 416) &&
                             consecutiveErrors == 1
 
-                        if (canSwitchToQueryRange) {
-                            useQueryRangeParam = true
+                        if (canToggleRangeMode) {
+                            useQueryRangeParam = !useQueryRangeParam
                             sleepBackoff(RETRY_BACKOFF_MS[0])
                             continue
                         }
@@ -876,8 +882,8 @@ class DownloadUtil(
                         val backoffMs = RETRY_BACKOFF_MS[(consecutiveErrors - 1).coerceIn(0, RETRY_BACKOFF_MS.lastIndex)]
                         sleepBackoff(backoffMs)
 
-                        // Re-resolve a fresh URL (rotating InnerTube client profile) on 403/410/416
-                        // or on retry #2+ of any connection/timeout/5xx failure.
+                        // Re-resolve a fresh URL (rotating client profile, refreshing visitorData, and
+                        // falling back from Opus itag 251 -> AAC M4A itag 140 on HTTP 403).
                         val shouldRotateUrl = httpCode == 403 ||
                             httpCode == 410 ||
                             httpCode == 416 ||
@@ -885,6 +891,12 @@ class DownloadUtil(
                             consecutiveErrors >= 2
 
                         if (shouldRotateUrl) {
+                            if (httpCode == 403 || httpCode == 429) {
+                                runBlocking { streamResolver.refreshVisitorData() }
+                                if (isOpusItag(activeItag)) {
+                                    streamResolver.markPreferM4aFallback(videoId)
+                                }
+                            }
                             val fresh = resolveStreamOrThrow(
                                 videoId = videoId,
                                 forceRotate = true,
@@ -912,7 +924,7 @@ class DownloadUtil(
                             activeItag = freshItag
                             activeMime = fresh.mimeType
                             totalLength = if (freshTotal > 0L) freshTotal else totalLength
-                            useQueryRangeParam = false
+                            useQueryRangeParam = isGoogleVideoUrl(fresh.streamUrl)
                             writeStagingMeta(metaFile, StagingMeta(totalLength, activeItag, activeMime))
                             reportProgress(progressListener, totalLength, bytesWritten)
                         }
@@ -1350,7 +1362,7 @@ class DownloadUtil(
      */
     private class ChunkedRangeDataSource(
         private val okHttpClient: OkHttpClient,
-        private val onReResolveStream: ((videoId: String, allowAtvReplacement: Boolean) -> StreamInfo?)? = null
+        private val onReResolveStream: ((videoId: String, allowAtvReplacement: Boolean, failedHttpCode: Int?, failedItag: String?) -> StreamInfo?)? = null
     ) : BaseDataSource(/* isNetwork = */ true) {
 
         private var currentDataSpec: DataSpec? = null
@@ -1374,7 +1386,8 @@ class DownloadUtil(
             currentDataSpec = dataSpec
             requestUrl = dataSpec.uri.toString()
             activeItag = extractItag(requestUrl)
-            useQueryRangeParam = false
+            // Prefer YouTube's native `&range=` query param on googlevideo.com URLs to avoid chunk-1/2 403s
+            useQueryRangeParam = isGoogleVideoUrl(requestUrl)
 
             val hintedLength = dataSpec.httpRequestHeaders[HEADER_CONTENT_LENGTH_HINT]?.toLongOrNull()
                 ?.takeIf { it > 0L }
@@ -1533,12 +1546,22 @@ class DownloadUtil(
                     }
                     if (code !in 200..299) {
                         response.close()
-                        if (code == 403 && !useQueryRangeParam && isGoogleVideoUrl(requestUrl)) {
-                            useQueryRangeParam = true
+                        if ((code == 403 || code == 416) && attempt == 0 && isGoogleVideoUrl(requestUrl)) {
+                            useQueryRangeParam = !useQueryRangeParam
                             continue
                         }
                         if ((code == 403 || code == 410 || code >= 500) && attempt < totalAttempts - 1) {
-                            tryReResolveStreamIfCompatible()
+                            val swapped = tryReResolveStreamIfCompatible(failedHttpCode = code)
+                            // If a 403 forced a format change (e.g. Opus 251 -> M4A 140) mid-stream,
+                            // surface immediately so PlaybackService seamlessly seeks & resumes on M4A.
+                            if (!swapped && code == 403 && currentPosition > 0L) {
+                                throw DownloadFailureException(
+                                    shortReason = "HTTP 403",
+                                    httpCode = 403,
+                                    bytesDownloaded = currentPosition,
+                                    message = "HTTP 403 mid-stream format switch required at $currentPosition"
+                                )
+                            }
                             Thread.sleep(RETRY_BACKOFF_MS[attempt.coerceIn(0, RETRY_BACKOFF_MS.lastIndex)])
                             continue
                         }
@@ -1599,7 +1622,7 @@ class DownloadUtil(
                     lastError = ioe
                     if (attempt < totalAttempts - 1) {
                         if (attempt >= 1) {
-                            tryReResolveStreamIfCompatible()
+                            tryReResolveStreamIfCompatible(failedHttpCode = (ioe as? DownloadFailureException)?.httpCode)
                         }
                         runCatching {
                             Thread.sleep(RETRY_BACKOFF_MS[attempt.coerceIn(0, RETRY_BACKOFF_MS.lastIndex)])
@@ -1610,10 +1633,10 @@ class DownloadUtil(
             throw lastError ?: IOException("Failed to open HTTP range chunk at $currentPosition")
         }
 
-        private fun tryReResolveStreamIfCompatible() {
-            val vid = videoIdHint ?: return
-            val resolver = onReResolveStream ?: return
-            val fresh = runCatching { resolver(vid, allowAtvHint) }.getOrNull() ?: return
+        private fun tryReResolveStreamIfCompatible(failedHttpCode: Int? = null): Boolean {
+            val vid = videoIdHint ?: return false
+            val resolver = onReResolveStream ?: return false
+            val fresh = runCatching { resolver(vid, allowAtvHint, failedHttpCode, activeItag) }.getOrNull() ?: return false
             val freshItag = extractItag(fresh.streamUrl)
             val freshLen = fresh.contentLength?.takeIf { it > 0L }
             val sameFormat = (activeItag.isNullOrBlank() || freshItag.isNullOrBlank() || activeItag == freshItag) &&
@@ -1621,14 +1644,16 @@ class DownloadUtil(
             if (currentPosition == 0L || sameFormat) {
                 requestUrl = fresh.streamUrl
                 activeItag = freshItag
-                useQueryRangeParam = false
+                useQueryRangeParam = isGoogleVideoUrl(fresh.streamUrl)
                 wireHeaders = wireHeaders.toMutableMap().apply {
                     put("User-Agent", fresh.userAgent)
                 }
                 if (freshLen != null) {
                     totalContentLength = freshLen
                 }
+                return true
             }
+            return false
         }
 
         private fun skipFully(stream: InputStream, bytesToSkip: Long) {
@@ -1682,9 +1707,9 @@ class DownloadUtil(
         private const val RANGE_CHUNK_SIZE_BYTES = 512L * 1024L // 512 KB chunks bypass googlevideo throttling
         private const val DOWNLOAD_BUFFER_SIZE = 32 * 1024
         private const val PROGRESS_REPORT_STEP_BYTES = 32L * 1024L
-        private const val MAX_CHUNK_RETRIES = 4
-        private const val MAX_TOTAL_RECOVERIES = 8
-        private val RETRY_BACKOFF_MS = longArrayOf(450L, 1_100L, 2_200L, 3_500L)
+        private const val MAX_CHUNK_RETRIES = 6
+        private const val MAX_TOTAL_RECOVERIES = 12
+        private val RETRY_BACKOFF_MS = longArrayOf(400L, 900L, 1_600L, 2_500L, 3_500L, 4_500L)
 
         private val SAFE_FILE_ID_REGEX = Regex("""[^A-Za-z0-9._-]""")
         private val HTTP_CODE_REGEX = Regex("""\bHTTP\s+(\d{3})\b""", RegexOption.IGNORE_CASE)
@@ -1709,6 +1734,10 @@ class DownloadUtil(
                 url.toHttpUrlOrNull()?.queryParameter("itag")
                     ?: Uri.parse(url).getQueryParameter("itag")
             }.getOrNull()
+        }
+
+        fun isOpusItag(itag: String?): Boolean {
+            return itag == "251" || itag == "250" || itag == "249"
         }
 
         fun isGoogleVideoUrl(url: String): Boolean {

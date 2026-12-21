@@ -143,7 +143,10 @@ class PlaybackService : MediaSessionService() {
         tenBandEqualizerProcessor.updateSettings(
             enabled = initialSettings.eqEnabled,
             bandGainsDb = initialSettings.eqBandGainsDb,
-            preampDb = initialSettings.eqPreampDb
+            preampDb = initialSettings.eqPreampDb,
+            mode = initialSettings.eqMode,
+            parametricBands = initialSettings.parametricBands,
+            autoPreamp = initialSettings.eqAutoPreamp
         )
         player.skipSilenceEnabled = initialSettings.skipSilence
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
@@ -209,13 +212,16 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        // Observe live audio engine settings changes (including real-time 10-band EQ)
+        // Observe live audio engine settings changes (including real-time Graphic & Parametric EQ)
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
                 tenBandEqualizerProcessor.updateSettings(
                     enabled = settings.eqEnabled,
                     bandGainsDb = settings.eqBandGainsDb,
-                    preampDb = settings.eqPreampDb
+                    preampDb = settings.eqPreampDb,
+                    mode = settings.eqMode,
+                    parametricBands = settings.parametricBands,
+                    autoPreamp = settings.eqAutoPreamp
                 )
                 if (::player.isInitialized) {
                     player.skipSilenceEnabled = settings.skipSilence
@@ -583,11 +589,26 @@ class PlaybackService : MediaSessionService() {
         playerConnection.setStreamRecovering(true)
         streamRecoveryJob?.cancel()
         streamRecoveryJob = serviceScope.launch {
-            // Backoff before retrying (450ms -> 1100ms)
-            delay(if (attemptNumber == 1) 450L else 1_100L)
+            // Short exponential backoff before retrying (350ms -> 850ms -> 1500ms -> 2200ms)
+            val delayMs = when (attemptNumber) {
+                1 -> 350L
+                2 -> 850L
+                3 -> 1_500L
+                else -> 2_200L
+            }
+            delay(delayMs)
 
-            // Evict expired/403 stream URL, rotate InnerTube client profile, and drop any broken stream cache span
+            // Evict expired/403 stream URL, refresh visitorData, switch Opus -> M4A fallback on 403,
+            // rotate InnerTube client profile, and drop any broken stream cache span.
+            val errorText = "${error.localizedMessage.orEmpty()} ${error.cause?.localizedMessage.orEmpty()}"
+            val isLikelyHttp403 = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                errorText.contains("403", ignoreCase = true) ||
+                errorText.contains("429", ignoreCase = true)
             val freshResult = withContext(Dispatchers.IO) {
+                if (isLikelyHttp403 || attemptNumber >= 2) {
+                    streamResolver.refreshVisitorData()
+                    streamResolver.markPreferM4aFallback(videoId)
+                }
                 streamResolver.rotateClientProfileForVideo(videoId)
                 downloadUtil.evictFromStreamCache(videoId)
                 streamResolver.resolveAudioStream(
@@ -1064,7 +1085,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_WIDGET_NEXT = "com.amil.treblewave.action.WIDGET_NEXT"
         const val ACTION_WIDGET_PREVIOUS = "com.amil.treblewave.action.WIDGET_PREVIOUS"
 
-        private const val MAX_STREAM_RECOVERY_ATTEMPTS = 2
+        private const val MAX_STREAM_RECOVERY_ATTEMPTS = 4
 
         private val COMMAND_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)

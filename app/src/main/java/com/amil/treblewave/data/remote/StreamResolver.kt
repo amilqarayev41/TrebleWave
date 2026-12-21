@@ -33,6 +33,7 @@ class StreamResolver(
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
     private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<StreamInfo>>>()
     private val failedProfileOffset = ConcurrentHashMap<String, Int>()
+    private val preferM4aFallbackVideos = ConcurrentHashMap.newKeySet<String>()
     private val lastActiveNetworkId = AtomicReference<String?>(null)
 
     // Maps original OMV videoId -> strictly verified MUSIC_VIDEO_TYPE_ATV videoId
@@ -40,12 +41,14 @@ class StreamResolver(
     private val inFlightAtvLookups = ConcurrentHashMap<String, Deferred<String>>()
     private val trackRegistry = ConcurrentHashMap<String, Track>()
 
+    // Interleave distinct client families so rotating after a 403/bot error never wastes
+    // recovery attempts cycling through 3 identical VISIONOS variants in a row.
     private val clientProfiles = listOf(
         InnerTubeClient.PlayerClientProfile.VISIONOS_1_02,
-        InnerTubeClient.PlayerClientProfile.VISIONOS_1_03,
-        InnerTubeClient.PlayerClientProfile.VISIONOS_1_01,
         InnerTubeClient.PlayerClientProfile.ANDROID_VR,
+        InnerTubeClient.PlayerClientProfile.VISIONOS_1_03,
         InnerTubeClient.PlayerClientProfile.ANDROID_20_10,
+        InnerTubeClient.PlayerClientProfile.VISIONOS_1_01,
         InnerTubeClient.PlayerClientProfile.IOS_20_10
     )
 
@@ -109,6 +112,7 @@ class StreamResolver(
 
     fun clearStreamUrlCache() {
         streamCache.clear()
+        preferM4aFallbackVideos.clear()
     }
 
     fun registerTrack(track: Track) {
@@ -195,6 +199,22 @@ class StreamResolver(
         failedProfileOffset[videoId] = nextOffset
         failedProfileOffset[effectiveId] = nextOffset
         invalidate(videoId)
+    }
+
+    /**
+     * Marks [videoId] (and its resolved ATV ID) to prefer AAC M4A (`itag 140`) over Opus (`itag 251`)
+     * after a mid-stream/mid-download HTTP 403 on `googlevideo.com`, and evicts stale cached URLs.
+     */
+    fun markPreferM4aFallback(videoId: String) {
+        if (videoId.startsWith(Track.LOCAL_TRACK_PREFIX)) return
+        val effectiveId = getEffectiveCacheKey(videoId)
+        preferM4aFallbackVideos.add(videoId)
+        preferM4aFallbackVideos.add(effectiveId)
+        invalidate(videoId)
+    }
+
+    suspend fun refreshVisitorData() {
+        runCatching { innerTubeClient.ensureVisitorData(forceRefresh = true) }
     }
 
     fun resetClientProfileOffset(videoId: String) {
@@ -536,6 +556,7 @@ class StreamResolver(
         errorsOut: MutableList<String>? = null
     ): Result<StreamInfo> {
         val startOffset = (failedProfileOffset[videoId] ?: 0).coerceIn(0, clientProfiles.lastIndex)
+        val preferM4a = preferM4aFallbackVideos.contains(videoId)
         val orderedProfiles = List(clientProfiles.size) { idx ->
             clientProfiles[(startOffset + idx) % clientProfiles.size]
         }
@@ -555,7 +576,8 @@ class StreamResolver(
                     videoId = videoId,
                     root = response,
                     userAgent = profile.userAgent,
-                    quality = quality
+                    quality = quality,
+                    preferM4aFallback = preferM4a
                 ).getOrThrow()
             }
             if (attempt.isFailure) {
@@ -564,6 +586,12 @@ class StreamResolver(
                 errorsOut?.add("${profile.clientName}(${profile.clientVersion}$authSuffix): $msg")
             }
             return attempt
+        }
+
+        // On rotated recovery when signed in, try authenticated WEB_CREATOR early to bypass anonymous bot/403 walls
+        if (startOffset >= 1 && innerTubeClient.isSignedIn) {
+            val authCreatorAttempt = tryProfile(InnerTubeClient.PlayerClientProfile.WEB_CREATOR, includeAuth = true)
+            if (authCreatorAttempt.isSuccess) return authCreatorAttempt
         }
 
         for (profile in orderedProfiles) {
