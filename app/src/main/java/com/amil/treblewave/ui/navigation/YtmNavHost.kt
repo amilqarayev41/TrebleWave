@@ -1585,6 +1585,8 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
         PlayerContainerConfig(
             backgroundStyle = userSettings.nowPlayingBackgroundStyle,
             lyricsProvider = userSettings.lyricsProvider,
+            availableLyricsProviders = userSettings.enabledLyricsProvidersInOrder,
+            showLyricsPreview = userSettings.showLyricsPreview,
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
             edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
             animatedCoverArtEnabled = userSettings.animatedCoverArtEnabled,

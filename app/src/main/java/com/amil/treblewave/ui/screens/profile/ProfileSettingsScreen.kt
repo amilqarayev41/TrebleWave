@@ -79,6 +79,7 @@ import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
+import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.PlayNextOrder
 import com.amil.treblewave.data.preferences.UserSettings
@@ -86,6 +87,7 @@ import com.amil.treblewave.data.repository.StorageBreakdown
 import com.amil.treblewave.data.spotify.SpotifyAuthState
 import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.di.AppContainer
+import com.amil.treblewave.media.EqMode
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.i18n.LocalAppStrings
@@ -93,6 +95,7 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
+import com.amil.treblewave.ui.screens.library.LibraryTab
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
@@ -113,6 +116,8 @@ import kotlin.math.roundToInt
 
 private enum class SettingsGroup {
     APPEARANCE_LANGUAGE,
+    LIBRARY_FILTERS,
+    LYRICS_SOURCES,
     AUDIO_PLAYBACK,
     DOWNLOADS_STORAGE,
     LOCAL_FILES,
@@ -155,16 +160,21 @@ fun ProfileSettingsScreen(
     val spotifyAuthManager = appContainer.spotifyAuthManager
     val spotifyClient = appContainer.spotifyClient
     val spotifyTransferManager = appContainer.spotifyTransferManager
+    val lastFmAuthManager = appContainer.lastFmAuthManager
+    val lastFmClient = appContainer.lastFmClient
+    val lastFmScrobbler = appContainer.lastFmScrobbler
 
     val authState by authManager.authState.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
     val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
+    val lastFmConfig by lastFmAuthManager.state.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var switchAccountMode by remember { mutableStateOf(false) }
     var showEqualizerScreen by rememberSaveable { mutableStateOf(false) }
     var showSpotifyScreen by rememberSaveable { mutableStateOf(false) }
+    var showLastFmScreen by rememberSaveable { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -204,10 +214,14 @@ fun ProfileSettingsScreen(
         enabled = activeSettingsGroup != null &&
             !showEqualizerScreen &&
             !showSpotifyScreen &&
+            !showLastFmScreen &&
             !showWebViewLogin &&
             !isNowPlayingExpanded
     ) {
-        activeSettingsGroupName = null
+        activeSettingsGroupName = when (activeSettingsGroup) {
+            SettingsGroup.LIBRARY_FILTERS, SettingsGroup.LYRICS_SOURCES -> SettingsGroup.APPEARANCE_LANGUAGE.name
+            else -> null
+        }
     }
 
     var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
@@ -218,6 +232,7 @@ fun ProfileSettingsScreen(
             showEqualizerScreen = false
             showWebViewLogin = false
             showSpotifyScreen = false
+            showLastFmScreen = false
             scrollState.animateScrollTo(0)
         }
     }
@@ -295,6 +310,19 @@ fun ProfileSettingsScreen(
             spotifyTransferManager = spotifyTransferManager,
             isYtmSignedIn = authState is AuthState.SignedIn,
             onBack = { showSpotifyScreen = false },
+            modifier = modifier
+        )
+        return
+    }
+
+    if (showLastFmScreen) {
+        LastFmScreen(
+            authManager = lastFmAuthManager,
+            client = lastFmClient,
+            scrobbler = lastFmScrobbler,
+            musicRepository = musicRepository,
+            playerConnection = appContainer.playerConnection,
+            onBack = { showLastFmScreen = false },
             modifier = modifier
         )
         return
@@ -505,11 +533,21 @@ fun ProfileSettingsScreen(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = topBarClearance + 10.dp,
+                            top = statusBarTopPadding + 14.dp,
                             bottom = floatingBottomInset + 28.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
+                    // Scrollable Page Title (scrolls away cleanly; ONLY pure progressive blur sits pinned at top)
+                    Text(
+                        text = strings.profileSettingsTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     // 1. Profile Card at the top
                     AccountSummaryCard(
                         authState = authState,
@@ -538,7 +576,7 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Bedtime,
                             title = strings.sectionAppearance,
-                            subtitle = "App language, Now Playing, Liquid Glass, top bar blur",
+                            subtitle = "Language, Now Playing, lyrics preview & sources, library filters",
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.APPEARANCE_LANGUAGE.name }
                         )
@@ -546,7 +584,7 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.GraphicEq,
                             title = strings.sectionAudioPlayback,
-                            subtitle = "Streaming quality, 10-band equalizer, gapless, normalization, Bluetooth",
+                            subtitle = "Streaming quality, equalizer, crossfade, mono audio, Bluetooth",
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.AUDIO_PLAYBACK.name }
                         )
@@ -579,6 +617,19 @@ fun ProfileSettingsScreen(
                             onClick = { showSpotifyScreen = true }
                         )
                         SettingsRowDivider()
+                        val lastFmSubtitle = if (lastFmConfig.isConnected) {
+                            "Connected as ${lastFmConfig.username} • Scrobbling, stats & discovery"
+                        } else {
+                            "Scrobbling, listening history, stats & music discovery"
+                        }
+                        SettingsChoiceRow(
+                            icon = MaterialSymbolsRounded.History,
+                            title = "Last.fm",
+                            subtitle = lastFmSubtitle,
+                            valueLabel = if (lastFmConfig.isConnected) "Connected" else null,
+                            onClick = { showLastFmScreen = true }
+                        )
+                        SettingsRowDivider()
                         val updateBadge = when (val st = updateState) {
                             is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
                             else -> "v$installedVersion"
@@ -593,41 +644,35 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-                // Scroll-ramped Progressive Blur Top App Bar (0 blur at scroll 0 so Profile Card stays razor-sharp)
-                ProgressiveBlurTopBarOverlay(
-                    backdrop = profileBackdrop,
-                    enabled = progressiveBlurTopBar,
-                    solidFallbackColor = cs.background.copy(alpha = 0.96f),
-                    scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
-                    extraFadeHeight = 20.dp,
-                    blurRadius = 26.dp,
-                    blurStrength = if (progressiveBlurTopBar) hubBlurStrength else 1f,
-                    modifier = Modifier.align(Alignment.TopCenter)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                // Pure Progressive Blur Top Bar ONLY (zero pinned title or black scrim)
+                if (progressiveBlurTopBar) {
+                    ProgressiveBlurTopBarOverlay(
+                        backdrop = profileBackdrop,
+                        enabled = true,
+                        solidFallbackColor = Color.Transparent,
+                        extraFadeHeight = 32.dp,
+                        blurRadius = 28.dp,
+                        blurStrength = hubBlurStrength,
+                        modifier = Modifier.align(Alignment.TopCenter)
                     ) {
-                        Text(
-                            text = strings.profileSettingsTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .height(38.dp)
                         )
                     }
                 }
             }
         } else {
-            // Dedicated Category Sub-Screen with circular Liquid Glass Back button & scroll-ramped blur
+            // Dedicated Category Sub-Screen with ONLY top-left Back button pinned over pure progressive blur
             val subScrollState = rememberScrollState()
             val subBackdrop = rememberLiquidGlassBackdropState()
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
                 SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
+                SettingsGroup.LIBRARY_FILTERS -> "Library Filters"
+                SettingsGroup.LYRICS_SOURCES -> "Lyrics Sources"
                 SettingsGroup.AUDIO_PLAYBACK -> strings.sectionAudioPlayback
                 SettingsGroup.DOWNLOADS_STORAGE -> strings.sectionDownloadsStorage
                 SettingsGroup.LOCAL_FILES -> "Local Files"
@@ -648,6 +693,16 @@ fun ProfileSettingsScreen(
                         ),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
+                    // Scrollable Sub-Page Title (scrolls away cleanly; ONLY top-left Back button follows scroll)
+                    Text(
+                        text = groupTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     when (selectedGroup) {
                         SettingsGroup.APPEARANCE_LANGUAGE -> {
                             SettingsSectionCard(title = "Language") {
@@ -713,7 +768,89 @@ fun ProfileSettingsScreen(
                                     checked = settings.animatedCoverArtEnabled,
                                     onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
                                 )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    title = "Lyrics preview",
+                                    subtitle = "Show the live synced lyrics line above the progress bar on Now Playing",
+                                    checked = settings.showLyricsPreview,
+                                    onCheckedChange = appPreferences::setShowLyricsPreview
+                                )
                             }
+
+                            SettingsSectionCard(title = "Library & Lyrics") {
+                                val visibleFilterCount = LibraryTab.entries.count { it.name !in settings.hiddenLibraryFilters }
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.LibraryMusic,
+                                    title = "Library filters",
+                                    subtitle = if (settings.hiddenLibraryFilters.isEmpty()) {
+                                        "All ${LibraryTab.entries.size} Library filters visible"
+                                    } else {
+                                        "Showing $visibleFilterCount of ${LibraryTab.entries.size} filters"
+                                    },
+                                    valueLabel = "$visibleFilterCount/${LibraryTab.entries.size}",
+                                    onClick = { activeSettingsGroupName = SettingsGroup.LIBRARY_FILTERS.name }
+                                )
+                                SettingsRowDivider()
+                                val enabledSources = settings.enabledLyricsProvidersInOrder
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    title = "Lyrics sources & order",
+                                    subtitle = "Hide sources and set priority order for Auto (1st: ${enabledSources.first().label})",
+                                    valueLabel = "${enabledSources.size}/${LyricsProvider.DEFAULT_SOURCE_ORDER.size}",
+                                    onClick = { activeSettingsGroupName = SettingsGroup.LYRICS_SOURCES.name }
+                                )
+                            }
+                        }
+
+                        SettingsGroup.LIBRARY_FILTERS -> {
+                            SettingsSectionCard(title = "Visible Library Filters") {
+                                val allTabs = LibraryTab.entries
+                                allTabs.forEachIndexed { idx, tab ->
+                                    if (idx > 0) SettingsRowDivider()
+                                    val isVisible = tab.name !in settings.hiddenLibraryFilters
+                                    val tabLabel = when (tab) {
+                                        LibraryTab.DOWNLOADS -> strings.tabDownloads
+                                        LibraryTab.PLAYLISTS -> strings.tabPlaylists
+                                        LibraryTab.SONGS -> strings.tabSongs
+                                        LibraryTab.ALBUMS -> strings.tabAlbums
+                                        LibraryTab.ARTISTS -> strings.tabArtists
+                                        LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
+                                    }
+                                    val tabIcon = when (tab) {
+                                        LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone
+                                        LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic
+                                        LibraryTab.SONGS -> MaterialSymbolsRounded.MusicNote
+                                        LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album
+                                        LibraryTab.ARTISTS -> MaterialSymbolsRounded.Person
+                                        LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen
+                                    }
+                                    SettingsToggleRow(
+                                        icon = tabIcon,
+                                        title = tabLabel,
+                                        subtitle = if (isVisible) "Shown in Library filter bar" else "Hidden from Library filter bar",
+                                        checked = isVisible,
+                                        onCheckedChange = { checked ->
+                                            appPreferences.setLibraryFilterVisible(
+                                                filterKey = tab.name,
+                                                visible = checked,
+                                                totalAvailableFilters = allTabs.size
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsGroup.LYRICS_SOURCES -> {
+                            val orderedSources = UserSettings.normalizeLyricsOrder(settings.lyricsProviderOrder)
+                            LyricsSourcesManagerCard(
+                                orderedSources = orderedSources,
+                                hiddenSources = settings.hiddenLyricsProviders,
+                                onToggleVisible = appPreferences::setLyricsProviderVisible,
+                                onMove = appPreferences::moveLyricsProvider,
+                                onResetOrder = appPreferences::resetLyricsSourcesConfig
+                            )
                         }
 
                         SettingsGroup.AUDIO_PLAYBACK -> {
@@ -734,8 +871,13 @@ fun ProfileSettingsScreen(
                                     onClick = { activePickerDialog = SettingsPickerDialog.MOBILE_QUALITY }
                                 )
                                 SettingsRowDivider()
-                                val eqSubtitle = if (settings.eqEnabled) {
+                                val activeEqPreset = if (settings.eqMode == EqMode.PARAMETRIC) {
+                                    settings.parametricPresetName
+                                } else {
                                     settings.eqPresetName
+                                }
+                                val eqSubtitle = if (settings.eqEnabled) {
+                                    "${settings.eqMode.label} • $activeEqPreset"
                                 } else {
                                     strings.equalizerSubtitleOff
                                 }
@@ -743,12 +885,25 @@ fun ProfileSettingsScreen(
                                     icon = MaterialSymbolsRounded.GraphicEq,
                                     title = strings.equalizerTitle,
                                     subtitle = eqSubtitle,
-                                    valueLabel = if (settings.eqEnabled) settings.eqPresetName else null,
+                                    valueLabel = if (settings.eqEnabled) activeEqPreset else null,
                                     onClick = { showEqualizerScreen = true }
                                 )
                             }
 
                             SettingsSectionCard(title = "Playback Behavior") {
+                                CrossfadeSliderBlock(
+                                    seconds = settings.crossfadeSeconds,
+                                    onSecondsChange = appPreferences::setCrossfadeSeconds
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Headphones,
+                                    title = "Mono Audio",
+                                    subtitle = "Combine left and right stereo channels into identical mono output",
+                                    checked = settings.monoAudio,
+                                    onCheckedChange = appPreferences::setMonoAudio
+                                )
+                                SettingsRowDivider()
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.PlaylistPlay,
                                     title = "Play Next Order",
@@ -950,10 +1105,9 @@ fun ProfileSettingsScreen(
                 ProgressiveBlurTopBarOverlay(
                     backdrop = subBackdrop,
                     enabled = progressiveBlurTopBar,
-                    solidFallbackColor = cs.background.copy(alpha = 0.96f),
-                    scrimTopAlpha = if (isDarkProfile) 0.82f else 0.86f,
-                    extraFadeHeight = 20.dp,
-                    blurRadius = 26.dp,
+                    solidFallbackColor = Color.Transparent,
+                    extraFadeHeight = 28.dp,
+                    blurRadius = 28.dp,
                     blurStrength = if (progressiveBlurTopBar) subBlurStrength else 1f,
                     modifier = Modifier.align(Alignment.TopCenter)
                 ) {
@@ -981,7 +1135,13 @@ fun ProfileSettingsScreen(
                                         Modifier.clip(CircleShape)
                                     }
                                 )
-                                .clickable { activeSettingsGroupName = null },
+                                .clickable {
+                                    activeSettingsGroupName = when (selectedGroup) {
+                                        SettingsGroup.LIBRARY_FILTERS, SettingsGroup.LYRICS_SOURCES ->
+                                            SettingsGroup.APPEARANCE_LANGUAGE.name
+                                        else -> null
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -991,16 +1151,6 @@ fun ProfileSettingsScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = groupTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
             }
@@ -1891,6 +2041,191 @@ private fun LocalAudioDirectoriesBlock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CrossfadeSliderBlock(
+    seconds: Int,
+    onSecondsChange: (Int) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val clamped = seconds.coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconBadge(icon = MaterialSymbolsRounded.Sync)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Crossfade",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface
+                )
+                Text(
+                    text = if (clamped == 0) {
+                        "Blend the end of one song smoothly into the next"
+                    } else {
+                        "Blending transitions over $clamped second${if (clamped == 1) "" else "s"}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (clamped > 0) cs.primaryContainer else cs.surfaceContainerHigh
+            ) {
+                Text(
+                    text = if (clamped == 0) "Off" else "${clamped}s",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (clamped > 0) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Slider(
+            value = clamped.toFloat(),
+            onValueChange = { raw ->
+                onSecondsChange(raw.roundToInt().coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS))
+            },
+            valueRange = 0f..UserSettings.MAX_CROSSFADE_SECONDS.toFloat(),
+            steps = UserSettings.MAX_CROSSFADE_SECONDS - 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Off", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text("5s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text("10s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text("15s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LyricsSourcesManagerCard(
+    orderedSources: List<LyricsProvider>,
+    hiddenSources: Set<LyricsProvider>,
+    onToggleVisible: (LyricsProvider, Boolean) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onResetOrder: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "Auto searches visible sources from top to bottom. Toggle sources off to hide them, or use arrows to adjust priority.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        SettingsSectionCard(title = "Priority Order (First → Last)") {
+            orderedSources.forEachIndexed { idx, provider ->
+                if (idx > 0) SettingsRowDivider()
+                val isVisible = provider !in hiddenSources
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx > 0) cs.surfaceContainerHigh else Color.Transparent
+                                )
+                                .clickable(enabled = idx > 0) { onMove(idx, idx - 1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.KeyboardArrowUp,
+                                contentDescription = "Move up",
+                                tint = if (idx > 0) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.25f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx < orderedSources.lastIndex) cs.surfaceContainerHigh else Color.Transparent
+                                )
+                                .clickable(enabled = idx < orderedSources.lastIndex) { onMove(idx, idx + 1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
+                                contentDescription = "Move down",
+                                tint = if (idx < orderedSources.lastIndex) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.25f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${idx + 1}. ${provider.label}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isVisible) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.50f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = provider.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isVisible) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.42f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    LiquidGlassSwitch(
+                        checked = isVisible,
+                        onCheckedChange = { checked -> onToggleVisible(provider, checked) }
+                    )
+                }
+            }
+        }
+
+        LiquidGlassActionPillButton(
+            onClick = onResetOrder,
+            height = 42.dp,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            contentColor = cs.primary,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Reset Sources & Order",
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.primary
+            )
         }
     }
 }

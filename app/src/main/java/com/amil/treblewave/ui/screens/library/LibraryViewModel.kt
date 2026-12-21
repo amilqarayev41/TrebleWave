@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -126,6 +127,9 @@ class LibraryViewModel(
     val downloadedCollectionIds: StateFlow<Set<String>> = musicRepository.downloadedCollectionIds
     val pinnedPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedPlaylistIds
     val pinnedDownloadPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedDownloadPlaylistIds
+    val hiddenLibraryFilters: StateFlow<Set<String>> = appPreferences.settings
+        .map { it.hiddenLibraryFilters }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), appPreferences.settings.value.hiddenLibraryFilters)
 
     private var hasAutoSyncedSession = false
     private var detailJob: Job? = null

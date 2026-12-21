@@ -2,6 +2,9 @@ package com.amil.treblewave.di
 
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
+import com.amil.treblewave.data.lastfm.LastFmAuthManager
+import com.amil.treblewave.data.lastfm.LastFmClient
+import com.amil.treblewave.data.lastfm.LastFmScrobbler
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
 import com.amil.treblewave.data.preferences.AppPreferences
@@ -54,6 +57,14 @@ class AppContainer(context: Context) {
 
     val spotifyClient: SpotifyClient by lazy {
         SpotifyClient(okHttpClient = okHttpClient)
+    }
+
+    val lastFmAuthManager: LastFmAuthManager by lazy {
+        LastFmAuthManager(appContext)
+    }
+
+    val lastFmClient: LastFmClient by lazy {
+        LastFmClient(okHttpClient = okHttpClient)
     }
 
     val innerTubeClient: InnerTubeClient by lazy {
@@ -109,7 +120,13 @@ class AppContainer(context: Context) {
             lyricsFetcher = lyricsFetcher,
             streamResolver = streamResolver,
             artworkLoader = artworkLoader,
-            offlineLyricsStore = offlineLyricsStore
+            offlineLyricsStore = offlineLyricsStore,
+            onAutoDownloadTracks = { tracks ->
+                downloadRepository.downloadTracks(tracks)
+            },
+            onTrackLikeChanged = { track, liked ->
+                lastFmScrobbler.onTrackLoveChanged(track, liked)
+            }
         )
     }
 
@@ -155,6 +172,14 @@ class AppContainer(context: Context) {
             onFetchRadioTracks = { seedTrack, excludeIds ->
                 musicRepository.fetchRadioTracks(seedTrack, excludeIds).getOrDefault(emptyList())
             }
+        )
+    }
+
+    val lastFmScrobbler: LastFmScrobbler by lazy {
+        LastFmScrobbler(
+            authManager = lastFmAuthManager,
+            client = lastFmClient,
+            playerConnection = playerConnection
         )
     }
 

@@ -1010,9 +1010,9 @@ fun ProgressiveBlurTopBarOverlay(
                                     w.roundToInt().coerceAtLeast(1),
                                     h.roundToInt().coerceAtLeast(1)
                                 )
-                                // Pass 1: Soft base blur with OPAQUE background fill so zero sharp pixels bleed through
+                                // Pass 1: Soft base blur using screen's true background color so zero sharp pixels bleed through
                                 softBlurLayer.record(size = layerSize) {
-                                    drawRect(color = cs.background)
+                                    drawRect(color = solidBackgroundColor)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
@@ -1042,9 +1042,9 @@ fun ProgressiveBlurTopBarOverlay(
                                 )
                                 drawContext.canvas.restore()
 
-                                // Pass 2: Heavy progressive upper blur (full intensity across status bar + header)
+                                // Pass 2: Heavy progressive upper blur (pure optical blur, zero dark rectangle scrim)
                                 heavyBlurLayer.record(size = layerSize) {
-                                    drawRect(color = cs.background)
+                                    drawRect(color = solidBackgroundColor)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
@@ -1073,29 +1073,20 @@ fun ProgressiveBlurTopBarOverlay(
                                     blendMode = BlendMode.DstIn
                                 )
                                 drawContext.canvas.restore()
-                            }
-
-                            // Continuous vertical readability scrim extending smoothly into the fade tail
-                            // In Light mode use a soft matching light-surface tint (#F2F2F7/#FFFFFF) with zero grey smudge
-                            val scrimBase = if (isDark) Color.Black else lerp(cs.background, Color.White, 0.24f)
-                            val topAlpha = if (canUseBackdropBlur) {
-                                effectiveTopScrimAlpha * clampedStrength
                             } else {
-                                (effectiveTopScrimAlpha + 0.14f).coerceAtMost(0.95f) * clampedStrength
-                            }
-                            val holdAlpha = if (canUseBackdropBlur) {
-                                (effectiveTopScrimAlpha * 0.78f) * clampedStrength
-                            } else {
-                                (effectiveTopScrimAlpha * 0.88f).coerceAtMost(0.86f) * clampedStrength
-                            }
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to scrimBase.copy(alpha = topAlpha),
-                                    contentEnd to scrimBase.copy(alpha = holdAlpha),
-                                    midTail to scrimBase.copy(alpha = holdAlpha * 0.32f),
-                                    1.00f to Color.Transparent
+                                // Android < 12 fallback when native RenderEffect blur is unavailable
+                                val scrimBase = if (isDark) solidBackgroundColor else lerp(cs.background, Color.White, 0.24f)
+                                val topAlpha = (effectiveTopScrimAlpha + 0.10f).coerceAtMost(0.92f) * clampedStrength
+                                val holdAlpha = (effectiveTopScrimAlpha * 0.80f).coerceAtMost(0.84f) * clampedStrength
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.00f to scrimBase.copy(alpha = topAlpha),
+                                        contentEnd to scrimBase.copy(alpha = holdAlpha),
+                                        midTail to scrimBase.copy(alpha = holdAlpha * 0.32f),
+                                        1.00f to Color.Transparent
+                                    )
                                 )
-                            )
+                            }
                         }
                         drawContent()
                     }

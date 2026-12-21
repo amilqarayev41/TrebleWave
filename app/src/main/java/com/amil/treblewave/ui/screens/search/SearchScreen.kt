@@ -1013,10 +1013,9 @@ fun SearchScreen(
                     ProgressiveBlurTopBarOverlay(
                         backdrop = searchBackdrop,
                         enabled = progressiveBlurTopBar,
-                        solidFallbackColor = cs.background.copy(alpha = 0.96f),
-                        scrimTopAlpha = if (isDarkTheme) 0.82f else 0.86f,
-                        extraFadeHeight = 20.dp,
-                        blurRadius = 26.dp,
+                        solidFallbackColor = Color.Transparent,
+                        extraFadeHeight = 28.dp,
+                        blurRadius = 28.dp,
                         blurStrength = if (progressiveBlurTopBar) searchScrollBlur else 1f,
                         modifier = Modifier.align(Alignment.TopCenter)
                     ) {

@@ -75,7 +75,9 @@ class MusicRepository(
     private val lyricsFetcher: LyricsFetcher,
     private val streamResolver: StreamResolver? = null,
     private val artworkLoader: ArtworkLoader? = null,
-    private val offlineLyricsStore: OfflineLyricsStore? = null
+    private val offlineLyricsStore: OfflineLyricsStore? = null,
+    private val onAutoDownloadTracks: ((List<Track>) -> Unit)? = null,
+    private val onTrackLikeChanged: ((Track, Boolean) -> Unit)? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -1456,6 +1458,7 @@ class MusicRepository(
         if (albumId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
             val localPlaylist = playlistDao.getPlaylistById(albumId)?.toDomain() ?: fallbackAlbum
             val localTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
+            autoDownloadIfCollectionDownloaded(albumId, localTracks)
             return Result.success(
                 AlbumPage(
                     albumId = albumId,
@@ -1566,6 +1569,9 @@ class MusicRepository(
         }
 
         if (networkAttempt.isSuccess) {
+            networkAttempt.getOrNull()?.let { page ->
+                autoDownloadIfCollectionDownloaded(albumId, page.tracks)
+            }
             return networkAttempt
         }
 
@@ -2475,6 +2481,9 @@ class MusicRepository(
         }
 
         if (networkAttempt.isSuccess) {
+            networkAttempt.getOrNull()?.let { page ->
+                autoDownloadIfCollectionDownloaded(albumId, page.tracks)
+            }
             return networkAttempt
         }
 
@@ -2598,9 +2607,11 @@ class MusicRepository(
 
         if (newLiked) {
             recentlyUnlikedAtMs.remove(track.videoId)
+            autoDownloadIfCollectionDownloaded("LM", listOf(track))
         } else {
             recentlyUnlikedAtMs[track.videoId] = System.currentTimeMillis()
         }
+        onTrackLikeChanged?.invoke(track, newLiked)
 
         if (authManager.isSignedIn && !track.isLocalFile) {
             // Execute remote mutation on an independent non-cancellable IO scope so UI navigation,
@@ -3224,8 +3235,11 @@ class MusicRepository(
         providerOverride: LyricsProvider? = null,
         allowFallback: Boolean = true
     ): Result<TrackLyrics> = runCatchingCancellable {
-        val provider = providerOverride ?: appPreferences.settings.value.lyricsProvider
-        val cacheKey = "${provider.name}:${allowFallback}:${track.videoId}"
+        val currentSettings = appPreferences.settings.value
+        val provider = providerOverride ?: currentSettings.lyricsProvider
+        val enabledOrder = currentSettings.enabledLyricsProvidersInOrder
+        val orderSignature = enabledOrder.joinToString(",") { it.name }
+        val cacheKey = "${provider.name}:${allowFallback}:${orderSignature}:${track.videoId}"
         lyricsCache[cacheKey]?.let { return@runCatchingCancellable it }
 
         // If the device has no active network connection, serve locally cached offline lyrics immediately.
@@ -3239,7 +3253,9 @@ class MusicRepository(
             lyricsFetcher.fetchLyrics(
                 track = track,
                 preferredProvider = provider,
-                allowFallback = allowFallback
+                allowFallback = allowFallback,
+                customOrder = currentSettings.lyricsProviderOrder,
+                hiddenProviders = currentSettings.hiddenLyricsProviders
             )
         }.getOrNull()
 
@@ -3426,9 +3442,25 @@ class MusicRepository(
         mergeWithLocalState(filtered)
     }
 
+    private fun autoDownloadIfCollectionDownloaded(collectionId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val canonical = collectionId.removePrefix("VL").trim()
+        if (canonical.isEmpty()) return
+        if (canonical !in appPreferences.downloadedCollectionIds.value) return
+        val missing = tracks.filter {
+            !it.isLocalFile &&
+                it.downloadState != DownloadState.DOWNLOADED &&
+                it.downloadState != DownloadState.DOWNLOADING
+        }
+        if (missing.isNotEmpty()) {
+            onAutoDownloadTracks?.invoke(missing)
+        }
+    }
+
     /**
      * Adds [track] to a saved or local playlist in Room (`PlaylistTrackCrossRef`)
-     * and syncs with YouTube Music when signed in.
+     * and syncs with YouTube Music when signed in. Automatically enqueues download
+     * when the target playlist is already downloaded for offline listening.
      */
     suspend fun addTrackToLocalPlaylist(playlist: Playlist, track: Track) {
         saveTrack(track)
@@ -3450,6 +3482,9 @@ class MusicRepository(
                 thumbnailUrl = track.highResThumbnailUrl
             )
         }
+
+        val currentTrackState = trackDao.getTrackById(track.videoId)?.toDomain() ?: track
+        autoDownloadIfCollectionDownloaded(playlist.playlistId, listOf(currentTrackState))
 
         if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
             runCatchingCancellable {
@@ -3497,6 +3532,10 @@ class MusicRepository(
             trackCount = finalCount,
             thumbnailUrl = cover
         )
+
+        if (toInsert.isNotEmpty()) {
+            autoDownloadIfCollectionDownloaded(playlist.playlistId, toInsert)
+        }
 
         if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) && toInsert.isNotEmpty()) {
             runCatchingCancellable {

@@ -278,6 +278,39 @@ fun EqualizerScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Scrollable Page Title + Reset row (scrolls away naturally; only Back button stays pinned)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.equalizerTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                LiquidGlassActionPillButton(
+                    onClick = {
+                        appPreferences.resetEqualizerToFlat()
+                        if (eqMode == EqMode.PARAMETRIC) {
+                            selectedBandId = ParametricEqPreset.FLAT.bands.first().id
+                        }
+                    },
+                    backdrop = eqBackdrop,
+                    height = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    contentColor = cs.primary
+                ) {
+                    Text(
+                        text = strings.actionReset,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.primary
+                    )
+                }
+            }
+
             // 1. Master EQ Enabled Switch Banner
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -589,83 +622,49 @@ fun EqualizerScreen(
             }
         }
 
-        // Progressive Blur Top App Bar overlay
+        // Pure Progressive Blur Top App Bar overlay (ONLY Back button follows scroll; no black scrim)
         ProgressiveBlurTopBarOverlay(
             backdrop = eqBackdrop,
             enabled = progressiveBlurTopBar,
-            solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = if (progressiveBlurTopBar) eqScrollBlurStrength else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .then(
-                                if (liquidGlass) {
-                                    Modifier.liquidGlassPill(
-                                        shape = CircleShape,
-                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark),
-                                        isDark = isDark,
-                                        backdrop = eqBackdrop,
-                                        cornerRadius = 21.dp,
-                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
-                                    )
-                                } else {
-                                    Modifier.clip(CircleShape)
-                                }
-                            )
-                            .clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = if (isDark) Color.White else Color(0xFF111111),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = if (eqMode == EqMode.GRAPHIC) strings.equalizer10BandTitle else "Equalizer",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    LiquidGlassActionPillButton(
-                        onClick = {
-                            appPreferences.resetEqualizerToFlat()
-                            if (eqMode == EqMode.PARAMETRIC) {
-                                selectedBandId = ParametricEqPreset.FLAT.bands.first().id
+                        .size(42.dp)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark),
+                                    isDark = isDark,
+                                    backdrop = eqBackdrop,
+                                    cornerRadius = 21.dp,
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                )
+                            } else {
+                                Modifier.clip(CircleShape)
                             }
-                        },
-                        backdrop = eqBackdrop,
-                        height = 36.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        contentColor = cs.primary
-                    ) {
-                        Text(
-                            text = strings.actionReset,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = cs.primary
                         )
-                    }
-                }
-                if (!progressiveBlurTopBar) {
-                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (isDark) Color.White else Color(0xFF111111),
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }
@@ -1512,79 +1511,96 @@ private fun PreampAndBandActionsCard(
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
-            // Preamp header + tap-to-reset dB badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Manual Preamp block: disabled & grayed out whenever Auto-Gain is ON
+            val manualPreampActive = enabled && !autoPreamp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (manualPreampActive) 1f else 0.38f)
             ) {
-                Text(
-                    text = preampLabelTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface
-                )
-                val preampLabel = formatSignedDb(preampDb)
-                Surface(
-                    shape = CircleShape,
-                    color = if (enabled && abs(preampDb) > 0.05f) {
-                        cs.primaryContainer
-                    } else {
-                        cs.surfaceContainerHigh
-                    },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(enabled = enabled && abs(preampDb) > 0.05f) {
-                            onPreampChange(0f)
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = preampLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = preampLabelTitle,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (enabled && abs(preampDb) > 0.05f) {
-                            cs.onPrimaryContainer
-                        } else {
-                            cs.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        color = cs.onSurface
                     )
+                    val preampLabel = if (autoPreamp) {
+                        if (enabled && autoReductionDb > 0.05f) {
+                            String.format(Locale.US, "Auto %.1f dB", -autoReductionDb)
+                        } else {
+                            "Auto"
+                        }
+                    } else {
+                        formatSignedDb(preampDb)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (manualPreampActive && abs(preampDb) > 0.05f) {
+                            cs.primaryContainer
+                        } else {
+                            cs.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = manualPreampActive && abs(preampDb) > 0.05f) {
+                                onPreampChange(0f)
+                            }
+                    ) {
+                        Text(
+                            text = preampLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (manualPreampActive && abs(preampDb) > 0.05f) {
+                                cs.onPrimaryContainer
+                            } else {
+                                cs.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            Slider(
-                value = preampDb,
-                onValueChange = { raw ->
-                    val snapped = (raw * 2f).roundToInt() / 2f
-                    onPreampChange(if (abs(snapped) < 0.25f) 0f else snapped)
-                },
-                valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            )
+                Slider(
+                    value = if (autoPreamp) (-autoReductionDb).coerceIn(
+                        TenBandEqualizerAudioProcessor.MIN_PREAMP_DB,
+                        TenBandEqualizerAudioProcessor.MAX_PREAMP_DB
+                    ) else preampDb,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 2f).roundToInt() / 2f
+                        onPreampChange(if (abs(snapped) < 0.25f) 0f else snapped)
+                    },
+                    valueRange = TenBandEqualizerAudioProcessor.MIN_PREAMP_DB..TenBandEqualizerAudioProcessor.MAX_PREAMP_DB,
+                    enabled = manualPreampActive,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("-24 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Text("0 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Text("+24 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("-24 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Text("0 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Text("+24 dB", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.24f))
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Auto-Gain (Auto-Preamp) anti-clipping toggle
+            // Auto-Gain (Auto-Preamp) anti-clipping toggle (no rounded corner clip on left text edge!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = enabled) { onAutoPreampChange(!autoPreamp) }
-                    .padding(vertical = 2.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {

@@ -1340,14 +1340,15 @@ fun AlbumDetailPage(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = cs.surfaceContainerHigh,
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                                     modifier = Modifier.size(52.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = MaterialSymbolsRounded.Add,
                                             contentDescription = strings.actionAddSong,
-                                            tint = cs.onSurface,
+                                            tint = Color.White,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
@@ -1504,9 +1505,9 @@ fun AlbumDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = pageTopColor,
-            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.88f,
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -1556,18 +1557,8 @@ fun AlbumDetailPage(
                     )
                 }
 
-                Text(
-                    text = albumPage?.title ?: if (isPlaylist) strings.labelPlaylist else strings.labelAlbum,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp)
-                        .graphicsLayer { alpha = collapsedBarAlpha }
-                )
+                // Only top-left Back & top-right 3-dot buttons stay pinned while scrolling (title scrolls away)
+                Spacer(modifier = Modifier.weight(1f))
 
                 Box(
                     contentAlignment = Alignment.Center,

@@ -256,6 +256,21 @@ enum class LyricsProvider(
     LYRICFIND("LyricFind", "Licensed lyrics catalog");
 
     companion object {
+        val DEFAULT_SOURCE_ORDER: List<LyricsProvider> = listOf(
+            LYRICS_PLUS,
+            BETTER_LYRICS,
+            BINI_LYRICS,
+            LRC_RED,
+            LRCLIB,
+            SIMPMUSIC,
+            NETEASE,
+            MUSIXMATCH,
+            YOUTUBE_MUSIC,
+            KUGOU,
+            GENIUS,
+            LYRICFIND
+        )
+
         fun fromNameOrDefault(raw: String?, fallback: LyricsProvider): LyricsProvider {
             return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
         }
@@ -288,6 +303,8 @@ data class UserSettings(
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
     val downloadOverWifiOnly: Boolean = true,
     val gaplessPlayback: Boolean = true,
+    val crossfadeSeconds: Int = 0, // 0 = Off, 1..15 seconds
+    val monoAudio: Boolean = false,
     val volumeNormalization: Boolean = false,
     val skipSilence: Boolean = false,
     val autoResumeBluetooth: Boolean = false,
@@ -300,6 +317,10 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
+    val lyricsProviderOrder: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
+    val hiddenLyricsProviders: Set<LyricsProvider> = emptySet(),
+    val showLyricsPreview: Boolean = true,
+    val hiddenLibraryFilters: Set<String> = emptySet(),
     val dynamicNowPlayingColors: Boolean = true,
     val highResArtwork: Boolean = true,
     val edgeToEdgeNowPlayingArt: Boolean = true,
@@ -334,7 +355,27 @@ data class UserSettings(
     val imageCacheLimitLabel: String
         get() = formatCacheLimitMb(totalCacheLimitMb)
 
+    val enabledLyricsProvidersInOrder: List<LyricsProvider>
+        get() {
+            val ordered = normalizeLyricsOrder(lyricsProviderOrder)
+            val visible = ordered.filter { it !in hiddenLyricsProviders }
+            return visible.ifEmpty { listOf(ordered.first()) }
+        }
+
     companion object {
+        const val MAX_CROSSFADE_SECONDS = 15
+
+        fun normalizeLyricsOrder(raw: List<LyricsProvider>): List<LyricsProvider> {
+            val defaults = LyricsProvider.DEFAULT_SOURCE_ORDER
+            val seen = LinkedHashSet<LyricsProvider>()
+            for (p in raw) {
+                if (p != LyricsProvider.AUTO) seen.add(p)
+            }
+            for (p in defaults) {
+                seen.add(p)
+            }
+            return seen.toList()
+        }
         val CACHE_SIZE_OPTIONS_MB = listOf(256, 512, 1024, 2048, 3072, 4096, 5120, 10240, -1)
         val AUDIO_CACHE_OPTIONS_MB = CACHE_SIZE_OPTIONS_MB
         val IMAGE_CACHE_OPTIONS_MB = listOf(100, 250, 500)
@@ -537,6 +578,37 @@ class AppPreferences(context: Context) {
         return if (parsed.size == 10) parsed else TenBandEqPreset.FLAT.gainsDb
     }
 
+    private fun parseLyricsProviderList(raw: String?): List<LyricsProvider> {
+        if (raw.isNullOrBlank()) return LyricsProvider.DEFAULT_SOURCE_ORDER
+        val parsed = raw.split(",")
+            .mapNotNull { token ->
+                val trimmed = token.trim()
+                LyricsProvider.entries.firstOrNull {
+                    it != LyricsProvider.AUTO && it.name.equals(trimmed, ignoreCase = true)
+                }
+            }
+        return UserSettings.normalizeLyricsOrder(parsed)
+    }
+
+    private fun parseHiddenLyricsProviders(raw: String?): Set<LyricsProvider> {
+        if (raw.isNullOrBlank()) return emptySet()
+        val parsed = raw.split(",")
+            .mapNotNull { token ->
+                val trimmed = token.trim()
+                LyricsProvider.entries.firstOrNull {
+                    it != LyricsProvider.AUTO && it.name.equals(trimmed, ignoreCase = true)
+                }
+            }
+            .toSet()
+        // Never allow every single source to be hidden
+        return if (parsed.size >= LyricsProvider.DEFAULT_SOURCE_ORDER.size) emptySet() else parsed
+    }
+
+    private fun parseHiddenLibraryFilters(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
     private fun serializeEqBands(bands: List<Float>): String {
         return List(10) { idx ->
             String.format(Locale.US, "%.1f", (bands.getOrNull(idx) ?: 0f).coerceIn(-12f, 12f))
@@ -628,6 +700,9 @@ class AppPreferences(context: Context) {
             ),
             downloadOverWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, true),
             gaplessPlayback = prefs.getBoolean(KEY_GAPLESS_PLAYBACK, true),
+            crossfadeSeconds = prefs.getInt(KEY_CROSSFADE_SECONDS, 0)
+                .coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS),
+            monoAudio = prefs.getBoolean(KEY_MONO_AUDIO, false),
             volumeNormalization = prefs.getBoolean(KEY_VOLUME_NORMALIZATION, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             autoResumeBluetooth = prefs.getBoolean(KEY_AUTO_RESUME_BT, false),
@@ -649,6 +724,10 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_LYRICS_PROVIDER, null),
                 LyricsProvider.AUTO
             ),
+            lyricsProviderOrder = parseLyricsProviderList(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
+            hiddenLyricsProviders = parseHiddenLyricsProviders(prefs.getString(KEY_HIDDEN_LYRICS_PROVIDERS, null)),
+            showLyricsPreview = prefs.getBoolean(KEY_SHOW_LYRICS_PREVIEW, true),
+            hiddenLibraryFilters = parseHiddenLibraryFilters(prefs.getString(KEY_HIDDEN_LIBRARY_FILTERS, null)),
             dynamicNowPlayingColors = true,
             highResArtwork = true,
             edgeToEdgeNowPlayingArt = prefs.getBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, true),
@@ -681,11 +760,24 @@ class AppPreferences(context: Context) {
     }
 
     private fun persistSettings(updated: UserSettings) {
+        val normalizedLyricsOrder = UserSettings.normalizeLyricsOrder(updated.lyricsProviderOrder)
+        val safeHiddenLyrics = updated.hiddenLyricsProviders
+            .filterTo(LinkedHashSet()) { it != LyricsProvider.AUTO }
+            .let { if (it.size >= normalizedLyricsOrder.size) emptySet() else it }
+        val safeActiveProvider = if (updated.lyricsProvider != LyricsProvider.AUTO && updated.lyricsProvider in safeHiddenLyrics) {
+            LyricsProvider.AUTO
+        } else {
+            updated.lyricsProvider
+        }
         val enforced = updated.copy(
             appearanceMode = AppAppearanceMode.DARK,
             themeMode = ThemeMode.PURE_BLACK,
             dynamicNowPlayingColors = true,
             highResArtwork = true,
+            crossfadeSeconds = updated.crossfadeSeconds.coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS),
+            lyricsProvider = safeActiveProvider,
+            lyricsProviderOrder = normalizedLyricsOrder,
+            hiddenLyricsProviders = safeHiddenLyrics,
             eqPreampDb = updated.eqPreampDb.coerceIn(-24f, 24f),
             parametricBands = updated.parametricBands
                 .take(TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS)
@@ -702,6 +794,8 @@ class AppPreferences(context: Context) {
             .putString(KEY_DOWNLOAD_QUALITY, enforced.downloadQuality.name)
             .putBoolean(KEY_DOWNLOAD_OVER_WIFI_ONLY, enforced.downloadOverWifiOnly)
             .putBoolean(KEY_GAPLESS_PLAYBACK, enforced.gaplessPlayback)
+            .putInt(KEY_CROSSFADE_SECONDS, enforced.crossfadeSeconds)
+            .putBoolean(KEY_MONO_AUDIO, enforced.monoAudio)
             .putBoolean(KEY_VOLUME_NORMALIZATION, enforced.volumeNormalization)
             .putBoolean(KEY_SKIP_SILENCE, enforced.skipSilence)
             .putBoolean(KEY_AUTO_RESUME_BT, enforced.autoResumeBluetooth)
@@ -714,6 +808,10 @@ class AppPreferences(context: Context) {
             .putString(KEY_THEME_MODE, enforced.themeMode.name)
             .putString(KEY_NOW_PLAYING_BG_STYLE, enforced.nowPlayingBackgroundStyle.name)
             .putString(KEY_LYRICS_PROVIDER, enforced.lyricsProvider.name)
+            .putString(KEY_LYRICS_PROVIDER_ORDER, enforced.lyricsProviderOrder.joinToString(",") { it.name })
+            .putString(KEY_HIDDEN_LYRICS_PROVIDERS, enforced.hiddenLyricsProviders.joinToString(",") { it.name })
+            .putBoolean(KEY_SHOW_LYRICS_PREVIEW, enforced.showLyricsPreview)
+            .putString(KEY_HIDDEN_LIBRARY_FILTERS, enforced.hiddenLibraryFilters.joinToString(","))
             .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true)
             .putBoolean(KEY_HIGH_RES_ARTWORK, true)
             .putBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, enforced.edgeToEdgeNowPlayingArt)
@@ -745,6 +843,10 @@ class AppPreferences(context: Context) {
     fun setDownloadQuality(quality: AudioQuality) = updateSettings { it.copy(downloadQuality = quality) }
     fun setDownloadOverWifiOnly(enabled: Boolean) = updateSettings { it.copy(downloadOverWifiOnly = enabled) }
     fun setGaplessPlayback(enabled: Boolean) = updateSettings { it.copy(gaplessPlayback = enabled) }
+    fun setCrossfadeSeconds(seconds: Int) = updateSettings {
+        it.copy(crossfadeSeconds = seconds.coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS))
+    }
+    fun setMonoAudio(enabled: Boolean) = updateSettings { it.copy(monoAudio = enabled) }
     fun setVolumeNormalization(enabled: Boolean) = updateSettings { it.copy(volumeNormalization = enabled) }
     fun setSkipSilence(enabled: Boolean) = updateSettings { it.copy(skipSilence = enabled) }
     fun setAutoResumeBluetooth(enabled: Boolean) = updateSettings { it.copy(autoResumeBluetooth = enabled) }
@@ -770,6 +872,67 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(nowPlayingBackgroundStyle = style) }
     fun setLyricsProvider(provider: LyricsProvider) =
         updateSettings { it.copy(lyricsProvider = provider) }
+
+    fun setShowLyricsPreview(show: Boolean) =
+        updateSettings { it.copy(showLyricsPreview = show) }
+
+    fun setLyricsProviderVisible(provider: LyricsProvider, visible: Boolean) {
+        if (provider == LyricsProvider.AUTO) return
+        updateSettings { current ->
+            val updatedHidden = if (visible) {
+                current.hiddenLyricsProviders - provider
+            } else {
+                val candidate = current.hiddenLyricsProviders + provider
+                // Keep at least 1 lyrics source enabled
+                if (candidate.size >= LyricsProvider.DEFAULT_SOURCE_ORDER.size) {
+                    current.hiddenLyricsProviders
+                } else {
+                    candidate
+                }
+            }
+            current.copy(hiddenLyricsProviders = updatedHidden)
+        }
+    }
+
+    fun moveLyricsProvider(fromIndex: Int, toIndex: Int) {
+        updateSettings { current ->
+            val list = UserSettings.normalizeLyricsOrder(current.lyricsProviderOrder).toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+                return@updateSettings current
+            }
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            current.copy(lyricsProviderOrder = list)
+        }
+    }
+
+    fun resetLyricsSourcesConfig() {
+        updateSettings {
+            it.copy(
+                lyricsProviderOrder = LyricsProvider.DEFAULT_SOURCE_ORDER,
+                hiddenLyricsProviders = emptySet()
+            )
+        }
+    }
+
+    fun setLibraryFilterVisible(filterKey: String, visible: Boolean, totalAvailableFilters: Int) {
+        val clean = filterKey.trim()
+        if (clean.isEmpty()) return
+        updateSettings { current ->
+            val updated = if (visible) {
+                current.hiddenLibraryFilters - clean
+            } else {
+                val candidate = current.hiddenLibraryFilters + clean
+                // Ensure at least 1 Library filter remains visible
+                if (candidate.size >= totalAvailableFilters.coerceAtLeast(1)) {
+                    current.hiddenLibraryFilters
+                } else {
+                    candidate
+                }
+            }
+            current.copy(hiddenLibraryFilters = updated)
+        }
+    }
     fun setDynamicNowPlayingColors(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
         updateSettings { it.copy(dynamicNowPlayingColors = true) }
     fun setHighResArtwork(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
@@ -967,7 +1130,7 @@ class AppPreferences(context: Context) {
         val s = _settings.value
         val root = buildJsonObject {
             put("app", "TrebleWave")
-            put("schemaVersion", 6)
+            put("schemaVersion", 7)
             put("exportedAtEpochMs", System.currentTimeMillis())
             putJsonObject("settings") {
                 put("wifiQuality", s.wifiQuality.name)
@@ -975,6 +1138,8 @@ class AppPreferences(context: Context) {
                 put("downloadQuality", s.downloadQuality.name)
                 put("downloadOverWifiOnly", s.downloadOverWifiOnly)
                 put("gaplessPlayback", s.gaplessPlayback)
+                put("crossfadeSeconds", s.crossfadeSeconds)
+                put("monoAudio", s.monoAudio)
                 put("volumeNormalization", s.volumeNormalization)
                 put("skipSilence", s.skipSilence)
                 put("autoResumeBluetooth", s.autoResumeBluetooth)
@@ -987,6 +1152,16 @@ class AppPreferences(context: Context) {
                 put("themeMode", s.themeMode.name)
                 put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
                 put("lyricsProvider", s.lyricsProvider.name)
+                put("showLyricsPreview", s.showLyricsPreview)
+                putJsonArray("lyricsProviderOrder") {
+                    s.lyricsProviderOrder.forEach { add(JsonPrimitive(it.name)) }
+                }
+                putJsonArray("hiddenLyricsProviders") {
+                    s.hiddenLyricsProviders.forEach { add(JsonPrimitive(it.name)) }
+                }
+                putJsonArray("hiddenLibraryFilters") {
+                    s.hiddenLibraryFilters.forEach { add(JsonPrimitive(it)) }
+                }
                 put("dynamicNowPlayingColors", s.dynamicNowPlayingColors)
                 put("highResArtwork", s.highResArtwork)
                 put("edgeToEdgeNowPlayingArt", s.edgeToEdgeNowPlayingArt)
@@ -1052,6 +1227,29 @@ class AppPreferences(context: Context) {
         val importedParametricBands = parseParametricBandsJsonArray(
             settingsObj["parametricBands"] as? JsonArray
         ) ?: current.parametricBands
+        val importedLyricsOrder = (settingsObj["lyricsProviderOrder"] as? JsonArray)
+            ?.mapNotNull { elem ->
+                val name = elem.jsonPrimitive.contentOrNull ?: return@mapNotNull null
+                LyricsProvider.entries.firstOrNull {
+                    it != LyricsProvider.AUTO && it.name.equals(name, ignoreCase = true)
+                }
+            }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { UserSettings.normalizeLyricsOrder(it) }
+            ?: current.lyricsProviderOrder
+        val importedHiddenLyrics = (settingsObj["hiddenLyricsProviders"] as? JsonArray)
+            ?.mapNotNull { elem ->
+                val name = elem.jsonPrimitive.contentOrNull ?: return@mapNotNull null
+                LyricsProvider.entries.firstOrNull {
+                    it != LyricsProvider.AUTO && it.name.equals(name, ignoreCase = true)
+                }
+            }
+            ?.toSet()
+            ?: current.hiddenLyricsProviders
+        val importedHiddenLibFilters = (settingsObj["hiddenLibraryFilters"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.toSet()
+            ?: current.hiddenLibraryFilters
         val importedLocalDirs = (settingsObj["localAudioDirectories"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { d -> d.isNotEmpty() } }
             ?.distinct()
@@ -1077,6 +1275,10 @@ class AppPreferences(context: Context) {
                 ?: current.downloadOverWifiOnly,
             gaplessPlayback = settingsObj["gaplessPlayback"]?.jsonPrimitive?.booleanOrNull
                 ?: current.gaplessPlayback,
+            crossfadeSeconds = (settingsObj["crossfadeSeconds"]?.jsonPrimitive?.intOrNull
+                ?: current.crossfadeSeconds).coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS),
+            monoAudio = settingsObj["monoAudio"]?.jsonPrimitive?.booleanOrNull
+                ?: current.monoAudio,
             volumeNormalization = settingsObj["volumeNormalization"]?.jsonPrimitive?.booleanOrNull
                 ?: current.volumeNormalization,
             skipSilence = settingsObj["skipSilence"]?.jsonPrimitive?.booleanOrNull
@@ -1098,6 +1300,11 @@ class AppPreferences(context: Context) {
                 settingsObj["lyricsProvider"]?.jsonPrimitive?.contentOrNull,
                 current.lyricsProvider
             ),
+            lyricsProviderOrder = importedLyricsOrder,
+            hiddenLyricsProviders = importedHiddenLyrics,
+            showLyricsPreview = settingsObj["showLyricsPreview"]?.jsonPrimitive?.booleanOrNull
+                ?: current.showLyricsPreview,
+            hiddenLibraryFilters = importedHiddenLibFilters,
             playNextOrder = PlayNextOrder.fromNameOrDefault(
                 settingsObj["playNextOrder"]?.jsonPrimitive?.contentOrNull,
                 current.playNextOrder
@@ -1165,6 +1372,8 @@ class AppPreferences(context: Context) {
         private const val KEY_DOWNLOAD_QUALITY = "download_quality"
         private const val KEY_DOWNLOAD_OVER_WIFI_ONLY = "download_over_wifi_only"
         private const val KEY_GAPLESS_PLAYBACK = "gapless_playback"
+        private const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
+        private const val KEY_MONO_AUDIO = "mono_audio"
         private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
         private const val KEY_SKIP_SILENCE = "skip_silence"
         private const val KEY_AUTO_RESUME_BT = "auto_resume_bluetooth"
@@ -1177,6 +1386,10 @@ class AppPreferences(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_NOW_PLAYING_BG_STYLE = "now_playing_bg_style"
         private const val KEY_LYRICS_PROVIDER = "lyrics_provider"
+        private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"
+        private const val KEY_HIDDEN_LYRICS_PROVIDERS = "hidden_lyrics_providers"
+        private const val KEY_SHOW_LYRICS_PREVIEW = "show_lyrics_preview"
+        private const val KEY_HIDDEN_LIBRARY_FILTERS = "hidden_library_filters"
         private const val KEY_DYNAMIC_NOW_PLAYING_COLORS = "dynamic_now_playing_colors"
         private const val KEY_HIGH_RES_ARTWORK = "high_res_artwork"
         private const val KEY_EDGE_TO_EDGE_NOW_PLAYING_ART = "edge_to_edge_now_playing_art"

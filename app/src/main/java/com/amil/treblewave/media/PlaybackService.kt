@@ -54,9 +54,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -72,6 +75,15 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val tenBandEqualizerProcessor = TenBandEqualizerAudioProcessor()
+    private val crossfadeEqualizerProcessor = TenBandEqualizerAudioProcessor()
+    private var crossfadePlayer: ExoPlayer? = null
+    private var crossfadeMonitorJob: Job? = null
+    private var crossfadePreparedIndex: Int = C.INDEX_UNSET
+    private var crossfadePreparedMediaId: String? = null
+    private var isCrossfadeBlending: Boolean = false
+    private var suppressCrossfadeAbortForHandoff: Boolean = false
+    private var cachedAudioAttributes: AudioAttributes? = null
+    private var cachedMediaSourceFactory: DefaultMediaSourceFactory? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var gapPauseJob: Job? = null
@@ -115,6 +127,9 @@ class PlaybackService : MediaSessionService() {
             this,
             downloadUtil.mediaDataSourceFactory
         )
+        val mediaSourceFactory = DefaultMediaSourceFactory(combinedDataSourceFactory)
+        cachedAudioAttributes = audioAttributes
+        cachedMediaSourceFactory = mediaSourceFactory
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -133,21 +148,14 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(combinedDataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
 
         // Ensure exact seek landing without keyframe rounding jumps on lyric tap-to-seek
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
 
-        // Apply initial audio preferences immediately
-        tenBandEqualizerProcessor.updateSettings(
-            enabled = initialSettings.eqEnabled,
-            bandGainsDb = initialSettings.eqBandGainsDb,
-            preampDb = initialSettings.eqPreampDb,
-            mode = initialSettings.eqMode,
-            parametricBands = initialSettings.parametricBands,
-            autoPreamp = initialSettings.eqAutoPreamp
-        )
+        // Apply initial audio preferences immediately (both primary & crossfade DSP processors)
+        applyAudioProcessorSettings(initialSettings)
         player.skipSilenceEnabled = initialSettings.skipSilence
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             onAudioSessionReady(player.audioSessionId, initialSettings)
@@ -155,6 +163,7 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                cancelActiveCrossfade()
                 handlePlayerErrorWithRecovery(error)
             }
 
@@ -166,6 +175,8 @@ class PlaybackService : MediaSessionService() {
                         streamResolver.resetClientProfileOffset(activeId)
                     }
                     playerConnection.setStreamRecovering(false)
+                } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    cancelActiveCrossfade()
                 }
                 pushWidgetUpdate()
             }
@@ -174,8 +185,26 @@ class PlaybackService : MediaSessionService() {
                 if (isPlaying) {
                     recoveryAttemptCount = 0
                     playerConnection.setStreamRecovering(false)
+                    ensureCrossfadeMonitorRunning()
+                } else if (!suppressCrossfadeAbortForHandoff) {
+                    cancelActiveCrossfade()
                 }
                 pushWidgetUpdate()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (!suppressCrossfadeAbortForHandoff &&
+                    (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                        reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT ||
+                        reason == Player.DISCONTINUITY_REASON_SKIP ||
+                        reason == Player.DISCONTINUITY_REASON_REMOVE)
+                ) {
+                    cancelActiveCrossfade()
+                }
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -186,13 +215,18 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 streamRecoveryJob?.cancel()
+                if (!suppressCrossfadeAbortForHandoff) {
+                    cancelActiveCrossfade()
+                }
                 recoveryVideoId = mediaItem?.mediaId
                 recoveryAttemptCount = 0
                 playerConnection.setStreamRecovering(false)
                 pushWidgetUpdate()
 
+                val currentSettings = appPreferences.settings.value
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                    !appPreferences.settings.value.gaplessPlayback &&
+                    !currentSettings.gaplessPlayback &&
+                    currentSettings.crossfadeSeconds == 0 &&
                     player.playWhenReady
                 ) {
                     // Non-gapless mode: insert a clean 250ms silent breath between tracks
@@ -208,21 +242,24 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
+                if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    cancelActiveCrossfade()
+                }
                 updateNotificationCustomButtons()
             }
         })
 
-        // Observe live audio engine settings changes (including real-time Graphic & Parametric EQ)
+        // Observe live audio engine settings changes (Graphic/Parametric EQ, Mono Audio, Crossfade)
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
-                tenBandEqualizerProcessor.updateSettings(
-                    enabled = settings.eqEnabled,
-                    bandGainsDb = settings.eqBandGainsDb,
-                    preampDb = settings.eqPreampDb,
-                    mode = settings.eqMode,
-                    parametricBands = settings.parametricBands,
-                    autoPreamp = settings.eqAutoPreamp
-                )
+                applyAudioProcessorSettings(settings)
+                if (settings.crossfadeSeconds <= 0) {
+                    cancelActiveCrossfade()
+                    crossfadeMonitorJob?.cancel()
+                    crossfadeMonitorJob = null
+                } else if (::player.isInitialized && player.isPlaying) {
+                    ensureCrossfadeMonitorRunning()
+                }
                 if (::player.isInitialized) {
                     player.skipSilenceEnabled = settings.skipSilence
                     val sessionId = player.audioSessionId
@@ -978,8 +1015,199 @@ class PlaybackService : MediaSessionService() {
         }
         runCatching {
             player.setPreferredAudioDevice(targetDevice)
+            crossfadePlayer?.setPreferredAudioDevice(targetDevice)
         }
         playerConnection.onPreferredAudioDeviceUpdated(targetDevice?.id)
+    }
+
+    private fun applyAudioProcessorSettings(settings: UserSettings) {
+        tenBandEqualizerProcessor.updateSettings(
+            enabled = settings.eqEnabled,
+            bandGainsDb = settings.eqBandGainsDb,
+            preampDb = settings.eqPreampDb,
+            mode = settings.eqMode,
+            parametricBands = settings.parametricBands,
+            autoPreamp = settings.eqAutoPreamp,
+            monoAudio = settings.monoAudio
+        )
+        crossfadeEqualizerProcessor.updateSettings(
+            enabled = settings.eqEnabled,
+            bandGainsDb = settings.eqBandGainsDb,
+            preampDb = settings.eqPreampDb,
+            mode = settings.eqMode,
+            parametricBands = settings.parametricBands,
+            autoPreamp = settings.eqAutoPreamp,
+            monoAudio = settings.monoAudio
+        )
+    }
+
+    private fun getOrCreateCrossfadePlayer(): ExoPlayer? {
+        crossfadePlayer?.let { return it }
+        val attrs = cachedAudioAttributes ?: return null
+        val factory = cachedMediaSourceFactory ?: return null
+        val xfRenderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(crossfadeEqualizerProcessor))
+                    .build()
+            }
+        }
+        return runCatching {
+            ExoPlayer.Builder(this, xfRenderersFactory)
+                .setAudioAttributes(attrs, /* handleAudioFocus = */ false)
+                .setMediaSourceFactory(factory)
+                .build()
+                .apply {
+                    volume = 0f
+                    repeatMode = Player.REPEAT_MODE_OFF
+                    skipSilenceEnabled = appPreferences.settings.value.skipSilence
+                }
+        }.getOrNull()?.also { created ->
+            crossfadePlayer = created
+            val preferredId = playerConnection.preferredAudioDeviceId.value
+            if (preferredId != null) {
+                applyPreferredAudioDevice(preferredId)
+            }
+        }
+    }
+
+    private fun cancelActiveCrossfade() {
+        isCrossfadeBlending = false
+        crossfadePreparedIndex = C.INDEX_UNSET
+        crossfadePreparedMediaId = null
+        if (::player.isInitialized && player.volume != 1f) {
+            player.volume = 1f
+        }
+        crossfadePlayer?.let { xf ->
+            runCatching {
+                xf.volume = 0f
+                xf.playWhenReady = false
+                xf.stop()
+                xf.clearMediaItems()
+            }
+        }
+    }
+
+    private fun ensureCrossfadeMonitorRunning() {
+        if (appPreferences.settings.value.crossfadeSeconds <= 0) return
+        if (crossfadeMonitorJob?.isActive == true) return
+        crossfadeMonitorJob = serviceScope.launch {
+            while (isActive) {
+                val crossfadeSec = appPreferences.settings.value.crossfadeSeconds
+                if (crossfadeSec <= 0) {
+                    cancelActiveCrossfade()
+                    break
+                }
+                if (!::player.isInitialized ||
+                    !player.isPlaying ||
+                    player.playbackState != Player.STATE_READY ||
+                    player.repeatMode == Player.REPEAT_MODE_ONE
+                ) {
+                    if (isCrossfadeBlending) cancelActiveCrossfade()
+                    delay(250L)
+                    continue
+                }
+
+                val durationMs = player.duration
+                if (durationMs <= 0L || durationMs == C.TIME_UNSET) {
+                    delay(250L)
+                    continue
+                }
+
+                val nextIndex = when {
+                    player.hasNextMediaItem() -> player.nextMediaItemIndex
+                    player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 1 -> 0
+                    else -> C.INDEX_UNSET
+                }
+                if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) {
+                    if (isCrossfadeBlending || crossfadePreparedIndex != C.INDEX_UNSET) {
+                        cancelActiveCrossfade()
+                    }
+                    delay(250L)
+                    continue
+                }
+
+                // Cap crossfade window to at most 45% of the current track so short tracks never jump early
+                val effectiveCrossfadeMs = (crossfadeSec * 1000L)
+                    .coerceAtMost((durationMs * 45L) / 100L)
+                    .coerceAtLeast(500L)
+                val positionMs = player.currentPosition.coerceAtLeast(0L)
+                val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+                val prebufferLeadMs = 2200L
+
+                if (remainingMs > effectiveCrossfadeMs + prebufferLeadMs) {
+                    if (isCrossfadeBlending) cancelActiveCrossfade()
+                    val sleepMs = (remainingMs - effectiveCrossfadeMs - prebufferLeadMs)
+                        .coerceIn(120L, 400L)
+                    delay(sleepMs)
+                    continue
+                }
+
+                val nextItem = player.getMediaItemAt(nextIndex)
+                val xf = getOrCreateCrossfadePlayer()
+                if (xf == null) {
+                    delay(250L)
+                    continue
+                }
+
+                // Phase 1: Pre-buffer the next track silently before the crossfade window begins
+                if (crossfadePreparedIndex != nextIndex || crossfadePreparedMediaId != nextItem.mediaId) {
+                    xf.volume = 0f
+                    xf.playWhenReady = false
+                    xf.setMediaItem(nextItem)
+                    xf.prepare()
+                    crossfadePreparedIndex = nextIndex
+                    crossfadePreparedMediaId = nextItem.mediaId
+                    isCrossfadeBlending = false
+                }
+
+                // Phase 2: Inside the crossfade window — equal-power overlap fade
+                if (remainingMs <= effectiveCrossfadeMs) {
+                    if (!isCrossfadeBlending) {
+                        isCrossfadeBlending = true
+                        xf.volume = 0f
+                        xf.seekTo(0L)
+                        xf.playWhenReady = true
+                    }
+                    val progress = (1f - (remainingMs.toFloat() / effectiveCrossfadeMs.toFloat()))
+                        .coerceIn(0f, 1f)
+                    val angle = progress * Math.PI * 0.5
+                    val outVol = cos(angle).toFloat().coerceIn(0f, 1f)
+                    val inVol = sin(angle).toFloat().coerceIn(0f, 1f)
+                    player.volume = outVol
+                    xf.volume = inVol
+
+                    // Phase 3: Seamless handoff onto primary player right before outgoing track ends
+                    if (remainingMs <= 160L || progress >= 0.985f) {
+                        val handoffPosMs = xf.currentPosition.coerceAtLeast(0L)
+                        suppressCrossfadeAbortForHandoff = true
+                        try {
+                            xf.volume = 0f
+                            xf.playWhenReady = false
+                            xf.stop()
+                            xf.clearMediaItems()
+                            player.volume = 1f
+                            player.seekTo(nextIndex, handoffPosMs)
+                            player.playWhenReady = true
+                        } finally {
+                            isCrossfadeBlending = false
+                            crossfadePreparedIndex = C.INDEX_UNSET
+                            crossfadePreparedMediaId = null
+                            suppressCrossfadeAbortForHandoff = false
+                        }
+                        delay(250L)
+                        continue
+                    }
+                    delay(33L)
+                } else {
+                    delay(80L)
+                }
+            }
+        }
     }
 
     private fun registerBluetoothAutoResumeCallback() {
@@ -1034,6 +1262,10 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         gapPauseJob?.cancel()
         streamRecoveryJob?.cancel()
+        crossfadeMonitorJob?.cancel()
+        cancelActiveCrossfade()
+        runCatching { crossfadePlayer?.release() }
+        crossfadePlayer = null
         bluetoothDeviceCallback?.let { cb ->
             runCatching { audioManager?.unregisterAudioDeviceCallback(cb) }
         }

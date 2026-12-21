@@ -775,9 +775,8 @@ fun HomeScreen(
                                     backdrop = homeBackdrop,
                                     enabled = true,
                                     isDark = isDarkHome,
-                                    scrimTopAlpha = if (isDarkHome) 0.74f else 0.78f,
-                                    extraFadeHeight = 18.dp,
-                                    blurRadius = 22.dp,
+                                    extraFadeHeight = 32.dp,
+                                    blurRadius = 28.dp,
                                     blurStrength = homeScrollBlur,
                                     modifier = Modifier.align(Alignment.TopCenter)
                                 ) {
@@ -785,6 +784,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .statusBarsPadding()
+                                            .height(38.dp)
                                     )
                                 }
                             }

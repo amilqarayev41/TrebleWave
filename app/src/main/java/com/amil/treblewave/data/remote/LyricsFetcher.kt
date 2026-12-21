@@ -54,12 +54,20 @@ class LyricsFetcher(
     suspend fun fetchLyrics(
         track: Track,
         preferredProvider: LyricsProvider,
-        allowFallback: Boolean = true
+        allowFallback: Boolean = true,
+        customOrder: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
+        hiddenProviders: Set<LyricsProvider> = emptySet()
     ): TrackLyrics = withContext(Dispatchers.IO) {
         val cleanTitle = cleanQueryText(track.title)
         val cleanArtist = cleanQueryText(track.cleanArtist)
 
-        val orderedProviders = buildProviderOrder(preferredProvider, allowFallback)
+        val orderedProviders = buildProviderOrder(
+            preferred = preferredProvider,
+            allowFallback = allowFallback,
+            customOrder = customOrder,
+            hiddenProviders = hiddenProviders
+        )
+        val hasCustomPriority = customOrder != LyricsProvider.DEFAULT_SOURCE_ORDER || hiddenProviders.isNotEmpty()
 
         val syllableCapableProviders = setOf(
             LyricsProvider.LYRICS_PLUS,
@@ -101,6 +109,10 @@ class LyricsFetcher(
                 if (preferredProvider != LyricsProvider.AUTO && provider == preferredProvider) {
                     return@withContext result
                 }
+                // When the user explicitly customized source order/visibility, strictly honor first-to-last priority
+                if (preferredProvider == LyricsProvider.AUTO && hasCustomPriority) {
+                    return@withContext result
+                }
                 if (result.hasNativeSyllableSync) {
                     return@withContext result
                 }
@@ -126,27 +138,21 @@ class LyricsFetcher(
 
     private fun buildProviderOrder(
         preferred: LyricsProvider,
-        allowFallback: Boolean
+        allowFallback: Boolean,
+        customOrder: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
+        hiddenProviders: Set<LyricsProvider> = emptySet()
     ): List<LyricsProvider> {
-        val defaultOrder = listOf(
-            LyricsProvider.LYRICS_PLUS,
-            LyricsProvider.BETTER_LYRICS,
-            LyricsProvider.BINI_LYRICS,
-            LyricsProvider.LRC_RED,
-            LyricsProvider.LRCLIB,
-            LyricsProvider.SIMPMUSIC,
-            LyricsProvider.NETEASE,
-            LyricsProvider.MUSIXMATCH,
-            LyricsProvider.YOUTUBE_MUSIC,
-            LyricsProvider.KUGOU,
-            LyricsProvider.GENIUS,
-            LyricsProvider.LYRICFIND
-        )
+        val baseOrder = customOrder
+            .filter { it != LyricsProvider.AUTO && it !in hiddenProviders }
+            .ifEmpty {
+                LyricsProvider.DEFAULT_SOURCE_ORDER.filter { it !in hiddenProviders }
+                    .ifEmpty { LyricsProvider.DEFAULT_SOURCE_ORDER }
+            }
         if (preferred == LyricsProvider.AUTO) {
-            return defaultOrder
+            return baseOrder
         }
         return if (allowFallback) {
-            listOf(preferred) + defaultOrder.filter { it != preferred }
+            listOf(preferred) + baseOrder.filter { it != preferred }
         } else {
             listOf(preferred)
         }

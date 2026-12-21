@@ -1887,6 +1887,7 @@ internal fun UpNextQueuePanel(
 @Composable
 private fun LyricsProviderChipDropdown(
     activeProvider: LyricsProvider,
+    availableProviders: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     isLoading: Boolean,
     palette: NowPlayingPalette,
     onSelectProvider: (LyricsProvider) -> Unit,
@@ -1966,7 +1967,13 @@ private fun LyricsProviderChipDropdown(
             maxWidth = 280.dp,
             maxHeight = 420.dp
         ) {
-            LyricsProvider.entries.forEach { provider ->
+            val displayedProviders = buildList {
+                add(LyricsProvider.AUTO)
+                availableProviders.forEach { p ->
+                    if (p != LyricsProvider.AUTO && p !in this) add(p)
+                }
+            }
+            displayedProviders.forEach { provider ->
                 val isSelected = provider == activeProvider
                 DropdownMenuItem(
                     text = {
@@ -2017,6 +2024,7 @@ internal fun LyricsPanel(
     isSeeking: Boolean = false,
     seekNonce: Long = 0L,
     activeProvider: LyricsProvider,
+    availableProviders: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     palette: NowPlayingPalette,
     onSelectProvider: (LyricsProvider) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -2184,6 +2192,7 @@ internal fun LyricsPanel(
                     ) {
                         LyricsProviderChipDropdown(
                             activeProvider = activeProvider,
+                            availableProviders = availableProviders,
                             isLoading = isLoading,
                             palette = palette,
                             onSelectProvider = onSelectProvider
@@ -2388,6 +2397,7 @@ internal fun LyricsPanel(
             } else {
                 LyricsProviderChipDropdown(
                     activeProvider = activeProvider,
+                    availableProviders = availableProviders,
                     isLoading = isLoading,
                     palette = palette,
                     onSelectProvider = { chosen ->

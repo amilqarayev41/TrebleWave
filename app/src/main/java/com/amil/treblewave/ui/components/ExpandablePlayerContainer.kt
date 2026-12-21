@@ -232,6 +232,8 @@ private enum class UnifiedDragAxis {
 data class PlayerContainerConfig(
     val backgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
+    val availableLyricsProviders: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
+    val showLyricsPreview: Boolean = true,
     val dynamicColorsEnabled: Boolean = true,
     val edgeToEdgeArtwork: Boolean = true,
     val animatedCoverArtEnabled: Boolean = false,
@@ -294,7 +296,7 @@ fun rememberExpandablePlayerState(
         } else {
             spring<Float>(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
+                stiffness = 225f // 0.75x speed vs StiffnessMediumLow (400f) for smoother morph
             )
         }
     }
@@ -578,7 +580,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     var explicitProviderPick by remember(track.videoId) { mutableStateOf(false) }
     var trackLyrics by remember(track.videoId) { mutableStateOf<TrackLyrics?>(null) }
     var isLoadingLyrics by remember(track.videoId) { mutableStateOf(false) }
-    LaunchedEffect(track.videoId, activeLyricsProvider, explicitProviderPick) {
+    LaunchedEffect(track.videoId, activeLyricsProvider, explicitProviderPick, config.availableLyricsProviders) {
         val fetcher = actions.onFetchLyrics
         if (fetcher != null) {
             isLoadingLyrics = true
@@ -846,7 +848,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         } else {
             spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 240f
+                stiffness = 135f // 0.75x speed vs 240f for smoother Lyrics/Queue transitions
             )
         },
         label = "unified_art_subtab_morph"
@@ -1474,7 +1476,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         }
         val tallReadyAlpha by animateFloatAsState(
             targetValue = if (isTallEditorialCandidate && isTallEditorialVideoReady) 1f else 0f,
-            animationSpec = tween(durationMillis = if (isTallEditorialVideoReady && !reducedMotion) 340 else 0),
+            animationSpec = tween(durationMillis = if (isTallEditorialVideoReady && !reducedMotion) 450 else 0),
             label = "tall_editorial_ready_alpha"
         )
         val tallEditorialVisualAlpha = (tallReadyAlpha * tallGestureGate).coerceIn(0f, 1f)
@@ -2420,6 +2422,7 @@ private fun ExpandedNowPlayingLayer(
                                 isSeeking = pendingSeekTargetMs != null || isDraggingSlider,
                                 seekNonce = seekNonce,
                                 activeProvider = state.activeLyricsProvider,
+                                availableProviders = config.availableLyricsProviders,
                                 palette = npPalette,
                                 onSelectProvider = onSelectLyricsProvider,
                                 onSeekTo = { posMs ->
@@ -2559,7 +2562,7 @@ private fun ExpandedNowPlayingLayer(
         }
 
         // --- Layer D1: Live Synced Lyrics Preview anchored cleanly right above the scrubber on PLAYER tab ---
-        if (playerMetaAlpha > 0.01f && secondaryExpandedAlpha > 0.01f) {
+        if (config.showLyricsPreview && playerMetaAlpha > 0.01f && secondaryExpandedAlpha > 0.01f) {
             val previewBottomOffsetDp = with(density) { measuredBottomChromeHeightPx.toDp() } + 10.dp
             NowPlayingLiveLyricsPreviewRow(
                 lyricsPreviewText = lyricsPreviewText,

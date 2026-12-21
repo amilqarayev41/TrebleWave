@@ -239,6 +239,28 @@ fun SpotifyTransferScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Scrollable Page Title & Subtitle (scrolls away naturally; only Back button follows scroll)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Spotify Transfer",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isYtmSignedIn) {
+                        "Transferred playlists sync to your YouTube Music account"
+                    } else {
+                        "Transferred playlists save to your TrebleWave Library"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+            }
+
             // Active transfer progress / summary banner
             if (transferState !is SpotifyTransferState.Idle) {
                 TransferStatusCard(
@@ -554,9 +576,9 @@ fun SpotifyTransferScreen(
         ProgressiveBlurTopBarOverlay(
             backdrop = transferBackdrop,
             enabled = progressiveBlurTopBar,
-            solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = if (progressiveBlurTopBar) transferScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -592,28 +614,6 @@ fun SpotifyTransferScreen(
                         contentDescription = "Back",
                         tint = if (transferDark) Color.White else Color(0xFF111111),
                         modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Spotify Transfer",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isYtmSignedIn) {
-                            "Transferred playlists sync to your YouTube Music account"
-                        } else {
-                            "Transferred playlists save to your TrebleWave Library"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

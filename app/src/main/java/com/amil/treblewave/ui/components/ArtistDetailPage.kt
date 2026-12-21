@@ -662,9 +662,9 @@ fun ArtistDetailPage(
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
             solidBackgroundColor = cs.background,
-            scrimTopAlpha = if (isDarkTheme) 0.82f else 0.88f,
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = effectiveBarBlurStrength,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -711,18 +711,8 @@ fun ArtistDetailPage(
                     )
                 }
 
-                Text(
-                    text = artistPage?.name ?: strings.labelArtist,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp)
-                        .graphicsLayer { alpha = collapsedBarAlpha }
-                )
+                // Only top-left Back & top-right 3-dot buttons follow during scroll
+                Spacer(modifier = Modifier.weight(1f))
 
                 if (artistPage != null) {
                     Box(
@@ -1262,6 +1252,27 @@ fun FullDiscographyView(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(discoBackdrop, enabled = discographyLiquidGlass || progressiveBlurTopBar)
         ) {
+            item(span = { GridItemSpan(2) }, key = "discography_scrollable_title") {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                    Text(
+                        text = request.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artistName.isNotBlank()) {
+                        Text(
+                            text = artistName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
             gridItems(
                 items = items,
                 key = { "full_disco_${it.playlistId}" }
@@ -1323,8 +1334,9 @@ fun FullDiscographyView(
             enabled = progressiveBlurTopBar,
             isDark = discographyDark,
             solidBackgroundColor = cs.background,
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = if (progressiveBlurTopBar) discoScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -1365,26 +1377,6 @@ fun FullDiscographyView(
                             tint = if (discographyDark) Color.White else Color(0xFF111111),
                             modifier = Modifier.size(22.dp)
                         )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = request.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (artistName.isNotBlank()) {
-                            Text(
-                                text = artistName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
 

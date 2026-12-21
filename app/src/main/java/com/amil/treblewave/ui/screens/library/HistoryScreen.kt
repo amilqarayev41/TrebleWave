@@ -254,6 +254,19 @@ fun HistoryScreen(
                             bottom = floatingBottomInset + 24.dp
                         )
                     ) {
+                        item(key = "history_scrollable_page_title", contentType = "page_title") {
+                            Text(
+                                text = strings.historyTitle,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                        }
                         groupedHistory.forEach { group ->
                             val isSearching = searchQuery.isNotBlank()
                             val isExpanded = isSearching || (expandedDayKeys[group.dayKey] == true)
@@ -347,13 +360,13 @@ fun HistoryScreen(
             }
         }
 
-        // Progressive Blur Top App Bar overlay: Back + "History" + Search circular glass button (or inline Liquid Glass search bar)
+        // Pure Progressive Blur Top App Bar overlay (ONLY Back + Search corner controls follow scroll)
         ProgressiveBlurTopBarOverlay(
             backdrop = historyBackdrop,
             enabled = progressiveBlurTopBar,
-            solidFallbackColor = cs.background.copy(alpha = 0.96f),
-            extraFadeHeight = 20.dp,
-            blurRadius = 26.dp,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 28.dp,
+            blurRadius = 28.dp,
             blurStrength = if (progressiveBlurTopBar) historyScrollBlur else 1f,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
@@ -521,19 +534,8 @@ fun HistoryScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = strings.historyTitle,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        // Title scrolls away with content; only Back & Search corner buttons stay pinned
+                        Spacer(modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
                                 .size(42.dp)

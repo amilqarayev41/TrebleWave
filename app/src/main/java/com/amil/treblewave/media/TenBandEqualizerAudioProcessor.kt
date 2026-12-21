@@ -94,6 +94,7 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
 
     private data class FilterConfig(
         val enabled: Boolean,
+        val monoAudio: Boolean,
         val mode: EqMode,
         val manualPreampDb: Double,
         val autoPreamp: Boolean,
@@ -103,6 +104,7 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
 
     private data class CompiledFilters(
         val enabled: Boolean,
+        val monoAudio: Boolean,
         val mode: EqMode,
         val preampLinear: Double,
         val sampleRate: Int,
@@ -112,6 +114,7 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
     private val desiredConfig = AtomicReference(
         FilterConfig(
             enabled = false,
+            monoAudio = false,
             mode = EqMode.GRAPHIC,
             manualPreampDb = 0.0,
             autoPreamp = true,
@@ -144,7 +147,8 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         preampDb: Float = 0f,
         mode: EqMode = EqMode.GRAPHIC,
         parametricBands: List<ParametricBand> = emptyList(),
-        autoPreamp: Boolean = true
+        autoPreamp: Boolean = true,
+        monoAudio: Boolean = false
     ) {
         val normalizedGraphic = List(BAND_COUNT) { idx ->
             (bandGainsDb.getOrNull(idx) ?: 0f).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
@@ -160,6 +164,7 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
 
         val newConfig = FilterConfig(
             enabled = enabled,
+            monoAudio = monoAudio,
             mode = mode,
             manualPreampDb = manualPreampDb,
             autoPreamp = autoPreamp,
@@ -213,8 +218,9 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
 
         val anyBandActive = activeFilters.enabled &&
             (abs(activeFilters.preampLinear - 1.0) > 0.002 || activeFilters.bands.any { it.active })
+        val monoDownmixActive = activeFilters.monoAudio && currentChannelCount >= 2
 
-        if (!anyBandActive) {
+        if (!anyBandActive && !monoDownmixActive) {
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
             return
@@ -247,54 +253,107 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        val preamp = activeFilters.preampLinear
+        val preamp = if (anyBandActive) activeFilters.preampLinear else 1.0
         val isFloatPcm = currentEncoding == C.ENCODING_PCM_FLOAT
         val sampleCount = if (isFloatPcm) remaining / 4 else remaining / 2
-        var ch = 0
 
-        for (i in 0 until sampleCount) {
-            var sample = if (isFloatPcm) {
-                inputBuffer.float.toDouble() * preamp
-            } else {
-                (inputBuffer.short.toDouble() / 32768.0) * preamp
+        if (monoDownmixActive) {
+            val frameCount = sampleCount / channels
+            val invChannels = 1.0 / channels.toDouble()
+            val chX1 = x1[0]
+            val chX2 = x2[0]
+            val chY1 = y1[0]
+            val chY2 = y2[0]
+            for (f in 0 until frameCount) {
+                var sum = 0.0
+                for (c in 0 until channels) {
+                    sum += if (isFloatPcm) {
+                        inputBuffer.float.toDouble()
+                    } else {
+                        inputBuffer.short.toDouble() / 32768.0
+                    }
+                }
+                var sample = (sum * invChannels) * preamp
+                if (anyBandActive) {
+                    for (b in 0 until MAX_BAND_SLOTS) {
+                        val coeff = bands[b]
+                        if (!coeff.active) continue
+                        val x0 = sample
+                        val y0 = coeff.b0 * x0 +
+                            coeff.b1 * chX1[b] +
+                            coeff.b2 * chX2[b] -
+                            coeff.a1 * chY1[b] -
+                            coeff.a2 * chY2[b]
+                        chX2[b] = chX1[b]
+                        chX1[b] = x0
+                        chY2[b] = chY1[b]
+                        val safeY = if (y0.isFinite()) y0 else 0.0
+                        chY1[b] = safeY
+                        sample = safeY
+                    }
+                }
+                val limited = softClip(sample)
+                if (isFloatPcm) {
+                    val outF = limited.toFloat()
+                    for (c in 0 until channels) {
+                        outputBuffer.putFloat(outF)
+                    }
+                } else {
+                    val outShort = (limited * 32767.0)
+                        .roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                    for (c in 0 until channels) {
+                        outputBuffer.putShort(outShort)
+                    }
+                }
             }
+        } else {
+            var ch = 0
+            for (i in 0 until sampleCount) {
+                var sample = if (isFloatPcm) {
+                    inputBuffer.float.toDouble() * preamp
+                } else {
+                    (inputBuffer.short.toDouble() / 32768.0) * preamp
+                }
 
-            val chX1 = x1[ch]
-            val chX2 = x2[ch]
-            val chY1 = y1[ch]
-            val chY2 = y2[ch]
+                val chX1 = x1[ch]
+                val chX2 = x2[ch]
+                val chY1 = y1[ch]
+                val chY2 = y2[ch]
 
-            for (b in 0 until MAX_BAND_SLOTS) {
-                val coeff = bands[b]
-                if (!coeff.active) continue
-                val x0 = sample
-                val y0 = coeff.b0 * x0 +
-                    coeff.b1 * chX1[b] +
-                    coeff.b2 * chX2[b] -
-                    coeff.a1 * chY1[b] -
-                    coeff.a2 * chY2[b]
+                for (b in 0 until MAX_BAND_SLOTS) {
+                    val coeff = bands[b]
+                    if (!coeff.active) continue
+                    val x0 = sample
+                    val y0 = coeff.b0 * x0 +
+                        coeff.b1 * chX1[b] +
+                        coeff.b2 * chX2[b] -
+                        coeff.a1 * chY1[b] -
+                        coeff.a2 * chY2[b]
 
-                chX2[b] = chX1[b]
-                chX1[b] = x0
-                chY2[b] = chY1[b]
-                val safeY = if (y0.isFinite()) y0 else 0.0
-                chY1[b] = safeY
-                sample = safeY
+                    chX2[b] = chX1[b]
+                    chX1[b] = x0
+                    chY2[b] = chY1[b]
+                    val safeY = if (y0.isFinite()) y0 else 0.0
+                    chY1[b] = safeY
+                    sample = safeY
+                }
+
+                // Transparent tanh soft-clipping safety knee above 0.92 (~-0.7 dBFS)
+                val limited = softClip(sample)
+                if (isFloatPcm) {
+                    outputBuffer.putFloat(limited.toFloat())
+                } else {
+                    val outInt = (limited * 32767.0)
+                        .roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    outputBuffer.putShort(outInt.toShort())
+                }
+
+                ch++
+                if (ch >= channels) ch = 0
             }
-
-            // Transparent tanh soft-clipping safety knee above 0.92 (~-0.7 dBFS)
-            val limited = softClip(sample)
-            if (isFloatPcm) {
-                outputBuffer.putFloat(limited.toFloat())
-            } else {
-                val outInt = (limited * 32767.0)
-                    .roundToInt()
-                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                outputBuffer.putShort(outInt.toShort())
-            }
-
-            ch++
-            if (ch >= channels) ch = 0
         }
 
         while (inputBuffer.hasRemaining()) {
@@ -342,14 +401,16 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
             0.0
         }
 
-        val effectivePreampDb = if (config.enabled) {
-            (config.manualPreampDb - autoReductionDb).coerceIn(-36.0, MAX_PREAMP_DB.toDouble())
-        } else {
-            0.0
+        // When Auto-Gain is ON, manual preamp is locked out and Auto-Gain solely controls headroom
+        val effectivePreampDb = when {
+            !config.enabled -> 0.0
+            config.autoPreamp -> (-autoReductionDb).coerceIn(-36.0, 0.0)
+            else -> config.manualPreampDb.coerceIn(MIN_PREAMP_DB.toDouble(), MAX_PREAMP_DB.toDouble())
         }
 
         return CompiledFilters(
             enabled = config.enabled,
+            monoAudio = config.monoAudio,
             mode = config.mode,
             preampLinear = 10.0.pow(effectivePreampDb / 20.0),
             sampleRate = sampleRate,
