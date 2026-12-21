@@ -298,7 +298,6 @@ fun EqualizerScreen(
                             selectedBandId = ParametricEqPreset.FLAT.bands.first().id
                         }
                     },
-                    backdrop = eqBackdrop,
                     height = 36.dp,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     contentColor = cs.primary

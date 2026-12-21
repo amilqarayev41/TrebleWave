@@ -17,6 +17,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,22 +60,33 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.local.LocalAudioScanner
@@ -2126,9 +2139,20 @@ private fun LyricsSourcesManagerCard(
     onResetOrder: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val defaultRowHeightPx = with(density) { 64.dp.toPx() }
+
+    var draggedProvider by remember { mutableStateOf<LyricsProvider?>(null) }
+    var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
+    var measuredRowHeightPx by remember { mutableFloatStateOf(defaultRowHeightPx) }
+
+    val latestOrderedSources by rememberUpdatedState(orderedSources)
+    val latestOnMove by rememberUpdatedState(onMove)
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Auto searches visible sources from top to bottom. Toggle sources off to hide them, or use arrows to adjust priority.",
+            text = "Auto searches visible sources from top to bottom. Drag the handle (=) to reorder priority, or toggle switches to hide unwanted sources.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -2136,80 +2160,149 @@ private fun LyricsSourcesManagerCard(
 
         SettingsSectionCard(title = "Priority Order (First → Last)") {
             orderedSources.forEachIndexed { idx, provider ->
-                if (idx > 0) SettingsRowDivider()
-                val isVisible = provider !in hiddenSources
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                key(provider.name) {
+                    val isVisible = provider !in hiddenSources
+                    val isBeingDragged = draggedProvider == provider
+                    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (isBeingDragged) 2f else 0f)
+                            .onSizeChanged { sz ->
+                                if (sz.height > 0 && !isBeingDragged) {
+                                    measuredRowHeightPx = sz.height.toFloat()
+                                }
+                            }
+                            .graphicsLayer {
+                                translationY = if (isBeingDragged) dragVisualOffsetY else 0f
+                                scaleX = if (isBeingDragged) 1.02f else 1f
+                                scaleY = if (isBeingDragged) 1.02f else 1f
+                                shadowElevation = if (isBeingDragged) 16f else 0f
+                            }
                     ) {
+                        if (idx > 0) {
+                            Box(modifier = Modifier.graphicsLayer { alpha = if (isBeingDragged) 0f else 1f }) {
+                                SettingsRowDivider()
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(if (isBeingDragged) 16.dp else 0.dp))
+                                .background(
+                                    if (isBeingDragged) cs.surfaceContainerHigh else Color.Transparent
+                                )
+                                .then(
+                                    if (isBeingDragged) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = cs.primary.copy(alpha = 0.35f),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                        // Queue-style drag handle (`=`) tracking untransformed window Y coordinates
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (idx > 0) cs.surfaceContainerHigh else Color.Transparent
-                                )
-                                .clickable(enabled = idx > 0) { onMove(idx, idx - 1) },
+                                .size(40.dp)
+                                .onGloballyPositioned { handleCoords = it }
+                                .pointerInput(provider.name) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val startCoords = handleCoords ?: return@awaitEachGesture
+                                        var lastWindowY = startCoords.localToWindow(down.position).y
+                                        down.consume()
+                                        draggedProvider = provider
+                                        dragVisualOffsetY = 0f
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                    ?: break
+                                                if (!change.pressed) break
+                                                val curCoords = handleCoords ?: break
+                                                val curWindowY = curCoords.localToWindow(change.position).y
+                                                val windowDeltaY = curWindowY - lastWindowY
+                                                lastWindowY = curWindowY
+                                                change.consume()
+                                                if (windowDeltaY == 0f) continue
+
+                                                dragVisualOffsetY += windowDeltaY
+                                                val rowH = measuredRowHeightPx.coerceAtLeast(1f)
+                                                val threshold = rowH * 0.50f
+                                                var curIdx = latestOrderedSources.indexOf(provider)
+                                                val lastIdx = latestOrderedSources.lastIndex
+                                                while (curIdx in 0..lastIdx) {
+                                                    if (dragVisualOffsetY >= threshold && curIdx < lastIdx) {
+                                                        latestOnMove(curIdx, curIdx + 1)
+                                                        curIdx++
+                                                        dragVisualOffsetY -= rowH
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else if (dragVisualOffsetY <= -threshold && curIdx > 0) {
+                                                        latestOnMove(curIdx, curIdx - 1)
+                                                        curIdx--
+                                                        dragVisualOffsetY += rowH
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else {
+                                                        break
+                                                    }
+                                                }
+                                            }
+                                        } finally {
+                                            if (draggedProvider == provider) {
+                                                draggedProvider = null
+                                                dragVisualOffsetY = 0f
+                                            }
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = MaterialSymbolsRounded.KeyboardArrowUp,
-                                contentDescription = "Move up",
-                                tint = if (idx > 0) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.25f),
-                                modifier = Modifier.size(18.dp)
+                                imageVector = MaterialSymbolsRounded.DragHandle,
+                                contentDescription = "Drag to reorder",
+                                tint = if (isBeingDragged) cs.primary else cs.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (idx < orderedSources.lastIndex) cs.surfaceContainerHigh else Color.Transparent
-                                )
-                                .clickable(enabled = idx < orderedSources.lastIndex) { onMove(idx, idx + 1) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                                contentDescription = "Move down",
-                                tint = if (idx < orderedSources.lastIndex) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.25f),
-                                modifier = Modifier.size(18.dp)
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${idx + 1}. ${provider.label}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isVisible) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.50f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = provider.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isVisible) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.42f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${idx + 1}. ${provider.label}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isVisible) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.50f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        LiquidGlassSwitch(
+                            checked = isVisible,
+                            onCheckedChange = { checked -> onToggleVisible(provider, checked) }
                         )
-                        Text(
-                            text = provider.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isVisible) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.42f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        }
                     }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    LiquidGlassSwitch(
-                        checked = isVisible,
-                        onCheckedChange = { checked -> onToggleVisible(provider, checked) }
-                    )
                 }
             }
         }

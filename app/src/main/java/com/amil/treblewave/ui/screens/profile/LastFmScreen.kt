@@ -306,7 +306,6 @@ fun LastFmScreen(
                 if (config.isConnected) {
                     LiquidGlassActionPillButton(
                         onClick = { refreshNonce++ },
-                        backdrop = backdrop,
                         height = 36.dp,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         contentColor = cs.primary

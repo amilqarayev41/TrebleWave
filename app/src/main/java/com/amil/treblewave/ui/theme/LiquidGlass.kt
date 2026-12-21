@@ -165,6 +165,7 @@ class LiquidGlassBackdropState(
 ) {
     var originInWindow: Offset by mutableStateOf(Offset.Zero)
     var hasRecordedContent: Boolean by mutableStateOf(false)
+    var isRecording: Boolean = false
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
@@ -190,8 +191,13 @@ fun Modifier.captureLiquidGlassBackdrop(
         }
         .drawWithContent {
             if (size.width >= 1f && size.height >= 1f) {
-                state.layer.record {
-                    this@drawWithContent.drawContent()
+                state.isRecording = true
+                try {
+                    state.layer.record {
+                        this@drawWithContent.drawContent()
+                    }
+                } finally {
+                    state.isRecording = false
                 }
                 state.hasRecordedContent = true
                 drawLayer(state.layer)
@@ -591,7 +597,7 @@ fun Modifier.liquidGlassBackdropSurface(
         .drawWithContent {
             val w = size.width
             val h = size.height
-            if (backdrop.hasRecordedContent && w >= 2f && h >= 2f && strength > 0.01f) {
+            if (backdrop.hasRecordedContent && !backdrop.isRecording && w >= 2f && h >= 2f && strength > 0.01f) {
                 val origin = explicitOriginInWindow ?: myOriginInWindow
                 val relX = origin.x - backdrop.originInWindow.x
                 val relY = origin.y - backdrop.originInWindow.y
@@ -1003,7 +1009,7 @@ fun ProgressiveBlurTopBarOverlay(
                             val upperTail = (contentEnd + fadeFrac * 0.25f).coerceIn(contentEnd, 0.99f)
                             val heavyHold = (contentEnd * 0.88f).coerceIn(0.25f, contentEnd)
 
-                            if (canUseBackdropBlur && backdrop != null && backdrop.hasRecordedContent) {
+                            if (canUseBackdropBlur && backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording) {
                                 val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
                                 val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
                                 val layerSize = IntSize(
@@ -1219,14 +1225,14 @@ fun LiquidGlassDialogHostOverlay(
                 targetValue = 1f,
                 animationSpec = spring(
                     dampingRatio = 0.82f,
-                    stiffness = 440f
+                    stiffness = 248f // 0.75x speed vs 440f for smoother dialog reveal
                 )
             )
         } else if (renderedEntry != null) {
             openProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = 160,
+                    durationMillis = 215,
                     easing = FastOutSlowInEasing
                 )
             )
@@ -1376,12 +1382,12 @@ fun LiquidGlassMenuHostOverlay(
                 animationSpec = if (activeEntry.isBottomSheet) {
                     spring(
                         dampingRatio = 0.86f,
-                        stiffness = 380f
+                        stiffness = 215f // 0.75x speed vs 380f
                     )
                 } else {
                     spring(
                         dampingRatio = 0.78f,
-                        stiffness = 460f
+                        stiffness = 260f // 0.75x speed vs 460f for smoother dropdown expansion
                     )
                 }
             )
@@ -1389,7 +1395,7 @@ fun LiquidGlassMenuHostOverlay(
             openProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = if (renderedEntry?.isBottomSheet == true) 200 else 165,
+                    durationMillis = if (renderedEntry?.isBottomSheet == true) 265 else 220,
                     easing = FastOutSlowInEasing
                 )
             )
@@ -2185,18 +2191,18 @@ fun LiquidGlassInWindowOverflowMenu(
         ) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(130)) + scaleIn(
+                enter = fadeIn(tween(175)) + scaleIn(
                     initialScale = 0.34f,
                     transformOrigin = TransformOrigin(0.92f, 0.04f),
                     animationSpec = spring(
                         dampingRatio = 0.78f,
-                        stiffness = 460f
+                        stiffness = 260f // 0.75x speed vs 460f
                     )
                 ),
-                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) + scaleOut(
+                exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) + scaleOut(
                     targetScale = 0.42f,
                     transformOrigin = TransformOrigin(0.92f, 0.04f),
-                    animationSpec = tween(160, easing = FastOutSlowInEasing)
+                    animationSpec = tween(215, easing = FastOutSlowInEasing)
                 )
             ) {
                 Column(

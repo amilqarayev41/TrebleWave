@@ -1195,7 +1195,7 @@ private fun LibraryMainContent(
                                             shape = CircleShape,
                                             fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkLib),
                                             isDark = isDarkLib,
-                                            backdrop = libraryBackdrop,
+                                            backdrop = null,
                                             cornerRadius = 21.dp,
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
                                         )
@@ -1224,7 +1224,7 @@ private fun LibraryMainContent(
                                             shape = RoundedCornerShape(50),
                                             fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkLib),
                                             isDark = isDarkLib,
-                                            backdrop = libraryBackdrop,
+                                            backdrop = null,
                                             cornerRadius = 21.dp,
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
                                         )
