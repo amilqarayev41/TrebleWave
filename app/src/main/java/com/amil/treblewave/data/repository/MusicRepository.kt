@@ -2481,8 +2481,8 @@ class MusicRepository(
         }
 
         if (networkAttempt.isSuccess) {
-            networkAttempt.getOrNull()?.let { page ->
-                autoDownloadIfCollectionDownloaded(albumId, page.tracks)
+            networkAttempt.getOrNull()?.let { fetchedTracks ->
+                autoDownloadIfCollectionDownloaded(playlist.playlistId, fetchedTracks)
             }
             return networkAttempt
         }
