@@ -252,17 +252,6 @@ internal fun SyllableLyricsView(
         onDispose { latestOnAutoScrollPausedChange(false) }
     }
 
-    // Resume auto-scroll smoothly when the user taps the unified top-bar "Sync" pill
-    var handledSyncNonce by remember(trackKey) { mutableIntStateOf(syncToActiveNonce) }
-    LaunchedEffect(syncToActiveNonce) {
-        if (syncToActiveNonce > handledSyncNonce) {
-            handledSyncNonce = syncToActiveNonce
-            isAutoScrollPaused = false
-            onUserInteraction()
-            scrollToActiveLine(primaryActiveIndex)
-        }
-    }
-
     // Pause auto-scroll while Selection Mode is active so lines stay anchored while picking
     LaunchedEffect(isSelectionMode) {
         if (isSelectionMode) {
@@ -470,6 +459,17 @@ internal fun SyllableLyricsView(
             } finally {
                 lastScrolledLineIndex = clampedLine
                 isProgrammaticScroll = false
+            }
+        }
+
+        // Resume auto-scroll smoothly when the user taps the unified top-bar "Sync" pill
+        var handledSyncNonce by remember(trackKey) { mutableIntStateOf(syncToActiveNonce) }
+        LaunchedEffect(syncToActiveNonce) {
+            if (syncToActiveNonce > handledSyncNonce) {
+                handledSyncNonce = syncToActiveNonce
+                isAutoScrollPaused = false
+                onUserInteraction()
+                scrollToActiveLine(primaryActiveIndex)
             }
         }
 

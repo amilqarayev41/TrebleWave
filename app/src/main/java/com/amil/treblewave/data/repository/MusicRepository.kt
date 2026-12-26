@@ -1342,10 +1342,11 @@ class MusicRepository(
         val visitedTokens = mutableSetOf<String>()
         var page = 0
         while (!nextToken.isNullOrBlank() && visitedTokens.add(nextToken) && page < maxExtraPages) {
+            val tokenToFetch = nextToken
             page++
             val nextRoot = withTimeoutOrNull(5_000L) {
                 runCatchingCancellable {
-                    innerTubeClient.searchContinuation(nextToken)
+                    innerTubeClient.searchContinuation(tokenToFetch)
                 }.getOrNull()
             } ?: break
             val nextParsed = InnerTubeParser.parseSearchResults(root = nextRoot, filterHint = filterHint)
