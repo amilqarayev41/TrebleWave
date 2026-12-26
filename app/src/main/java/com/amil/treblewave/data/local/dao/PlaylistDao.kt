@@ -57,7 +57,7 @@ interface PlaylistDao {
     @Query("DELETE FROM playlists WHERE playlistId = :playlistId OR playlistId = 'VL' || :playlistId")
     suspend fun deletePlaylistById(playlistId: String)
 
-    @Query("DELETE FROM playlists WHERE isAlbum = :isAlbum AND playlistId NOT LIKE 'LOCAL_PL_%'")
+    @Query("DELETE FROM playlists WHERE isAlbum = :isAlbum AND playlistId NOT LIKE 'LOCAL_PL_%' AND playlistId NOT LIKE 'LOCAL_FILES_PL_%'")
     suspend fun clearRemotePlaylistsByType(isAlbum: Boolean)
 
     @Query("DELETE FROM playlists WHERE isAlbum = :isAlbum")

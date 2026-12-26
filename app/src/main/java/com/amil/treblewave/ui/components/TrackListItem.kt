@@ -717,7 +717,7 @@ private fun TrackOptionsDropdownItems(
         )
     }
 
-    if (onShareTrack != null && !track.isLocalFile) {
+    if (onShareTrack != null) {
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Share,
             label = strings.menuShare,

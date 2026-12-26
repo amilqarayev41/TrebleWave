@@ -143,7 +143,7 @@ class SearchViewModel(
             return
         }
         suggestionsJob = viewModelScope.launch {
-            delay(150L)
+            delay(220L)
             val suggestions = musicRepository.fetchSearchSuggestions(trimmed).getOrDefault(emptyList())
                 .filterNot { it.equals(trimmed, ignoreCase = true) }
             _uiState.update { state ->
@@ -154,9 +154,13 @@ class SearchViewModel(
                 }
             }
         }
-        debounceJob = viewModelScope.launch {
-            delay(420L)
-            performSearch(recordInHistory = false, hideSuggestions = false)
+        // Only trigger lightweight 1-request live preview after a deliberate pause so typing
+        // never triggers multi-request bursts or YouTube Music 429 rate-limits.
+        if (trimmed.length >= 2) {
+            debounceJob = viewModelScope.launch {
+                delay(680L)
+                performSearch(recordInHistory = false, hideSuggestions = false, lightweight = true)
+            }
         }
     }
 
@@ -336,7 +340,8 @@ class SearchViewModel(
     fun performSearch(
         recordInHistory: Boolean = true,
         hideSuggestions: Boolean = true,
-        forceRefreshVisitor: Boolean = false
+        forceRefreshVisitor: Boolean = false,
+        lightweight: Boolean = false
     ) {
         debounceJob?.cancel()
         if (hideSuggestions) {
@@ -351,7 +356,7 @@ class SearchViewModel(
             musicRepository.addRecentSearch(currentQuery)
         }
 
-        if (!forceRefreshVisitor && normalizedQuery == cachedResultsQuery) {
+        if (!forceRefreshVisitor && !lightweight && normalizedQuery == cachedResultsQuery) {
             val cached = filterResultsCache[filter]
             if (cached != null) {
                 searchJob?.cancel()
@@ -393,13 +398,14 @@ class SearchViewModel(
                 )
             }
 
-            if (forceRefreshVisitor) {
-                musicRepository.refreshVisitorData()
-            }
-
             val result = try {
                 kotlinx.coroutines.withTimeout(18_000L) {
-                    musicRepository.searchAll(currentQuery, filter)
+                    if (forceRefreshVisitor) {
+                        kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                            musicRepository.refreshVisitorData()
+                        }
+                    }
+                    musicRepository.searchAll(currentQuery, filter, lightweight = lightweight)
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 if (ce is kotlinx.coroutines.TimeoutCancellationException) {
@@ -411,11 +417,13 @@ class SearchViewModel(
 
             result.fold(
                 onSuccess = { results ->
-                    if (cachedResultsQuery != normalizedQuery) {
-                        cachedResultsQuery = normalizedQuery
-                        filterResultsCache.clear()
+                    if (!lightweight) {
+                        if (cachedResultsQuery != normalizedQuery) {
+                            cachedResultsQuery = normalizedQuery
+                            filterResultsCache.clear()
+                        }
+                        filterResultsCache[filter] = results
                     }
-                    filterResultsCache[filter] = results
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -536,13 +544,13 @@ class SearchViewModel(
 
     fun openAlbum(album: Playlist) {
         recordCurrentQueryInHistory()
-        musicRepository.recordPlaylistListened(album.playlistId)
         val isPlaylist = !album.isAlbum ||
             album.playlistId.startsWith("VL") ||
             album.playlistId.startsWith("PL") ||
             album.playlistId.startsWith("RDCLAK5uy_") ||
             album.playlistId.startsWith("RDTMAK5uy_") ||
-            album.playlistId.startsWith("RDEM")
+            album.playlistId.startsWith("RDEM") ||
+            MusicRepository.isOfflineLocalPlaylistId(album.playlistId)
         val initialPage = AlbumPage(
             albumId = album.playlistId,
             title = album.title,
@@ -740,6 +748,9 @@ class SearchViewModel(
 
     fun onTrackSelected(track: Track, queueOverride: List<Track>? = null) {
         recordCurrentQueryInHistory()
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         val queue = queueOverride
             ?.takeIf { it.isNotEmpty() }
             ?: _uiState.value.searchResults.songs.ifEmpty { listOf(track) }
@@ -748,11 +759,17 @@ class SearchViewModel(
 
     fun playAllTracks(tracks: List<Track>) {
         val first = tracks.firstOrNull() ?: return
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playTrack(track = first, queue = tracks, preserveShuffle = false)
     }
 
     fun shuffleAllTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playShuffled(tracks)
     }
 

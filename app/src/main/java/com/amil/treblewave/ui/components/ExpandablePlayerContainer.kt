@@ -2118,6 +2118,7 @@ private fun ExpandedNowPlayingLayer(
     // Auto-hide bottom playback chrome on scroll-down OR after 3.5s of inactivity in Lyrics / Queue / Related;
     // bring back smoothly on tap or scroll-up and reset the timer on every touch, scroll, tap, or scrub.
     var hideBottomChrome by remember { mutableStateOf(false) }
+    var isQueueItemDragging by remember { mutableStateOf(false) }
     var chromeActivityNonce by remember { mutableLongStateOf(0L) }
     var isAnyPointerDown by remember { mutableStateOf(false) }
     fun revealAndResetChromeTimer() {
@@ -2128,25 +2129,43 @@ private fun ExpandedNowPlayingLayer(
         chromeActivityNonce++
     }
 
+    // Pre-warm visible Queue thumbnails into ArtworkLoader's shared 256px memory cache whenever
+    // Now Playing expands or the queue updates so opening Queue never flashes empty placeholders.
+    val queueArtworkLoader = LocalArtworkLoader.current
+    LaunchedEffect(playerState.queue, playerState.currentQueueIndex, state.effectiveProgress >= 0.5f, queueArtworkLoader) {
+        val loader = queueArtworkLoader ?: return@LaunchedEffect
+        if (state.effectiveProgress < 0.5f || playerState.queue.isEmpty()) return@LaunchedEffect
+        val start = (playerState.currentQueueIndex - 4).coerceAtLeast(0)
+        val end = (playerState.currentQueueIndex + 16).coerceAtMost(playerState.queue.lastIndex)
+        val itemsToWarm = (start..end).map { idx ->
+            val t = playerState.queue[idx]
+            t.videoId to t.thumbnailUrl
+        }
+        loader.warmFromDiskOrPrefetch(items = itemsToWarm, size = 256, fetchMissingFromNetwork = false)
+    }
+
     LaunchedEffect(selectedTab, track.videoId) {
         hideBottomChrome = false
+        isQueueItemDragging = false
         isAnyPointerDown = false
         chromeActivityNonce++
     }
     LaunchedEffect(state.effectiveProgress < 0.25f) {
         if (state.effectiveProgress < 0.25f) {
             hideBottomChrome = false
+            isQueueItemDragging = false
             isAnyPointerDown = false
         }
     }
-    LaunchedEffect(hideBottomChrome) {
-        onBottomChromeHiddenChange(hideBottomChrome)
+    LaunchedEffect(hideBottomChrome, isQueueItemDragging) {
+        onBottomChromeHiddenChange(hideBottomChrome || isQueueItemDragging)
     }
     val isSheetFullyExpanded = state.effectiveProgress >= 0.96f
     LaunchedEffect(
         selectedTab,
         track.videoId,
         hideBottomChrome,
+        isQueueItemDragging,
         chromeActivityNonce,
         isAnyPointerDown,
         isDraggingSlider,
@@ -2154,6 +2173,7 @@ private fun ExpandedNowPlayingLayer(
     ) {
         if (selectedTab != NowPlayingTab.PLAYER &&
             !hideBottomChrome &&
+            !isQueueItemDragging &&
             !isAnyPointerDown &&
             !isDraggingSlider &&
             isSheetFullyExpanded
@@ -2165,7 +2185,9 @@ private fun ExpandedNowPlayingLayer(
         }
     }
 
-    val effectiveHideChrome = (hideBottomChrome || (state.isLyricsSelectionMode && selectedTab == NowPlayingTab.LYRICS)) &&
+    val effectiveHideChrome = (hideBottomChrome ||
+        isQueueItemDragging ||
+        (state.isLyricsSelectionMode && selectedTab == NowPlayingTab.LYRICS)) &&
         selectedTab != NowPlayingTab.PLAYER
     val chromeHideProgress by animateFloatAsState(
         targetValue = if (effectiveHideChrome) 1f else 0f,
@@ -2232,9 +2254,14 @@ private fun ExpandedNowPlayingLayer(
     }
     val subTabBottomPaddingDp = sharedBaseChromeDp + 56.dp
     val scrimColor = if (npPalette.isDarkBackdrop) Color.Black else cs.background
-    val subTabScrimAlpha = subTabProgress.coerceIn(0f, 1f) *
+    // Ramp scrim immediately ahead of subTabBodyAlpha (0.36..0.88) so queue rows NEVER bleed
+    // faintly behind the bottom playback controls on frame 1 of opening Queue.
+    val subTabScrimAlpha = ((subTabProgress / 0.28f).coerceIn(0f, 1f)) *
         (1f - chromeHideProgress).coerceIn(0f, 1f) *
         subTabDismissFade
+    val visibleQueueBottomChromeDp = with(density) {
+        ((measuredBottomChromeHeightPx + navBarInsetBottomPx) * (1f - chromeHideProgress).coerceIn(0f, 1f)).toDp()
+    }
 
     val latestHideChrome by rememberUpdatedState(hideBottomChrome)
     val latestSelectedTab by rememberUpdatedState(selectedTab)
@@ -2407,6 +2434,13 @@ private fun ExpandedNowPlayingLayer(
                                         revealAndResetChromeTimer()
                                     }
                                 },
+                                onDraggingStateChange = { dragging ->
+                                    isQueueItemDragging = dragging
+                                    if (dragging) {
+                                        hideBottomChrome = true
+                                    }
+                                },
+                                visibleBottomChromeDp = visibleQueueBottomChromeDp,
                                 bottomContentPadding = subTabBottomPaddingDp
                             )
                         }
@@ -2534,8 +2568,9 @@ private fun ExpandedNowPlayingLayer(
             }
         }
 
-        // --- Layer D0: Raised Smooth Bottom Gradient Scrim Behind Queue & Lyrics Controls ---
-        // Begins generously ABOVE the progress bar & timestamps and fades smoothly when controls auto-hide.
+        // --- Layer D0: Raised Opaque-Backed Bottom Gradient Scrim Behind Queue & Lyrics Controls ---
+        // Begins cleanly ABOVE the progress bar & timestamps and turns fully opaque over the controls
+        // zone from frame 1 of opening Queue so rows never bleed faintly behind the controls.
         if (subTabScrimAlpha > 0.01f) {
             val scrimHeightDp = with(density) {
                 (measuredBottomChromeHeightPx + navBarInsetBottomPx).toDp()
@@ -2551,11 +2586,11 @@ private fun ExpandedNowPlayingLayer(
                     .background(
                         Brush.verticalGradient(
                             0.00f to Color.Transparent,
-                            0.14f to scrimColor.copy(alpha = 0.22f),
-                            0.30f to scrimColor.copy(alpha = 0.58f),
-                            0.46f to scrimColor.copy(alpha = 0.84f),
-                            0.68f to scrimColor.copy(alpha = 0.94f),
-                            1.00f to scrimColor.copy(alpha = 0.98f)
+                            0.12f to scrimColor.copy(alpha = 0.28f),
+                            0.26f to scrimColor.copy(alpha = 0.72f),
+                            0.40f to scrimColor.copy(alpha = 0.96f),
+                            0.52f to scrimColor,
+                            1.00f to scrimColor
                         )
                     )
             )

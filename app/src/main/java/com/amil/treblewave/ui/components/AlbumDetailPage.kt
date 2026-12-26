@@ -346,6 +346,7 @@ fun AlbumDetailPage(
     var inPlaylistSearchQuery by remember(albumPage?.albumId) { mutableStateOf("") }
     var isInlineSearchOpen by remember(albumPage?.albumId) { mutableStateOf(false) }
     var sortOrder by remember(albumPage?.albumId) { mutableStateOf(PlaylistTrackSortOrder.DEFAULT) }
+    var isSortAscending by remember(albumPage?.albumId) { mutableStateOf(true) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteDownloadsConfirmDialog by remember { mutableStateOf(false) }
@@ -704,7 +705,7 @@ fun AlbumDetailPage(
             albumPage != null -> {
                 val coverUrl = resolvedCoverUrl
 
-                val displayedTracks = remember(tracks, inPlaylistSearchQuery, sortOrder) {
+                val displayedTracks = remember(tracks, inPlaylistSearchQuery, sortOrder, isSortAscending) {
                     val trimmedQuery = inPlaylistSearchQuery.trim()
                     val filtered = if (trimmedQuery.isEmpty()) {
                         tracks
@@ -716,12 +717,22 @@ fun AlbumDetailPage(
                         }
                     }
                     when (sortOrder) {
-                        PlaylistTrackSortOrder.DEFAULT -> filtered
-                        PlaylistTrackSortOrder.TITLE -> filtered.sortedBy { it.title.lowercase() }
-                        PlaylistTrackSortOrder.ARTIST -> filtered.sortedWith(
-                            compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
-                        )
-                        PlaylistTrackSortOrder.RECENTLY_ADDED -> filtered.asReversed()
+                        PlaylistTrackSortOrder.DEFAULT -> if (isSortAscending) filtered else filtered.asReversed()
+                        PlaylistTrackSortOrder.TITLE -> if (isSortAscending) {
+                            filtered.sortedBy { it.title.lowercase() }
+                        } else {
+                            filtered.sortedByDescending { it.title.lowercase() }
+                        }
+                        PlaylistTrackSortOrder.ARTIST -> if (isSortAscending) {
+                            filtered.sortedWith(
+                                compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+                            )
+                        } else {
+                            filtered.sortedWith(
+                                compareByDescending<Track> { it.artist.lowercase() }.thenByDescending { it.title.lowercase() }
+                            )
+                        }
+                        PlaylistTrackSortOrder.RECENTLY_ADDED -> if (isSortAscending) filtered else filtered.asReversed()
                     }
                 }
 
@@ -1296,11 +1307,28 @@ fun AlbumDetailPage(
                                                             } else null,
                                                             onClick = {
                                                                 sortOrder = option
+                                                                isSortAscending = option != PlaylistTrackSortOrder.RECENTLY_ADDED
                                                                 showSortMenu = false
                                                             }
                                                         )
                                                     }
                                                 }
+                                            }
+
+                                            IconButton(
+                                                onClick = { isSortAscending = !isSortAscending },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSortAscending) {
+                                                        MaterialSymbolsRounded.KeyboardArrowUp
+                                                    } else {
+                                                        MaterialSymbolsRounded.KeyboardArrowDown
+                                                    },
+                                                    contentDescription = if (isSortAscending) "Sort ascending" else "Sort descending",
+                                                    tint = cs.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                             }
 
                                             Spacer(modifier = Modifier.weight(1f))

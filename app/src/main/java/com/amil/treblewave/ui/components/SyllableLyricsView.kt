@@ -13,8 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,11 +39,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -91,14 +88,9 @@ import androidx.compose.ui.unit.sp
 import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.domain.model.SyncedLyricLine
 import com.amil.treblewave.domain.model.SyncedLyricWord
-import com.amil.treblewave.ui.i18n.LocalAppStrings
-import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.theme.InterFontFamily
-import com.amil.treblewave.ui.theme.LiquidGlassStyle
-import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
-import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -164,12 +156,11 @@ internal fun SyllableLyricsView(
     isSelectionMode: Boolean = false,
     selectedLineIndices: Set<Int> = emptySet(),
     onToggleSelectLine: (Int) -> Unit = {},
-    syncPillEndPadding: Dp = 20.dp,
+    syncToActiveNonce: Int = 0,
+    onAutoScrollPausedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val strings = LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
@@ -249,6 +240,27 @@ internal fun SyllableLyricsView(
 
     val firstVisibleLineIndex by remember(listState) {
         derivedStateOf { (listState.firstVisibleItemIndex - 1).coerceAtLeast(0) }
+    }
+
+    // Report auto-scroll paused state to LyricsPanel so the "Sync" pill renders inside the
+    // exact same top Row as "Auto" and "Share" with identical height and vertical centering.
+    val latestOnAutoScrollPausedChange by rememberUpdatedState(onAutoScrollPausedChange)
+    LaunchedEffect(isAutoScrollPaused, isSelectionMode) {
+        latestOnAutoScrollPausedChange(isAutoScrollPaused && !isSelectionMode)
+    }
+    DisposableEffect(trackKey) {
+        onDispose { latestOnAutoScrollPausedChange(false) }
+    }
+
+    // Resume auto-scroll smoothly when the user taps the unified top-bar "Sync" pill
+    var handledSyncNonce by remember(trackKey) { mutableIntStateOf(syncToActiveNonce) }
+    LaunchedEffect(syncToActiveNonce) {
+        if (syncToActiveNonce > handledSyncNonce) {
+            handledSyncNonce = syncToActiveNonce
+            isAutoScrollPaused = false
+            onUserInteraction()
+            scrollToActiveLine(primaryActiveIndex)
+        }
     }
 
     // Pause auto-scroll while Selection Mode is active so lines stay anchored while picking
@@ -710,54 +722,6 @@ internal fun SyllableLyricsView(
                         style = MaterialTheme.typography.labelSmall.copy(shadow = baseShadow),
                         color = onBackdropMuted,
                         modifier = Modifier.padding(horizontal = 24.dp)
-                    )
-                }
-            }
-        }
-
-        // Floating "Sync" pill when manual scroll has paused auto-scroll (hidden during Selection Mode)
-        AnimatedVisibility(
-            visible = isAutoScrollPaused && !isSelectionMode,
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
-            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.90f, animationSpec = tween(160)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = syncPillEndPadding)
-        ) {
-            val pillShape = RoundedCornerShape(50)
-            Surface(
-                onClick = {
-                    isAutoScrollPaused = false
-                    onUserInteraction()
-                    scope.launch { scrollToActiveLine(primaryActiveIndex) }
-                },
-                shape = pillShape,
-                color = if (liquidGlass) {
-                    LiquidGlassStyle.playerGlassControlFill(isDarkBackdrop = isDarkBackdrop, selected = true)
-                } else if (isDarkBackdrop) {
-                    Color.Black.copy(alpha = 0.72f)
-                } else {
-                    chipSelectedContainer
-                },
-                contentColor = onBackdrop,
-                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = isDarkBackdrop) else null
-            ) {
-                Row(
-                    modifier = Modifier
-                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = isDarkBackdrop) else Modifier)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Lyrics,
-                        contentDescription = strings.actionSyncLyrics,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.actionSyncLyrics,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

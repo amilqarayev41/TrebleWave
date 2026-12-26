@@ -203,7 +203,8 @@ private sealed class LibraryEntry {
     data class DownloadedCollectionEntry(
         val collection: Playlist,
         val offlineTracks: List<Track>,
-        val isAlbum: Boolean
+        val isAlbum: Boolean,
+        val lastListenedMs: Long = 0L
     ) : LibraryEntry() {
         override val stableKey: String = "dl_col_${collection.playlistId}"
         override val sortTitle: String = collection.title
@@ -317,11 +318,17 @@ fun LibraryScreen(
     }
 
     if (showCreatePlaylistDialog) {
+        val creatingInLocalFiles = uiState.selectedTab == LibraryTab.LOCAL_FILES
         CreatePlaylistDialog(
+            isLocalFilesPlaylist = creatingInLocalFiles,
             onDismiss = { showCreatePlaylistDialog = false },
             onCreate = { title, description ->
                 showCreatePlaylistDialog = false
-                viewModel.createPlaylist(title, description)
+                viewModel.createPlaylist(
+                    title = title,
+                    description = description,
+                    localFilesOnly = creatingInLocalFiles
+                )
             }
         )
     }
@@ -415,6 +422,9 @@ fun LibraryScreen(
                         } ?: selectedPlaylist
 
                         val rawPid = selectedPlaylist.playlistId
+                        val isLocalFilesPlaylist = rawPid.startsWith(
+                            com.amil.treblewave.data.repository.MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX
+                        )
                         val isEditableUserPlaylist = isPlaylist &&
                             !rawPid.startsWith("RDCLAK5uy_") &&
                             !rawPid.startsWith("RDTMAK5uy_") &&
@@ -426,11 +436,15 @@ fun LibraryScreen(
                             !rawPid.startsWith("LOCAL_ARTIST_") &&
                             rawPid != "LM" &&
                             rawPid != "VLLM"
-                        val ownerDisplayName = (authState as? AuthState.SignedIn)
-                            ?.accountName
-                            ?.substringBefore(" (")
-                            ?.trim()
-                            ?.takeIf { it.isNotBlank() }
+                        val ownerDisplayName = if (isLocalFilesPlaylist) {
+                            strings.tabLocalFiles
+                        } else {
+                            (authState as? AuthState.SignedIn)
+                                ?.accountName
+                                ?.substringBefore(" (")
+                                ?.trim()
+                                ?.takeIf { it.isNotBlank() }
+                        }
 
                         AlbumDetailPage(
                             albumPage = activeDetail.page,
@@ -495,7 +509,11 @@ fun LibraryScreen(
                             } else {
                                 null
                             },
-                            suggestedSongsToAdd = if (isEditableUserPlaylist) likedTracks else emptyList(),
+                            suggestedSongsToAdd = when {
+                                isLocalFilesPlaylist -> uiState.localAudioTracks
+                                isEditableUserPlaylist -> likedTracks
+                                else -> emptyList()
+                            },
                             sharedArtworkKey = "artwork_${selectedPlaylist.playlistId}",
                             animatedVisibilityScope = animatedVisibilityScope,
                             initialScrollIndex = activeDetail.savedScrollIndex,
@@ -620,6 +638,7 @@ fun LibraryScreen(
                     onSelectDownloadsSubView = viewModel::selectDownloadsSubView,
                     onSelectLocalFilesSubView = viewModel::selectLocalFilesSubView,
                     onSelectSortOrder = viewModel::selectSortOrder,
+                    onToggleSortDirection = viewModel::toggleSortDirection,
                     onToggleViewMode = viewModel::toggleViewMode,
                     onSyncLibrary = viewModel::syncLibrary,
                     onScanLocalFiles = { viewModel.scanLocalAudioFiles(context) },
@@ -669,6 +688,7 @@ private fun LibraryMainContent(
     onSelectDownloadsSubView: (DownloadsSubView?) -> Unit,
     onSelectLocalFilesSubView: (LocalFilesSubView?) -> Unit,
     onSelectSortOrder: (LibrarySortOrder) -> Unit,
+    onToggleSortDirection: () -> Unit,
     onToggleViewMode: () -> Unit,
     onSyncLibrary: () -> Unit,
     onScanLocalFiles: () -> Unit,
@@ -702,17 +722,22 @@ private fun LibraryMainContent(
         }
     }
 
-    // Separate user playlists vs saved albums
+    // Separate regular playlists vs dedicated Local Files playlists vs saved albums
+    val localFilesPlaylistPrefix = com.amil.treblewave.data.repository.MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX
     val rawPlaylists = remember(allPlaylists) {
         allPlaylists.filter {
-            (!it.isAlbum ||
-                it.playlistId.startsWith("VL") ||
-                it.playlistId.startsWith("PL") ||
-                it.playlistId.startsWith("RDCLAK5uy_") ||
-                it.playlistId.startsWith("LOCAL_PL_")) &&
+            !it.playlistId.startsWith(localFilesPlaylistPrefix) &&
+                (!it.isAlbum ||
+                    it.playlistId.startsWith("VL") ||
+                    it.playlistId.startsWith("PL") ||
+                    it.playlistId.startsWith("RDCLAK5uy_") ||
+                    it.playlistId.startsWith("LOCAL_PL_")) &&
                 !it.playlistId.startsWith("MPREb_") &&
                 !it.playlistId.startsWith("OLAK5uy_")
         }
+    }
+    val rawLocalFilesPlaylists = remember(allPlaylists) {
+        allPlaylists.filter { it.playlistId.startsWith(localFilesPlaylistPrefix) }
     }
     val rawAlbums = remember(allPlaylists) {
         allPlaylists.filter {
@@ -720,7 +745,8 @@ private fun LibraryMainContent(
                 !it.playlistId.startsWith("VL") &&
                 !it.playlistId.startsWith("PL") &&
                 !it.playlistId.startsWith("RDCLAK5uy_") &&
-                !it.playlistId.startsWith("LOCAL_PL_")
+                !it.playlistId.startsWith("LOCAL_PL_") &&
+                !it.playlistId.startsWith(localFilesPlaylistPrefix)
         }
     }
 
@@ -935,24 +961,37 @@ private fun LibraryMainContent(
             }
     }
 
-    // Local Files sub-filter entries (Playlists, Albums, Artists, Songs)
+    // Local Files sub-filter entries (dedicated Local Files playlists + virtual local albums & artists)
     val localTracksById = remember(uiState.localAudioTracks) {
         uiState.localAudioTracks.associateBy { it.videoId }
     }
-    val localPlaylistEntries = remember(rawPlaylists, refsByCanonicalId, localTracksById, query) {
-        val result = mutableListOf<LibraryEntry.DownloadedCollectionEntry>()
-        val seenCanonicalIds = mutableSetOf<String>()
-        for (pl in rawPlaylists) {
-            if (!matchesPlaylistQuery(pl)) continue
-            val canonicalId = pl.playlistId.removePrefix("VL")
-            if (!seenCanonicalIds.add(canonicalId)) continue
-            val refs = refsByCanonicalId[canonicalId].orEmpty()
+    val localPlaylistEntries = remember(
+        rawLocalFilesPlaylists,
+        refsByCanonicalId,
+        localTracksById,
+        playlistLastListened,
+        query
+    ) {
+        rawLocalFilesPlaylists.filter(::matchesPlaylistQuery).map { pl ->
+            val refs = refsByCanonicalId[pl.playlistId.removePrefix("VL")].orEmpty()
             val localTracksInPl = refs.mapNotNull { localTracksById[it.videoId] }.distinctBy { it.videoId }
-            if (localTracksInPl.isNotEmpty()) {
-                result.add(LibraryEntry.DownloadedCollectionEntry(pl, localTracksInPl, isAlbum = false))
-            }
+            val listened = playlistLastListened[pl.playlistId]
+                ?: playlistLastListened[pl.playlistId.removePrefix("VL")]
+                ?: 0L
+            LibraryEntry.PlaylistEntry(
+                playlist = pl.copy(
+                    trackCount = maxOf(pl.trackCount ?: 0, refs.size),
+                    thumbnailUrl = pl.thumbnailUrl ?: localTracksInPl.firstOrNull()?.highResThumbnailUrl
+                ),
+                downloadedTracksInCollection = localTracksInPl,
+                downloadPercent = 100,
+                isDownloading = false,
+                isOfflineReady = true,
+                offlineCount = localTracksInPl.size,
+                trackCountForSort = maxOf(pl.trackCount ?: 0, refs.size),
+                lastListenedMs = listened
+            )
         }
-        result
     }
     val localAlbumEntries = remember(filteredLocalFiles, query) {
         filteredLocalFiles
@@ -996,30 +1035,45 @@ private fun LibraryMainContent(
     val activePinnedCanonicalIds = remember(activePinnedOrder) { activePinnedOrder.keys }
 
     fun sortEntries(entries: List<LibraryEntry>): List<LibraryEntry> {
+        val ascending = uiState.isSortAscending
         val baseSorted = when (sortOrder) {
-            LibrarySortOrder.RECENTLY_ADDED -> entries
-            LibrarySortOrder.LAST_LISTENED -> entries.sortedWith(
-                compareByDescending<LibraryEntry> { entry ->
-                    when (entry) {
-                        is LibraryEntry.PlaylistEntry -> entry.lastListenedMs
-                        is LibraryEntry.AlbumEntry -> entry.lastListenedMs
-                        is LibraryEntry.SongEntry -> {
-                            val rank = recentRankMap[entry.track.videoId]
-                            if (rank != null) Long.MAX_VALUE - rank else 0L
-                        }
-                        else -> 0L
+            LibrarySortOrder.RECENTLY_ADDED -> if (ascending) entries.asReversed() else entries
+            LibrarySortOrder.LAST_LISTENED -> {
+                fun lastListenedKey(entry: LibraryEntry): Long = when (entry) {
+                    is LibraryEntry.PlaylistEntry -> entry.lastListenedMs
+                    is LibraryEntry.AlbumEntry -> entry.lastListenedMs
+                    is LibraryEntry.DownloadedCollectionEntry -> {
+                        if (entry.lastListenedMs > 0L) entry.lastListenedMs
+                        else playlistLastListened[entry.collection.playlistId]
+                            ?: playlistLastListened[entry.collection.playlistId.removePrefix("VL")]
+                            ?: 0L
                     }
+                    is LibraryEntry.SongEntry -> {
+                        val rank = recentRankMap[entry.track.videoId]
+                        if (rank != null) Long.MAX_VALUE - rank else 0L
+                    }
+                    else -> 0L
                 }
-            )
+                if (ascending) {
+                    entries.sortedBy { lastListenedKey(it) }
+                } else {
+                    entries.sortedByDescending { lastListenedKey(it) }
+                }
+            }
             LibrarySortOrder.NAME_ASC -> entries.sortedBy { it.sortTitle.lowercase() }
             LibrarySortOrder.NAME_DESC -> entries.sortedByDescending { it.sortTitle.lowercase() }
-            LibrarySortOrder.MOST_TRACKS -> entries.sortedByDescending { entry ->
-                when (entry) {
+            LibrarySortOrder.MOST_TRACKS -> {
+                fun countKey(entry: LibraryEntry): Int = when (entry) {
                     is LibraryEntry.PlaylistEntry -> entry.trackCountForSort
                     is LibraryEntry.AlbumEntry -> entry.trackCountForSort
                     is LibraryEntry.DownloadedCollectionEntry -> entry.offlineTracks.size
                     is LibraryEntry.DownloadedArtistEntry -> entry.offlineTracks.size
                     else -> 0
+                }
+                if (ascending) {
+                    entries.sortedBy { countKey(it) }
+                } else {
+                    entries.sortedByDescending { countKey(it) }
                 }
             }
         }
@@ -1063,6 +1117,8 @@ private fun LibraryMainContent(
         localAlbumEntries,
         localArtistEntries,
         sortOrder,
+        uiState.isSortAscending,
+        playlistLastListened,
         recentRankMap,
         activePinnedOrder
     ) {
@@ -1560,7 +1616,7 @@ private fun LibraryMainContent(
                 }
             }
 
-            // 4. Subheader Utility Row: Sort dropdown + List/Grid toggle
+            // 4. Subheader Utility Row: Sort dropdown + Sort direction (Up/Down) + List/Grid toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1573,71 +1629,91 @@ private fun LibraryMainContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                Box(
-                    modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { showSortMenu = true }
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
                     ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Sort,
-                            contentDescription = "Sort library",
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = sortOptionLabel(sortOrder),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        anchorBoundsInWindow = sortAnchorBounds,
-                        minWidth = 200.dp,
-                        maxWidth = 250.dp,
-                        maxHeight = 300.dp
-                    ) {
-                        val sortMenuItemColor = if (isDarkLib) Color.White else Color.Black
-                        LibrarySortOrder.entries.forEach { option ->
-                            val isActive = option == sortOrder
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = sortOptionLabel(option),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = sortMenuItemColor
-                                    )
-                                },
-                                trailingIcon = if (isActive) {
-                                    {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Check,
-                                            contentDescription = "Selected",
-                                            tint = sortMenuItemColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                onClick = {
-                                    showSortMenu = false
-                                    onSelectSortOrder(option)
-                                }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showSortMenu = true }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Sort,
+                                contentDescription = "Sort library",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = sortOptionLabel(sortOrder),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
+
+                        com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            anchorBoundsInWindow = sortAnchorBounds,
+                            minWidth = 200.dp,
+                            maxWidth = 250.dp,
+                            maxHeight = 300.dp
+                        ) {
+                            val sortMenuItemColor = if (isDarkLib) Color.White else Color.Black
+                            LibrarySortOrder.entries.forEach { option ->
+                                val isActive = option == sortOrder
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = sortOptionLabel(option),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = sortMenuItemColor
+                                        )
+                                    },
+                                    trailingIcon = if (isActive) {
+                                        {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.Check,
+                                                contentDescription = "Selected",
+                                                tint = sortMenuItemColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        showSortMenu = false
+                                        onSelectSortOrder(option)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onToggleSortDirection,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.isSortAscending) {
+                                MaterialSymbolsRounded.KeyboardArrowUp
+                            } else {
+                                MaterialSymbolsRounded.KeyboardArrowDown
+                            },
+                            contentDescription = if (uiState.isSortAscending) "Sort ascending" else "Sort descending",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
@@ -1756,6 +1832,7 @@ private fun LibraryMainContent(
                     selectedSubView = uiState.selectedLocalFilesSubView,
                     animatedVisibilityScope = animatedVisibilityScope,
                     onScanLocalFiles = onScanLocalFiles,
+                    onCreateLocalPlaylist = onCreatePlaylistClick,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
                     onOpenArtist = onOpenArtist,
@@ -1851,6 +1928,8 @@ private fun LibraryContentView(
     isSearchActive: Boolean,
     selectedTab: LibraryTab?,
     selectedDownloadsSubView: DownloadsSubView?,
+    selectedLocalFilesSubView: LocalFilesSubView? = null,
+    onCreateLocalPlaylist: (() -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
@@ -1867,7 +1946,11 @@ private fun LibraryContentView(
     val inDownloadsContext = selectedTab == LibraryTab.DOWNLOADS
 
     if (entries.isEmpty()) {
+        val isLocalPlaylistsEmpty = selectedTab == LibraryTab.LOCAL_FILES &&
+            selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS &&
+            !isSearchActive
         val (icon, titleText) = when {
+            isLocalPlaylistsEmpty -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
             isSearchActive -> MaterialSymbolsRounded.Search to strings.searchNoResults
             selectedTab == LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone to strings.emptyDownloadsTitle
             selectedTab == LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen to strings.emptyLocalFilesTitle
@@ -1908,6 +1991,25 @@ private fun LibraryContentView(
                     color = cs.onSurface,
                     textAlign = TextAlign.Center
                 )
+                if (isLocalPlaylistsEmpty && onCreateLocalPlaylist != null) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onCreateLocalPlaylist,
+                        shape = CircleShape
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.actionCreate,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
         return
@@ -2725,6 +2827,7 @@ private fun CollectionListRow(
 
 @Composable
 fun CreatePlaylistDialog(
+    isLocalFilesPlaylist: Boolean = false,
     onDismiss: () -> Unit,
     onCreate: (title: String, description: String) -> Unit
 ) {
@@ -2734,7 +2837,11 @@ fun CreatePlaylistDialog(
     var description by remember { mutableStateOf("") }
 
     OpaqueModalDialog(
-        title = strings.actionNewPlaylist,
+        title = if (isLocalFilesPlaylist) {
+            "${strings.actionNewPlaylist} (${strings.tabLocalFiles})"
+        } else {
+            strings.actionNewPlaylist
+        },
         onDismissRequest = onDismiss,
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2788,6 +2895,7 @@ private fun LocalFilesSection(
     selectedSubView: LocalFilesSubView?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     onScanLocalFiles: () -> Unit,
+    onCreateLocalPlaylist: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
     onOpenArtist: (ArtistItem) -> Unit,
@@ -2908,9 +3016,11 @@ private fun LocalFilesSection(
         listState = listState,
         gridState = gridState,
         headerContent = headerContent,
-        isSearchActive = isSearchActive || (selectedSubView != null && tracks.isNotEmpty() && entries.isEmpty()),
+        isSearchActive = isSearchActive || (selectedSubView != null && selectedSubView != LocalFilesSubView.PLAYLISTS && tracks.isNotEmpty() && entries.isEmpty()),
         selectedTab = LibraryTab.LOCAL_FILES,
         selectedDownloadsSubView = null,
+        selectedLocalFilesSubView = selectedSubView,
+        onCreateLocalPlaylist = onCreateLocalPlaylist,
         animatedVisibilityScope = animatedVisibilityScope,
         onOpenPlaylist = onOpenPlaylist,
         onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,

@@ -14,6 +14,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
+import android.os.Bundle
 import android.widget.RemoteViews
 import com.amil.treblewave.MainActivity
 import com.amil.treblewave.R
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Shared base & 4×1 Pill Home Screen Widget for TrebleWave.
@@ -53,6 +55,16 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
             isPlaying = state.isPlaying,
             appWidgetIds = appWidgetIds
         )
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -88,14 +100,46 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
 
     private data class CachedWidgetArtworks(
         val key: String,
+        val rawSource: Bitmap,
         val art4x1: Bitmap,
         val art2x2: Bitmap,
         val art4x2: Bitmap
     ) {
-        fun forVariant(variant: WidgetVariant): Bitmap = when (variant) {
-            WidgetVariant.PILL_4X1 -> art4x1
-            WidgetVariant.SQUARE_2X2 -> art2x2
-            WidgetVariant.WIDE_4X2 -> art4x2
+        fun forVariant(
+            variant: WidgetVariant,
+            options: Bundle? = null
+        ): Bitmap {
+            if (variant == WidgetVariant.PILL_4X1 || rawSource.isRecycled) {
+                return when (variant) {
+                    WidgetVariant.PILL_4X1 -> art4x1
+                    WidgetVariant.SQUARE_2X2 -> art2x2
+                    WidgetVariant.WIDE_4X2 -> art4x2
+                }
+            }
+            val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+            val maxH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
+            val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+            val effectiveW = minW.takeIf { it > 40 } ?: return when (variant) {
+                WidgetVariant.SQUARE_2X2 -> art2x2
+                else -> art4x2
+            }
+            val effectiveH = maxH.takeIf { it > 40 } ?: minH.takeIf { it > 40 } ?: return when (variant) {
+                WidgetVariant.SQUARE_2X2 -> art2x2
+                else -> art4x2
+            }
+            val maxDim = if (variant == WidgetVariant.SQUARE_2X2) 560f else 760f
+            val scale = (maxDim / maxOf(effectiveW, effectiveH).toFloat()).coerceIn(1.5f, 4.0f)
+            val targetW = (effectiveW * scale).roundToInt().coerceIn(220, 800)
+            val targetH = (effectiveH * scale).roundToInt().coerceIn(160, 800)
+            // Always bake crisp 28.dp-proportional rounded corners directly into the bitmap so
+            // launchers that ignore/drop RemoteViews clipToOutline never show sharp square corners.
+            val cornerPx = (28f * scale).coerceAtMost(minOf(targetW, targetH) * 0.45f)
+            return createCenterCroppedBitmap(
+                source = rawSource,
+                targetWidthPx = targetW,
+                targetHeightPx = targetH,
+                cornerRadiusPx = cornerPx
+            )
         }
     }
 
@@ -126,15 +170,16 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
 
             // 1. Push immediate metadata + play/pause + cached HD art across all active widgets
             for ((variant, ids) in activeVariants) {
-                val immediateViews = buildRemoteViews(
-                    context = appContext,
-                    variant = variant,
-                    title = title,
-                    artist = artist,
-                    isPlaying = isPlaying,
-                    artworkBitmap = existingArt?.forVariant(variant)
-                )
                 for (id in ids) {
+                    val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
+                    val immediateViews = buildRemoteViews(
+                        context = appContext,
+                        variant = variant,
+                        title = title,
+                        artist = artist,
+                        isPlaying = isPlaying,
+                        artworkBitmap = existingArt?.forVariant(variant, options)
+                    )
                     manager.updateAppWidget(id, immediateViews)
                 }
             }
@@ -157,15 +202,16 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
                     for (variant in WidgetVariant.entries) {
                         val currentIds = manager.getAppWidgetIds(ComponentName(appContext, variant.providerClass))
                         if (currentIds.isEmpty()) continue
-                        val refreshedViews = buildRemoteViews(
-                            context = appContext,
-                            variant = variant,
-                            title = title,
-                            artist = artist,
-                            isPlaying = isPlaying,
-                            artworkBitmap = prepared.forVariant(variant)
-                        )
                         for (id in currentIds) {
+                            val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
+                            val refreshedViews = buildRemoteViews(
+                                context = appContext,
+                                variant = variant,
+                                title = title,
+                                artist = artist,
+                                isPlaying = isPlaying,
+                                artworkBitmap = prepared.forVariant(variant, options)
+                            )
                             manager.updateAppWidget(id, refreshedViews)
                         }
                     }
@@ -187,15 +233,16 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
             val artKey = "${videoId.orEmpty()}|${thumbnailUrl.orEmpty()}"
             val existingArt = cachedArtworks?.takeIf { it.key == artKey && !videoId.isNullOrBlank() }
 
-            val immediateViews = buildRemoteViews(
-                context = context,
-                variant = variant,
-                title = title,
-                artist = artist,
-                isPlaying = isPlaying,
-                artworkBitmap = existingArt?.forVariant(variant)
-            )
             for (id in appWidgetIds) {
+                val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
+                val immediateViews = buildRemoteViews(
+                    context = context,
+                    variant = variant,
+                    title = title,
+                    artist = artist,
+                    isPlaying = isPlaying,
+                    artworkBitmap = existingArt?.forVariant(variant, options)
+                )
                 manager.updateAppWidget(id, immediateViews)
             }
 
@@ -213,16 +260,17 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
                     val prepared = buildCachedArtworks(artKey, rawBmp)
                     cachedArtworks = prepared
 
-                    val refreshedViews = buildRemoteViews(
-                        context = context,
-                        variant = variant,
-                        title = title,
-                        artist = artist,
-                        isPlaying = isPlaying,
-                        artworkBitmap = prepared.forVariant(variant)
-                    )
                     val currentIds = manager.getAppWidgetIds(ComponentName(context, variant.providerClass))
                     for (id in currentIds) {
+                        val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
+                        val refreshedViews = buildRemoteViews(
+                            context = context,
+                            variant = variant,
+                            title = title,
+                            artist = artist,
+                            isPlaying = isPlaying,
+                            artworkBitmap = prepared.forVariant(variant, options)
+                        )
                         manager.updateAppWidget(id, refreshedViews)
                     }
                 }
@@ -230,27 +278,29 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
         }
 
         private fun buildCachedArtworks(artKey: String, source: Bitmap): CachedWidgetArtworks {
-            val useHardwareOutlineClip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val art4x1 = createCenterCroppedBitmap(
                 source = source,
                 targetWidthPx = 220,
                 targetHeightPx = 220,
                 cornerRadiusPx = 44f
             )
+            // Always bake smooth 28dp-matched rounded corners into the bitmaps (never 0f on API 31+)
+            // so custom OEM launchers that skip RemoteViews clipToOutline always stay rounded.
             val art2x2 = createCenterCroppedBitmap(
                 source = source,
                 targetWidthPx = 512,
                 targetHeightPx = 512,
-                cornerRadiusPx = if (useHardwareOutlineClip) 0f else 64f
+                cornerRadiusPx = 78f
             )
             val art4x2 = createCenterCroppedBitmap(
                 source = source,
                 targetWidthPx = 720,
                 targetHeightPx = 360,
-                cornerRadiusPx = if (useHardwareOutlineClip) 0f else 52f
+                cornerRadiusPx = 68f
             )
             return CachedWidgetArtworks(
                 key = artKey,
+                rawSource = source,
                 art4x1 = art4x1,
                 art2x2 = art2x2,
                 art4x2 = art4x2
@@ -282,8 +332,11 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
 
             if (artworkBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_artwork, artworkBitmap)
-            } else {
+            } else if (variant == WidgetVariant.PILL_4X1) {
                 views.setImageViewResource(R.id.widget_artwork, R.drawable.ic_music_note)
+            } else {
+                // Keep clean rounded card background without distorting the icon under fitXY
+                views.setImageViewResource(R.id.widget_artwork, android.R.color.transparent)
             }
 
             // Tapping anywhere on the widget background, artwork, or track info opens Now Playing

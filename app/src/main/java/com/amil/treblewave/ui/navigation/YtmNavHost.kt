@@ -3,6 +3,7 @@ package com.amil.treblewave.ui.navigation
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -143,6 +144,7 @@ import com.amil.treblewave.ui.components.PlayerContainerActions
 import com.amil.treblewave.ui.components.PlayerContainerConfig
 import com.amil.treblewave.ui.components.PlayerSheetAnchor
 import com.amil.treblewave.ui.components.SongInfoDialog
+import com.amil.treblewave.ui.components.SongSharePreviewOverlay
 import com.amil.treblewave.ui.components.TrackActionHandler
 import com.amil.treblewave.ui.components.TrackOptionsBottomSheet
 import com.amil.treblewave.ui.components.UpdateAvailableDialog
@@ -289,6 +291,7 @@ fun YtmNavHost(
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
     var songInfoTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var shareSongTargetTrack by remember { mutableStateOf<Track?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
@@ -614,13 +617,7 @@ fun YtmNavHost(
                 toastController.show("Starting radio for ${track.title}")
             },
             onShareTrack = { track ->
-                val shareText = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.videoId}"
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "${track.title} – ${track.artist}")
-                    putExtra(Intent.EXTRA_TEXT, shareText)
-                }
-                context.startActivity(Intent.createChooser(sendIntent, "Share song"))
+                shareSongTargetTrack = track
             },
             onShowSongInfo = { track ->
                 songInfoTargetTrack = track
@@ -897,6 +894,7 @@ fun YtmNavHost(
                                 ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
                                     .getOrNull()?.tracks.orEmpty()
                             tracks.firstOrNull()?.let { first ->
+                                appContainer.musicRepository.recordPlaylistListened(collection.playlistId)
                                 appContainer.playerConnection.playTrack(first, tracks, preserveShuffle = false)
                             }
                         }
@@ -909,6 +907,7 @@ fun YtmNavHost(
                                 ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
                                     .getOrNull()?.tracks.orEmpty()
                             if (tracks.isNotEmpty()) {
+                                appContainer.musicRepository.recordPlaylistListened(collection.playlistId)
                                 appContainer.playerConnection.playShuffled(tracks)
                             }
                         }
@@ -1086,11 +1085,16 @@ fun YtmNavHost(
             val pendingTrackForCreatePlaylist = showCreatePlaylistForTrack
             if (pendingTrackForCreatePlaylist != null) {
                 CreatePlaylistDialog(
+                    isLocalFilesPlaylist = pendingTrackForCreatePlaylist.isLocalFile,
                     onDismiss = { showCreatePlaylistForTrack = null },
                     onCreate = { title, description ->
                         showCreatePlaylistForTrack = null
                         scope.launch {
-                            val createResult = appContainer.musicRepository.createPlaylist(title, description)
+                            val createResult = appContainer.musicRepository.createPlaylist(
+                                title = title,
+                                description = description,
+                                localFilesOnly = pendingTrackForCreatePlaylist.isLocalFile
+                            )
                             createResult.fold(
                                 onSuccess = { createdPlaylist ->
                                     appContainer.musicRepository.addTrackToLocalPlaylist(
@@ -1118,9 +1122,17 @@ fun YtmNavHost(
 
             val pendingTrackForPlaylist = trackForPlaylistPicker
             if (pendingTrackForPlaylist != null) {
+                val localFilesPrefix = com.amil.treblewave.data.repository.MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX
+                val pickerPlaylists = remember(savedPlaylists, pendingTrackForPlaylist.isLocalFile) {
+                    if (pendingTrackForPlaylist.isLocalFile) {
+                        savedPlaylists.filter { it.playlistId.startsWith(localFilesPrefix) }
+                    } else {
+                        savedPlaylists.filterNot { it.playlistId.startsWith(localFilesPrefix) }
+                    }
+                }
                 AddToPlaylistBottomSheet(
                     track = pendingTrackForPlaylist,
-                    playlists = savedPlaylists,
+                    playlists = pickerPlaylists,
                     onDismiss = { trackForPlaylistPicker = null },
                     onCreateNewPlaylist = {
                         trackForPlaylistPicker = null
@@ -1512,6 +1524,32 @@ fun YtmNavHost(
                     backdrop = overlayMenuBackdrop,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Full-screen 9:16 "Share song" Instagram Story card preview & exporter
+                val activeShareSong = shareSongTargetTrack
+                if (activeShareSong != null) {
+                    BackHandler {
+                        shareSongTargetTrack = null
+                    }
+                    SongSharePreviewOverlay(
+                        track = activeShareSong,
+                        onDismiss = { shareSongTargetTrack = null },
+                        onShareLink = if (!activeShareSong.isLocalFile) {
+                            {
+                                val shareText = "${activeShareSong.title} – ${activeShareSong.artist}\nhttps://music.youtube.com/watch?v=${activeShareSong.videoId}"
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${activeShareSong.title} – ${activeShareSong.artist}")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share song"))
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }

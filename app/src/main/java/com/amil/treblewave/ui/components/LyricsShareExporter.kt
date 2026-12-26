@@ -29,7 +29,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -165,17 +164,17 @@ internal fun ensureSoftwareBitmap(bitmap: Bitmap?): Bitmap? {
     }
 }
 
+internal val SHARE_CARD_FILL_COLOR = Color(0x80000000)
+internal val SHARE_CARD_STROKE_COLOR = Color(0x80FFFFFF)
+internal val SHARE_CARD_BRAND_COLOR = Color(0xFF808080)
+internal val SHARE_CARD_ARTIST_COLOR = Color(0xFFB3B3B3)
+internal val SHARE_CARD_DIVIDER_COLOR = Color(0x59FFFFFF)
+
 /**
- * Returns the unified frosted-glass card fill color: `Color(0xFF1A1A1A)` subtly tinted
- * with the cover's dark ambient palette at `0.76f` alpha (within the `0.72f..0.78f` target).
+ * Returns the exact requested `#80000000` translucent dark fill color for both
+ * Song Share and Lyrics Share cards.
  */
-internal fun computeShareCardSurfaceColor(artworkBitmap: Bitmap?): Color {
-    val base = Color(0xFF1A1A1A)
-    val safeBmp = ensureSoftwareBitmap(artworkBitmap)
-    val ambient = if (safeBmp != null) extractAmbientColor(safeBmp) else base
-    val tinted = lerp(base, ambient, 0.22f)
-    return tinted.copy(alpha = 0.76f)
-}
+internal fun computeShareCardSurfaceColor(artworkBitmap: Bitmap?): Color = SHARE_CARD_FILL_COLOR
 
 /**
  * Builds a silky-smooth 9:16 blurred Story backdrop from [artworkBitmap]:
@@ -408,45 +407,45 @@ internal fun renderLyricsShareStoryBitmap(
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
     // 3. Card layout constants (exact 3x scale of LyricsShareCard 360×640 reference coordinates)
-    val cardWidth = outW * 0.85f // 918px
+    val cardWidth = outW * 0.88f
     val cardLeft = (outW - cardWidth) * 0.5f
-    val cardPadH = 22f * scale
-    val cardPadV = 20f * scale
-    val cardRadius = 24f * scale
+    val cardPadH = 20f * scale
+    val cardPadV = 22f * scale
+    val cardRadius = 22f * scale
     val contentWidth = (cardWidth - cardPadH * 2f).roundToInt().coerceAtLeast(1)
 
-    val brandIconSize = 16f * scale
-    val brandGap = 6f * scale
+    val brandIconSize = 18f * scale
+    val brandGap = 8f * scale
     val brandTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = interSemiBold
-        textSize = 12.5f * scale
-        letterSpacing = 0.015f
-        color = Color.White.copy(alpha = 0.75f).toArgb()
+        textSize = 13.5f * scale
+        letterSpacing = 0.01f
+        color = SHARE_CARD_BRAND_COLOR.toArgb()
     }
     val headerHeight = max(brandIconSize, brandTextPaint.fontMetrics.let { it.descent - it.ascent })
-    val headerBottomGap = 16f * scale
+    val headerBottomGap = 20f * scale
 
     // Divider geometry
-    val dividerTopGap = 18f * scale
+    val dividerTopGap = 22f * scale
     val dividerThickness = 1f * scale
-    val dividerBottomGap = 16f * scale
+    val dividerBottomGap = 18f * scale
 
     // Track metadata footer geometry (static maxLines = 2, no marquee)
-    val thumbSize = 44f * scale
+    val thumbSize = 46f * scale
     val thumbCorner = 10f * scale
     val footerGap = 12f * scale
     val metaTextWidth = (contentWidth - thumbSize - footerGap).roundToInt().coerceAtLeast(1)
 
     val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = interBold
-        textSize = 14.5f * scale
+        textSize = 15f * scale
         letterSpacing = -0.01f
         color = android.graphics.Color.WHITE
     }
     val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = interMedium
-        textSize = 12.5f * scale
-        color = Color.White.copy(alpha = 0.75f).toArgb()
+        textSize = 13f * scale
+        color = SHARE_CARD_ARTIST_COLOR.toArgb()
     }
 
     val titleLayout = StaticLayout.Builder
@@ -528,31 +527,14 @@ internal fun renderLyricsShareStoryBitmap(
     }
     canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
 
-    // 5. Unified dark translucent frosted-glass card (NO separate inner rounded footer box)
-    val cardSurfaceColor = computeShareCardSurfaceColor(safeArtwork).toArgb()
+    // 5. Unified `#80000000` dark translucent card
     val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = cardSurfaceColor
+        color = SHARE_CARD_FILL_COLOR.toArgb()
     }
     canvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardFillPaint)
 
-    // Subtle top-left specular glass sheen across the unified card
-    val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        shader = LinearGradient(
-            cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
-            intArrayOf(
-                android.graphics.Color.argb(16, 255, 255, 255),
-                android.graphics.Color.argb(0, 255, 255, 255),
-                android.graphics.Color.argb(8, 0, 0, 0)
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-    }
-    canvas.drawRoundRect(cardRect, cardRadius, cardRadius, sheenPaint)
-
-    // 6. Crisp 1.dp (3px) subtle border
+    // 6. Crisp thin 1.dp (3px) `#80FFFFFF` border stroke
     val borderStroke = 1f * scale
     val borderRect = RectF(
         cardRect.left + borderStroke * 0.5f,
@@ -563,18 +545,18 @@ internal fun renderLyricsShareStoryBitmap(
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = borderStroke
-        color = Color.White.copy(alpha = 0.16f).toArgb()
+        color = SHARE_CARD_STROKE_COLOR.toArgb()
     }
     canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
 
-    // 7. Header: TrebleWave wave icon + "TrebleWave" at top-left inside the card
+    // 7. Header: TrebleWave wave icon + "TrebleWave" at top-left in `#808080`
     val contentLeft = cardRect.left + cardPadH
     var cursorY = cardRect.top + cardPadV
 
     val headerCenterY = cursorY + headerHeight * 0.5f
     val brandIconDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
     if (brandIconDrawable != null) {
-        DrawableCompat.setTint(brandIconDrawable, Color.White.copy(alpha = 0.75f).toArgb())
+        DrawableCompat.setTint(brandIconDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
         val iconLeft = contentLeft.roundToInt()
         val iconTop = (headerCenterY - brandIconSize * 0.5f).roundToInt()
         brandIconDrawable.setBounds(
@@ -605,7 +587,7 @@ internal fun renderLyricsShareStoryBitmap(
     // 9. Clean 1.dp (3px) horizontal divider
     cursorY += dividerTopGap
     val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.White.copy(alpha = 0.12f).toArgb()
+        color = SHARE_CARD_DIVIDER_COLOR.toArgb()
         style = Paint.Style.FILL
     }
     canvas.drawRect(
@@ -670,6 +652,217 @@ internal fun renderLyricsShareStoryBitmap(
     canvas.translate(textColLeft, textColTop)
     titleLayout.draw(canvas)
     canvas.translate(0f, titleLayout.height + metaGap)
+    artistLayout.draw(canvas)
+    canvas.restore()
+
+    return outBitmap
+}
+
+/**
+ * Renders the full-resolution `1080 × 1920` px Song Share Story PNG matching [SongShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred album artwork backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Full-width rounded-square album artwork
+ * - Left-aligned bold white song title + muted gray artist name
+ */
+internal fun renderSongShareStoryBitmap(
+    context: Context,
+    track: Track,
+    artworkBitmap: Bitmap?,
+    prebuiltBackdrop: Bitmap? = null
+): Bitmap {
+    val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
+    val scale = outW / STORY_REF_WIDTH_DP // 3.0f
+
+    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    // 1. Blurred & dithered 9:16 Story backdrop
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safeArtwork, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
+
+    // 2. Inter font families
+    val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interSemiBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_semibold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interRegular = runCatching { ResourcesCompat.getFont(context, R.font.inter_regular) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+
+    // 3. Card layout constants (exact 3x scale of SongShareCard 360×640 reference coordinates)
+    val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
+    val cardPadH = 20f * scale
+    val cardPadTop = 20f * scale
+    val cardPadBottom = 24f * scale
+    val cardRadius = 22f * scale
+    val contentWidth = (cardWidth - cardPadH * 2f).roundToInt().coerceAtLeast(1)
+
+    val brandIconSize = 18f * scale
+    val brandGap = 8f * scale
+    val brandTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interSemiBold
+        textSize = 13.5f * scale
+        letterSpacing = 0.01f
+        color = SHARE_CARD_BRAND_COLOR.toArgb()
+    }
+    val headerHeight = max(brandIconSize, brandTextPaint.fontMetrics.let { it.descent - it.ascent })
+    val headerToArtGap = 18f * scale
+    val artSize = contentWidth.toFloat()
+    val artCorner = 12f * scale
+    val artToTitleGap = 20f * scale
+
+    val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interBold
+        textSize = 22f * scale
+        letterSpacing = -0.015f
+        color = android.graphics.Color.WHITE
+    }
+    val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interRegular
+        textSize = 16.5f * scale
+        color = SHARE_CARD_ARTIST_COLOR.toArgb()
+    }
+
+    val titleLayout = StaticLayout.Builder
+        .obtain(track.title, 0, track.title.length, titlePaint, contentWidth)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(0f, 1.16f)
+        .setIncludePad(false)
+        .setMaxLines(2)
+        .setEllipsize(TextUtils.TruncateAt.END)
+        .build()
+
+    val cleanArtist = track.cleanArtist
+    val artistLayout = StaticLayout.Builder
+        .obtain(cleanArtist, 0, cleanArtist.length, artistPaint, contentWidth)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(0f, 1.18f)
+        .setIncludePad(false)
+        .setMaxLines(2)
+        .setEllipsize(TextUtils.TruncateAt.END)
+        .build()
+
+    val titleToArtistGap = 4f * scale
+    val cardHeight = cardPadTop + headerHeight + headerToArtGap + artSize + artToTitleGap +
+        titleLayout.height + titleToArtistGap + artistLayout.height + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
+
+    // 4. Soft ambient shadow
+    val shadowRect = RectF(
+        cardRect.left,
+        cardRect.top + 10f * scale,
+        cardRect.right,
+        cardRect.bottom + 10f * scale
+    )
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
+
+    // 5. Card fill (#80000000) & thin stroke (#80FFFFFF)
+    val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = SHARE_CARD_FILL_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardFillPaint)
+
+    val borderStroke = 1f * scale
+    val borderRect = RectF(
+        cardRect.left + borderStroke * 0.5f,
+        cardRect.top + borderStroke * 0.5f,
+        cardRect.right - borderStroke * 0.5f,
+        cardRect.bottom - borderStroke * 0.5f
+    )
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = borderStroke
+        color = SHARE_CARD_STROKE_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
+
+    // 6. Top-left brand header (#808080)
+    val contentLeft = cardRect.left + cardPadH
+    var cursorY = cardRect.top + cardPadTop
+    val headerCenterY = cursorY + headerHeight * 0.5f
+    val brandIconDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+    if (brandIconDrawable != null) {
+        DrawableCompat.setTint(brandIconDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+        brandIconDrawable.setBounds(
+            contentLeft.roundToInt(),
+            (headerCenterY - brandIconSize * 0.5f).roundToInt(),
+            (contentLeft + brandIconSize).roundToInt(),
+            (headerCenterY + brandIconSize * 0.5f).roundToInt()
+        )
+        brandIconDrawable.draw(canvas)
+    }
+    val fm = brandTextPaint.fontMetrics
+    val brandBaselineY = headerCenterY - (fm.ascent + fm.descent) * 0.5f
+    canvas.drawText("TrebleWave", contentLeft + brandIconSize + brandGap, brandBaselineY, brandTextPaint)
+    cursorY += headerHeight + headerToArtGap
+
+    // 7. Large rounded-square album artwork
+    val artRect = RectF(contentLeft, cursorY, contentLeft + artSize, cursorY + artSize)
+    if (safeArtwork != null && safeArtwork.width > 0 && safeArtwork.height > 0) {
+        val shader = BitmapShader(safeArtwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val srcW = safeArtwork.width.toFloat()
+        val srcH = safeArtwork.height.toFloat()
+        val artScale = max(artSize / srcW, artSize / srcH)
+        val offsetX = artRect.left + (artSize - srcW * artScale) * 0.5f
+        val offsetY = artRect.top + (artSize - srcH * artScale) * 0.5f
+        val shaderMatrix = Matrix().apply {
+            setScale(artScale, artScale)
+            postTranslate(offsetX, offsetY)
+        }
+        shader.setLocalMatrix(shaderMatrix)
+        val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.shader = shader
+        }
+        canvas.drawRoundRect(artRect, artCorner, artCorner, artPaint)
+    } else {
+        val fallbackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(255, 34, 34, 40)
+        }
+        canvas.drawRoundRect(artRect, artCorner, artCorner, fallbackBg)
+        val noteDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+        if (noteDrawable != null) {
+            DrawableCompat.setTint(noteDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+            val pad = (artSize * 0.30f).roundToInt()
+            noteDrawable.setBounds(
+                artRect.left.roundToInt() + pad,
+                artRect.top.roundToInt() + pad,
+                artRect.right.roundToInt() - pad,
+                artRect.bottom.roundToInt() - pad
+            )
+            noteDrawable.draw(canvas)
+        }
+    }
+    cursorY += artSize + artToTitleGap
+
+    // 8. Song title & artist name
+    canvas.save()
+    canvas.translate(contentLeft, cursorY)
+    titleLayout.draw(canvas)
+    canvas.translate(0f, titleLayout.height + titleToArtistGap)
     artistLayout.draw(canvas)
     canvas.restore()
 
@@ -761,15 +954,20 @@ internal object LyricsShareExporter {
         }
     }
 
-    fun shareViaSystemSheet(context: Context, uri: Uri, track: Track): Boolean {
+    fun shareViaSystemSheet(
+        context: Context,
+        uri: Uri,
+        track: Track,
+        chooserTitle: String = "Share lyrics"
+    ): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TITLE, "${track.title} — ${track.cleanArtist}")
-            clipData = ClipData.newRawUri("TrebleWave Lyrics", uri)
+            clipData = ClipData.newRawUri("TrebleWave Share", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(sendIntent, "Share lyrics").apply {
+        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

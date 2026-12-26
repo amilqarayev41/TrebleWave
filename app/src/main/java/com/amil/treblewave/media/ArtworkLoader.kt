@@ -151,7 +151,7 @@ class ArtworkLoader(
         buildCacheKey(videoId, remoteUrl, size)?.let { key ->
             memoryCache.get(key)?.let { return it }
         }
-        for (fallbackSize in intArrayOf(1080, 512, 320, 256)) {
+        for (fallbackSize in intArrayOf(1080, 512, 320, 256, 192)) {
             if (fallbackSize != size) {
                 buildCacheKey(videoId, remoteUrl, fallbackSize)?.let { key ->
                     memoryCache.get(key)?.let { return it }

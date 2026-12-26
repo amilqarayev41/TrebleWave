@@ -196,17 +196,26 @@ class HomeViewModel(
     }
 
     fun onTrackSelected(track: Track, queue: List<Track>) {
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         val effectiveQueue = queue.ifEmpty { listOf(track) }
         playerConnection.playTrack(track = track, queue = effectiveQueue)
     }
 
     fun playAllTracks(tracks: List<Track>) {
         val first = tracks.firstOrNull() ?: return
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playTrack(track = first, queue = tracks, preserveShuffle = false)
     }
 
     fun shuffleAllTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
+        (_uiState.value.activeDetail as? SearchDetailDestination.Album)?.let {
+            musicRepository.recordPlaylistListened(it.albumItem.playlistId)
+        }
         playerConnection.playShuffled(tracks)
     }
 
@@ -283,14 +292,13 @@ class HomeViewModel(
     }
 
     fun openAlbumOrPlaylist(playlist: Playlist) {
-        musicRepository.recordPlaylistListened(playlist.playlistId)
         val isPl = !playlist.isAlbum ||
             playlist.playlistId.startsWith("VL") ||
             playlist.playlistId.startsWith("PL") ||
             playlist.playlistId.startsWith("RDCLAK5uy_") ||
             playlist.playlistId.startsWith("RDTMAK5uy_") ||
             playlist.playlistId.startsWith("RDEM") ||
-            playlist.playlistId.startsWith("LOCAL_PL_")
+            MusicRepository.isOfflineLocalPlaylistId(playlist.playlistId)
         val initialPage = AlbumPage(
             albumId = playlist.playlistId,
             title = playlist.title,

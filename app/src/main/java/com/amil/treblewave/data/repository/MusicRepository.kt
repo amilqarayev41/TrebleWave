@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class LibrarySyncSummary(
     val likedSongsCount: Int,
@@ -1015,10 +1016,19 @@ class MusicRepository(
     /**
      * Searches YouTube Music for Songs, Artists, Albums, Playlists, and Videos matching [query] and [filter].
      * Merges any existing local state (liked / download status) from Room for tracks.
+     *
+     * Avoids firing 8–10 parallel requests per search (which saturated OkHttp's per-host pool and
+     * triggered YouTube Music HTTP 429 rate-limits):
+     * - `SearchFilter.ALL` executes only the primary unfiltered `/search` plus a single bounded
+     *   `SONGS` call (for official ATV audio upgrades) unless [lightweight] is true (live typing
+     *   preview), in which case it uses only 1 single unfiltered call.
+     * - Secondary enrichment (`enrichAlbumsWithOtherVersions`) and extra pagination pages are
+     *   strictly bounded with short timeouts so one slow auxiliary call never times out a search.
      */
     suspend fun searchAll(
         query: String,
-        filter: SearchFilter = SearchFilter.ALL
+        filter: SearchFilter = SearchFilter.ALL,
+        lightweight: Boolean = false
     ): Result<SearchResults> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return Result.success(SearchResults())
@@ -1030,111 +1040,51 @@ class MusicRepository(
                         val root = innerTubeClient.search(trimmed, params = null)
                         InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALL)
                     }
-                    val songsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.SONGS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.SONGS).songs
-                        }.getOrDefault(emptyList())
-                    }
-                    val artistsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.ARTISTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ARTISTS).artists
-                        }.getOrDefault(emptyList())
-                    }
-                    val albumsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.ALBUMS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALBUMS).albums
-                        }.getOrDefault(emptyList())
-                    }
-                    val communityPlaylistsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(
-                                root,
-                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS
-                            ).playlists
-                        }.getOrDefault(emptyList())
-                    }
-                    val featuredPlaylistsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(
-                                root,
-                                filterHint = SearchFilter.FEATURED_PLAYLISTS
-                            ).featuredPlaylists
-                        }.getOrDefault(emptyList())
-                    }
-                    val videosDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.VIDEOS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.VIDEOS).videos
-                        }.getOrDefault(emptyList())
-                    }
-                    val podcastsDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(
-                                trimmed,
-                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS
-                            )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PODCASTS)
-                        }.getOrDefault(SearchResults())
+                    val songsDeferred = if (lightweight) {
+                        null
+                    } else {
+                        async {
+                            withTimeoutOrNull(7_000L) {
+                                runCatchingCancellable {
+                                    val root = innerTubeClient.search(
+                                        trimmed,
+                                        params = InnerTubeClient.SONGS_SEARCH_PARAMS
+                                    )
+                                    InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.SONGS).songs
+                                }.getOrDefault(emptyList())
+                            }.orEmpty()
+                        }
                     }
 
                     val unfiltered = unfilteredDeferred.await()
-                    val extraSongs = songsDeferred.await()
-                    val extraArtists = artistsDeferred.await()
-                    val extraAlbums = albumsDeferred.await()
-                    val extraCommunityPlaylists = communityPlaylistsDeferred.await()
-                    val extraFeaturedPlaylists = featuredPlaylistsDeferred.await()
-                    val extraVideos = videosDeferred.await()
-                    val extraPodcastResults = podcastsDeferred.await()
+                    val extraSongs = songsDeferred?.await().orEmpty()
 
                     val combinedSongs = InnerTubeParser.deduplicateSongsPreferringOfficialAudio(
                         mergeTrackLists(extraSongs, unfiltered.songs)
                     ).take(25)
                     val combinedArtists = InnerTubeParser.deduplicateOfficialArtists(
-                        (unfiltered.artists + extraArtists).distinctBy { it.artistId }
+                        unfiltered.artists.distinctBy { it.artistId }
                     ).take(15)
-                    val baseAlbums = mergeAlbumLists(unfiltered.albums, extraAlbums)
-                    val combinedAlbums = enrichAlbumsWithOtherVersions(baseAlbums, maxInspect = 2)
-                        .take(20)
-                    val combinedFeaturedPlaylists = (unfiltered.featuredPlaylists + extraFeaturedPlaylists)
+                    val combinedAlbums = if (lightweight || unfiltered.albums.isEmpty()) {
+                        unfiltered.albums.take(20)
+                    } else {
+                        withTimeoutOrNull(2_500L) {
+                            enrichAlbumsWithOtherVersions(unfiltered.albums, maxInspect = 1)
+                        }?.take(20) ?: unfiltered.albums.take(20)
+                    }
+                    val combinedFeaturedPlaylists = unfiltered.featuredPlaylists
                         .distinctBy { it.playlistId }
                         .take(15)
                     val featuredIds = combinedFeaturedPlaylists.mapTo(mutableSetOf()) { it.playlistId }
-                    val combinedCommunityPlaylists = (unfiltered.playlists + extraCommunityPlaylists)
+                    val combinedCommunityPlaylists = unfiltered.playlists
                         .filter { it.playlistId !in featuredIds }
                         .distinctBy { it.playlistId }
                         .take(15)
-                    val combinedVideos = mergeTrackLists(unfiltered.videos, extraVideos)
-                        .take(15)
-                    val combinedPodcasts = (unfiltered.podcasts + extraPodcastResults.podcasts)
+                    val combinedVideos = unfiltered.videos.take(15)
+                    val combinedPodcasts = unfiltered.podcasts
                         .distinctBy { it.playlistId }
                         .take(15)
-                    val combinedPodcastEpisodes = mergeTrackLists(
-                        unfiltered.podcastEpisodes,
-                        extraPodcastResults.podcastEpisodes
-                    ).take(15)
+                    val combinedPodcastEpisodes = unfiltered.podcastEpisodes.take(15)
 
                     // Ensure Search All "Top result" song cards resolve consistently to official ATV audio
                     val upgradedTopResult = when (val top = unfiltered.topResult) {
@@ -1179,17 +1129,23 @@ class MusicRepository(
                             query = trimmed,
                             params = InnerTubeClient.SONGS_SEARCH_PARAMS,
                             filterHint = SearchFilter.SONGS,
-                            maxExtraPages = 3
+                            maxExtraPages = if (lightweight) 0 else 1
                         ).songs
                     }
-                    val unfilteredDeferred = async {
-                        runCatchingCancellable {
-                            val root = innerTubeClient.search(trimmed, params = null)
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALL).songs
-                        }.getOrDefault(emptyList())
+                    val unfilteredDeferred = if (lightweight) {
+                        null
+                    } else {
+                        async {
+                            withTimeoutOrNull(6_000L) {
+                                runCatchingCancellable {
+                                    val root = innerTubeClient.search(trimmed, params = null)
+                                    InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.ALL).songs
+                                }.getOrDefault(emptyList())
+                            }.orEmpty()
+                        }
                     }
                     val filteredSongs = filteredDeferred.await()
-                    val unfilteredSongs = unfilteredDeferred.await()
+                    val unfilteredSongs = unfilteredDeferred?.await().orEmpty()
                     val officialUnfiltered = unfilteredSongs.filter { !it.artistId.isNullOrBlank() || it.isOfficialAudio }
                     val mergedSongs = mergeTrackLists(filteredSongs, officialUnfiltered)
                     SearchResults(
@@ -1202,7 +1158,7 @@ class MusicRepository(
                         query = trimmed,
                         params = InnerTubeClient.ARTISTS_SEARCH_PARAMS,
                         filterHint = SearchFilter.ARTISTS,
-                        maxExtraPages = 2
+                        maxExtraPages = if (lightweight) 0 else 1
                     )
                     SearchResults(
                         artists = InnerTubeParser.deduplicateOfficialArtists(paginated.artists)
@@ -1214,11 +1170,16 @@ class MusicRepository(
                         query = trimmed,
                         params = InnerTubeClient.ALBUMS_SEARCH_PARAMS,
                         filterHint = SearchFilter.ALBUMS,
-                        maxExtraPages = 2
+                        maxExtraPages = if (lightweight) 0 else 1
                     )
-                    SearchResults(
-                        albums = enrichAlbumsWithOtherVersions(paginated.albums, maxInspect = 4)
-                    )
+                    val enrichedAlbums = if (lightweight || paginated.albums.isEmpty()) {
+                        paginated.albums
+                    } else {
+                        withTimeoutOrNull(3_000L) {
+                            enrichAlbumsWithOtherVersions(paginated.albums, maxInspect = 2)
+                        } ?: paginated.albums
+                    }
+                    SearchResults(albums = enrichedAlbums)
                 }
 
                 SearchFilter.COMMUNITY_PLAYLISTS -> {
@@ -1226,7 +1187,7 @@ class MusicRepository(
                         query = trimmed,
                         params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
                         filterHint = SearchFilter.COMMUNITY_PLAYLISTS,
-                        maxExtraPages = 2
+                        maxExtraPages = if (lightweight) 0 else 1
                     ).playlists
                     val effectivePlaylists = if (primary.isNotEmpty()) {
                         primary
@@ -1236,7 +1197,7 @@ class MusicRepository(
                                 query = trimmed,
                                 params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS,
                                 filterHint = SearchFilter.COMMUNITY_PLAYLISTS,
-                                maxExtraPages = 2
+                                maxExtraPages = 1
                             ).playlists
                         }.getOrDefault(emptyList())
                     }
@@ -1248,7 +1209,7 @@ class MusicRepository(
                         query = trimmed,
                         params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS,
                         filterHint = SearchFilter.FEATURED_PLAYLISTS,
-                        maxExtraPages = 2
+                        maxExtraPages = if (lightweight) 0 else 1
                     )
                     SearchResults(
                         featuredPlaylists = paginated.featuredPlaylists.ifEmpty { paginated.playlists }
@@ -1260,31 +1221,35 @@ class MusicRepository(
                         query = trimmed,
                         params = InnerTubeClient.VIDEOS_SEARCH_PARAMS,
                         filterHint = SearchFilter.VIDEOS,
-                        maxExtraPages = 2
+                        maxExtraPages = if (lightweight) 0 else 1
                     )
                     SearchResults(videos = paginated.videos)
                 }
 
                 SearchFilter.PODCASTS -> coroutineScope {
                     val showsDeferred = async {
-                        runCatchingCancellable {
-                            paginateFilteredSearch(
-                                query = trimmed,
-                                params = InnerTubeClient.PODCASTS_SEARCH_PARAMS,
-                                filterHint = SearchFilter.PODCASTS,
-                                maxExtraPages = 2
-                            )
-                        }.getOrDefault(SearchResults())
+                        withTimeoutOrNull(9_000L) {
+                            runCatchingCancellable {
+                                paginateFilteredSearch(
+                                    query = trimmed,
+                                    params = InnerTubeClient.PODCASTS_SEARCH_PARAMS,
+                                    filterHint = SearchFilter.PODCASTS,
+                                    maxExtraPages = 1
+                                )
+                            }.getOrDefault(SearchResults())
+                        } ?: SearchResults()
                     }
                     val episodesDeferred = async {
-                        runCatchingCancellable {
-                            paginateFilteredSearch(
-                                query = trimmed,
-                                params = InnerTubeClient.PODCAST_EPISODES_SEARCH_PARAMS,
-                                filterHint = SearchFilter.PODCASTS,
-                                maxExtraPages = 2
-                            )
-                        }.getOrDefault(SearchResults())
+                        withTimeoutOrNull(9_000L) {
+                            runCatchingCancellable {
+                                paginateFilteredSearch(
+                                    query = trimmed,
+                                    params = InnerTubeClient.PODCAST_EPISODES_SEARCH_PARAMS,
+                                    filterHint = SearchFilter.PODCASTS,
+                                    maxExtraPages = 1
+                                )
+                            }.getOrDefault(SearchResults())
+                        } ?: SearchResults()
                     }
                     val showsResult = showsDeferred.await()
                     val episodesResult = episodesDeferred.await()
@@ -1378,9 +1343,11 @@ class MusicRepository(
         var page = 0
         while (!nextToken.isNullOrBlank() && visitedTokens.add(nextToken) && page < maxExtraPages) {
             page++
-            val nextRoot = runCatchingCancellable {
-                innerTubeClient.searchContinuation(nextToken)
-            }.getOrNull() ?: break
+            val nextRoot = withTimeoutOrNull(5_000L) {
+                runCatchingCancellable {
+                    innerTubeClient.searchContinuation(nextToken)
+                }.getOrNull()
+            } ?: break
             val nextParsed = InnerTubeParser.parseSearchResults(root = nextRoot, filterHint = filterHint)
 
             var addedAny = false
@@ -1455,7 +1422,7 @@ class MusicRepository(
         albumId: String,
         fallbackAlbum: Playlist? = null
     ): Result<AlbumPage> {
-        if (albumId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (isOfflineLocalPlaylistId(albumId)) {
             val localPlaylist = playlistDao.getPlaylistById(albumId)?.toDomain() ?: fallbackAlbum
             val localTracks = playlistDao.getTracksForPlaylist(albumId).map(TrackEntity::toDomain)
             autoDownloadIfCollectionDownloaded(albumId, localTracks)
@@ -2124,7 +2091,7 @@ class MusicRepository(
                 val remoteIds = remotePlaylists.map { it.playlistId }.toSet()
                 val preservedDownloadedPlaylists = existingPlaylists.filter { entity ->
                     entity.playlistId !in remoteIds &&
-                        !entity.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) &&
+                        !isOfflineLocalPlaylistId(entity.playlistId) &&
                         (entity.playlistId in downloadedCollectionIds ||
                             entity.playlistId.removePrefix("VL") in downloadedCollectionIds)
                 }
@@ -2422,7 +2389,7 @@ class MusicRepository(
      * caches them in Room, and falls back to locally cached playlist tracks if offline.
      */
     suspend fun fetchPlaylistTracks(playlist: Playlist): Result<List<Track>> {
-        if (playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (isOfflineLocalPlaylistId(playlist.playlistId)) {
             val localTracks = playlistDao.getTracksForPlaylist(playlist.playlistId).map(TrackEntity::toDomain)
             return Result.success(localTracks)
         }
@@ -3070,16 +3037,19 @@ class MusicRepository(
     }
 
     /**
-     * Creates a new playlist (syncing with YouTube Music when signed in, with local fallback).
+     * Creates a new playlist (syncing with YouTube Music when signed in and [localFilesOnly] is false;
+     * when [localFilesOnly] is true, creates a dedicated offline Local Files playlist separate from
+     * online/regular playlists).
      */
     suspend fun createPlaylist(
         title: String,
-        description: String = ""
+        description: String = "",
+        localFilesOnly: Boolean = false
     ): Result<Playlist> = runCatchingCancellable {
         val trimmedTitle = title.trim()
         require(trimmedTitle.isNotEmpty()) { "Playlist title cannot be empty" }
 
-        val remoteId = if (authManager.isSignedIn) {
+        val remoteId = if (!localFilesOnly && authManager.isSignedIn) {
             runCatchingCancellable {
                 innerTubeClient.createPlaylistRemote(
                     title = trimmedTitle,
@@ -3091,6 +3061,7 @@ class MusicRepository(
         }
 
         val playlistId = when {
+            localFilesOnly -> "$LOCAL_FILES_PLAYLIST_PREFIX${System.currentTimeMillis()}"
             !remoteId.isNullOrBlank() -> if (remoteId.startsWith("VL")) remoteId else "VL$remoteId"
             else -> "$LOCAL_PLAYLIST_PREFIX${System.currentTimeMillis()}"
         }
@@ -3098,7 +3069,8 @@ class MusicRepository(
         val created = Playlist(
             playlistId = playlistId,
             title = trimmedTitle,
-            subtitle = null,
+            subtitle = description.trim().takeIf { it.isNotEmpty() }
+                ?: if (localFilesOnly) "Local playlist" else null,
             thumbnailUrl = null,
             trackCount = 0,
             isAlbum = false,
@@ -3110,7 +3082,7 @@ class MusicRepository(
 
     suspend fun exportLocalPlaylistsForBackup(): List<ExportedLocalPlaylist> = withContext(Dispatchers.IO) {
         val localPlaylists = playlistDao.getPlaylistsByType(isAlbum = false)
-            .filter { it.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) }
+            .filter { isOfflineLocalPlaylistId(it.playlistId) }
         localPlaylists.map { entity ->
             val tracks = playlistDao.getTracksForPlaylist(entity.playlistId)
             ExportedLocalPlaylist(
@@ -3125,7 +3097,7 @@ class MusicRepository(
         playlists: List<ExportedLocalPlaylist>
     ) = withContext(Dispatchers.IO) {
         for (item in playlists) {
-            val playlistId = if (item.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+            val playlistId = if (isOfflineLocalPlaylistId(item.playlistId)) {
                 item.playlistId
             } else {
                 "$LOCAL_PLAYLIST_PREFIX${item.playlistId}"
@@ -3192,7 +3164,7 @@ class MusicRepository(
             newThumbnailUrl = savedCoverUrl
         )
 
-        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (authManager.isSignedIn && !isOfflineLocalPlaylistId(playlist.playlistId)) {
             runCatchingCancellable {
                 innerTubeClient.renamePlaylistRemote(
                     playlistId = playlist.playlistId,
@@ -3215,7 +3187,7 @@ class MusicRepository(
         playlistDao.clearPlaylistTracks(playlist.playlistId)
         playlistDao.deletePlaylistById(playlist.playlistId)
 
-        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (authManager.isSignedIn && !isOfflineLocalPlaylistId(playlist.playlistId)) {
             runCatchingCancellable {
                 innerTubeClient.deletePlaylistRemote(playlist.playlistId)
             }
@@ -3486,7 +3458,7 @@ class MusicRepository(
         val currentTrackState = trackDao.getTrackById(track.videoId)?.toDomain() ?: track
         autoDownloadIfCollectionDownloaded(playlist.playlistId, listOf(currentTrackState))
 
-        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (authManager.isSignedIn && !isOfflineLocalPlaylistId(playlist.playlistId)) {
             runCatchingCancellable {
                 innerTubeClient.addTrackToPlaylistRemote(
                     playlistId = playlist.playlistId,
@@ -3537,7 +3509,7 @@ class MusicRepository(
             autoDownloadIfCollectionDownloaded(playlist.playlistId, toInsert)
         }
 
-        if (authManager.isSignedIn && !playlist.playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) && toInsert.isNotEmpty()) {
+        if (authManager.isSignedIn && !isOfflineLocalPlaylistId(playlist.playlistId) && toInsert.isNotEmpty()) {
             runCatchingCancellable {
                 innerTubeClient.addTracksToPlaylistRemote(
                     playlistId = playlist.playlistId,
@@ -3565,7 +3537,7 @@ class MusicRepository(
             thumbnailUrl = remaining.firstOrNull()?.thumbnailUrl
         )
 
-        if (authManager.isSignedIn && !playlistId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+        if (authManager.isSignedIn && !isOfflineLocalPlaylistId(playlistId)) {
             runCatchingCancellable {
                 innerTubeClient.removeTrackFromPlaylistRemote(
                     playlistId = playlistId,
@@ -3842,6 +3814,12 @@ class MusicRepository(
 
     companion object {
         const val LOCAL_PLAYLIST_PREFIX = "LOCAL_PL_"
+        const val LOCAL_FILES_PLAYLIST_PREFIX = "LOCAL_FILES_PL_"
+
+        fun isOfflineLocalPlaylistId(playlistId: String): Boolean =
+            playlistId.startsWith(LOCAL_PLAYLIST_PREFIX) ||
+                playlistId.startsWith(LOCAL_FILES_PLAYLIST_PREFIX)
+
         const val ARTIST_FEATURED_ON_BROWSE_PREFIX = "FEATURED_ON:"
         private const val RECENT_PREFS_NAME = "treblewave_recents_prefs"
         private const val KEY_RECENT_VIDEO_IDS = "recent_video_ids"

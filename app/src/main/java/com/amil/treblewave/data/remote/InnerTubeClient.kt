@@ -3,6 +3,10 @@ package com.amil.treblewave.data.remote
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -17,13 +21,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 class InnerTubeClient(
@@ -155,46 +164,94 @@ class InnerTubeClient(
     @Volatile
     private var guestPlayerVisitorData: String? = null
 
+    @Volatile
+    private var lastVisitorRefreshEpochMs: Long = 0L
+
+    private val visitorRefreshMutex = Mutex()
+    private val sessionSyncMutex = Mutex()
+
     /**
-     * Ensures a valid decoded `visitorData` token is available for unauthenticated `/player` calls,
-     * fetching from `https://www.youtube.com/sw.js_data` (with `music.youtube.com` fallback) so
-     * `/player` never hits unauthenticated bot-check `LOGIN_REQUIRED` errors.
+     * Executes an OkHttp [Call] asynchronously and cancels it immediately if the calling coroutine
+     * is cancelled (e.g. when typing a new search query, switching filters, or hitting a timeout),
+     * preventing orphaned requests from saturating the per-host connection pool.
+     */
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            runCatching { cancel() }
+        }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    /**
+     * Ensures a valid decoded `visitorData` token is available for unauthenticated `/player` and
+     * InnerTube calls, serialized through [visitorRefreshMutex] with a brief cooldown so parallel
+     * calls never stampede `sw.js_data` and trigger HTTP 429 rate-limits.
      */
     suspend fun ensureVisitorData(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (!forceRefresh) {
             guestPlayerVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
             authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         }
-        val endpoints = listOf(
-            "https://www.youtube.com/sw.js_data",
-            "https://music.youtube.com/sw.js_data"
-        )
-        for (endpoint in endpoints) {
-            val resolved = runCatching {
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .get()
-                    .header("User-Agent", WEB_REMIX_USER_AGENT)
-                    .build()
-                okHttpClient.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    val rawMatch = VISITOR_DATA_REGEX.find(body)?.value ?: return@use null
-                    if (rawMatch.contains("%")) {
-                        URLDecoder.decode(rawMatch, "UTF-8")
-                    } else {
-                        rawMatch
-                    }
-                }
-            }.getOrNull()
-            if (!resolved.isNullOrBlank()) {
-                guestPlayerVisitorData = resolved
-                if (!authManager.isSignedIn) {
-                    authManager.updateVisitorData(resolved)
-                }
-                return@withContext resolved
+        visitorRefreshMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (!forceRefresh) {
+                guestPlayerVisitorData?.takeIf { it.isNotBlank() }?.let { return@withLock it }
+                authManager.currentVisitorData?.takeIf { it.isNotBlank() }?.let { return@withLock it }
+            } else if (!guestPlayerVisitorData.isNullOrBlank() && (now - lastVisitorRefreshEpochMs) < 5_000L) {
+                // Another concurrent request already rotated visitorData seconds ago — reuse it cleanly
+                return@withLock guestPlayerVisitorData
             }
+
+            val endpoints = listOf(
+                "https://www.youtube.com/sw.js_data",
+                "https://music.youtube.com/sw.js_data"
+            )
+            for (endpoint in endpoints) {
+                val resolved = runCatching {
+                    val request = Request.Builder()
+                        .url(endpoint)
+                        .get()
+                        .header("User-Agent", WEB_REMIX_USER_AGENT)
+                        .build()
+                    okHttpClient.newCall(request).awaitResponse().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        val rawMatch = VISITOR_DATA_REGEX.find(body)?.value ?: return@use null
+                        if (rawMatch.contains("%")) {
+                            URLDecoder.decode(rawMatch, "UTF-8")
+                        } else {
+                            rawMatch
+                        }
+                    }
+                }.getOrNull()
+                if (!resolved.isNullOrBlank()) {
+                    guestPlayerVisitorData = resolved
+                    lastVisitorRefreshEpochMs = System.currentTimeMillis()
+                    if (!authManager.isSignedIn) {
+                        authManager.updateVisitorData(resolved)
+                    }
+                    return@withLock resolved
+                }
+            }
+            if (forceRefresh) {
+                guestPlayerVisitorData = null
+                lastVisitorRefreshEpochMs = System.currentTimeMillis()
+            }
+            authManager.currentVisitorData
         }
-        authManager.currentVisitorData
     }
 
     @Volatile
@@ -225,27 +282,39 @@ class InnerTubeClient(
             }
             return@withContext
         }
-        runCatching {
-            val request = Request.Builder()
-                .url("https://music.youtube.com/")
-                .get()
-                .header("User-Agent", WEB_REMIX_USER_AGENT)
-                .header("Cookie", state.cookie)
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                val html = response.body?.string().orEmpty()
-                if (html.isNotEmpty()) {
-                    val delegatedId = DELEGATED_SESSION_ID_REGEX.find(html)?.groupValues?.getOrNull(1)
-                    val sessionIndex = SESSION_INDEX_REGEX.find(html)?.groupValues?.getOrNull(1)
-                    val visitorData = YTCFG_VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
-                    authManager.updateSessionMetadata(
-                        delegatedSessionId = delegatedId,
-                        sessionIndex = sessionIndex,
-                        visitorData = visitorData
-                    )
+        sessionSyncMutex.withLock {
+            val lockedNow = System.currentTimeMillis()
+            val lockedRecentlySynced = lastSessionSyncSapisid == state.sapisid &&
+                (lockedNow - lastSessionSyncEpochMs) < 30L * 60L * 1000L
+            if (!forceRefresh && (lockedRecentlySynced || (hasPersistedConfig && lastSessionSyncEpochMs == 0L))) {
+                if (lastSessionSyncEpochMs == 0L) {
                     lastSessionSyncSapisid = state.sapisid
-                    lastSessionSyncEpochMs = System.currentTimeMillis()
+                    lastSessionSyncEpochMs = lockedNow
+                }
+                return@withLock
+            }
+            runCatching {
+                val request = Request.Builder()
+                    .url("https://music.youtube.com/")
+                    .get()
+                    .header("User-Agent", WEB_REMIX_USER_AGENT)
+                    .header("Cookie", state.cookie)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                okHttpClient.newCall(request).awaitResponse().use { response ->
+                    val html = response.body?.string().orEmpty()
+                    if (html.isNotEmpty()) {
+                        val delegatedId = DELEGATED_SESSION_ID_REGEX.find(html)?.groupValues?.getOrNull(1)
+                        val sessionIndex = SESSION_INDEX_REGEX.find(html)?.groupValues?.getOrNull(1)
+                        val visitorData = YTCFG_VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
+                        authManager.updateSessionMetadata(
+                            delegatedSessionId = delegatedId,
+                            sessionIndex = sessionIndex,
+                            visitorData = visitorData
+                        )
+                        lastSessionSyncSapisid = state.sapisid
+                        lastSessionSyncEpochMs = System.currentTimeMillis()
+                    }
                 }
             }
         }
@@ -1218,9 +1287,11 @@ class InnerTubeClient(
     }
 
     /**
-     * Executes a WEB_REMIX InnerTube POST with guaranteed matching `X-Goog-Visitor-Id` header
-     * and JSON `context.client.visitorData`. If YouTube returns HTTP 403/429 (e.g., anti-bot Sorry HTML),
-     * automatically rotates `visitorData` and retries once cleanly.
+     * Executes a WEB_REMIX InnerTube POST with matching `X-Goog-Visitor-Id` header
+     * and JSON `context.client.visitorData`. If YouTube returns HTTP 403/429 (e.g., stale visitor
+     * token or anti-bot HTML), rotates `visitorData` (serialized via mutex) with a short backoff
+     * and retries cleanly—also trying a clean visitor-less fallback for unauthenticated requests
+     * if a cached visitor token was specifically flagged.
      */
     private suspend fun executeWebRemixRequest(
         url: String,
@@ -1240,10 +1311,12 @@ class InnerTubeClient(
                 clientNameId = "67",
                 clientVersion = WEB_REMIX_VERSION,
                 includeAuth = includeAuth,
-                visitorDataOverride = initialVisitor
+                visitorDataOverride = initialVisitor,
+                omitVisitorHeaderWhenOverrideNull = false
             )
         } catch (err: InnerTubeHttpException) {
             if (err.statusCode == 403 || err.statusCode == 429 || err.isHtmlErrorPage) {
+                delay(if (err.statusCode == 429) 600L else 220L)
                 val rotatedVisitor = ensureVisitorData(forceRefresh = true)
                 if (includeAuth) {
                     syncAuthenticatedSessionConfig(forceRefresh = true)
@@ -1251,17 +1324,40 @@ class InnerTubeClient(
                 val effectiveVisitor = if (includeAuth) {
                     authManager.currentVisitorData ?: rotatedVisitor
                 } else {
-                    rotatedVisitor
+                    // If force-refresh returned the exact same flagged token, drop visitorData on retry
+                    if (rotatedVisitor != null && rotatedVisitor == initialVisitor) null else rotatedVisitor
                 }
-                postJson(
-                    url = url,
-                    body = buildBody(effectiveVisitor),
-                    userAgent = WEB_REMIX_USER_AGENT,
-                    clientNameId = "67",
-                    clientVersion = WEB_REMIX_VERSION,
-                    includeAuth = includeAuth,
-                    visitorDataOverride = effectiveVisitor
-                )
+                try {
+                    postJson(
+                        url = url,
+                        body = buildBody(effectiveVisitor),
+                        userAgent = WEB_REMIX_USER_AGENT,
+                        clientNameId = "67",
+                        clientVersion = WEB_REMIX_VERSION,
+                        includeAuth = includeAuth,
+                        visitorDataOverride = effectiveVisitor,
+                        omitVisitorHeaderWhenOverrideNull = !includeAuth && effectiveVisitor == null
+                    )
+                } catch (retryErr: InnerTubeHttpException) {
+                    // Final clean fallback for guest requests if a rotated visitorData was still rejected
+                    if (!includeAuth && effectiveVisitor != null &&
+                        (retryErr.statusCode == 403 || retryErr.statusCode == 429 || retryErr.isHtmlErrorPage)
+                    ) {
+                        delay(350L)
+                        postJson(
+                            url = url,
+                            body = buildBody(null),
+                            userAgent = WEB_REMIX_USER_AGENT,
+                            clientNameId = "67",
+                            clientVersion = WEB_REMIX_VERSION,
+                            includeAuth = false,
+                            visitorDataOverride = null,
+                            omitVisitorHeaderWhenOverrideNull = true
+                        )
+                    } else {
+                        throw retryErr
+                    }
+                }
             } else {
                 throw err
             }
@@ -1321,14 +1417,15 @@ class InnerTubeClient(
         return isHtml to cleanMessage
     }
 
-    private fun postJson(
+    private suspend fun postJson(
         url: String,
         body: JsonObject,
         userAgent: String,
         clientNameId: String,
         clientVersion: String,
         includeAuth: Boolean,
-        visitorDataOverride: String? = null
+        visitorDataOverride: String? = null,
+        omitVisitorHeaderWhenOverrideNull: Boolean = false
     ): JsonObject {
         val requestBody = json.encodeToString(JsonObject.serializer(), body)
             .toRequestBody(JSON_MEDIA_TYPE)
@@ -1359,14 +1456,14 @@ class InnerTubeClient(
             visitorDataOverride?.takeIf { it.isNotBlank() }?.let {
                 requestBuilder.header("X-Goog-Visitor-Id", it)
             }
-        } else {
+        } else if (!omitVisitorHeaderWhenOverrideNull || !visitorDataOverride.isNullOrBlank()) {
             val visitor = visitorDataOverride ?: guestPlayerVisitorData ?: authManager.currentVisitorData
             visitor?.takeIf { it.isNotBlank() }?.let {
                 requestBuilder.header("X-Goog-Visitor-Id", it)
             }
         }
 
-        okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+        okHttpClient.newCall(requestBuilder.build()).awaitResponse().use { response ->
             val rawBody = response.body?.string()
                 ?: throw IOException("Empty response from YouTube Music. Tap Retry.")
             if (!response.isSuccessful) {

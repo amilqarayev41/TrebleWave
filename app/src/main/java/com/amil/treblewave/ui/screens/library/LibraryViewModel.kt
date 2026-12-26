@@ -69,6 +69,7 @@ data class LibraryUiState(
     val selectedDownloadsSubView: DownloadsSubView? = null,
     val selectedLocalFilesSubView: LocalFilesSubView? = null,
     val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
+    val isSortAscending: Boolean = false,
     val isGridView: Boolean = true,
     val isLibrarySearchOpen: Boolean = false,
     val librarySearchQuery: String = "",
@@ -246,7 +247,35 @@ class LibraryViewModel(
     }
 
     fun selectSortOrder(order: LibrarySortOrder) {
-        _uiState.update { it.copy(selectedSortOrder = order) }
+        val defaultAscending = when (order) {
+            LibrarySortOrder.NAME_ASC -> true
+            LibrarySortOrder.NAME_DESC -> false
+            LibrarySortOrder.RECENTLY_ADDED,
+            LibrarySortOrder.LAST_LISTENED,
+            LibrarySortOrder.MOST_TRACKS -> false
+        }
+        _uiState.update {
+            it.copy(
+                selectedSortOrder = order,
+                isSortAscending = defaultAscending
+            )
+        }
+    }
+
+    fun toggleSortDirection() {
+        _uiState.update { state ->
+            when (state.selectedSortOrder) {
+                LibrarySortOrder.NAME_ASC -> state.copy(
+                    selectedSortOrder = LibrarySortOrder.NAME_DESC,
+                    isSortAscending = false
+                )
+                LibrarySortOrder.NAME_DESC -> state.copy(
+                    selectedSortOrder = LibrarySortOrder.NAME_ASC,
+                    isSortAscending = true
+                )
+                else -> state.copy(isSortAscending = !state.isSortAscending)
+            }
+        }
     }
 
     val localAudioSettingsKey: StateFlow<Pair<Boolean, List<String>>> = appPreferences.settings
@@ -330,14 +359,13 @@ class LibraryViewModel(
     }
 
     fun openPlaylist(playlist: Playlist) {
-        musicRepository.recordPlaylistListened(playlist.playlistId)
         val isPl = !playlist.isAlbum ||
             playlist.playlistId.startsWith("VL") ||
             playlist.playlistId.startsWith("PL") ||
             playlist.playlistId.startsWith("RDCLAK5uy_") ||
             playlist.playlistId.startsWith("RDTMAK5uy_") ||
             playlist.playlistId.startsWith("RDEM") ||
-            playlist.playlistId.startsWith("LOCAL_PL_")
+            MusicRepository.isOfflineLocalPlaylistId(playlist.playlistId)
         val initialPage = AlbumPage(
             albumId = playlist.playlistId,
             title = playlist.title,
@@ -422,7 +450,7 @@ class LibraryViewModel(
             playlist.playlistId.startsWith("VL") ||
             playlist.playlistId.startsWith("PL") ||
             playlist.playlistId.startsWith("RDCLAK5uy_") ||
-            playlist.playlistId.startsWith("LOCAL_PL_")
+            MusicRepository.isOfflineLocalPlaylistId(playlist.playlistId)
         val page = AlbumPage(
             albumId = playlist.playlistId,
             title = playlist.title,
@@ -634,10 +662,15 @@ class LibraryViewModel(
     fun createPlaylist(
         title: String,
         description: String = "",
+        localFilesOnly: Boolean = false,
         onCreated: ((Playlist) -> Unit)? = null
     ) {
         viewModelScope.launch {
-            val result = musicRepository.createPlaylist(title, description)
+            val result = musicRepository.createPlaylist(
+                title = title,
+                description = description,
+                localFilesOnly = localFilesOnly
+            )
             result.onSuccess { created ->
                 onCreated?.invoke(created)
             }
@@ -752,6 +785,17 @@ class LibraryViewModel(
 
     suspend fun searchSongsToAdd(query: String): List<Track> {
         val trimmed = query.trim()
+        val activePlaylistId = (_uiState.value.activeDetail as? SearchDetailDestination.Album)
+            ?.albumItem?.playlistId
+        if (activePlaylistId?.startsWith(MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX) == true) {
+            val local = _uiState.value.localAudioTracks
+            if (trimmed.isEmpty()) return local
+            return local.filter { track ->
+                track.title.contains(trimmed, ignoreCase = true) ||
+                    track.artist.contains(trimmed, ignoreCase = true) ||
+                    (track.album?.contains(trimmed, ignoreCase = true) == true)
+            }
+        }
         if (trimmed.isEmpty()) return emptyList()
         return musicRepository.searchAll(
             query = trimmed,

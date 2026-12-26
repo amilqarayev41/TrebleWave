@@ -10,8 +10,10 @@
         android:id="@+id/widget_artwork"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@drawable/widget_bg_card_rounded"
+        android:clipToOutline="true"
         android:contentDescription="@string/app_name"
-        android:scaleType="centerCrop"
+        android:scaleType="fitXY"
         android:src="@drawable/ic_music_note" />
 
     <ImageView

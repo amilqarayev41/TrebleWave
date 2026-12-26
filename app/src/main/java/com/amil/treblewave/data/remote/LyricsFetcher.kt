@@ -67,7 +67,6 @@ class LyricsFetcher(
             customOrder = customOrder,
             hiddenProviders = hiddenProviders
         )
-        val hasCustomPriority = customOrder != LyricsProvider.DEFAULT_SOURCE_ORDER || hiddenProviders.isNotEmpty()
 
         val syllableCapableProviders = setOf(
             LyricsProvider.LYRICS_PLUS,
@@ -109,10 +108,10 @@ class LyricsFetcher(
                 if (preferredProvider != LyricsProvider.AUTO && provider == preferredProvider) {
                     return@withContext result
                 }
-                // When the user explicitly customized source order/visibility, strictly honor first-to-last priority
-                if (preferredProvider == LyricsProvider.AUTO && hasCustomPriority) {
-                    return@withContext result
-                }
+                // Always prioritize quality tier first regardless of custom source order:
+                // 1. Syllable-synced (first matching source in user's order)
+                // 2. Line-synced (first matching source in user's order)
+                // 3. Static / plain (first matching source in user's order)
                 if (result.hasNativeSyllableSync) {
                     return@withContext result
                 }
@@ -120,7 +119,7 @@ class LyricsFetcher(
                     if (bestSyncedFallback == null) {
                         bestSyncedFallback = result
                     }
-                    // Once all existing syllable-capable providers have been checked, return best line-synced immediately
+                    // Once all syllable-capable providers have been checked, return best line-synced immediately
                     if (remainingSyllableProviders.isEmpty()) {
                         return@withContext bestSyncedFallback
                     }
