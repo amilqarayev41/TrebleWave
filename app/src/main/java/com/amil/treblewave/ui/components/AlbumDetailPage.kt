@@ -152,6 +152,9 @@ private fun formatPlaylistDuration(totalSeconds: Long): String? {
 val LocalEdgeToEdgePlaylistCover = androidx.compose.runtime.staticCompositionLocalOf { true }
 val LocalAnimatedCoverArtEnabled = androidx.compose.runtime.staticCompositionLocalOf { false }
 val LocalAnimatedCoverFetcher = androidx.compose.runtime.staticCompositionLocalOf<AnimatedCoverFetcher?> { null }
+val LocalArtistLogosEnabled = androidx.compose.runtime.staticCompositionLocalOf { true }
+val LocalLoopingArtistVideoEnabled = androidx.compose.runtime.staticCompositionLocalOf { true }
+val LocalArtistMediaFetcher = androidx.compose.runtime.staticCompositionLocalOf<com.amil.treblewave.data.remote.ArtistMediaFetcher?> { null }
 
 class FloatingChromeScrimController {
     var color by mutableStateOf(Color.Black)
@@ -165,7 +168,7 @@ val LocalFloatingChromeScrimController =
  * dissolves seamlessly into the page background while strictly preserving high contrast for text,
  * metadata, icons, and small track thumbnails.
  */
-private fun extractCollectionBackdropColor(
+internal fun extractCollectionBackdropColor(
     bitmap: Bitmap?,
     editorialBgHex: String? = null
 ): Color {
@@ -343,10 +346,35 @@ fun AlbumDetailPage(
         albumIdRaw.startsWith("RDTMAK5uy_") ||
         albumIdRaw.startsWith("RDEM") ||
         albumIdRaw.startsWith("LOCAL_PL_")
+    val appPrefs = remember(context) {
+        (context.applicationContext as? com.amil.treblewave.YtmApplication)?.container?.appPreferences
+    }
     var inPlaylistSearchQuery by remember(albumPage?.albumId) { mutableStateOf("") }
     var isInlineSearchOpen by remember(albumPage?.albumId) { mutableStateOf(false) }
-    var sortOrder by remember(albumPage?.albumId) { mutableStateOf(PlaylistTrackSortOrder.DEFAULT) }
-    var isSortAscending by remember(albumPage?.albumId) { mutableStateOf(true) }
+    var sortOrder by remember(albumPage?.albumId, isPlaylist, appPrefs) {
+        val savedName = if (isPlaylist && albumIdRaw.isNotBlank()) {
+            appPrefs?.getPlaylistTrackSortOrderName(albumIdRaw)
+        } else {
+            null
+        }
+        val initial = PlaylistTrackSortOrder.entries.firstOrNull { it.name == savedName }
+            ?: PlaylistTrackSortOrder.DEFAULT
+        mutableStateOf(initial)
+    }
+    var isSortAscending by remember(albumPage?.albumId, isPlaylist, appPrefs) {
+        val defaultAsc = sortOrder != PlaylistTrackSortOrder.RECENTLY_ADDED
+        val initial = if (isPlaylist && albumIdRaw.isNotBlank()) {
+            appPrefs?.isPlaylistTrackSortAscending(albumIdRaw, defaultAsc) ?: defaultAsc
+        } else {
+            defaultAsc
+        }
+        mutableStateOf(initial)
+    }
+    fun persistPlaylistSort(order: PlaylistTrackSortOrder, ascending: Boolean) {
+        if (isPlaylist && albumIdRaw.isNotBlank()) {
+            appPrefs?.setPlaylistTrackSort(albumIdRaw, order.name, ascending)
+        }
+    }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteDownloadsConfirmDialog by remember { mutableStateOf(false) }
@@ -1312,6 +1340,7 @@ fun AlbumDetailPage(
                                                                     sortOrder = option
                                                                     isSortAscending = option != PlaylistTrackSortOrder.RECENTLY_ADDED
                                                                 }
+                                                                persistPlaylistSort(sortOrder, isSortAscending)
                                                                 showSortMenu = false
                                                             }
                                                         )
@@ -1346,6 +1375,7 @@ fun AlbumDetailPage(
                                                                 .background(ascBg)
                                                                 .clickable {
                                                                     isSortAscending = true
+                                                                    persistPlaylistSort(sortOrder, true)
                                                                     showSortMenu = false
                                                                 }
                                                                 .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -1374,6 +1404,7 @@ fun AlbumDetailPage(
                                                                 .background(descBg)
                                                                 .clickable {
                                                                     isSortAscending = false
+                                                                    persistPlaylistSort(sortOrder, false)
                                                                     showSortMenu = false
                                                                 }
                                                                 .padding(horizontal = 8.dp, vertical = 8.dp),

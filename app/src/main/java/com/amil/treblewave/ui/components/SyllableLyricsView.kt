@@ -238,10 +238,6 @@ internal fun SyllableLyricsView(
     var lastManualScrollTimestamp by remember(trackKey) { mutableLongStateOf(0L) }
     var lastScrolledLineIndex by remember(trackKey) { mutableIntStateOf(-1) }
 
-    val firstVisibleLineIndex by remember(listState) {
-        derivedStateOf { (listState.firstVisibleItemIndex - 1).coerceAtLeast(0) }
-    }
-
     // Report auto-scroll paused state to LyricsPanel so the "Sync" pill renders inside the
     // exact same top Row as "Auto" and "Share" with identical height and vertical centering.
     val latestOnAutoScrollPausedChange by rememberUpdatedState(onAutoScrollPausedChange)
@@ -615,20 +611,25 @@ internal fun SyllableLyricsView(
                     else -> abs(index - primaryActiveIndex)
                 }
 
-                // Dynamic background vocal lifecycle
-                val bgStartMs = line.backgroundStartTimeMs ?: line.timeMs
-                val bgEndMs = line.backgroundEndTimeMs ?: lineEndMs
-                val bgFinishMs = maxOf(bgEndMs, lineEndMs)
-                val bgContentActive = line.hasBackgroundVocal && (
-                    (isActive && bgStartMs <= line.timeMs + 420L) ||
-                        (currentPositionMs >= bgStartMs - 240L && currentPositionMs <= bgFinishMs + 280L)
-                    )
-                val isDepartingAboveFocal = primaryActiveIndex >= 0 &&
-                    index < primaryActiveIndex &&
-                    index >= firstVisibleLineIndex &&
-                    currentPositionMs > bgFinishMs + 280L &&
-                    currentPositionMs < bgFinishMs + 4_500L
-                val holdBackgroundSlot = line.hasBackgroundVocal && (bgContentActive || isDepartingAboveFocal)
+                // Strictly driven by the secondary/background vocal's own [startTime, endTime]
+                // timestamps (completely independent of the parent main lyric line's endTime).
+                val bgStartMs = line.backgroundStartTimeMs
+                    ?: line.backgroundWords.firstOrNull()?.startTimeMs
+                    ?: line.timeMs
+                val bgEndMs = (
+                    line.backgroundEndTimeMs
+                        ?: line.backgroundWords.lastOrNull()?.endTimeMs
+                        ?: lineEndMs
+                    ).coerceAtLeast(bgStartMs + 100L)
+                val effectivePosForBg = if (seekLockedLineIndex == index) {
+                    maxOf(currentPositionMs, seekLockTargetLineStartMs)
+                } else {
+                    currentPositionMs
+                }
+                val isBackgroundVocalActive = line.hasBackgroundVocal &&
+                    !isSelectionMode &&
+                    effectivePosForBg >= bgStartMs &&
+                    effectivePosForBg < bgEndMs
 
                 val isSelectableLine = remember(line.text) { isShareableLyricLine(line.text) }
                 val isSelectedLine = isSelectionMode && index in selectedLineIndices
@@ -644,8 +645,7 @@ internal fun SyllableLyricsView(
                         isPast = isPast,
                         distanceFromActive = distance,
                         suppressBlur = suppressBlur,
-                        showBackgroundSlot = holdBackgroundSlot && !isSelectionMode,
-                        backgroundVisibleAlpha = if (bgContentActive && !isSelectionMode) 1f else 0f,
+                        showBackgroundVocal = isBackgroundVocalActive,
                         reportedPositionMs = currentPositionMs,
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
@@ -737,8 +737,7 @@ private fun LyricLineItem(
     isPast: Boolean,
     distanceFromActive: Int,
     suppressBlur: Boolean,
-    showBackgroundSlot: Boolean,
-    backgroundVisibleAlpha: Float,
+    showBackgroundVocal: Boolean,
     reportedPositionMs: Long,
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -821,11 +820,6 @@ private fun LyricLineItem(
         targetValue = targetBlurDp,
         animationSpec = tween(durationMillis = transitionMs, easing = FastOutSlowInEasing),
         label = "lyric_line_blur"
-    )
-    val animatedBgAlpha by animateFloatAsState(
-        targetValue = backgroundVisibleAlpha,
-        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 280, easing = FastOutSlowInEasing),
-        label = "lyric_bg_alpha"
     )
 
     val selectionBgColor by animateColorAsState(
@@ -922,27 +916,27 @@ private fun LyricLineItem(
             )
         }
 
-        // Smooth non-clipping background vocal sub-line
+        // Height-aware secondary/background vocal sub-line driven strictly by its own [startTime, endTime]
         if (line.hasBackgroundVocal) {
             AnimatedVisibility(
-                visible = showBackgroundSlot,
+                visible = showBackgroundVocal,
                 enter = if (reducedMotion) {
                     fadeIn(tween(0))
                 } else {
                     expandVertically(
                         expandFrom = Alignment.Top,
-                        clip = false,
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(durationMillis = 260, easing = FastOutSlowInEasing))
+                        clip = true,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing))
                 },
                 exit = if (reducedMotion) {
                     fadeOut(tween(0))
                 } else {
                     shrinkVertically(
                         shrinkTowards = Alignment.Top,
-                        clip = false,
-                        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(durationMillis = 240, easing = FastOutSlowInEasing))
+                        clip = true,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing))
                 }
             ) {
                 val bgWordsToRender = remember(line.backgroundWords, cleanBgText, line.backgroundStartTimeMs, line.backgroundEndTimeMs, line.timeMs, line.endTimeMs) {
@@ -968,7 +962,6 @@ private fun LyricLineItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
-                        .graphicsLayer { alpha = animatedBgAlpha }
                 ) {
                     if (bgWordsToRender.isNotEmpty() && line.isNativeSyllableSynced) {
                         SyllableTokenCanvas(

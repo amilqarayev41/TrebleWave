@@ -329,6 +329,8 @@ data class UserSettings(
     val progressiveBlurTopBarEnabled: Boolean = true,
     val animatedCoverArtEnabled: Boolean = true,
     val tallCoverArtEnabled: Boolean = false,
+    val artistLogosEnabled: Boolean = true,
+    val loopingArtistVideoEnabled: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
     val eqMode: EqMode = EqMode.GRAPHIC,
@@ -472,6 +474,36 @@ class AppPreferences(context: Context) {
 
     fun setLibraryTabGridView(tabKey: String, isGrid: Boolean) {
         prefs.edit().putBoolean("$KEY_LIBRARY_GRID_VIEW_PREFIX$tabKey", isGrid).apply()
+    }
+
+    fun getLibraryTabSortOrderName(tabKey: String): String? {
+        return prefs.getString("$KEY_LIBRARY_SORT_ORDER_PREFIX$tabKey", null)
+    }
+
+    fun isLibraryTabSortAscending(tabKey: String, defaultAscending: Boolean): Boolean {
+        return prefs.getBoolean("$KEY_LIBRARY_SORT_ASC_PREFIX$tabKey", defaultAscending)
+    }
+
+    fun setLibraryTabSort(tabKey: String, sortOrderName: String, isAscending: Boolean) {
+        prefs.edit()
+            .putString("$KEY_LIBRARY_SORT_ORDER_PREFIX$tabKey", sortOrderName)
+            .putBoolean("$KEY_LIBRARY_SORT_ASC_PREFIX$tabKey", isAscending)
+            .apply()
+    }
+
+    fun getPlaylistTrackSortOrderName(playlistId: String): String? {
+        return prefs.getString("$KEY_PLAYLIST_SORT_ORDER_PREFIX$playlistId", null)
+    }
+
+    fun isPlaylistTrackSortAscending(playlistId: String, defaultAscending: Boolean): Boolean {
+        return prefs.getBoolean("$KEY_PLAYLIST_SORT_ASC_PREFIX$playlistId", defaultAscending)
+    }
+
+    fun setPlaylistTrackSort(playlistId: String, sortOrderName: String, isAscending: Boolean) {
+        prefs.edit()
+            .putString("$KEY_PLAYLIST_SORT_ORDER_PREFIX$playlistId", sortOrderName)
+            .putBoolean("$KEY_PLAYLIST_SORT_ASC_PREFIX$playlistId", isAscending)
+            .apply()
     }
 
     private fun encodeTrackToJsonObject(track: Track): JsonObject = buildJsonObject {
@@ -810,6 +842,8 @@ class AppPreferences(context: Context) {
             progressiveBlurTopBarEnabled = prefs.getBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, true),
             animatedCoverArtEnabled = prefs.getBoolean(KEY_ANIMATED_COVER_ART_ENABLED, true),
             tallCoverArtEnabled = prefs.getBoolean(KEY_TALL_COVER_ART_ENABLED, false),
+            artistLogosEnabled = prefs.getBoolean(KEY_ARTIST_LOGOS_ENABLED, true),
+            loopingArtistVideoEnabled = prefs.getBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, true),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqMode = EqMode.fromNameOrDefault(prefs.getString(KEY_EQ_MODE, null), EqMode.GRAPHIC),
@@ -895,6 +929,8 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, enforced.progressiveBlurTopBarEnabled)
             .putBoolean(KEY_ANIMATED_COVER_ART_ENABLED, enforced.animatedCoverArtEnabled)
             .putBoolean(KEY_TALL_COVER_ART_ENABLED, enforced.tallCoverArtEnabled)
+            .putBoolean(KEY_ARTIST_LOGOS_ENABLED, enforced.artistLogosEnabled)
+            .putBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, enforced.loopingArtistVideoEnabled)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_MODE, enforced.eqMode.name)
@@ -1025,6 +1061,10 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(animatedCoverArtEnabled = enabled) }
     fun setTallCoverArtEnabled(enabled: Boolean) =
         updateSettings { it.copy(tallCoverArtEnabled = enabled) }
+    fun setArtistLogosEnabled(enabled: Boolean) =
+        updateSettings { it.copy(artistLogosEnabled = enabled) }
+    fun setLoopingArtistVideoEnabled(enabled: Boolean) =
+        updateSettings { it.copy(loopingArtistVideoEnabled = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setHideShortLocalAudio(enabled: Boolean) =
@@ -1248,6 +1288,8 @@ class AppPreferences(context: Context) {
                 put("progressiveBlurTopBarEnabled", s.progressiveBlurTopBarEnabled)
                 put("animatedCoverArtEnabled", s.animatedCoverArtEnabled)
                 put("tallCoverArtEnabled", s.tallCoverArtEnabled)
+                put("artistLogosEnabled", s.artistLogosEnabled)
+                put("loopingArtistVideoEnabled", s.loopingArtistVideoEnabled)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
                 put("eqMode", s.eqMode.name)
@@ -1402,6 +1444,10 @@ class AppPreferences(context: Context) {
                 ?: current.animatedCoverArtEnabled,
             tallCoverArtEnabled = settingsObj["tallCoverArtEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.tallCoverArtEnabled,
+            artistLogosEnabled = settingsObj["artistLogosEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.artistLogosEnabled,
+            loopingArtistVideoEnabled = settingsObj["loopingArtistVideoEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.loopingArtistVideoEnabled,
             appLanguage = AppLanguage.fromCodeOrDefault(
                 settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
             ),
@@ -1479,6 +1525,8 @@ class AppPreferences(context: Context) {
         private const val KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED = "progressive_blur_top_bar_enabled"
         private const val KEY_ANIMATED_COVER_ART_ENABLED = "animated_cover_art_enabled"
         private const val KEY_TALL_COVER_ART_ENABLED = "tall_cover_art_enabled"
+        private const val KEY_ARTIST_LOGOS_ENABLED = "artist_logos_enabled"
+        private const val KEY_LOOPING_ARTIST_VIDEO_ENABLED = "looping_artist_video_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_MODE = "eq_mode"
@@ -1498,6 +1546,10 @@ class AppPreferences(context: Context) {
         private const val KEY_REMEMBERED_AUTOPLAY = "remembered_autoplay_enabled"
         private const val KEY_REMEMBERED_REPEAT_MODE = "remembered_repeat_mode"
         private const val KEY_LIBRARY_GRID_VIEW_PREFIX = "library_grid_view_"
+        private const val KEY_LIBRARY_SORT_ORDER_PREFIX = "library_sort_order_"
+        private const val KEY_LIBRARY_SORT_ASC_PREFIX = "library_sort_asc_"
+        private const val KEY_PLAYLIST_SORT_ORDER_PREFIX = "playlist_sort_order_"
+        private const val KEY_PLAYLIST_SORT_ASC_PREFIX = "playlist_sort_asc_"
         private const val KEY_LAST_PLAYBACK_SESSION = "last_playback_session_json"
         private const val MAX_PERSISTED_QUEUE_SIZE = 250
         private const val MAX_SYNC_LOGS = 25

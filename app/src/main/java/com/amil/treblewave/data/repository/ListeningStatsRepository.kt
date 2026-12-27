@@ -1,15 +1,19 @@
 package com.amil.treblewave.data.repository
 
+import android.content.Context
 import com.amil.treblewave.data.local.dao.ArtistDao
 import com.amil.treblewave.data.local.dao.ListeningStatsDao
 import com.amil.treblewave.data.local.entity.ListeningStatsEntity
+import com.amil.treblewave.data.remote.ArtistMediaFetcher
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.media.PlayerConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,15 +58,69 @@ data class ListeningStatsSummary(
  * - Quietly resolves & caches each track's genre (and missing album name) in the background via iTunes Search.
  */
 class ListeningStatsRepository(
+    context: Context,
     private val statsDao: ListeningStatsDao,
     private val artistDao: ArtistDao,
     private val playerConnection: PlayerConnection,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val artistMediaFetcher: ArtistMediaFetcher,
+    private val youtubeArtistPhotoResolver: suspend (artistName: String, artistId: String?) -> String? = { _, _ -> null }
 ) {
+    private val artistPhotoPrefs = context.applicationContext.getSharedPreferences(
+        ARTIST_PHOTO_PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dbMutex = Mutex()
     private val inFlightGenres = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightArtistPhotos = ConcurrentHashMap.newKeySet<String>()
+    private val failedArtistPhotoTimestamps = ConcurrentHashMap<String, Long>()
     private val artistGenreCache = ConcurrentHashMap<String, String>()
+    private val resolvedArtistPhotos = MutableStateFlow<Map<String, String>>(loadPersistedArtistPhotos())
+
+    private fun loadPersistedArtistPhotos(): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        for ((k, v) in artistPhotoPrefs.all) {
+            val url = v as? String
+            if (!url.isNullOrBlank()) {
+                out[k] = url
+            }
+        }
+        return out
+    }
+
+    private fun scheduleArtistPhotoResolution(artistKey: String, artistName: String, artistId: String?) {
+        if (artistKey.isBlank() || artistName.isBlank()) return
+        if (resolvedArtistPhotos.value.containsKey(artistKey)) return
+        val lastFail = failedArtistPhotoTimestamps[artistKey]
+        if (lastFail != null && System.currentTimeMillis() - lastFail < ARTIST_PHOTO_RETRY_COOLDOWN_MS) {
+            return
+        }
+        if (!inFlightArtistPhotos.add(artistKey)) return
+
+        scope.launch {
+            try {
+                // 1. Apple Music official artist portrait (circleArtwork)
+                val applePortrait = runCatching {
+                    artistMediaFetcher.fetchArtistMedia(artistName).portraitUrl
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+
+                // 2. Fallback to YouTube Music official artist profile photo
+                val resolvedUrl = applePortrait ?: runCatching {
+                    youtubeArtistPhotoResolver(artistName, artistId)
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+
+                if (!resolvedUrl.isNullOrBlank()) {
+                    artistPhotoPrefs.edit().putString(artistKey, resolvedUrl).apply()
+                    resolvedArtistPhotos.update { it + (artistKey to resolvedUrl) }
+                } else {
+                    failedArtistPhotoTimestamps[artistKey] = System.currentTimeMillis()
+                }
+            } finally {
+                inFlightArtistPhotos.remove(artistKey)
+            }
+        }
+    }
 
     @Volatile
     private var started = false
@@ -350,8 +408,9 @@ class ListeningStatsRepository(
     fun observeSummary(): Flow<ListeningStatsSummary> {
         return combine(
             statsDao.observeAllStats(),
-            artistDao.observeSubscribedArtists()
-        ) { entries, subscribedArtists ->
+            artistDao.observeSubscribedArtists(),
+            resolvedArtistPhotos
+        ) { entries, subscribedArtists, cachedArtistPhotos ->
             if (entries.isEmpty()) {
                 return@combine ListeningStatsSummary()
             }
@@ -495,17 +554,27 @@ class ListeningStatsRepository(
                 .sortedByDescending { it.listenedMs }
                 .take(5)
                 .map { b ->
-                    val artistPhoto = b.artistId?.removePrefix("MPLA")?.trim()?.let { subscribedArtById[it] }
+                    val cleanArtistId = b.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotEmpty() }
+                    val artistPhoto = cleanArtistId?.let { subscribedArtById[it] }
                         ?: subscribedArtByName[b.key]
-                        ?: b.topTrackThumb
+                        ?: cachedArtistPhotos[b.key]
+                        ?: artistMediaFetcher.getCached(b.displayName)?.portraitUrl
+                    if (artistPhoto.isNullOrBlank()) {
+                        // Never display a song's album cover as an artist portrait; fetch the real portrait asynchronously
+                        scheduleArtistPhotoResolution(
+                            artistKey = b.key,
+                            artistName = b.displayName,
+                            artistId = cleanArtistId
+                        )
+                    }
                     RankedStatItem(
-                        id = b.artistId ?: b.key,
+                        id = cleanArtistId ?: b.key,
                         title = b.displayName,
                         subtitle = null,
                         thumbnailUrl = artistPhoto,
                         listenedMs = b.listenedMs,
                         playCount = b.playCount,
-                        artistId = b.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotEmpty() },
+                        artistId = cleanArtistId,
                         sampleVideoId = b.sampleVideoId
                     )
                 }
@@ -590,6 +659,8 @@ class ListeningStatsRepository(
     }
 
     companion object {
+        private const val ARTIST_PHOTO_PREFS_NAME = "treblewave_stats_artist_photos"
+        private const val ARTIST_PHOTO_RETRY_COOLDOWN_MS = 10L * 60L * 1000L
         private const val MAX_VALID_TICK_MS = 2_500L
         private const val FLUSH_INTERVAL_MS = 5_000L
         private const val MIN_FLUSH_ON_PAUSE_MS = 1_000L

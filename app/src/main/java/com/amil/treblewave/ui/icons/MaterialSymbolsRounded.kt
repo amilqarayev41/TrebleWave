@@ -66,12 +66,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:plus-bold
+    // Phosphor Icons: ph:plus
     val Add: ImageVector by lazy {
         buildPhosphor(
             name = "Add",
             paths = listOf(
-                PhosphorPath("M228 128a12 12 0 0 1-12 12h-76v76a12 12 0 0 1-24 0v-76H40a12 12 0 0 1 0-24h76V40a12 12 0 0 1 24 0v76h76a12 12 0 0 1 12 12")
+                PhosphorPath("M224 128a8 8 0 0 1-8 8h-80v80a8 8 0 0 1-16 0v-80H40a8 8 0 0 1 0-16h80V40a8 8 0 0 1 16 0v80h80a8 8 0 0 1 8 8")
             )
         )
     }
@@ -86,44 +86,44 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:arrow-left-bold
+    // Phosphor Icons: ph:arrow-left
     val ArrowBack: ImageVector by lazy {
         buildPhosphor(
             name = "ArrowBack",
             paths = listOf(
-                PhosphorPath("M228 128a12 12 0 0 1-12 12H69l51.52 51.51a12 12 0 0 1-17 17l-72-72a12 12 0 0 1 0-17l72-72a12 12 0 0 1 17 17L69 116h147a12 12 0 0 1 12 12")
+                PhosphorPath("M224 128a8 8 0 0 1-8 8H59.31l58.35 58.34a8 8 0 0 1-11.32 11.32l-72-72a8 8 0 0 1 0-11.32l72-72a8 8 0 0 1 11.32 11.32L59.31 120H216a8 8 0 0 1 8 8")
             ),
             autoMirror = true
         )
     }
 
-    // Phosphor Icons: ph:arrow-right-bold
+    // Phosphor Icons: ph:arrow-right
     val ArrowForward: ImageVector by lazy {
         buildPhosphor(
             name = "ArrowForward",
             paths = listOf(
-                PhosphorPath("m224.49 136.49l-72 72a12 12 0 0 1-17-17L187 140H40a12 12 0 0 1 0-24h147l-51.49-51.52a12 12 0 0 1 17-17l72 72a12 12 0 0 1-.02 17.01")
+                PhosphorPath("m221.66 133.66l-72 72a8 8 0 0 1-11.32-11.32L196.69 136H40a8 8 0 0 1 0-16h156.69l-58.35-58.34a8 8 0 0 1 11.32-11.32l72 72a8 8 0 0 1 0 11.32")
             ),
             autoMirror = true
         )
     }
 
-    // Phosphor Icons: ph:arrow-up-bold
+    // Phosphor Icons: ph:arrow-up
     val ArrowUp: ImageVector by lazy {
         buildPhosphor(
             name = "ArrowUp",
             paths = listOf(
-                PhosphorPath("M208.49 120.49a12 12 0 0 1-17 0L140 69v147a12 12 0 0 1-24 0V69l-51.51 51.49a12 12 0 0 1-17-17l72-72a12 12 0 0 1 17 0l72 72a12 12 0 0 1 0 17")
+                PhosphorPath("M205.66 117.66a8 8 0 0 1-11.32 0L136 59.31V216a8 8 0 0 1-16 0V59.31l-58.34 58.35a8 8 0 0 1-11.32-11.32l72-72a8 8 0 0 1 11.32 0l72 72a8 8 0 0 1 0 11.32")
             )
         )
     }
 
-    // Phosphor Icons: ph:arrow-down-bold
+    // Phosphor Icons: ph:arrow-down
     val ArrowDown: ImageVector by lazy {
         buildPhosphor(
             name = "ArrowDown",
             paths = listOf(
-                PhosphorPath("m208.49 152.49l-72 72a12 12 0 0 1-17 0l-72-72a12 12 0 0 1 17-17L116 187V40a12 12 0 0 1 24 0v147l51.51-51.52a12 12 0 0 1 17 17Z")
+                PhosphorPath("m205.66 149.66l-72 72a8 8 0 0 1-11.32 0l-72-72a8 8 0 0 1 11.32-11.32L120 196.69V40a8 8 0 0 1 16 0v156.69l58.34-58.35a8 8 0 0 1 11.32 11.32")
             )
         )
     }
@@ -158,12 +158,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:check-bold
+    // Phosphor Icons: ph:check
     val Check: ImageVector by lazy {
         buildPhosphor(
             name = "Check",
             paths = listOf(
-                PhosphorPath("m232.49 80.49l-128 128a12 12 0 0 1-17 0l-56-56a12 12 0 1 1 17-17L96 183L215.51 63.51a12 12 0 0 1 17 17Z")
+                PhosphorPath("m229.66 77.66l-128 128a8 8 0 0 1-11.32 0l-56-56a8 8 0 0 1 11.32-11.32L96 188.69L218.34 66.34a8 8 0 0 1 11.32 11.32")
             )
         )
     }
@@ -178,12 +178,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:x-bold
+    // Phosphor Icons: ph:x
     val Close: ImageVector by lazy {
         buildPhosphor(
             name = "Close",
             paths = listOf(
-                PhosphorPath("M208.49 191.51a12 12 0 0 1-17 17L128 145l-63.51 63.49a12 12 0 0 1-17-17L111 128L47.51 64.49a12 12 0 0 1 17-17L128 111l63.51-63.52a12 12 0 0 1 17 17L145 128Z")
+                PhosphorPath("M205.66 194.34a8 8 0 0 1-11.32 11.32L128 139.31l-66.34 66.35a8 8 0 0 1-11.32-11.32L116.69 128L50.34 61.66a8 8 0 0 1 11.32-11.32L128 116.69l66.34-66.35a8 8 0 0 1 11.32 11.32L139.31 128Z")
             )
         )
     }
@@ -218,12 +218,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:equals-bold
+    // Phosphor Icons: ph:equals
     val DragHandle: ImageVector by lazy {
         buildPhosphor(
             name = "DragHandle",
             paths = listOf(
-                PhosphorPath("M228 160a12 12 0 0 1-12 12H40a12 12 0 0 1 0-24h176a12 12 0 0 1 12 12M40 108h176a12 12 0 0 0 0-24H40a12 12 0 0 0 0 24")
+                PhosphorPath("M224 160a8 8 0 0 1-8 8H40a8 8 0 0 1 0-16h176a8 8 0 0 1 8 8M40 104h176a8 8 0 0 0 0-16H40a8 8 0 0 0 0 16")
             )
         )
     }
@@ -264,6 +264,16 @@ object MaterialSymbolsRounded {
             name = "FastForward",
             paths = listOf(
                 PhosphorPath("M256 128a15.76 15.76 0 0 1-7.33 13.34l-88.19 56.16A15.91 15.91 0 0 1 136 184.16v-37.3L56.48 197.5A15.91 15.91 0 0 1 32 184.16V71.84A15.91 15.91 0 0 1 56.48 58.5L136 109.14v-37.3a15.91 15.91 0 0 1 24.48-13.34l88.19 56.16A15.76 15.76 0 0 1 256 128")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:fast-forward
+    val FastForwardOutline: ImageVector by lazy {
+        buildPhosphor(
+            name = "FastForwardOutline",
+            paths = listOf(
+                PhosphorPath("M248.67 114.66L160.48 58.5A15.91 15.91 0 0 0 136 71.84v37.3L56.48 58.5A15.91 15.91 0 0 0 32 71.84v112.32a15.92 15.92 0 0 0 24.48 13.34L136 146.86v37.3a15.92 15.92 0 0 0 24.48 13.34l88.19-56.16a15.8 15.8 0 0 0 0-26.68M48 183.94V72.07L135.82 128Zm104 0V72.07L239.82 128Z")
             )
         )
     }
@@ -379,33 +389,33 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:caret-down-bold
+    // Phosphor Icons: ph:caret-down
     val KeyboardArrowDown: ImageVector by lazy {
         buildPhosphor(
             name = "KeyboardArrowDown",
             paths = listOf(
-                PhosphorPath("m216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z")
+                PhosphorPath("m213.66 101.66l-80 80a8 8 0 0 1-11.32 0l-80-80a8 8 0 0 1 11.32-11.32L128 164.69l74.34-74.35a8 8 0 0 1 11.32 11.32")
             )
         )
     }
 
-    // Phosphor Icons: ph:caret-right-bold
+    // Phosphor Icons: ph:caret-right
     val KeyboardArrowRight: ImageVector by lazy {
         buildPhosphor(
             name = "KeyboardArrowRight",
             paths = listOf(
-                PhosphorPath("m184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 1 1 17-17l80 80a12 12 0 0 1-.02 17")
+                PhosphorPath("m181.66 133.66l-80 80a8 8 0 0 1-11.32-11.32L164.69 128L90.34 53.66a8 8 0 0 1 11.32-11.32l80 80a8 8 0 0 1 0 11.32")
             ),
             autoMirror = true
         )
     }
 
-    // Phosphor Icons: ph:caret-up-bold
+    // Phosphor Icons: ph:caret-up
     val KeyboardArrowUp: ImageVector by lazy {
         buildPhosphor(
             name = "KeyboardArrowUp",
             paths = listOf(
-                PhosphorPath("M216.49 168.49a12 12 0 0 1-17 0L128 97l-71.51 71.49a12 12 0 0 1-17-17l80-80a12 12 0 0 1 17 0l80 80a12 12 0 0 1 0 17")
+                PhosphorPath("M213.66 165.66a8 8 0 0 1-11.32 0L128 91.31l-74.34 74.35a8 8 0 0 1-11.32-11.32l80-80a8 8 0 0 1 11.32 0l80 80a8 8 0 0 1 0 11.32")
             )
         )
     }
@@ -492,12 +502,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:dots-three-vertical-bold
+    // Phosphor Icons: ph:dots-three-vertical
     val MoreVert: ImageVector by lazy {
         buildPhosphor(
             name = "MoreVert",
             paths = listOf(
-                PhosphorPath("M112 60a16 16 0 1 1 16 16a16 16 0 0 1-16-16m16 52a16 16 0 1 0 16 16a16 16 0 0 0-16-16m0 68a16 16 0 1 0 16 16a16 16 0 0 0-16-16")
+                PhosphorPath("M140 128a12 12 0 1 1-12-12a12 12 0 0 1 12 12m-12-56a12 12 0 1 0-12-12a12 12 0 0 0 12 12m0 112a12 12 0 1 0 12 12a12 12 0 0 0-12-12")
             )
         )
     }
@@ -512,12 +522,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:arrow-up-left-bold
+    // Phosphor Icons: ph:arrow-up-left
     val NorthWest: ImageVector by lazy {
         buildPhosphor(
             name = "NorthWest",
             paths = listOf(
-                PhosphorPath("M200.49 200.49a12 12 0 0 1-17 0L76 93v75a12 12 0 0 1-24 0V64a12 12 0 0 1 12-12h104a12 12 0 0 1 0 24H93l107.49 107.51a12 12 0 0 1 0 16.98")
+                PhosphorPath("M197.66 197.66a8 8 0 0 1-11.32 0L72 83.31V168a8 8 0 0 1-16 0V64a8 8 0 0 1 8-8h104a8 8 0 0 1 0 16H83.31l114.35 114.34a8 8 0 0 1 0 11.32")
             )
         )
     }
@@ -636,22 +646,22 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:repeat-bold
+    // Phosphor Icons: ph:repeat
     val Repeat: ImageVector by lazy {
         buildPhosphor(
             name = "Repeat",
             paths = listOf(
-                PhosphorPath("M20 128a76.08 76.08 0 0 1 76-76h99l-3.52-3.51a12 12 0 1 1 17-17l24 24a12 12 0 0 1 0 17l-24 24a12 12 0 0 1-17-17L195 76H96a52.06 52.06 0 0 0-52 52a12 12 0 0 1-24 0m204-12a12 12 0 0 0-12 12a52.06 52.06 0 0 1-52 52H61l3.52-3.51a12 12 0 1 0-17-17l-24 24a12 12 0 0 0 0 17l24 24a12 12 0 1 0 17-17L61 204h99a76.08 76.08 0 0 0 76-76a12 12 0 0 0-12-12")
+                PhosphorPath("M24 128a72.08 72.08 0 0 1 72-72h108.69l-10.35-10.34a8 8 0 0 1 11.32-11.32l24 24a8 8 0 0 1 0 11.32l-24 24a8 8 0 0 1-11.32-11.32L204.69 72H96a56.06 56.06 0 0 0-56 56a8 8 0 0 1-16 0m200-8a8 8 0 0 0-8 8a56.06 56.06 0 0 1-56 56H51.31l10.35-10.34a8 8 0 0 0-11.32-11.32l-24 24a8 8 0 0 0 0 11.32l24 24a8 8 0 0 0 11.32-11.32L51.31 200H160a72.08 72.08 0 0 0 72-72a8 8 0 0 0-8-8")
             )
         )
     }
 
-    // Phosphor Icons: ph:repeat-once-bold
+    // Phosphor Icons: ph:repeat-once
     val RepeatOne: ImageVector by lazy {
         buildPhosphor(
             name = "RepeatOne",
             paths = listOf(
-                PhosphorPath("M20 128a76.08 76.08 0 0 1 76-76h99l-3.52-3.51a12 12 0 1 1 17-17l24 24a12 12 0 0 1 0 17l-24 24a12 12 0 0 1-17-17L195 76H96a52.06 52.06 0 0 0-52 52a12 12 0 0 1-24 0m204-12a12 12 0 0 0-12 12a52.06 52.06 0 0 1-52 52H61l3.52-3.51a12 12 0 1 0-17-17l-24 24a12 12 0 0 0 0 17l24 24a12 12 0 1 0 17-17L61 204h99a76.08 76.08 0 0 0 76-76a12 12 0 0 0-12-12m-88 48a12 12 0 0 0 12-12v-48a12 12 0 0 0-17.36-10.74l-16 8a12 12 0 0 0 9.36 22V152a12 12 0 0 0 12 12")
+                PhosphorPath("M24 128a72.08 72.08 0 0 1 72-72h108.69l-10.35-10.34a8 8 0 0 1 11.32-11.32l24 24a8 8 0 0 1 0 11.32l-24 24a8 8 0 0 1-11.32-11.32L204.69 72H96a56.06 56.06 0 0 0-56 56a8 8 0 0 1-16 0m200-8a8 8 0 0 0-8 8a56.06 56.06 0 0 1-56 56H51.31l10.35-10.34a8 8 0 0 0-11.32-11.32l-24 24a8 8 0 0 0 0 11.32l24 24a8 8 0 0 0 11.32-11.32L51.31 200H160a72.08 72.08 0 0 0 72-72a8 8 0 0 0-8-8m-88 40a8 8 0 0 0 8-8v-48a8 8 0 0 0-11.58-7.16l-16 8a8 8 0 1 0 7.16 14.31l4.42-2.21V152a8 8 0 0 0 8 8")
             )
         )
     }
@@ -666,12 +676,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:magnifying-glass-bold
+    // Phosphor Icons: ph:magnifying-glass-fill
     val SearchBold: ImageVector by lazy {
         buildPhosphor(
             name = "SearchBold",
             paths = listOf(
-                PhosphorPath("M232.49 215.51L185 168a92.12 92.12 0 1 0-17 17l47.53 47.54a12 12 0 0 0 17-17ZM44 112a68 68 0 1 1 68 68a68.07 68.07 0 0 1-68-68")
+                PhosphorPath("M168 112a56 56 0 1 1-56-56a56 56 0 0 1 56 56m61.66 117.66a8 8 0 0 1-11.32 0l-50.06-50.07a88 88 0 1 1 11.32-11.31l50.06 50.06a8 8 0 0 1 0 11.32M112 184a72 72 0 1 0-72-72a72.08 72.08 0 0 0 72 72")
             )
         )
     }
@@ -687,12 +697,12 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:shuffle-bold
+    // Phosphor Icons: ph:shuffle
     val Shuffle: ImageVector by lazy {
         buildPhosphor(
             name = "Shuffle",
             paths = listOf(
-                PhosphorPath("M240.49 175.51a12 12 0 0 1 0 17l-24 24a12 12 0 0 1-17-17L203 196h-2.09a76.17 76.17 0 0 1-61.85-31.83l-41.68-58.39A52.1 52.1 0 0 0 55.06 84H32a12 12 0 0 1 0-24h23.06a76.17 76.17 0 0 1 61.85 31.83l41.71 58.39A52.1 52.1 0 0 0 200.94 172H203l-3.52-3.51a12 12 0 0 1 17-17Zm-95.62-72.62a12 12 0 0 0 16.93-1.13A52 52 0 0 1 200.94 84H203l-3.52 3.51a12 12 0 0 0 17 17l24-24a12 12 0 0 0 0-17l-24-24a12 12 0 0 0-17 17L203 60h-2.09a76 76 0 0 0-57.2 26a12 12 0 0 0 1.16 16.89m-33.74 50.22a12 12 0 0 0-16.93 1.13A52 52 0 0 1 55.06 172H32a12 12 0 0 0 0 24h23.06a76 76 0 0 0 57.2-26a12 12 0 0 0-1.13-16.89")
+                PhosphorPath("M237.66 178.34a8 8 0 0 1 0 11.32l-24 24a8 8 0 0 1-11.32-11.32L212.69 192h-11.75a72.12 72.12 0 0 1-58.59-30.15l-41.72-58.4A56.1 56.1 0 0 0 55.06 80H32a8 8 0 0 1 0-16h23.06a72.12 72.12 0 0 1 58.59 30.15l41.72 58.4A56.1 56.1 0 0 0 200.94 176h11.75l-10.35-10.34a8 8 0 0 1 11.32-11.32ZM143 107a8 8 0 0 0 11.16-1.86l1.2-1.67A56.1 56.1 0 0 1 200.94 80h11.75l-10.35 10.34a8 8 0 0 0 11.32 11.32l24-24a8 8 0 0 0 0-11.32l-24-24a8 8 0 0 0-11.32 11.32L212.69 64h-11.75a72.12 72.12 0 0 0-58.59 30.15l-1.2 1.67A8 8 0 0 0 143 107m-30 42a8 8 0 0 0-11.16 1.86l-1.2 1.67A56.1 56.1 0 0 1 55.06 176H32a8 8 0 0 0 0 16h23.06a72.12 72.12 0 0 0 58.59-30.15l1.2-1.67A8 8 0 0 0 113 149")
             )
         )
     }
@@ -767,22 +777,22 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:arrow-counter-clockwise-bold
+    // Phosphor Icons: ph:arrow-counter-clockwise
     val Replay10: ImageVector by lazy {
         buildPhosphor(
             name = "Replay10",
             paths = listOf(
-                PhosphorPath("M228 128a100 100 0 0 1-98.66 100H128a99.4 99.4 0 0 1-68.62-27.29a12 12 0 0 1 16.48-17.45a76 76 0 1 0-1.57-109c-.13.13-.25.25-.39.37L54.89 92H72a12 12 0 0 1 0 24H24a12 12 0 0 1-12-12V56a12 12 0 0 1 24 0v20.72l21.48-19.66A100 100 0 0 1 228 128")
+                PhosphorPath("M224 128a96 96 0 0 1-94.71 96H128a95.38 95.38 0 0 1-65.9-26.2a8 8 0 0 1 11-11.63a80 80 0 1 0-1.67-114.78a3 3 0 0 1-.26.25L44.59 96H72a8 8 0 0 1 0 16H24a8 8 0 0 1-8-8V56a8 8 0 0 1 16 0v29.8L60.25 60A96 96 0 0 1 224 128")
             )
         )
     }
 
-    // Phosphor Icons: ph:arrow-clockwise-bold
+    // Phosphor Icons: ph:arrow-clockwise
     val Forward30: ImageVector by lazy {
         buildPhosphor(
             name = "Forward30",
             paths = listOf(
-                PhosphorPath("M244 56v48a12 12 0 0 1-12 12h-48a12 12 0 1 1 0-24h17.1l-19-17.38c-.13-.12-.26-.24-.38-.37A76 76 0 1 0 127 204h1a75.53 75.53 0 0 0 52.15-20.72a12 12 0 0 1 16.49 17.45A99.45 99.45 0 0 1 128 228h-1.37a100 100 0 1 1 71.88-170.94L220 76.72V56a12 12 0 0 1 24 0")
+                PhosphorPath("M240 56v48a8 8 0 0 1-8 8h-48a8 8 0 0 1 0-16h27.4l-26.59-24.36l-.25-.24a80 80 0 1 0-1.67 114.78a8 8 0 0 1 11 11.63A95.44 95.44 0 0 1 128 224h-1.32a96 96 0 1 1 69.07-164L224 85.8V56a8 8 0 1 1 16 0")
             )
         )
     }
@@ -907,32 +917,32 @@ object MaterialSymbolsRounded {
         )
     }
 
-    // Phosphor Icons: ph:spotify-logo-fill
+    // Phosphor Icons: ph:spotify-logo
     val SpotifyLogo: ImageVector by lazy {
         buildPhosphor(
             name = "SpotifyLogo",
             paths = listOf(
-                PhosphorPath("M128 24a104 104 0 1 0 104 104A104.11 104.11 0 0 0 128 24m31.07 145.74a8 8 0 0 1-10.81 3.33a42.79 42.79 0 0 0-40.52 0a8 8 0 0 1-7.48-14.14a59.33 59.33 0 0 1 55.48 0a8 8 0 0 1 3.33 10.81m16-28a8 8 0 0 1-10.82 3.3a77.07 77.07 0 0 0-72.48 0a8 8 0 0 1-7.52-14.12a93 93 0 0 1 87.52 0a8 8 0 0 1 3.29 10.84Zm16-28a8 8 0 0 1-10.83 3.29a110.62 110.62 0 0 0-104.46 0a8 8 0 0 1-7.54-14.12a126.67 126.67 0 0 1 119.54 0a8 8 0 0 1 3.28 10.85Z")
+                PhosphorPath("M128 24a104 104 0 1 0 104 104A104.11 104.11 0 0 0 128 24m0 192a88 88 0 1 1 88-88a88.1 88.1 0 0 1-88 88m31.07-46.26a8 8 0 0 1-10.81 3.33a42.79 42.79 0 0 0-40.52 0a8 8 0 0 1-7.48-14.14a59.33 59.33 0 0 1 55.48 0a8 8 0 0 1 3.33 10.81m32-56a8 8 0 0 1-10.83 3.29a110.62 110.62 0 0 0-104.46 0a8 8 0 0 1-7.54-14.12a126.67 126.67 0 0 1 119.54 0a8 8 0 0 1 3.28 10.85Zm-16 28a8 8 0 0 1-10.82 3.3a77 77 0 0 0-72.48 0a8 8 0 0 1-7.52-14.12a93 93 0 0 1 87.52 0a8 8 0 0 1 3.29 10.84Z")
             )
         )
     }
 
-    // Phosphor Icons: ph:lastfm-logo-fill
+    // Phosphor Icons: ph:lastfm-logo
     val LastFmLogo: ImageVector by lazy {
         buildPhosphor(
             name = "LastFmLogo",
             paths = listOf(
-                PhosphorPath("M216 40H40a16 16 0 0 0-16 16v144a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V56a16 16 0 0 0-16-16m-32 144h-11.39a40.09 40.09 0 0 1-36.42-23.45l-23-50.48A24 24 0 0 0 91.39 96H80a24 24 0 0 0-24 24v24a24 24 0 0 0 24 24h8a23.92 23.92 0 0 0 18.74-9a8 8 0 1 1 12.48 10A39.83 39.83 0 0 1 88 184h-8a40 40 0 0 1-40-40v-24a40 40 0 0 1 40-40h11.39a40.09 40.09 0 0 1 36.42 23.45l22.95 50.48A24 24 0 0 0 172.61 168H184a16 16 0 0 0 0-32h-8a28 28 0 0 1 0-56h12a20 20 0 0 1 20 20a8 8 0 0 1-16 0a4 4 0 0 0-4-4h-12a12 12 0 0 0 0 24h8a32 32 0 0 1 0 64")
+                PhosphorPath("M248 160a40 40 0 0 1-40 40h-17.43a56.22 56.22 0 0 1-50.75-32.32l-30.14-64.6A40.15 40.15 0 0 0 73.43 80H64a40 40 0 0 0-40 40v24a40 40 0 0 0 40 40h8a32 32 0 0 0 29.34-19.2a8 8 0 1 1 14.66 6.4A48 48 0 0 1 72 200h-8a56.06 56.06 0 0 1-56-56v-24a56.06 56.06 0 0 1 56-56h9.43a56.22 56.22 0 0 1 50.75 32.32l30.14 64.6A40.15 40.15 0 0 0 190.57 184H208a24 24 0 0 0 0-48h-20a36 36 0 0 1 0-72h20a32 32 0 0 1 32 32a8 8 0 0 1-16 0a16 16 0 0 0-16-16h-20a20 20 0 0 0 0 40h20a40 40 0 0 1 40 40")
             )
         )
     }
 
-    // Phosphor Icons: ph:instagram-logo-bold
+    // Phosphor Icons: ph:instagram-logo
     val InstagramLogo: ImageVector by lazy {
         buildPhosphor(
             name = "InstagramLogo",
             paths = listOf(
-                PhosphorPath("M128 80a48 48 0 1 0 48 48a48.05 48.05 0 0 0-48-48m0 72a24 24 0 1 1 24-24a24 24 0 0 1-24 24m48-132H80a60.07 60.07 0 0 0-60 60v96a60.07 60.07 0 0 0 60 60h96a60.07 60.07 0 0 0 60-60V80a60.07 60.07 0 0 0-60-60m36 156a36 36 0 0 1-36 36H80a36 36 0 0 1-36-36V80a36 36 0 0 1 36-36h96a36 36 0 0 1 36 36ZM196 76a16 16 0 1 1-16-16a16 16 0 0 1 16 16")
+                PhosphorPath("M128 80a48 48 0 1 0 48 48a48.05 48.05 0 0 0-48-48m0 80a32 32 0 1 1 32-32a32 32 0 0 1-32 32m48-136H80a56.06 56.06 0 0 0-56 56v96a56.06 56.06 0 0 0 56 56h96a56.06 56.06 0 0 0 56-56V80a56.06 56.06 0 0 0-56-56m40 152a40 40 0 0 1-40 40H80a40 40 0 0 1-40-40V80a40 40 0 0 1 40-40h96a40 40 0 0 1 40 40ZM192 76a12 12 0 1 1-12-12a12 12 0 0 1 12 12")
             )
         )
     }
@@ -943,6 +953,26 @@ object MaterialSymbolsRounded {
             name = "FrameCorners",
             paths = listOf(
                 PhosphorPath("M200 80v32a8 8 0 0 1-16 0V88h-24a8 8 0 0 1 0-16h32a8 8 0 0 1 8 8M96 168H72v-24a8 8 0 0 0-16 0v32a8 8 0 0 0 8 8h32a8 8 0 0 0 0-16M232 56v144a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16V56a16 16 0 0 1 16-16h176a16 16 0 0 1 16 16m-16 144V56H40v144z")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:signature
+    val ArtistLogo: ImageVector by lazy {
+        buildPhosphor(
+            name = "ArtistLogo",
+            paths = listOf(
+                PhosphorPath("M232 168H63.86c2.66-5.24 5.33-10.63 8-16.11c15 1.65 32.58-8.78 52.66-31.14c5 13.46 14.45 30.93 30.58 31.25c9.06.18 18.11-5.2 27.42-16.37C189.31 143.75 203.3 152 232 152a8 8 0 0 0 0-16c-30.43 0-39.43-10.45-40-16.11a7.67 7.67 0 0 0-5.46-7.75a8.14 8.14 0 0 0-9.25 3.49c-12.07 18.54-19.38 20.43-21.92 20.37c-8.26-.16-16.66-19.52-19.54-33.42a8 8 0 0 0-14.09-3.37c-20.2 25.34-33.74 33.87-42.17 36.08c8.49-18.87 14.83-35.44 18.89-49.39c6.82-23.44 7.32-39.83 1.51-50.1c-3-5.38-9.34-11.8-22.06-11.8c-16.06 0-28.73 15.18-34.77 41.65c-3.59 15.71-4.18 33.21-1.62 48s7.87 25.55 15.59 31.94c-3.73 7.72-7.53 15.26-11.23 22.41H24a8 8 0 0 0 0 16h13.41c-11.32 21-20.12 35.64-20.26 35.88a8 8 0 1 0 13.71 8.24c.15-.26 11.27-18.79 24.7-44.12H232a8 8 0 0 0 0-16M58.74 69.21C62.72 51.74 70.43 40 77.91 40c5.33 0 7.1 1.86 8.13 3.67c3 5.33 6.52 24.19-21.66 86.39c-8.26-11.28-11.07-37.06-5.64-60.85")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:film-reel
+    val LoopingVideo: ImageVector by lazy {
+        buildPhosphor(
+            name = "LoopingVideo",
+            paths = listOf(
+                PhosphorPath("M232 216h-48.64A103.95 103.95 0 1 0 128 232h104a8 8 0 0 0 0-16M40 128a88 88 0 1 1 88 88a88.1 88.1 0 0 1-88-88m88-24a24 24 0 1 0-24-24a24 24 0 0 0 24 24m0-32a8 8 0 1 1-8 8a8 8 0 0 1 8-8m24 104a24 24 0 1 0-24 24a24 24 0 0 0 24-24m-32 0a8 8 0 1 1 8 8a8 8 0 0 1-8-8m56-24a24 24 0 1 0-24-24a24 24 0 0 0 24 24m0-32a8 8 0 1 1-8 8a8 8 0 0 1 8-8m-96-16a24 24 0 1 0 24 24a24 24 0 0 0-24-24m0 32a8 8 0 1 1 8-8a8 8 0 0 1-8 8")
             )
         )
     }

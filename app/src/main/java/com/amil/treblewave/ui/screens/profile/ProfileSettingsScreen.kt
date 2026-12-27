@@ -859,6 +859,22 @@ fun ProfileSettingsScreen(
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.ArtistLogo,
+                                    title = strings.artistLogosTitle,
+                                    subtitle = strings.artistLogosSubtitle,
+                                    checked = settings.artistLogosEnabled,
+                                    onCheckedChange = appPreferences::setArtistLogosEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.LoopingVideo,
+                                    title = strings.loopingArtistVideoTitle,
+                                    subtitle = strings.loopingArtistVideoSubtitle,
+                                    checked = settings.loopingArtistVideoEnabled,
+                                    onCheckedChange = appPreferences::setLoopingArtistVideoEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.Lyrics,
                                     title = strings.lyricsPreview,
                                     subtitle = strings.lyricsPreviewToggleSubtitle,
@@ -907,7 +923,7 @@ fun ProfileSettingsScreen(
                                         LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
                                     }
                                     val tabIcon = when (tab) {
-                                        LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone
+                                        LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.Download
                                         LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic
                                         LibraryTab.SONGS -> MaterialSymbolsRounded.MusicNote
                                         LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album
@@ -1031,7 +1047,7 @@ fun ProfileSettingsScreen(
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
-                                    icon = MaterialSymbolsRounded.FastForward,
+                                    icon = MaterialSymbolsRounded.FastForwardOutline,
                                     title = strings.skipSilenceTitle,
                                     subtitle = strings.skipSilenceSubtitle,
                                     checked = settings.skipSilence,

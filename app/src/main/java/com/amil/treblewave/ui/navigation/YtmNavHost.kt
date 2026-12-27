@@ -124,10 +124,13 @@ import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalAnimatedCoverArtEnabled
 import com.amil.treblewave.ui.components.LocalAnimatedCoverFetcher
 import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
+import com.amil.treblewave.ui.components.LocalArtistLogosEnabled
+import com.amil.treblewave.ui.components.LocalArtistMediaFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
 import com.amil.treblewave.ui.components.LocalFloatingChromeScrimController
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
+import com.amil.treblewave.ui.components.LocalLoopingArtistVideoEnabled
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -453,7 +456,7 @@ fun YtmNavHost(
                         artistId = track.artistId,
                         name = trimmed,
                         subtitle = null,
-                        thumbnailUrl = track.highResThumbnailUrl
+                        thumbnailUrl = null
                     )
                 )
                 return@launch
@@ -610,6 +613,90 @@ fun YtmNavHost(
                     )
                 )
             }
+
+            is IncomingAppAction.PlayFromSearch -> {
+                val queryText = action.query.trim()
+                if (queryText.isEmpty()) {
+                    val current = appContainer.playerConnection.uiState.value.currentTrack
+                    if (current != null) {
+                        if (!appContainer.playerConnection.uiState.value.isPlaying) {
+                            appContainer.playerConnection.togglePlayPause()
+                        }
+                        expandNowPlaying()
+                    } else {
+                        navigateToTab(Screen.SEARCH)
+                    }
+                } else {
+                    val focus = action.focus.orEmpty()
+                    val isArtistFocus = focus == android.provider.MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE
+                    val isAlbumFocus = focus == android.provider.MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE
+                    var startedPlayback = false
+
+                    if (isArtistFocus && !action.artist.isNullOrBlank()) {
+                        val artistMatch = appContainer.musicRepository.searchAll(
+                            query = action.artist,
+                            filter = SearchFilter.ARTISTS
+                        ).getOrNull()?.artists?.firstOrNull()
+                        if (artistMatch != null) {
+                            val songs = appContainer.musicRepository.fetchArtistPage(
+                                artistId = artistMatch.artistId,
+                                fallbackArtist = artistMatch
+                            ).getOrNull()?.topSongs.orEmpty()
+                            if (songs.isNotEmpty()) {
+                                appContainer.playerConnection.playTrack(songs.first(), songs)
+                                expandNowPlaying()
+                                startedPlayback = true
+                            }
+                        }
+                    } else if (isAlbumFocus && !action.album.isNullOrBlank()) {
+                        val albumQuery = listOfNotNull(action.artist, action.album).joinToString(" ")
+                        val albumMatch = appContainer.musicRepository.searchAll(
+                            query = albumQuery,
+                            filter = SearchFilter.ALBUMS
+                        ).getOrNull()?.albums?.firstOrNull()
+                        if (albumMatch != null) {
+                            val tracks = appContainer.musicRepository.fetchAlbumPage(
+                                albumId = albumMatch.playlistId,
+                                fallbackAlbum = albumMatch
+                            ).getOrNull()?.tracks.orEmpty()
+                            if (tracks.isNotEmpty()) {
+                                appContainer.playerConnection.playTrack(tracks.first(), tracks)
+                                expandNowPlaying()
+                                startedPlayback = true
+                            }
+                        }
+                    }
+
+                    if (!startedPlayback) {
+                        val songCandidates = appContainer.musicRepository.searchAll(
+                            query = queryText,
+                            filter = SearchFilter.SONGS
+                        ).getOrNull()?.tracks.orEmpty().ifEmpty {
+                            appContainer.musicRepository.searchAll(
+                                query = queryText,
+                                filter = SearchFilter.ALL
+                            ).getOrNull()?.tracks.orEmpty()
+                        }
+                        val targetTitle = action.title?.trim()?.lowercase()
+                        val targetArtist = action.artist?.trim()?.lowercase()
+                        val bestTrack = songCandidates.firstOrNull { candidate ->
+                            val titleMatch = targetTitle.isNullOrEmpty() ||
+                                candidate.title.lowercase().contains(targetTitle)
+                            val artistMatch = targetArtist.isNullOrEmpty() ||
+                                candidate.cleanArtist.lowercase().contains(targetArtist)
+                            titleMatch && artistMatch
+                        } ?: songCandidates.firstOrNull()
+
+                        if (bestTrack != null) {
+                            appContainer.playerConnection.playTrack(bestTrack, listOf(bestTrack))
+                            expandNowPlaying()
+                        } else {
+                            navigateToTab(Screen.SEARCH)
+                            searchViewModel.onSuggestionSelected(queryText)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -684,6 +771,9 @@ fun YtmNavHost(
             LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
             LocalAnimatedCoverArtEnabled provides userSettings.animatedCoverArtEnabled,
             LocalAnimatedCoverFetcher provides appContainer.animatedCoverFetcher,
+            LocalArtistLogosEnabled provides userSettings.artistLogosEnabled,
+            LocalLoopingArtistVideoEnabled provides userSettings.loopingArtistVideoEnabled,
+            LocalArtistMediaFetcher provides appContainer.artistMediaFetcher,
             LocalFloatingChromeScrimController provides floatingChromeScrimController,
             LocalArtistDiscographyFetcher provides { browseId, params, artistName ->
                 appContainer.musicRepository.fetchArtistDiscography(

@@ -3764,7 +3764,7 @@ class MusicRepository(
             return@runCatchingCancellable ArtistItem(
                 artistId = directArtistId,
                 name = primaryName,
-                thumbnailUrl = track.thumbnailUrl
+                thumbnailUrl = null
             )
         }
 

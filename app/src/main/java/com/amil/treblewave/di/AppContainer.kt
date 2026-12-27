@@ -9,6 +9,7 @@ import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.remote.AnimatedCoverFetcher
+import com.amil.treblewave.data.remote.ArtistMediaFetcher
 import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
@@ -103,6 +104,13 @@ class AppContainer(context: Context) {
         )
     }
 
+    val artistMediaFetcher: ArtistMediaFetcher by lazy {
+        ArtistMediaFetcher(
+            context = appContext,
+            okHttpClient = okHttpClient
+        )
+    }
+
     val offlineLyricsStore: OfflineLyricsStore by lazy {
         OfflineLyricsStore(appContext)
     }
@@ -192,10 +200,32 @@ class AppContainer(context: Context) {
 
     val listeningStatsRepository: ListeningStatsRepository by lazy {
         ListeningStatsRepository(
+            context = appContext,
             statsDao = database.listeningStatsDao(),
             artistDao = database.artistDao(),
             playerConnection = playerConnection,
-            okHttpClient = okHttpClient
+            okHttpClient = okHttpClient,
+            artistMediaFetcher = artistMediaFetcher,
+            youtubeArtistPhotoResolver = { artistName, artistId ->
+                val cleanId = artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.startsWith("UC") }
+                val fromPage = if (cleanId != null) {
+                    musicRepository.fetchArtistPage(artistId = cleanId).getOrNull()?.bannerUrl
+                } else {
+                    null
+                }
+                if (!fromPage.isNullOrBlank()) {
+                    fromPage
+                } else {
+                    val searchRes = musicRepository.searchAll(
+                        query = artistName,
+                        filter = com.amil.treblewave.domain.model.SearchFilter.ARTISTS
+                    ).getOrNull()?.artists.orEmpty()
+                    val matched = searchRes.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
+                        ?: searchRes.firstOrNull { it.name.contains(artistName, ignoreCase = true) || artistName.contains(it.name, ignoreCase = true) }
+                        ?: searchRes.firstOrNull()
+                    matched?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                }
+            }
         )
     }
 

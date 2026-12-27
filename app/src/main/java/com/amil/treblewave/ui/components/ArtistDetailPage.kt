@@ -1,10 +1,19 @@
 package com.amil.treblewave.ui.components
 
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.pager.HorizontalPager
@@ -26,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -64,13 +74,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -80,7 +95,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amil.treblewave.data.remote.ArtistMediaAssets
 import com.amil.treblewave.data.remote.InnerTubeParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.ArtistItem
 import com.amil.treblewave.domain.model.ArtistPage
@@ -167,7 +185,191 @@ fun ArtistDetailPage(
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+    val artworkLoader = LocalArtworkLoader.current
+    val artistLogosEnabled = LocalArtistLogosEnabled.current
+    val loopingArtistVideoEnabled = LocalLoopingArtistVideoEnabled.current
+    val artistMediaFetcher = LocalArtistMediaFetcher.current
     val pageBackdrop = rememberLiquidGlassBackdropState()
+
+    val artistIdKey = artistPage?.artistId.orEmpty()
+    val resolvedArtistName = artistPage?.name
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.equals("Artist", ignoreCase = true) }
+
+    // Fetch Apple Music official artist assets: transparent Artist Logo, looping motion video, & portrait
+    var artistMediaAssets by remember(artistIdKey, resolvedArtistName, artistMediaFetcher) {
+        mutableStateOf(
+            if (resolvedArtistName != null && artistMediaFetcher != null) {
+                artistMediaFetcher.getCached(resolvedArtistName)
+            } else {
+                null
+            }
+        )
+    }
+    var isFetchingArtistMedia by remember(artistIdKey, resolvedArtistName) {
+        mutableStateOf(resolvedArtistName != null && artistMediaAssets == null)
+    }
+    LaunchedEffect(artistIdKey, resolvedArtistName, artistMediaFetcher) {
+        if (resolvedArtistName == null || artistMediaFetcher == null) {
+            isFetchingArtistMedia = false
+            return@LaunchedEffect
+        }
+        val cached = artistMediaFetcher.getCached(resolvedArtistName)
+        if (cached != null) {
+            artistMediaAssets = cached
+            isFetchingArtistMedia = false
+            return@LaunchedEffect
+        }
+        isFetchingArtistMedia = true
+        artistMediaAssets = artistMediaFetcher.fetchArtistMedia(resolvedArtistName)
+        isFetchingArtistMedia = false
+    }
+
+    // Never fall back to a track's album cover for the artist hero banner
+    val effectiveBannerUrl = artistPage?.bannerUrl?.takeIf { it.isNotBlank() }
+        ?: artistMediaAssets?.portraitUrl?.takeIf { it.isNotBlank() }
+
+    val initialHeroCached = remember(artistIdKey, effectiveBannerUrl, artworkLoader) {
+        if (!effectiveBannerUrl.isNullOrBlank()) {
+            artworkLoader?.getMemoryCached(null, effectiveBannerUrl, 1080)
+        } else {
+            null
+        }
+    }
+    var heroBitmap by remember(artistIdKey) { mutableStateOf<Bitmap?>(initialHeroCached) }
+    var heroStartedFromCache by remember(artistIdKey) { mutableStateOf(initialHeroCached != null) }
+    var isHeroImageLoading by remember(artistIdKey, effectiveBannerUrl) {
+        mutableStateOf(!effectiveBannerUrl.isNullOrBlank() && heroBitmap == null)
+    }
+
+    LaunchedEffect(artistIdKey, effectiveBannerUrl, artworkLoader) {
+        if (artworkLoader == null || effectiveBannerUrl.isNullOrBlank()) {
+            isHeroImageLoading = false
+            return@LaunchedEffect
+        }
+        val cached = artworkLoader.getMemoryCached(null, effectiveBannerUrl, 1080)
+        if (cached != null && heroBitmap == null) {
+            heroBitmap = cached
+            heroStartedFromCache = true
+        }
+        val hasExact = artworkLoader.hasExactMemoryCached(null, effectiveBannerUrl, 1080)
+        if (heroBitmap != null && hasExact) {
+            isHeroImageLoading = false
+            return@LaunchedEffect
+        }
+        isHeroImageLoading = (heroBitmap == null)
+        var loaded = artworkLoader.loadBitmapForTrack(
+            videoId = null,
+            remoteUrl = effectiveBannerUrl,
+            size = 1080
+        )
+        if (loaded == null && heroBitmap == null) {
+            kotlinx.coroutines.delay(550L)
+            loaded = artworkLoader.loadBitmapForTrack(
+                videoId = null,
+                remoteUrl = effectiveBannerUrl,
+                size = 1080
+            )
+        }
+        if (loaded != null) {
+            heroBitmap = loaded
+        }
+        isHeroImageLoading = false
+    }
+
+    // Load transparent Artist Logo PNG when enabled and available
+    val logoUrl = if (artistLogosEnabled) artistMediaAssets?.logoUrl?.takeIf { it.isNotBlank() } else null
+    val initialLogoCached = remember(logoUrl, artworkLoader) {
+        artworkLoader?.getCachedTransparentPng(logoUrl)
+    }
+    var artistLogoBitmap by remember(artistIdKey, logoUrl) { mutableStateOf<Bitmap?>(initialLogoCached) }
+    var artistLogoNeedsWhiteTint by remember(artistIdKey, logoUrl) {
+        mutableStateOf(initialLogoCached?.let { isArtistLogoVeryDark(it) } ?: false)
+    }
+    LaunchedEffect(artistIdKey, logoUrl, artworkLoader) {
+        if (artworkLoader == null || logoUrl.isNullOrBlank()) {
+            artistLogoBitmap = null
+            artistLogoNeedsWhiteTint = false
+            return@LaunchedEffect
+        }
+        val cached = artworkLoader.getCachedTransparentPng(logoUrl)
+        val bmp = cached ?: artworkLoader.loadTransparentPng(logoUrl, maxSizePx = 1200)
+        if (bmp != null) {
+            val veryDark = withContext(Dispatchers.Default) { isArtistLogoVeryDark(bmp) }
+            artistLogoBitmap = bmp
+            artistLogoNeedsWhiteTint = veryDark
+        }
+    }
+
+    val loopingVideoUrl = if (loopingArtistVideoEnabled) {
+        artistMediaAssets?.preferredLoopingVideoUrl?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+
+    // Adaptive hero-matched background color (matching Album & Playlist detail pages)
+    var rawBackdropColor by remember(artistIdKey) {
+        mutableStateOf(
+            extractCollectionBackdropColor(
+                bitmap = initialHeroCached,
+                editorialBgHex = artistMediaAssets?.accentHex
+            )
+        )
+    }
+    LaunchedEffect(artistIdKey, heroBitmap, artistMediaAssets?.accentHex, loopingVideoUrl) {
+        val hexForVideo = if (!loopingVideoUrl.isNullOrBlank()) artistMediaAssets?.accentHex else null
+        val computed = withContext(Dispatchers.Default) {
+            extractCollectionBackdropColor(
+                bitmap = if (hexForVideo == null) heroBitmap else null,
+                editorialBgHex = hexForVideo ?: if (heroBitmap == null) artistMediaAssets?.accentHex else null
+            )
+        }
+        rawBackdropColor = computed
+    }
+    val animatedBackdropColor by animateColorAsState(
+        targetValue = if (heroBitmap != null || !artistMediaAssets?.accentHex.isNullOrBlank()) {
+            rawBackdropColor
+        } else {
+            Color(0xFF121216)
+        },
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
+        label = "artist_backdrop_color"
+    )
+    val pageTopColor = animatedBackdropColor
+    val pageMidColor = lerp(animatedBackdropColor, Color(0xFF0A0A0C), 0.34f)
+    val pageBottomColor = lerp(animatedBackdropColor, Color(0xFF060608), 0.56f)
+    val pageBackdropBrush = remember(pageTopColor, pageMidColor, pageBottomColor) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to pageTopColor,
+                0.52f to pageTopColor,
+                0.78f to pageMidColor,
+                1.0f to pageBottomColor
+            )
+        )
+    }
+    val bottomScrimController = LocalFloatingChromeScrimController.current
+    LaunchedEffect(bottomScrimController, pageBottomColor) {
+        bottomScrimController?.color = pageBottomColor
+    }
+    DisposableEffect(bottomScrimController) {
+        onDispose {
+            bottomScrimController?.color = Color.Black
+        }
+    }
+    val readablePageColorScheme = remember(cs, pageTopColor) {
+        cs.copy(
+            background = pageTopColor,
+            surface = pageTopColor,
+            surfaceContainer = Color.White.copy(alpha = 0.08f),
+            surfaceContainerHigh = Color.White.copy(alpha = 0.12f),
+            onBackground = Color.White,
+            onSurface = Color.White,
+            onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+            outlineVariant = Color.White.copy(alpha = 0.16f)
+        )
+    }
+
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialScrollIndex,
         initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -219,21 +421,13 @@ fun ArtistDetailPage(
         }
     }
 
+    MaterialTheme(colorScheme = readablePageColorScheme) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(cs.background)
+            .background(pageBackdropBrush)
     ) {
         when {
-            isLoading && artistPage == null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = cs.primary)
-                }
-            }
-
             errorMessage != null && artistPage == null -> {
                 Box(
                     modifier = Modifier
@@ -264,19 +458,22 @@ fun ArtistDetailPage(
                 }
             }
 
-            artistPage != null -> {
-                val topSongs = artistPage.topSongs
-                val albums = artistPage.albums
-                val singlesAndEps = artistPage.singlesAndEps
-                val featuredOn = artistPage.featuredOn
-                val bannerUrl = artistPage.bannerUrl
-                    ?: topSongs.firstOrNull()?.thumbnailUrl
-                val formattedSubscribers = remember(artistPage.subscriberCountText) {
-                    InnerTubeParser.formatSubscriberCount(artistPage.subscriberCountText)
+            else -> {
+                val topSongs = artistPage?.topSongs.orEmpty()
+                val albums = artistPage?.albums.orEmpty()
+                val singlesAndEps = artistPage?.singlesAndEps.orEmpty()
+                val featuredOn = artistPage?.featuredOn.orEmpty()
+                val formattedSubscribers = remember(artistPage?.subscriberCountText) {
+                    artistPage?.subscriberCountText?.let { InnerTubeParser.formatSubscriberCount(it) }
                 }
-                val monthlyListenersText = artistPage.monthlyListenersText
+                val monthlyListenersText = artistPage?.monthlyListenersText
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
+                val showFallbackPersonIcon = !isLoading &&
+                    !isHeroImageLoading &&
+                    !isFetchingArtistMedia &&
+                    heroBitmap == null &&
+                    loopingVideoUrl.isNullOrBlank()
 
                 val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
                 LazyColumn(
@@ -288,29 +485,76 @@ fun ArtistDetailPage(
                 ) {
                     item(key = "artist_banner_header", contentType = "header") {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            // Full-bleed edge-to-edge artist hero banner behind status bar
+                            // Full-bleed edge-to-edge fixed-height artist hero banner (zero flash & zero layout shift)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(344.dp)
-                                    .background(cs.surfaceContainerHigh)
+                                    .height(404.dp)
+                                    .background(pageTopColor)
                             ) {
-                                ArtworkImage(
-                                    videoId = null,
-                                    thumbnailUrl = bannerUrl,
-                                    contentDescription = artistPage.name,
-                                    cornerRadius = 0.dp,
-                                    targetSizePx = 1080,
-                                    placeholderIcon = MaterialSymbolsRounded.Person,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .sharedArtworkElement(
-                                            key = sharedArtworkKey,
-                                            animatedVisibilityScope = animatedVisibilityScope
-                                        )
+                                // Smooth dark gradient shimmer while loading — never flashes track cover or Person icon
+                                val heroAlpha by animateFloatAsState(
+                                    targetValue = if (heroBitmap != null) 1f else 0f,
+                                    animationSpec = tween(
+                                        durationMillis = if (heroStartedFromCache || reducedMotion) 0 else 320
+                                    ),
+                                    label = "artist_hero_crossfade"
                                 )
+                                if (heroAlpha < 0.99f && !showFallbackPersonIcon) {
+                                    ArtistHeroShimmerPlaceholder(
+                                        baseColor = pageTopColor,
+                                        reducedMotion = reducedMotion,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
 
-                                // Top status-bar scrim for legibility over bright artist banners
+                                // Real artist photo with direct 0 -> 1 crossfade over dark shimmer
+                                val loadedHero = heroBitmap
+                                if (loadedHero != null) {
+                                    val heroImageBitmap = remember(loadedHero) { loadedHero.asImageBitmap() }
+                                    Image(
+                                        bitmap = heroImageBitmap,
+                                        contentDescription = artistPage?.name,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = BiasAlignment(0f, -0.22f),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = heroAlpha }
+                                            .sharedArtworkElement(
+                                                key = sharedArtworkKey,
+                                                animatedVisibilityScope = animatedVisibilityScope
+                                            )
+                                    )
+                                }
+
+                                // Fallback Person icon ONLY if artist truly has no photo URL or request failed
+                                if (showFallbackPersonIcon) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color(0xFF1A1A20)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Person,
+                                            contentDescription = artistPage?.name,
+                                            tint = Color.White.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(64.dp)
+                                        )
+                                    }
+                                }
+
+                                // Looping official Apple Music artist video (smoothly fades in on first rendered frame)
+                                if (!loopingVideoUrl.isNullOrBlank()) {
+                                    AnimatedCoverVideo(
+                                        hlsUrl = loopingVideoUrl,
+                                        isPlaying = true,
+                                        trackKey = "artist_vid_${artistIdKey}_$loopingVideoUrl",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
+                                // Top status-bar scrim for legibility over bright artist banners/videos
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -328,7 +572,7 @@ fun ArtistDetailPage(
                                         )
                                 )
 
-                                // Smooth multi-stop ease-out bottom dissolve seamlessly into cs.background
+                                // Smooth multi-stop ease-out bottom dissolve seamlessly into pageTopColor (zero seam)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -337,37 +581,69 @@ fun ArtistDetailPage(
                                                 colorStops = arrayOf(
                                                     0.0f to Color.Transparent,
                                                     0.42f to Color.Transparent,
-                                                    0.58f to cs.background.copy(alpha = 0.18f),
-                                                    0.72f to cs.background.copy(alpha = 0.48f),
-                                                    0.84f to cs.background.copy(alpha = 0.80f),
-                                                    0.94f to cs.background.copy(alpha = 0.96f),
-                                                    1.0f to cs.background
+                                                    0.58f to pageTopColor.copy(alpha = 0.20f),
+                                                    0.72f to pageTopColor.copy(alpha = 0.52f),
+                                                    0.84f to pageTopColor.copy(alpha = 0.84f),
+                                                    0.94f to pageTopColor.copy(alpha = 0.97f),
+                                                    1.0f to pageTopColor
                                                 )
                                             )
                                         )
                                 )
 
-                                Text(
-                                    text = artistPage.name,
-                                    style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = 34.sp,
-                                        lineHeight = 38.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = cs.onBackground,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                // Centered official Artist Logo (when enabled & available) or bold Artist Name text
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .align(Alignment.BottomCenter)
-                                        .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
-                                )
+                                        .padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
+                                    val displayLogo = if (artistLogosEnabled) artistLogoBitmap else null
+                                    Crossfade(
+                                        targetState = displayLogo,
+                                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 260),
+                                        label = "artist_logo_title_crossfade"
+                                    ) { logoBmp ->
+                                        if (logoBmp != null) {
+                                            val logoImage = remember(logoBmp) { logoBmp.asImageBitmap() }
+                                            Image(
+                                                bitmap = logoImage,
+                                                contentDescription = artistPage?.name,
+                                                contentScale = ContentScale.Fit,
+                                                colorFilter = if (artistLogoNeedsWhiteTint) {
+                                                    ColorFilter.tint(Color.White)
+                                                } else {
+                                                    null
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.78f)
+                                                    .heightIn(min = 38.dp, max = 78.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = artistPage?.name.orEmpty(),
+                                                style = MaterialTheme.typography.displaySmall.copy(
+                                                    fontSize = 34.sp,
+                                                    lineHeight = 38.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = Color.White,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
-                            if (topSongs.isNotEmpty() || onToggleSubscribe != null) {
+                            // Always reserve the fixed-height Action Row during loading so title & buttons NEVER shift
+                            if (isLoading || topSongs.isNotEmpty() || onToggleSubscribe != null) {
                                 Spacer(modifier = Modifier.height(16.dp))
 
+                                val hasPlayableSongs = topSongs.isNotEmpty()
                                 // Centered Action Row: (Shuffle)  [ Play ]  (Subscribe)
                                 Row(
                                     modifier = Modifier
@@ -376,9 +652,10 @@ fun ArtistDetailPage(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (topSongs.isNotEmpty()) {
+                                    if (hasPlayableSongs || isLoading) {
                                         LiquidGlassCircleButton(
                                             onClick = {
+                                                if (!hasPlayableSongs) return@LiquidGlassCircleButton
                                                 if (onShuffleTopSongs != null) {
                                                     onShuffleTopSongs(topSongs)
                                                 } else {
@@ -386,7 +663,7 @@ fun ArtistDetailPage(
                                                 }
                                             },
                                             size = 48.dp,
-                                            contentColor = Color.White
+                                            contentColor = Color.White.copy(alpha = if (hasPlayableSongs) 1f else 0.45f)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.Shuffle,
@@ -397,12 +674,17 @@ fun ArtistDetailPage(
 
                                         val playInteraction = remember { MutableInteractionSource() }
                                         Button(
-                                            onClick = { onPlayTopSongs(topSongs) },
+                                            onClick = {
+                                                if (hasPlayableSongs) onPlayTopSongs(topSongs)
+                                            },
+                                            enabled = hasPlayableSongs,
                                             interactionSource = playInteraction,
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = Color.White,
-                                                contentColor = Color(0xFF0E0E10)
+                                                contentColor = Color(0xFF0E0E10),
+                                                disabledContainerColor = Color.White.copy(alpha = 0.55f),
+                                                disabledContentColor = Color(0xFF0E0E10).copy(alpha = 0.55f)
                                             ),
                                             contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
                                             modifier = Modifier
@@ -542,8 +824,8 @@ fun ArtistDetailPage(
                                     val req = FullDiscographyRequest(
                                         title = strings.tabAlbums,
                                         initialItems = albums,
-                                        browseId = artistPage.albumsBrowseId,
-                                        params = artistPage.albumsParams
+                                        browseId = artistPage?.albumsBrowseId,
+                                        params = artistPage?.albumsParams
                                     )
                                     if (onOpenFullDiscography != null) {
                                         onOpenFullDiscography(req)
@@ -565,8 +847,8 @@ fun ArtistDetailPage(
                                     val req = FullDiscographyRequest(
                                         title = strings.artistSingles,
                                         initialItems = singlesAndEps,
-                                        browseId = artistPage.singlesBrowseId,
-                                        params = artistPage.singlesParams
+                                        browseId = artistPage?.singlesBrowseId,
+                                        params = artistPage?.singlesParams
                                     )
                                     if (onOpenFullDiscography != null) {
                                         onOpenFullDiscography(req)
@@ -588,8 +870,8 @@ fun ArtistDetailPage(
                                     val req = FullDiscographyRequest(
                                         title = strings.artistFeaturedOn,
                                         initialItems = featuredOn,
-                                        browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage.artistId}",
-                                        params = artistPage.name
+                                        browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage?.artistId.orEmpty()}",
+                                        params = artistPage?.name
                                     )
                                     if (onOpenFullDiscography != null) {
                                         onOpenFullDiscography(req)
@@ -601,17 +883,18 @@ fun ArtistDetailPage(
                         }
                     }
 
-                    if (artistPage.similarArtists.isNotEmpty()) {
+                    val similarArtists = artistPage?.similarArtists.orEmpty()
+                    if (similarArtists.isNotEmpty()) {
                         item(key = "artist_fans_also_like_section", contentType = "carousel") {
                             SimilarArtistsCarouselSection(
                                 title = strings.artistFansAlsoLike,
-                                artists = artistPage.similarArtists,
+                                artists = similarArtists,
                                 onArtistClick = { similar -> onArtistClick?.invoke(similar) }
                             )
                         }
                     }
 
-                    val bioText = artistPage.description?.trim()?.takeIf { it.isNotEmpty() }
+                    val bioText = artistPage?.description?.trim()?.takeIf { it.isNotEmpty() }
                     if (bioText != null || monthlyListenersText != null || formattedSubscribers != null) {
                         item(key = "artist_about_section", contentType = "about") {
                             ArtistAboutSection(
@@ -662,7 +945,7 @@ fun ArtistDetailPage(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
             isDark = isDarkTheme,
-            solidBackgroundColor = cs.background,
+            solidBackgroundColor = pageTopColor,
             solidFallbackColor = Color.Transparent,
             extraFadeHeight = 28.dp,
             blurRadius = 28.dp,
@@ -847,6 +1130,82 @@ fun ArtistDetailPage(
             )
         }
     }
+    }
+}
+
+@Composable
+private fun ArtistHeroShimmerPlaceholder(
+    baseColor: Color,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val highlight = lerp(baseColor, Color.White, 0.08f)
+    val deepBase = lerp(baseColor, Color(0xFF0A0A0E), 0.35f)
+    if (reducedMotion) {
+        Box(
+            modifier = modifier.background(
+                Brush.verticalGradient(listOf(highlight, deepBase))
+            )
+        )
+        return
+    }
+    val infiniteTransition = rememberInfiniteTransition(label = "artist_hero_shimmer")
+    val shift by infiniteTransition.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "artist_shimmer_shift"
+    )
+    Box(
+        modifier = modifier.background(
+            Brush.linearGradient(
+                colorStops = arrayOf(
+                    0.0f to deepBase,
+                    0.35f to deepBase,
+                    0.50f to highlight,
+                    0.65f to deepBase,
+                    1.0f to deepBase
+                ),
+                start = Offset(shift * 900f - 450f, 0f),
+                end = Offset(shift * 900f + 450f, 900f)
+            )
+        )
+    )
+}
+
+/**
+ * Samples opaque pixels of a transparent artist logo PNG to determine if the wordmark uses
+ * very dark ink (< 0.16 average luminance) that would blend into a dark hero dissolve scrim.
+ */
+private fun isArtistLogoVeryDark(bitmap: Bitmap): Boolean {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return false
+    val stepX = (w / 24).coerceAtLeast(1)
+    val stepY = (h / 12).coerceAtLeast(1)
+    var lumSum = 0.0
+    var opaqueCount = 0
+    var y = 0
+    while (y < h) {
+        var x = 0
+        while (x < w) {
+            val argb = bitmap.getPixel(x, y)
+            val alpha = (argb ushr 24) and 0xFF
+            if (alpha > 80) {
+                val r = ((argb shr 16) and 0xFF) / 255.0
+                val g = ((argb shr 8) and 0xFF) / 255.0
+                val b = (argb and 0xFF) / 255.0
+                lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                opaqueCount++
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    return opaqueCount > 8 && (lumSum / opaqueCount.toDouble()) < 0.16
 }
 
 private val LEADING_STAT_COUNT_REGEX = Regex("""^\s*([0-9][0-9.,]*\s*[KMBkmb]?\+?)""")

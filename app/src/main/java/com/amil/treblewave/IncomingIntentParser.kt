@@ -1,9 +1,11 @@
 package com.amil.treblewave
 
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.domain.model.Track
@@ -17,6 +19,13 @@ sealed interface IncomingAppAction {
     data class PlayYouTubeTrack(val videoId: String, val playlistId: String? = null) : IncomingAppAction
     data class OpenCollection(val collectionId: String, val isAlbum: Boolean) : IncomingAppAction
     data class OpenArtist(val artistId: String) : IncomingAppAction
+    data class PlayFromSearch(
+        val query: String,
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
+        val focus: String? = null
+    ) : IncomingAppAction
 }
 
 object IncomingIntentParser {
@@ -50,6 +59,25 @@ object IncomingIntentParser {
                     val parsedUri = runCatching { Uri.parse(matchedUrl) }.getOrNull() ?: return null
                     return parseYouTubeUri(parsedUri)
                 }
+            }
+
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH,
+            "android.media.action.MEDIA_PLAY_FROM_SEARCH" -> {
+                val rawQuery = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+                val title = intent.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+                val artist = intent.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }
+                val album = intent.getStringExtra(MediaStore.EXTRA_MEDIA_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }
+                val focus = intent.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS)?.trim()?.takeIf { it.isNotEmpty() }
+                val effectiveQuery = rawQuery.ifEmpty {
+                    listOfNotNull(artist, title ?: album).joinToString(" ").trim()
+                }
+                return IncomingAppAction.PlayFromSearch(
+                    query = effectiveQuery,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    focus = focus
+                )
             }
         }
         return null

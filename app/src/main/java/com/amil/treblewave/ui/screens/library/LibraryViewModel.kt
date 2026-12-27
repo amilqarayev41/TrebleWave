@@ -68,8 +68,7 @@ data class LibraryUiState(
     val selectedTab: LibraryTab? = null,
     val selectedDownloadsSubView: DownloadsSubView? = null,
     val selectedLocalFilesSubView: LocalFilesSubView? = null,
-    val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
-    val isSortAscending: Boolean = false,
+    val tabSortOrders: Map<String, Pair<LibrarySortOrder, Boolean>> = emptyMap(),
     val tabGridViews: Map<String, Boolean> = emptyMap(),
     val isLibrarySearchOpen: Boolean = false,
     val librarySearchQuery: String = "",
@@ -90,6 +89,12 @@ data class LibraryUiState(
 
     val isGridView: Boolean
         get() = tabGridViews[activeGridTabKey] ?: true
+
+    val selectedSortOrder: LibrarySortOrder
+        get() = tabSortOrders[activeGridTabKey]?.first ?: LibrarySortOrder.RECENTLY_ADDED
+
+    val isSortAscending: Boolean
+        get() = tabSortOrders[activeGridTabKey]?.second ?: false
 }
 
 class LibraryViewModel(
@@ -101,8 +106,23 @@ class LibraryViewModel(
     private val appPreferences: AppPreferences
 ) : ViewModel() {
 
+    private fun loadSavedSortForTab(tabKey: String): Pair<LibrarySortOrder, Boolean> {
+        val savedName = appPreferences.getLibraryTabSortOrderName(tabKey)
+        val order = LibrarySortOrder.entries.firstOrNull { it.name == savedName }
+            ?: LibrarySortOrder.RECENTLY_ADDED
+        val defaultAsc = order == LibrarySortOrder.NAME_ASC
+        val asc = appPreferences.isLibraryTabSortAscending(tabKey, defaultAsc)
+        return order to asc
+    }
+
     private val _uiState = MutableStateFlow(
         LibraryUiState(
+            tabSortOrders = buildMap {
+                put("ALL", loadSavedSortForTab("ALL"))
+                LibraryTab.entries.forEach { tab ->
+                    put(tab.name, loadSavedSortForTab(tab.name))
+                }
+            },
             tabGridViews = buildMap {
                 put("ALL", appPreferences.isLibraryTabGridView("ALL", defaultGrid = true))
                 LibraryTab.entries.forEach { tab ->
@@ -274,27 +294,23 @@ class LibraryViewModel(
             LibrarySortOrder.LAST_LISTENED,
             LibrarySortOrder.MOST_TRACKS -> false
         }
-        _uiState.update {
-            it.copy(
-                selectedSortOrder = order,
-                isSortAscending = defaultAscending
-            )
+        _uiState.update { state ->
+            val tabKey = state.activeGridTabKey
+            appPreferences.setLibraryTabSort(tabKey, order.name, defaultAscending)
+            state.copy(tabSortOrders = state.tabSortOrders + (tabKey to (order to defaultAscending)))
         }
     }
 
     fun toggleSortDirection() {
         _uiState.update { state ->
-            when (state.selectedSortOrder) {
-                LibrarySortOrder.NAME_ASC -> state.copy(
-                    selectedSortOrder = LibrarySortOrder.NAME_DESC,
-                    isSortAscending = false
-                )
-                LibrarySortOrder.NAME_DESC -> state.copy(
-                    selectedSortOrder = LibrarySortOrder.NAME_ASC,
-                    isSortAscending = true
-                )
-                else -> state.copy(isSortAscending = !state.isSortAscending)
+            val tabKey = state.activeGridTabKey
+            val (nextOrder, nextAsc) = when (state.selectedSortOrder) {
+                LibrarySortOrder.NAME_ASC -> LibrarySortOrder.NAME_DESC to false
+                LibrarySortOrder.NAME_DESC -> LibrarySortOrder.NAME_ASC to true
+                else -> state.selectedSortOrder to !state.isSortAscending
             }
+            appPreferences.setLibraryTabSort(tabKey, nextOrder.name, nextAsc)
+            state.copy(tabSortOrders = state.tabSortOrders + (tabKey to (nextOrder to nextAsc)))
         }
     }
 

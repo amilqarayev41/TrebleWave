@@ -881,6 +881,73 @@ class ArtworkLoader(
     }
 
     /**
+     * Synchronously returns an already-decoded transparent PNG from the in-memory LRU cache.
+     */
+    fun getCachedTransparentPng(url: String?): Bitmap? {
+        val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return memoryCache.get("png:$cleanUrl")
+    }
+
+    /**
+     * Fetches and decodes a transparent PNG (e.g. official Apple Music Artist Logo wordmarks)
+     * preserving full ARGB_8888 alpha transparency and original aspect ratio — never re-encoding
+     * to JPEG and never running letterbox cropping.
+     */
+    suspend fun loadTransparentPng(url: String?, maxSizePx: Int = 1200): Bitmap? {
+        val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val memKey = "png:$cleanUrl"
+        memoryCache.get(memKey)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            memoryCache.get(memKey)?.let { return@withContext it }
+            val diskFile = File(diskCacheDir, "${sha256Hex(memKey)}.png")
+
+            fun decodePreservingAlpha(bytes: ByteArray): Bitmap? = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxSizePx)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }.getOrNull()
+
+            if (diskFile.exists() && diskFile.length() > 0L) {
+                val diskBytes = runCatching { diskFile.readBytes() }.getOrNull()
+                if (diskBytes != null && diskBytes.isNotEmpty()) {
+                    decodePreservingAlpha(diskBytes)?.let { bmp ->
+                        memoryCache.put(memKey, bmp)
+                        return@withContext bmp
+                    }
+                }
+            }
+
+            val bytes = networkSemaphore.withPermit {
+                runCatching {
+                    val req = Request.Builder().url(cleanUrl).build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        resp.body?.bytes()?.takeIf { it.isNotEmpty() }
+                    }
+                }.getOrNull()
+            } ?: return@withContext null
+
+            val decoded = decodePreservingAlpha(bytes) ?: return@withContext null
+            memoryCache.put(memKey, decoded)
+            runCatching {
+                val tmp = File(diskCacheDir, "${diskFile.name}.tmp")
+                FileOutputStream(tmp).use { it.write(bytes) }
+                if (!tmp.renameTo(diskFile)) {
+                    tmp.copyTo(diskFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+            decoded
+        }
+    }
+
+    /**
      * Crops top and bottom black letterbox bars from 4:3 YouTube video thumbnails (`hqdefault.jpg`)
      * to a clean 16:9 frame so both 1:1 center-cropped song cards and 16:9 video cards render
      * edge-to-edge without black bars.
