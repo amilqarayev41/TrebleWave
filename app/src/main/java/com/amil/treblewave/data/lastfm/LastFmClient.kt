@@ -536,7 +536,7 @@ class LastFmClient(
 
     companion object {
         private const val API_BASE_URL = "https://ws.audioscrobbler.com/2.0/"
-        private const val USER_AGENT = "TrebleWave/1.1.8 (Android)"
+        private const val USER_AGENT = "TrebleWave/1.2.0 (Android)"
         const val API_CREATE_URL = "https://www.last.fm/api/account/create"
     }
 }
