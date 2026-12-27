@@ -671,11 +671,12 @@ fun YtmNavHost(
                         val songCandidates = appContainer.musicRepository.searchAll(
                             query = queryText,
                             filter = SearchFilter.SONGS
-                        ).getOrNull()?.tracks.orEmpty().ifEmpty {
-                            appContainer.musicRepository.searchAll(
+                        ).getOrNull()?.songs.orEmpty().ifEmpty {
+                            val allRes = appContainer.musicRepository.searchAll(
                                 query = queryText,
                                 filter = SearchFilter.ALL
-                            ).getOrNull()?.tracks.orEmpty()
+                            ).getOrNull()
+                            allRes?.songs.orEmpty().ifEmpty { allRes?.videos.orEmpty() }
                         }
                         val targetTitle = action.title?.trim()?.lowercase()
                         val targetArtist = action.artist?.trim()?.lowercase()
