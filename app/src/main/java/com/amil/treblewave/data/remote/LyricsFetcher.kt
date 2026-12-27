@@ -135,7 +135,7 @@ class LyricsFetcher(
         TrackLyrics(videoId = track.videoId)
     }
 
-    private fun fetchFromProvider(
+    private suspend fun fetchFromProvider(
         provider: LyricsProvider,
         track: Track,
         cleanTitle: String,

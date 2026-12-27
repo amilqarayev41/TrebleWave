@@ -727,7 +727,11 @@ class MusicRepository(
                                 params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS,
                                 includeAuth = false
                             )
-                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                            val parsed = InnerTubeParser.parseSearchResults(
+                                root,
+                                filterHint = SearchFilter.COMMUNITY_PLAYLISTS
+                            )
+                            (parsed.playlists + parsed.featuredPlaylists).distinctBy { it.playlistId }
                         }.getOrDefault(emptyList())
                     }
                 } else {

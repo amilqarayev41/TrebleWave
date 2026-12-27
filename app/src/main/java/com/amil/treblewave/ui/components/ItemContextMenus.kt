@@ -457,7 +457,7 @@ fun EditPlaylistDetailsDialog(
         }
     }
 
-    val editStrings = LocalAppStrings.current
+    val editStrings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     OpaqueModalDialog(
         title = editStrings.actionEditPlaylist,
         onDismissRequest = onDismiss,
