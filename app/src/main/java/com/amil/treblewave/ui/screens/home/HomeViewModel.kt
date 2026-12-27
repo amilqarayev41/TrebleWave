@@ -7,6 +7,7 @@ import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
+import com.amil.treblewave.data.repository.RankedStatItem
 import com.amil.treblewave.data.repository.TrackDownloadProgress
 import com.amil.treblewave.domain.model.AlbumPage
 import com.amil.treblewave.domain.model.ArtistItem
@@ -165,7 +166,10 @@ class HomeViewModel(
                     errorMessage = null
                 )
             }
-            val result = musicRepository.fetchHomeFeed(selectedMood = requestedMood)
+            val result = musicRepository.fetchHomeFeed(
+                selectedMood = requestedMood,
+                forceRefresh = isPullRefresh
+            )
             result.fold(
                 onSuccess = { homeFeed ->
                     warmFeedCovers(homeFeed, fetchMissingFromNetwork = true)
@@ -556,6 +560,106 @@ class HomeViewModel(
 
     fun startRadio(track: Track) {
         playerConnection.startRadio(track)
+    }
+
+    fun playListeningStatsSong(
+        clicked: RankedStatItem,
+        topSongs: List<RankedStatItem>
+    ) {
+        viewModelScope.launch {
+            val resolvedQueue = topSongs.map { item ->
+                musicRepository.getTrackById(item.id) ?: Track(
+                    videoId = item.id,
+                    title = item.title,
+                    artist = item.subtitle.orEmpty().ifBlank { "Unknown Artist" },
+                    album = item.album,
+                    albumId = item.albumId,
+                    artistId = item.artistId,
+                    thumbnailUrl = item.thumbnailUrl
+                )
+            }
+            val targetTrack = resolvedQueue.firstOrNull { it.videoId == clicked.id }
+                ?: resolvedQueue.firstOrNull()
+                ?: return@launch
+            playerConnection.playTrack(
+                track = targetTrack,
+                queue = resolvedQueue,
+                preserveShuffle = false
+            )
+        }
+    }
+
+    fun openListeningStatsAlbum(item: RankedStatItem) {
+        val directId = item.albumId?.trim()?.takeIf { it.isNotEmpty() }
+        if (directId != null) {
+            openAlbumOrPlaylist(
+                Playlist(
+                    playlistId = directId,
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    thumbnailUrl = item.thumbnailUrl,
+                    isAlbum = true
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            val query = listOfNotNull(item.title, item.subtitle)
+                .joinToString(" ")
+                .trim()
+            val results = musicRepository.searchAll(
+                query = query,
+                filter = com.amil.treblewave.domain.model.SearchFilter.ALBUMS
+            ).getOrNull()?.albums.orEmpty()
+            val matched = results.firstOrNull { candidate ->
+                candidate.title.equals(item.title, ignoreCase = true)
+            } ?: results.firstOrNull()
+            if (matched != null) {
+                openAlbumOrPlaylist(matched)
+            } else {
+                val sampleTrack = item.sampleVideoId?.let { musicRepository.getTrackById(it) }
+                if (sampleTrack != null) {
+                    val resolvedId = sampleTrack.albumId?.takeIf { it.isNotBlank() }
+                    if (resolvedId != null) {
+                        openAlbumOrPlaylist(
+                            Playlist(
+                                playlistId = resolvedId,
+                                title = item.title,
+                                subtitle = item.subtitle,
+                                thumbnailUrl = item.thumbnailUrl,
+                                isAlbum = true
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openListeningStatsArtist(item: RankedStatItem) {
+        val directId = item.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotEmpty() }
+        if (directId != null) {
+            openArtist(
+                ArtistItem(
+                    artistId = directId,
+                    name = item.title,
+                    thumbnailUrl = item.thumbnailUrl
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            val results = musicRepository.searchAll(
+                query = item.title.trim(),
+                filter = com.amil.treblewave.domain.model.SearchFilter.ARTISTS
+            ).getOrNull()?.artists.orEmpty()
+            val matched = results.firstOrNull { candidate ->
+                candidate.name.equals(item.title, ignoreCase = true)
+            } ?: results.firstOrNull()
+            if (matched != null) {
+                openArtist(matched)
+            }
+        }
     }
 
     fun toggleSubscribeArtist(artist: ArtistItem) {

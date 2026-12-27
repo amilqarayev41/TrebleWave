@@ -711,7 +711,7 @@ private fun TrackOptionsDropdownItems(
     if (onShowSongInfo != null) {
         TrackDropdownRow(
             icon = MaterialSymbolsRounded.Info,
-            label = "Song info",
+            label = strings.songInfoTitle,
             tint = dropdownItemColor,
             onClick = onShowSongInfo
         )

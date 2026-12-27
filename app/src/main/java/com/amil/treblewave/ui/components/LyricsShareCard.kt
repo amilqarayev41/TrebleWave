@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.amil.treblewave.R
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
@@ -634,8 +635,9 @@ internal fun SongSharePreviewOverlay(
                     onClick = onDismiss
                 )
 
+                val shareSongStrings = LocalAppStrings.current
                 Text(
-                    text = "Share song",
+                    text = shareSongStrings.shareSongTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
@@ -681,6 +683,7 @@ internal fun SongSharePreviewOverlay(
                 )
             }
 
+            val shareActStrings = LocalAppStrings.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -690,7 +693,7 @@ internal fun SongSharePreviewOverlay(
             ) {
                 if (isInstagramAvailable) {
                     SharePrimaryPillButton(
-                        label = "Stories",
+                        label = shareActStrings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
@@ -706,7 +709,7 @@ internal fun SongSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = "Share",
+                        label = shareActStrings.menuShare,
                         icon = MaterialSymbolsRounded.Share,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
@@ -716,7 +719,7 @@ internal fun SongSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = if (savedSuccess) "Saved" else "Save",
+                        label = if (savedSuccess) shareActStrings.actionSaved else shareActStrings.actionSave,
                         icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
@@ -726,7 +729,7 @@ internal fun SongSharePreviewOverlay(
                     )
                 } else {
                     SharePrimaryPillButton(
-                        label = "Share",
+                        label = shareActStrings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
@@ -742,7 +745,7 @@ internal fun SongSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = if (savedSuccess) "Saved" else "Save",
+                        label = if (savedSuccess) shareActStrings.actionSaved else shareActStrings.actionSave,
                         icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
@@ -822,6 +825,7 @@ internal fun LyricsSelectionActionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val selStrings = LocalAppStrings.current
             // Cancel action
             Surface(
                 onClick = onCancel,
@@ -830,7 +834,7 @@ internal fun LyricsSelectionActionBar(
                 contentColor = Color.White.copy(alpha = 0.92f)
             ) {
                 Text(
-                    text = "Cancel",
+                    text = selStrings.actionCancel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -839,11 +843,7 @@ internal fun LyricsSelectionActionBar(
 
             // Live counter / 5-line limit indicator
             Text(
-                text = if (showLimitWarning) {
-                    "Max $MAX_LYRICS_SHARE_LINES lines"
-                } else {
-                    "$selectedCount / $MAX_LYRICS_SHARE_LINES selected"
-                },
+                text = "$selectedCount / $MAX_LYRICS_SHARE_LINES ${selStrings.lyricsSelectedSuffix}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = counterColor,
@@ -868,7 +868,7 @@ internal fun LyricsSelectionActionBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Next",
+                        text = selStrings.actionNext,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -1048,8 +1048,9 @@ internal fun LyricsSharePreviewOverlay(
                     onClick = onBackToSelection
                 )
 
+                val shareLyricsStrings = LocalAppStrings.current
                 Text(
-                    text = "Share lyrics",
+                    text = shareLyricsStrings.shareLyricsTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
@@ -1094,6 +1095,7 @@ internal fun LyricsSharePreviewOverlay(
             }
 
             // Bottom action row: Instagram Stories (when installed), Share, and Save
+            val shareActStrings = LocalAppStrings.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1103,7 +1105,7 @@ internal fun LyricsSharePreviewOverlay(
             ) {
                 if (isInstagramAvailable) {
                     SharePrimaryPillButton(
-                        label = "Stories",
+                        label = shareActStrings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
@@ -1119,7 +1121,7 @@ internal fun LyricsSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = "Share",
+                        label = shareActStrings.menuShare,
                         icon = MaterialSymbolsRounded.Share,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
@@ -1129,7 +1131,7 @@ internal fun LyricsSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = if (savedSuccess) "Saved" else "Save",
+                        label = if (savedSuccess) shareActStrings.actionSaved else shareActStrings.actionSave,
                         icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
@@ -1139,7 +1141,7 @@ internal fun LyricsSharePreviewOverlay(
                     )
                 } else {
                     SharePrimaryPillButton(
-                        label = "Share",
+                        label = shareActStrings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
@@ -1155,7 +1157,7 @@ internal fun LyricsSharePreviewOverlay(
                     )
 
                     ShareGlassPillButton(
-                        label = if (savedSuccess) "Saved" else "Save",
+                        label = if (savedSuccess) shareActStrings.actionSaved else shareActStrings.actionSave,
                         icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,

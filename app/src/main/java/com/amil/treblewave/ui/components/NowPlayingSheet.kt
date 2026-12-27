@@ -2467,7 +2467,7 @@ internal fun LyricsPanel(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Tap up to $MAX_LYRICS_SHARE_LINES lines to share",
+                            text = com.amil.treblewave.ui.i18n.LocalAppStrings.current.lyricsSelectPrompt,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,

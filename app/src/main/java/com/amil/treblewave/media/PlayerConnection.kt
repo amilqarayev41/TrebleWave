@@ -120,6 +120,7 @@ class PlayerConnection(
     private val _uiState = MutableStateFlow(
         PlayerUiState(
             shuffleEnabled = appPreferences?.rememberedShuffleEnabled?.value == true,
+            repeatMode = appPreferences?.rememberedRepeatMode?.value ?: Player.REPEAT_MODE_OFF,
             autoplayEnabled = appPreferences?.rememberedAutoplayEnabled?.value ?: true
         )
     )
@@ -330,7 +331,9 @@ class PlayerConnection(
 
     private fun restoreLastPlaybackSessionIfAvailable() {
         val saved = appPreferences?.loadLastPlaybackSession() ?: return
-        val restoredTrack = saved.track
+        val restoredQueue = saved.queue.ifEmpty { listOf(saved.track) }
+        val restoredIndex = saved.currentQueueIndex.coerceIn(0, restoredQueue.lastIndex)
+        val restoredTrack = restoredQueue[restoredIndex]
         val restoredDurationMs = saved.durationMs.takeIf { it > 0L }
             ?: ((restoredTrack.durationSeconds ?: 0) * 1000L)
         val restoredPosMs = if (restoredDurationMs > 0L) {
@@ -338,33 +341,36 @@ class PlayerConnection(
         } else {
             saved.positionMs.coerceAtLeast(0L)
         }
-        val restoredId = nextQueueItemId.getAndIncrement()
+        val restoredIds = restoredQueue.map { nextQueueItemId.getAndIncrement() }
         activeQueue.clear()
-        activeQueue.add(restoredTrack)
+        activeQueue.addAll(restoredQueue)
         activeQueueIds.clear()
-        activeQueueIds.add(restoredId)
+        activeQueueIds.addAll(restoredIds)
+        autoplayQueueItemIds.clear()
         originalUnshuffledQueue.clear()
-        originalUnshuffledQueue.add(restoredTrack)
+        originalUnshuffledQueue.addAll(restoredQueue)
         originalUnshuffledQueueIds.clear()
-        originalUnshuffledQueueIds.add(restoredId)
-        currentQueueIndex = 0
-        registerTrackInLookup(restoredTrack)
-        streamResolver?.registerTrack(restoredTrack)
+        originalUnshuffledQueueIds.addAll(restoredIds)
+        currentQueueIndex = restoredIndex
+        restoredQueue.forEach { registerTrackInLookup(it) }
+        streamResolver?.registerTracks(restoredQueue)
         isRestoredDormantSession = true
         pendingRestorePositionMs = restoredPosMs
 
         _uiState.update { prev ->
             prev.copy(
                 currentTrack = restoredTrack,
-                queue = listOf(restoredTrack),
-                queueItemIds = listOf(restoredId),
-                currentQueueIndex = 0,
+                queue = restoredQueue,
+                queueItemIds = restoredIds,
+                currentQueueIndex = restoredIndex,
                 isPlaying = false,
                 isBuffering = false,
                 positionMs = restoredPosMs,
                 durationMs = restoredDurationMs,
-                hasNext = prev.autoplayEnabled,
-                hasPrevious = false
+                hasNext = restoredIndex < restoredQueue.lastIndex ||
+                    prev.autoplayEnabled ||
+                    prev.repeatMode == Player.REPEAT_MODE_ALL,
+                hasPrevious = restoredIndex > 0
             )
         }
     }
@@ -385,7 +391,13 @@ class PlayerConnection(
         } else {
             positionMs.coerceAtLeast(0L)
         }
-        appPreferences?.saveLastPlaybackSession(t, safePosition, safeDuration)
+        appPreferences?.saveLastPlaybackSession(
+            track = t,
+            positionMs = safePosition,
+            durationMs = safeDuration,
+            queue = activeQueue.toList(),
+            currentQueueIndex = currentQueueIndex.coerceAtLeast(0)
+        )
     }
 
     fun connect() {
@@ -401,6 +413,9 @@ class PlayerConnection(
                 runCatching { future.get() }
                     .onSuccess { mediaController ->
                         controller = mediaController
+                        if (mediaController.mediaItemCount == 0 && mediaController.currentMediaItem == null) {
+                            mediaController.repeatMode = _uiState.value.repeatMode
+                        }
                         mediaController.addListener(playerListener)
                         syncPlayerState(mediaController)
                     }
@@ -701,6 +716,7 @@ class PlayerConnection(
     private fun downgradeRepeatOneToAll(mediaController: MediaController? = controller) {
         if (_uiState.value.repeatMode == Player.REPEAT_MODE_ONE || mediaController?.repeatMode == Player.REPEAT_MODE_ONE) {
             mediaController?.repeatMode = Player.REPEAT_MODE_ALL
+            appPreferences?.setRememberedRepeatMode(Player.REPEAT_MODE_ALL)
             _uiState.update { it.copy(repeatMode = Player.REPEAT_MODE_ALL) }
         }
     }
@@ -734,7 +750,11 @@ class PlayerConnection(
         val mediaController = controller ?: return
         val keepPlaying = isCurrentlyPlayingOrIntended()
         downgradeRepeatOneToAll(mediaController)
-        val livePos = if (isResolvingTrack) 0L else mediaController.currentPosition
+        val livePos = when {
+            isResolvingTrack -> 0L
+            isRestoredDormantSession -> _uiState.value.positionMs
+            else -> mediaController.currentPosition
+        }
         if (livePos > 5_000L || currentQueueIndex <= 0) {
             restartCurrentTrackPreservingPlayState(mediaController, keepPlaying)
         } else {
@@ -933,6 +953,7 @@ class PlayerConnection(
                 hasPrevious = currentQueueIndex > 0
             )
         }
+        persistCurrentPlaybackSession(force = true)
     }
 
     fun cycleRepeatMode() {
@@ -941,6 +962,7 @@ class PlayerConnection(
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+        appPreferences?.setRememberedRepeatMode(nextMode)
         controller?.repeatMode = nextMode
         _uiState.update { it.copy(repeatMode = nextMode) }
     }
@@ -997,11 +1019,14 @@ class PlayerConnection(
 
         val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
         registerTrackInLookup(track, pid)
-        isMutatingQueue = true
-        try {
-            controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
-        } finally {
-            isMutatingQueue = false
+        if (!isRestoredDormantSession && (controller?.mediaItemCount ?: 0) > 0) {
+            isMutatingQueue = true
+            try {
+                val safeControllerIdx = insertIndex.coerceIn(0, controller?.mediaItemCount ?: 0)
+                controller?.addMediaItem(safeControllerIdx, track.toMediaItem(pid))
+            } finally {
+                isMutatingQueue = false
+            }
         }
 
         _uiState.update {
@@ -1012,6 +1037,7 @@ class PlayerConnection(
                 hasNext = true
             )
         }
+        persistCurrentPlaybackSession(force = true)
     }
 
     fun addToQueue(track: Track) {
@@ -1046,11 +1072,14 @@ class PlayerConnection(
 
         val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
         registerTrackInLookup(track, pid)
-        isMutatingQueue = true
-        try {
-            controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
-        } finally {
-            isMutatingQueue = false
+        if (!isRestoredDormantSession && (controller?.mediaItemCount ?: 0) > 0) {
+            isMutatingQueue = true
+            try {
+                val safeControllerIdx = insertIndex.coerceIn(0, controller?.mediaItemCount ?: 0)
+                controller?.addMediaItem(safeControllerIdx, track.toMediaItem(pid))
+            } finally {
+                isMutatingQueue = false
+            }
         }
 
         _uiState.update {
@@ -1061,6 +1090,7 @@ class PlayerConnection(
                 hasNext = true
             )
         }
+        persistCurrentPlaybackSession(force = true)
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -1115,11 +1145,16 @@ class PlayerConnection(
             playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
         }
 
-        isMutatingQueue = true
-        try {
-            controller?.moveMediaItem(fromIndex, toIndex)
-        } finally {
-            isMutatingQueue = false
+        if (!isRestoredDormantSession) {
+            val count = controller?.mediaItemCount ?: 0
+            if (fromIndex in 0 until count && toIndex in 0 until count) {
+                isMutatingQueue = true
+                try {
+                    controller?.moveMediaItem(fromIndex, toIndex)
+                } finally {
+                    isMutatingQueue = false
+                }
+            }
         }
 
         _uiState.update {
@@ -1131,6 +1166,7 @@ class PlayerConnection(
                 hasPrevious = currentQueueIndex > 0
             )
         }
+        persistCurrentPlaybackSession(force = true)
     }
 
     fun removeQueueItem(index: Int) {
@@ -1185,11 +1221,13 @@ class PlayerConnection(
         if (removingCurrent) {
             startPlaybackAtQueueIndex(targetIndex = currentQueueIndex)
         } else {
-            isMutatingQueue = true
-            try {
-                controller?.removeMediaItem(index)
-            } finally {
-                isMutatingQueue = false
+            if (!isRestoredDormantSession && index in 0 until (controller?.mediaItemCount ?: 0)) {
+                isMutatingQueue = true
+                try {
+                    controller?.removeMediaItem(index)
+                } finally {
+                    isMutatingQueue = false
+                }
             }
             _uiState.update {
                 it.copy(
@@ -1200,6 +1238,7 @@ class PlayerConnection(
                     hasPrevious = currentQueueIndex > 0
                 )
             }
+            persistCurrentPlaybackSession(force = true)
         }
     }
 
@@ -1256,6 +1295,7 @@ class PlayerConnection(
                 isFetchingRadio = shouldRefillAutoplay
             )
         }
+        persistCurrentPlaybackSession(force = true)
 
         if (shouldRefillAutoplay) {
             triggerAutoplayRadioAppend(currentTrack, expectedGeneration = gen)
@@ -1280,6 +1320,7 @@ class PlayerConnection(
         originalUnshuffledQueueIds.clear()
         currentQueueIndex = -1
         playNextInsertCount = 0
+        appPreferences?.clearLastPlaybackSession()
 
         runCatching {
             controller?.pause()
@@ -1405,6 +1446,7 @@ class PlayerConnection(
                 isFetchingRadio = if (clearFetchingRadio) false else it.isFetchingRadio
             )
         }
+        persistCurrentPlaybackSession(force = true)
     }
 
     // --- Sleep Timer Controls ---

@@ -270,7 +270,7 @@ fun CollectionOptionsBottomSheet(
             if (onRename != null) {
                 ContextMenuActionRow(
                     icon = MaterialSymbolsRounded.Edit,
-                    label = "Edit playlist",
+                    label = strings.actionEditPlaylist,
                     tint = dropdownItemColor,
                     onClick = onRename
                 )
@@ -457,8 +457,9 @@ fun EditPlaylistDetailsDialog(
         }
     }
 
+    val editStrings = LocalAppStrings.current
     OpaqueModalDialog(
-        title = "Edit playlist",
+        title = editStrings.actionEditPlaylist,
         onDismissRequest = onDismiss,
         content = {
             Column(
@@ -533,7 +534,7 @@ fun EditPlaylistDetailsDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Name",
+                        text = editStrings.labelName,
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp)
@@ -551,7 +552,7 @@ fun EditPlaylistDetailsDialog(
                         ) {
                             if (titleText.isEmpty()) {
                                 Text(
-                                    text = "Playlist name",
+                                    text = editStrings.labelPlaylistNamePlaceholder,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = cs.onSurfaceVariant.copy(alpha = 0.65f)
                                 )
@@ -573,7 +574,7 @@ fun EditPlaylistDetailsDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Description",
+                        text = editStrings.labelDescription,
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp)
@@ -591,7 +592,7 @@ fun EditPlaylistDetailsDialog(
                         ) {
                             if (descriptionText.isEmpty()) {
                                 Text(
-                                    text = "Add a description",
+                                    text = editStrings.labelAddDescriptionPlaceholder,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = cs.onSurfaceVariant.copy(alpha = 0.65f)
                                 )

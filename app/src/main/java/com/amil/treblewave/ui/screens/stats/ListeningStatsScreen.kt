@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,9 +51,9 @@ import com.amil.treblewave.data.repository.ListeningStatsRepository
 import com.amil.treblewave.data.repository.ListeningStatsSummary
 import com.amil.treblewave.data.repository.RankedStatItem
 import com.amil.treblewave.ui.components.ArtworkImage
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
-import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
@@ -71,6 +70,9 @@ fun ListeningStatsScreen(
     listeningStatsRepository: ListeningStatsRepository,
     onBack: () -> Unit,
     onShareStats: (ListeningStatsSummary, StatsShareCardType) -> Unit,
+    onSongClick: (RankedStatItem, List<RankedStatItem>) -> Unit = { _, _ -> },
+    onAlbumClick: (RankedStatItem) -> Unit = {},
+    onArtistClick: (RankedStatItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -79,6 +81,7 @@ fun ListeningStatsScreen(
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
     val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
     val floatingBottomInset = LocalFloatingBottomInset.current
+    val strings = LocalAppStrings.current
     val density = LocalDensity.current
 
     val summary by remember(listeningStatsRepository) {
@@ -128,7 +131,7 @@ fun ListeningStatsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Listening Stats",
+                            text = strings.listeningStatsTitle,
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = cs.onSurface,
@@ -137,7 +140,7 @@ fun ListeningStatsScreen(
                         )
                     }
                     Text(
-                        text = "All-time listening activity on this device",
+                        text = strings.listeningStatsSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )
@@ -169,14 +172,14 @@ fun ListeningStatsScreen(
                                 )
                             }
                             Text(
-                                text = "Your stats start here",
+                                text = strings.listeningStatsEmptyTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onSurface,
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Stream songs on TrebleWave to build your All-Time top songs, albums, artists, and genres — all stored privately on your device.",
+                                text = strings.listeningStatsEmptyBody,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -201,7 +204,7 @@ fun ListeningStatsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "TOTAL LISTENING TIME",
+                                        text = strings.statsTotalListeningTime.uppercase(),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         letterSpacing = 0.8.sp,
@@ -233,32 +236,12 @@ fun ListeningStatsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 StatSummaryPill(
-                                    label = "${summary.uniqueSongsCount} songs",
+                                    label = "${summary.uniqueSongsCount} ${if (summary.uniqueSongsCount == 1) strings.labelSongSingular else strings.labelSongsUnit}",
                                     modifier = Modifier.weight(1f)
                                 )
                                 StatSummaryPill(
-                                    label = "${summary.totalPlaysCount} plays",
+                                    label = "${summary.totalPlaysCount} ${strings.statsPlaysUnit}",
                                     modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            LiquidGlassActionPillButton(
-                                onClick = { onShareStats(summary, StatsShareCardType.SUMMARY) },
-                                selected = true,
-                                height = 42.dp,
-                                contentColor = cs.primary,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Share Listening Summary",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -268,48 +251,48 @@ fun ListeningStatsScreen(
                 // Top 5 Songs
                 item(key = "stats_top_songs") {
                     RankedStatsSection(
-                        title = "Top 5 Songs",
+                        title = strings.statsTop5Songs,
                         items = summary.topSongs,
                         isCircleArtwork = false,
                         isGenreList = false,
-                        emptyHint = "Play songs to see your top tracks",
-                        onShareClick = { onShareStats(summary, StatsShareCardType.TOP_SONGS) }
+                        emptyHint = strings.statsEmptySongsHint,
+                        onItemClick = { clicked -> onSongClick(clicked, summary.topSongs) }
                     )
                 }
 
                 // Top 5 Albums
                 item(key = "stats_top_albums") {
                     RankedStatsSection(
-                        title = "Top 5 Albums",
+                        title = strings.statsTop5Albums,
                         items = summary.topAlbums,
                         isCircleArtwork = false,
                         isGenreList = false,
-                        emptyHint = "Album stats appear as you listen to album tracks",
-                        onShareClick = { onShareStats(summary, StatsShareCardType.TOP_ALBUMS) }
+                        emptyHint = strings.statsEmptyAlbumsHint,
+                        onItemClick = onAlbumClick
                     )
                 }
 
                 // Top 5 Artists
                 item(key = "stats_top_artists") {
                     RankedStatsSection(
-                        title = "Top 5 Artists",
+                        title = strings.statsTop5Artists,
                         items = summary.topArtists,
                         isCircleArtwork = true,
                         isGenreList = false,
-                        emptyHint = "Play music to see your top artists",
-                        onShareClick = { onShareStats(summary, StatsShareCardType.TOP_ARTISTS) }
+                        emptyHint = strings.statsEmptyArtistsHint,
+                        onItemClick = onArtistClick
                     )
                 }
 
                 // Top 5 Genres
                 item(key = "stats_top_genres") {
                     RankedStatsSection(
-                        title = "Top 5 Genres",
+                        title = strings.statsTop5Genres,
                         items = summary.topGenres,
                         isCircleArtwork = false,
                         isGenreList = true,
-                        emptyHint = "Genres resolve automatically in the background while online",
-                        onShareClick = { onShareStats(summary, StatsShareCardType.TOP_GENRES) }
+                        emptyHint = strings.statsEmptyGenresHint,
+                        onItemClick = null
                     )
                 }
             }
@@ -426,39 +409,19 @@ private fun RankedStatsSection(
     isCircleArtwork: Boolean,
     isGenreList: Boolean,
     emptyHint: String,
-    onShareClick: () -> Unit
+    onItemClick: ((RankedStatItem) -> Unit)?
 ) {
     val cs = MaterialTheme.colorScheme
     val maxMs = items.firstOrNull()?.listenedMs?.coerceAtLeast(1L) ?: 1L
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = cs.primary
-            )
-            if (items.isNotEmpty()) {
-                IconButton(
-                    onClick = onShareClick,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.Share,
-                        contentDescription = "Share $title",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = cs.primary,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        )
 
         StatsSurfaceCard {
             if (items.isEmpty()) {
@@ -480,6 +443,13 @@ private fun RankedStatsSection(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (onItemClick != null) {
+                                        Modifier.clickable { onItemClick(item) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

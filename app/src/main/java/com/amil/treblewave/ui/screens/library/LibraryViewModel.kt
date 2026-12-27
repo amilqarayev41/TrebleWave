@@ -70,7 +70,7 @@ data class LibraryUiState(
     val selectedLocalFilesSubView: LocalFilesSubView? = null,
     val selectedSortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_ADDED,
     val isSortAscending: Boolean = false,
-    val isGridView: Boolean = true,
+    val tabGridViews: Map<String, Boolean> = emptyMap(),
     val isLibrarySearchOpen: Boolean = false,
     val librarySearchQuery: String = "",
     val showHistoryScreen: Boolean = false,
@@ -84,6 +84,12 @@ data class LibraryUiState(
 ) {
     val activeDetail: SearchDetailDestination?
         get() = detailStack.lastOrNull()
+
+    val activeGridTabKey: String
+        get() = selectedTab?.name ?: "ALL"
+
+    val isGridView: Boolean
+        get() = tabGridViews[activeGridTabKey] ?: true
 }
 
 class LibraryViewModel(
@@ -95,7 +101,16 @@ class LibraryViewModel(
     private val appPreferences: AppPreferences
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(LibraryUiState())
+    private val _uiState = MutableStateFlow(
+        LibraryUiState(
+            tabGridViews = buildMap {
+                put("ALL", appPreferences.isLibraryTabGridView("ALL", defaultGrid = true))
+                LibraryTab.entries.forEach { tab ->
+                    put(tab.name, appPreferences.isLibraryTabGridView(tab.name, defaultGrid = true))
+                }
+            }
+        )
+    )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     val authState: StateFlow<AuthState> = authManager.authState
@@ -208,7 +223,12 @@ class LibraryViewModel(
     }
 
     fun toggleViewMode() {
-        _uiState.update { it.copy(isGridView = !it.isGridView) }
+        _uiState.update { state ->
+            val tabKey = state.activeGridTabKey
+            val nextGrid = !state.isGridView
+            appPreferences.setLibraryTabGridView(tabKey, nextGrid)
+            state.copy(tabGridViews = state.tabGridViews + (tabKey to nextGrid))
+        }
     }
 
     fun openLibrarySearch() {

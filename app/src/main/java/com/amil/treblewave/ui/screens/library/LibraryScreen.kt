@@ -1742,7 +1742,7 @@ private fun LibraryMainContent(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Asc",
+                                    text = strings.sortAscShort,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (uiState.isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
                                     color = sortMenuItemColor.copy(alpha = if (uiState.isSortAscending) 1f else 0.72f),
@@ -1772,7 +1772,7 @@ private fun LibraryMainContent(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Desc",
+                                    text = strings.sortDescShort,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (!uiState.isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
                                     color = sortMenuItemColor.copy(alpha = if (!uiState.isSortAscending) 1f else 0.72f),

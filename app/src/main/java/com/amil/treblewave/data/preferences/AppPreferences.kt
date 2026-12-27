@@ -408,7 +408,9 @@ data class ImportedBackupData(
 data class PersistedPlaybackSession(
     val track: Track,
     val positionMs: Long,
-    val durationMs: Long
+    val durationMs: Long,
+    val queue: List<Track> = emptyList(),
+    val currentQueueIndex: Int = 0
 )
 
 class AppPreferences(context: Context) {
@@ -455,7 +457,81 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_REMEMBERED_AUTOPLAY, enabled).apply()
     }
 
-    fun saveLastPlaybackSession(track: Track, positionMs: Long, durationMs: Long) {
+    private val _rememberedRepeatMode = MutableStateFlow(prefs.getInt(KEY_REMEMBERED_REPEAT_MODE, 0))
+    val rememberedRepeatMode: StateFlow<Int> = _rememberedRepeatMode.asStateFlow()
+
+    fun setRememberedRepeatMode(mode: Int) {
+        if (_rememberedRepeatMode.value == mode) return
+        _rememberedRepeatMode.value = mode
+        prefs.edit().putInt(KEY_REMEMBERED_REPEAT_MODE, mode).apply()
+    }
+
+    fun isLibraryTabGridView(tabKey: String, defaultGrid: Boolean = true): Boolean {
+        return prefs.getBoolean("$KEY_LIBRARY_GRID_VIEW_PREFIX$tabKey", defaultGrid)
+    }
+
+    fun setLibraryTabGridView(tabKey: String, isGrid: Boolean) {
+        prefs.edit().putBoolean("$KEY_LIBRARY_GRID_VIEW_PREFIX$tabKey", isGrid).apply()
+    }
+
+    private fun encodeTrackToJsonObject(track: Track): JsonObject = buildJsonObject {
+        put("videoId", track.videoId)
+        put("title", track.title)
+        put("artist", track.artist)
+        track.album?.let { put("album", it) }
+        track.artistId?.let { put("artistId", it) }
+        track.albumId?.let { put("albumId", it) }
+        track.durationSeconds?.let { put("durationSeconds", it) }
+        track.thumbnailUrl?.let { put("thumbnailUrl", it) }
+        put("isExplicit", track.isExplicit)
+        track.musicVideoType?.let { put("musicVideoType", it) }
+        put("isLiked", track.isLiked)
+        put("preserveOriginalVideo", track.preserveOriginalVideo)
+        track.localContentUri?.let { put("localContentUri", it) }
+    }
+
+    private fun decodeTrackFromJsonObject(obj: JsonObject): Track? {
+        val videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return null
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return null
+        val artist = obj["artist"]?.jsonPrimitive?.contentOrNull ?: "Unknown Artist"
+        return Track(
+            videoId = videoId,
+            title = title,
+            artist = artist,
+            album = obj["album"]?.jsonPrimitive?.contentOrNull,
+            artistId = obj["artistId"]?.jsonPrimitive?.contentOrNull,
+            albumId = obj["albumId"]?.jsonPrimitive?.contentOrNull,
+            durationSeconds = obj["durationSeconds"]?.jsonPrimitive?.intOrNull,
+            thumbnailUrl = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull,
+            isExplicit = obj["isExplicit"]?.jsonPrimitive?.booleanOrNull ?: false,
+            musicVideoType = obj["musicVideoType"]?.jsonPrimitive?.contentOrNull,
+            isLiked = obj["isLiked"]?.jsonPrimitive?.booleanOrNull ?: false,
+            preserveOriginalVideo = obj["preserveOriginalVideo"]?.jsonPrimitive?.booleanOrNull ?: false,
+            localContentUri = obj["localContentUri"]?.jsonPrimitive?.contentOrNull
+        )
+    }
+
+    fun saveLastPlaybackSession(
+        track: Track,
+        positionMs: Long,
+        durationMs: Long,
+        queue: List<Track> = emptyList(),
+        currentQueueIndex: Int = 0
+    ) {
+        val effectiveQueue = if (queue.isNotEmpty()) queue else listOf(track)
+        val safeIdx = currentQueueIndex.coerceIn(0, effectiveQueue.lastIndex)
+        // Window huge queues to at most 250 items centered around the active track for fast startup
+        val windowStart = if (effectiveQueue.size > MAX_PERSISTED_QUEUE_SIZE) {
+            (safeIdx - 50).coerceIn(0, effectiveQueue.size - MAX_PERSISTED_QUEUE_SIZE)
+        } else {
+            0
+        }
+        val windowEnd = (windowStart + MAX_PERSISTED_QUEUE_SIZE).coerceAtMost(effectiveQueue.size)
+        val windowedQueue = effectiveQueue.subList(windowStart, windowEnd)
+        val windowedIndex = (safeIdx - windowStart).coerceIn(0, windowedQueue.lastIndex)
+
         val obj = buildJsonObject {
             put("videoId", track.videoId)
             put("title", track.title)
@@ -472,6 +548,12 @@ class AppPreferences(context: Context) {
             track.localContentUri?.let { put("localContentUri", it) }
             put("positionMs", positionMs.coerceAtLeast(0L))
             put("durationMs", durationMs.coerceAtLeast(0L))
+            put("currentQueueIndex", windowedIndex)
+            putJsonArray("queue") {
+                for (qTrack in windowedQueue) {
+                    add(encodeTrackToJsonObject(qTrack))
+                }
+            }
         }
         prefs.edit()
             .putString(KEY_LAST_PLAYBACK_SESSION, json.encodeToString(JsonObject.serializer(), obj))
@@ -482,32 +564,23 @@ class AppPreferences(context: Context) {
         val raw = prefs.getString(KEY_LAST_PLAYBACK_SESSION, null) ?: return null
         return runCatching {
             val obj = json.parseToJsonElement(raw).jsonObject
-            val videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-            val artist = obj["artist"]?.jsonPrimitive?.contentOrNull ?: "Unknown Artist"
-            val track = Track(
-                videoId = videoId,
-                title = title,
-                artist = artist,
-                album = obj["album"]?.jsonPrimitive?.contentOrNull,
-                artistId = obj["artistId"]?.jsonPrimitive?.contentOrNull,
-                albumId = obj["albumId"]?.jsonPrimitive?.contentOrNull,
-                durationSeconds = obj["durationSeconds"]?.jsonPrimitive?.intOrNull,
-                thumbnailUrl = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull,
-                isExplicit = obj["isExplicit"]?.jsonPrimitive?.booleanOrNull ?: false,
-                musicVideoType = obj["musicVideoType"]?.jsonPrimitive?.contentOrNull,
-                isLiked = obj["isLiked"]?.jsonPrimitive?.booleanOrNull ?: false,
-                preserveOriginalVideo = obj["preserveOriginalVideo"]?.jsonPrimitive?.booleanOrNull ?: false,
-                localContentUri = obj["localContentUri"]?.jsonPrimitive?.contentOrNull
-            )
+            val fallbackTrack = decodeTrackFromJsonObject(obj) ?: return@runCatching null
+            val restoredQueue = (obj["queue"] as? JsonArray)
+                ?.mapNotNull { elem -> (elem as? JsonObject)?.let(::decodeTrackFromJsonObject) }
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(fallbackTrack)
+            val rawIdx = obj["currentQueueIndex"]?.jsonPrimitive?.intOrNull
+                ?: restoredQueue.indexOfFirst { it.videoId == fallbackTrack.videoId }.coerceAtLeast(0)
+            val safeIdx = rawIdx.coerceIn(0, restoredQueue.lastIndex)
+            val activeTrack = restoredQueue[safeIdx]
             val posMs = (obj["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
             val durMs = (obj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
             PersistedPlaybackSession(
-                track = track,
+                track = activeTrack,
                 positionMs = if (durMs > 0L) posMs.coerceAtMost(durMs) else posMs,
-                durationMs = durMs
+                durationMs = durMs,
+                queue = restoredQueue,
+                currentQueueIndex = safeIdx
             )
         }.getOrNull()
     }
@@ -1423,7 +1496,10 @@ class AppPreferences(context: Context) {
         private const val KEY_PINNED_DOWNLOAD_PLAYLIST_IDS = "pinned_download_playlist_ids"
         private const val KEY_REMEMBERED_SHUFFLE = "remembered_shuffle_enabled"
         private const val KEY_REMEMBERED_AUTOPLAY = "remembered_autoplay_enabled"
+        private const val KEY_REMEMBERED_REPEAT_MODE = "remembered_repeat_mode"
+        private const val KEY_LIBRARY_GRID_VIEW_PREFIX = "library_grid_view_"
         private const val KEY_LAST_PLAYBACK_SESSION = "last_playback_session_json"
+        private const val MAX_PERSISTED_QUEUE_SIZE = 250
         private const val MAX_SYNC_LOGS = 25
     }
 }

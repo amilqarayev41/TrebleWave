@@ -536,6 +536,16 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             isLoadingLyrics = false
         }
     }
+    // Quietly prefetch the next track's lyrics in the background so skipping feels instant (0 ms)
+    val upcomingTrackForLyrics = remember(playerState.queue, playerState.currentQueueIndex) {
+        playerState.queue.getOrNull(playerState.currentQueueIndex + 1)
+    }
+    LaunchedEffect(upcomingTrackForLyrics?.videoId, config.lyricsProvider) {
+        val upcoming = upcomingTrackForLyrics ?: return@LaunchedEffect
+        val fetcher = actions.onFetchLyrics ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(1_000L)
+        runCatching { fetcher(upcoming, config.lyricsProvider, true) }
+    }
     LaunchedEffect(trackLyrics) {
         if (isLyricsSelectionMode) {
             selectedLyricIndices = emptySet()
@@ -3495,7 +3505,7 @@ private fun UnifiedMiniAndMorphControlsLayer(
     // Pure straight-line screen-space interpolation for Play/Pause (ZERO horizontal or vertical jumps!)
     val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
     val playHitBoxPx = with(density) { 40.dp.toPx() }
-    val playScale = lerpFloat(26f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
+    val playScale = lerpFloat(22f / SHARED_PLAY_ICON_SIZE.value, 1f, p)
     val curPlayScreenXPx = lerpFloat(miniPlayScreenXPx, expandedPlayCenterXPx, p)
     val curPlayScreenYPx = lerpFloat(miniPlayScreenYPx, expandedPlayCenterYPx, p)
     val curPlayLocalXPx = curPlayScreenXPx - containerLeftPx

@@ -6,8 +6,13 @@ import android.util.Base64
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.domain.model.TrackLyrics
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -19,6 +24,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.nio.charset.Charset
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
@@ -41,9 +47,20 @@ import kotlin.math.abs
  * and garbled binary noise so missing lyrics never display gibberish).
  */
 class LyricsFetcher(
-    private val okHttpClient: OkHttpClient,
+    okHttpClient: OkHttpClient,
     private val innerTubeClient: InnerTubeClient
 ) {
+    // Dedicated tight-timeout client sharing the same OkHttp connection pool/dispatcher so
+    // a single slow or unreachable lyrics API never stalls the entire lyrics screen for 15–30s.
+    private val okHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
+        .readTimeout(4_500L, TimeUnit.MILLISECONDS)
+        .writeTimeout(3_500L, TimeUnit.MILLISECONDS)
+        .callTimeout(5_200L, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val raceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -67,8 +84,93 @@ class LyricsFetcher(
             customOrder = customOrder,
             hiddenProviders = hiddenProviders
         )
+        if (orderedProviders.isEmpty()) {
+            return@withContext TrackLyrics(videoId = track.videoId)
+        }
 
-        val syllableCapableProviders = setOf(
+        // Explicit single-provider pick (no fallback): query just that source directly
+        if (preferredProvider != LyricsProvider.AUTO && !allowFallback) {
+            val single = runCatching {
+                fetchFromProvider(preferredProvider, track, cleanTitle, cleanArtist)
+            }.getOrNull()?.let(::sanitizeAndValidateTrackLyrics)
+            return@withContext if (single != null && !single.isEmpty) {
+                single
+            } else {
+                TrackLyrics(videoId = track.videoId)
+            }
+        }
+
+        // Partition into fast Wave 1 (all syllable/line-synced providers) and Wave 2 (HTML plain scrapers)
+        val staticScrapers = setOf(LyricsProvider.GENIUS, LyricsProvider.LYRICFIND)
+        val wave1 = orderedProviders.filter { it !in staticScrapers || it == preferredProvider }
+            .ifEmpty { orderedProviders }
+        val wave2 = orderedProviders.filter { it !in wave1 }
+
+        val wave1Winner = raceProvidersInParallel(
+            providers = wave1,
+            preferredProvider = preferredProvider,
+            track = track,
+            cleanTitle = cleanTitle,
+            cleanArtist = cleanArtist,
+            overallBudgetMs = 5_000L
+        )
+        if (wave1Winner != null && !wave1Winner.isEmpty) {
+            return@withContext wave1Winner
+        }
+
+        if (wave2.isNotEmpty()) {
+            val wave2Winner = raceProvidersInParallel(
+                providers = wave2,
+                preferredProvider = preferredProvider,
+                track = track,
+                cleanTitle = cleanTitle,
+                cleanArtist = cleanArtist,
+                overallBudgetMs = 4_000L
+            )
+            if (wave2Winner != null && !wave2Winner.isEmpty) {
+                return@withContext wave2Winner
+            }
+        }
+
+        TrackLyrics(videoId = track.videoId)
+    }
+
+    private fun fetchFromProvider(
+        provider: LyricsProvider,
+        track: Track,
+        cleanTitle: String,
+        cleanArtist: String
+    ): TrackLyrics? = when (provider) {
+        LyricsProvider.AUTO -> null
+        LyricsProvider.LYRICS_PLUS -> fetchFromLyricsPlus(track, cleanTitle, cleanArtist)
+        LyricsProvider.BETTER_LYRICS -> fetchFromBetterLyrics(track, cleanTitle, cleanArtist)
+        LyricsProvider.BINI_LYRICS -> fetchFromBiniLyrics(track, cleanTitle, cleanArtist)
+        LyricsProvider.LRC_RED -> fetchFromLrcRed(track, cleanTitle, cleanArtist)
+        LyricsProvider.YOUTUBE_MUSIC -> fetchFromYouTubeMusic(track)
+        LyricsProvider.LRCLIB -> fetchFromLrcLib(track)
+        LyricsProvider.SIMPMUSIC -> fetchFromSimpMusic(track)
+        LyricsProvider.NETEASE -> fetchFromNetEase(track, cleanTitle, cleanArtist)
+        LyricsProvider.KUGOU -> fetchFromKuGou(track, cleanTitle, cleanArtist)
+        LyricsProvider.MUSIXMATCH -> fetchFromMusixmatch(track, cleanTitle, cleanArtist)
+        LyricsProvider.GENIUS -> fetchFromGenius(track.videoId, cleanTitle, cleanArtist)
+        LyricsProvider.LYRICFIND -> fetchFromLyricFind(track, cleanTitle, cleanArtist)
+    }
+
+    /**
+     * Launches all [providers] concurrently and returns the moment the highest-quality match
+     * settles (strictly prioritizing Syllable-Synced > Line-Synced > Static, respecting user's
+     * source order within each tier) without ever blocking on lagging/dead providers.
+     */
+    private suspend fun raceProvidersInParallel(
+        providers: List<LyricsProvider>,
+        preferredProvider: LyricsProvider,
+        track: Track,
+        cleanTitle: String,
+        cleanArtist: String,
+        overallBudgetMs: Long
+    ): TrackLyrics? {
+        if (providers.isEmpty()) return null
+        val syllableCapable = setOf(
             LyricsProvider.LYRICS_PLUS,
             LyricsProvider.BETTER_LYRICS,
             LyricsProvider.BINI_LYRICS,
@@ -79,60 +181,114 @@ class LyricsFetcher(
             LyricsProvider.MUSIXMATCH,
             LyricsProvider.KUGOU
         )
-        val remainingSyllableProviders = orderedProviders.filterTo(mutableSetOf()) { it in syllableCapableProviders }
 
-        var bestSyncedFallback: TrackLyrics? = null
-        var bestPlainFallback: TrackLyrics? = null
-        for (provider in orderedProviders) {
-            remainingSyllableProviders.remove(provider)
-            val rawResult = runCatching {
-                when (provider) {
-                    LyricsProvider.AUTO -> null
-                    LyricsProvider.LYRICS_PLUS -> fetchFromLyricsPlus(track, cleanTitle, cleanArtist)
-                    LyricsProvider.BETTER_LYRICS -> fetchFromBetterLyrics(track, cleanTitle, cleanArtist)
-                    LyricsProvider.BINI_LYRICS -> fetchFromBiniLyrics(track, cleanTitle, cleanArtist)
-                    LyricsProvider.LRC_RED -> fetchFromLrcRed(track, cleanTitle, cleanArtist)
-                    LyricsProvider.YOUTUBE_MUSIC -> fetchFromYouTubeMusic(track)
-                    LyricsProvider.LRCLIB -> fetchFromLrcLib(track)
-                    LyricsProvider.SIMPMUSIC -> fetchFromSimpMusic(track)
-                    LyricsProvider.NETEASE -> fetchFromNetEase(track, cleanTitle, cleanArtist)
-                    LyricsProvider.KUGOU -> fetchFromKuGou(track, cleanTitle, cleanArtist)
-                    LyricsProvider.MUSIXMATCH -> fetchFromMusixmatch(track, cleanTitle, cleanArtist)
-                    LyricsProvider.GENIUS -> fetchFromGenius(track.videoId, cleanTitle, cleanArtist)
-                    LyricsProvider.LYRICFIND -> fetchFromLyricFind(track, cleanTitle, cleanArtist)
-                }
-            }.getOrNull()
-
-            val result = rawResult?.let(::sanitizeAndValidateTrackLyrics)
-            if (result != null && !result.isEmpty) {
-                if (preferredProvider != LyricsProvider.AUTO && provider == preferredProvider) {
-                    return@withContext result
-                }
-                // Always prioritize quality tier first regardless of custom source order:
-                // 1. Syllable-synced (first matching source in user's order)
-                // 2. Line-synced (first matching source in user's order)
-                // 3. Static / plain (first matching source in user's order)
-                if (result.hasNativeSyllableSync) {
-                    return@withContext result
-                }
-                if (result.hasSyncedLyrics) {
-                    if (bestSyncedFallback == null) {
-                        bestSyncedFallback = result
-                    }
-                    // Once all syllable-capable providers have been checked, return best line-synced immediately
-                    if (remainingSyllableProviders.isEmpty()) {
-                        return@withContext bestSyncedFallback
-                    }
-                }
-                if (bestPlainFallback == null) {
-                    bestPlainFallback = result
-                }
-            } else if (bestSyncedFallback != null && remainingSyllableProviders.isEmpty()) {
-                return@withContext bestSyncedFallback
+        val channel = Channel<Pair<Int, TrackLyrics?>>(capacity = Channel.UNLIMITED)
+        val jobs = providers.mapIndexed { idx, provider ->
+            raceScope.launch {
+                val res = runCatching {
+                    fetchFromProvider(provider, track, cleanTitle, cleanArtist)
+                }.getOrNull()?.let(::sanitizeAndValidateTrackLyrics)
+                    ?.takeUnless { it.isEmpty }
+                channel.trySend(idx to res)
             }
         }
 
-        bestSyncedFallback ?: bestPlainFallback ?: TrackLyrics(videoId = track.videoId)
+        val results = arrayOfNulls<TrackLyrics?>(providers.size)
+        val done = BooleanArray(providers.size)
+        var completed = 0
+        val startMs = android.os.SystemClock.elapsedRealtime()
+        var firstSyllableAtMs = 0L
+        var firstSyncedAtMs = 0L
+
+        fun pickBestAvailable(): TrackLyrics? {
+            if (preferredProvider != LyricsProvider.AUTO) {
+                val prefIdx = providers.indexOf(preferredProvider)
+                if (prefIdx >= 0 && results[prefIdx] != null) return results[prefIdx]
+            }
+            for (i in providers.indices) {
+                val r = results[i]
+                if (r != null && r.hasNativeSyllableSync) return r
+            }
+            for (i in providers.indices) {
+                val r = results[i]
+                if (r != null && r.hasSyncedLyrics) return r
+            }
+            for (i in providers.indices) {
+                val r = results[i]
+                if (r != null) return r
+            }
+            return null
+        }
+
+        try {
+            while (completed < providers.size) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val overallRemaining = overallBudgetMs - (now - startMs)
+                if (overallRemaining <= 0L) break
+
+                // Compute tight early-exit deadline once a strong match is already in hand
+                var stepTimeout = overallRemaining
+                if (firstSyllableAtMs > 0L) {
+                    val syllableGraceLeft = 350L - (now - firstSyllableAtMs)
+                    if (syllableGraceLeft <= 0L) break
+                    stepTimeout = minOf(stepTimeout, syllableGraceLeft)
+                } else if (firstSyncedAtMs > 0L) {
+                    val syncedGraceLeft = 1_350L - (now - firstSyncedAtMs)
+                    if (syncedGraceLeft <= 0L) break
+                    stepTimeout = minOf(stepTimeout, syncedGraceLeft)
+                }
+
+                val arrival = withTimeoutOrNull(stepTimeout.coerceAtLeast(1L)) {
+                    channel.receive()
+                } ?: break
+
+                val (idx, res) = arrival
+                if (!done[idx]) {
+                    done[idx] = true
+                    results[idx] = res
+                    completed++
+                }
+
+                val arrivalNow = android.os.SystemClock.elapsedRealtime()
+                if (res != null) {
+                    if (preferredProvider != LyricsProvider.AUTO && providers[idx] == preferredProvider) {
+                        return res
+                    }
+                    if (res.hasNativeSyllableSync && firstSyllableAtMs == 0L) {
+                        firstSyllableAtMs = arrivalNow
+                    } else if (res.hasSyncedLyrics && firstSyncedAtMs == 0L) {
+                        firstSyncedAtMs = arrivalNow
+                    }
+                }
+
+                // Instant zero-wait exit if the highest-priority syllable provider has won
+                val bestSylIdx = providers.indices.firstOrNull { results[it]?.hasNativeSyllableSync == true }
+                if (bestSylIdx != null) {
+                    val allHigherSyllableDone = (0 until bestSylIdx).all { j ->
+                        done[j] || providers[j] !in syllableCapable
+                    }
+                    if (allHigherSyllableDone) {
+                        return results[bestSylIdx]
+                    }
+                }
+
+                // Instant exit if all syllable-capable providers finished and we already have a top line-synced match
+                val bestSyncedIdx = providers.indices.firstOrNull { results[it]?.hasSyncedLyrics == true }
+                if (bestSyncedIdx != null && bestSylIdx == null) {
+                    val allSyllableDone = providers.indices.all { j ->
+                        done[j] || providers[j] !in syllableCapable
+                    }
+                    val allHigherDone = (0 until bestSyncedIdx).all { done[it] }
+                    if (allSyllableDone && allHigherDone) {
+                        return results[bestSyncedIdx]
+                    }
+                }
+            }
+            return pickBestAvailable()
+        } finally {
+            jobs.forEach { it.cancel() }
+            channel.close()
+        }
     }
 
     private fun buildProviderOrder(

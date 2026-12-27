@@ -7,19 +7,20 @@
     android:clipToOutline="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="8dp"
-    android:paddingTop="8dp"
+    android:paddingStart="7dp"
+    android:paddingTop="7dp"
     android:paddingEnd="14dp"
-    android:paddingBottom="8dp">
+    android:paddingBottom="7dp">
 
     <ImageView
         android:id="@+id/widget_artwork"
-        android:layout_width="52dp"
-        android:layout_height="52dp"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:adjustViewBounds="true"
         android:background="@drawable/widget_art_bg"
         android:clipToOutline="true"
         android:contentDescription="@string/app_name"
-        android:scaleType="centerCrop"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_music_note" />
 
     <LinearLayout
@@ -66,19 +67,19 @@
             android:layout_height="38dp"
             android:background="@android:color/transparent"
             android:contentDescription="Previous"
-            android:padding="5dp"
+            android:padding="3dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_prev" />
 
         <ImageButton
             android:id="@+id/widget_btn_play_pause"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"
             android:background="@android:color/transparent"
             android:contentDescription="Play or Pause"
-            android:padding="4dp"
+            android:padding="7dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_play" />
 
@@ -88,7 +89,7 @@
             android:layout_height="38dp"
             android:background="@android:color/transparent"
             android:contentDescription="Next"
-            android:padding="5dp"
+            android:padding="3dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_next" />
     </LinearLayout>

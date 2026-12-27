@@ -348,7 +348,7 @@ fun EqualizerScreen(
                                 } else {
                                     settings.eqPresetName
                                 }
-                                "Active • Graphic • $presetDisplay (31 Hz – 16 kHz)"
+                                "${strings.eqStatusActive} • ${strings.eqModeGraphic} • $presetDisplay (31 Hz – 16 kHz)"
                             } else {
                                 val activeCount = parametricBands.count { it.enabled }
                                 val presetDisplay = if (settings.parametricPresetName == ParametricEqPreset.CUSTOM_PRESET_NAME) {
@@ -356,13 +356,13 @@ fun EqualizerScreen(
                                 } else {
                                     settings.parametricPresetName
                                 }
-                                "Active • Parametric • $presetDisplay ($activeCount/${parametricBands.size} bands)"
+                                "${strings.eqStatusActive} • ${strings.eqModeParametric} • $presetDisplay ($activeCount/${parametricBands.size} ${strings.eqBandsUnit})"
                             }
                         } else {
                             if (eqMode == EqMode.GRAPHIC) {
-                                "Bypassed • 10-band Graphic DSP ready"
+                                "${strings.eqStatusBypassed} • ${strings.eqGraphicReady}"
                             } else {
-                                "Bypassed • Parametric biquad DSP ready"
+                                "${strings.eqStatusBypassed} • ${strings.eqParametricReady}"
                             }
                         }
                         Text(
@@ -712,8 +712,9 @@ private fun EqModeSegmentedPill(
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val modeStrings = LocalAppStrings.current
                     Text(
-                        text = mode.label,
+                        text = if (mode == EqMode.GRAPHIC) modeStrings.eqModeGraphic else modeStrings.eqModeParametric,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
@@ -1155,7 +1156,7 @@ private fun ParametricResponseGraphCard(
 
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Drag nodes to shape • Double-tap node to reset gain",
+                text = LocalAppStrings.current.eqDragNodesHint,
                 style = MaterialTheme.typography.labelSmall,
                 color = cs.onSurfaceVariant.copy(alpha = 0.70f),
                 textAlign = TextAlign.Center,
@@ -1177,6 +1178,7 @@ private fun SelectedBandInspectorCard(
     onUpdateBand: (ParametricBand) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val controlsActive = eqEnabled && band.enabled
     val canDelete = bandCount > 1
 
@@ -1218,7 +1220,7 @@ private fun SelectedBandInspectorCard(
                         )
                     }
                     Text(
-                        text = "Band ${bandIndex + 1} of $bandCount",
+                        text = "${strings.eqBandLabel} ${bandIndex + 1} ${strings.eqBandOfWord} $bandCount",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = cs.onSurface,
@@ -1253,7 +1255,7 @@ private fun SelectedBandInspectorCard(
                         )
                     }
                     Text(
-                        text = "Active",
+                        text = strings.eqStatusActive,
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant
                     )
@@ -1286,7 +1288,7 @@ private fun SelectedBandInspectorCard(
 
             // Frequency Precision Control (Logarithmic 20 Hz – 20 kHz)
             PrecisionParameterRow(
-                label = "Frequency",
+                label = strings.eqFrequencyLabel,
                 valueText = formatFrequency(band.frequencyHz),
                 sliderValue = freqToNorm(band.frequencyHz),
                 sliderRange = 0f..1f,
@@ -1307,7 +1309,7 @@ private fun SelectedBandInspectorCard(
             // Gain Precision Control (-15 dB .. +15 dB, disabled for Low Pass / High Pass)
             val gainEnabled = controlsActive && band.type.supportsGain
             PrecisionParameterRow(
-                label = "Gain",
+                label = strings.eqGainLabel,
                 valueText = if (band.type.supportsGain) formatSignedDb(band.gainDb) else "N/A",
                 sliderValue = if (band.type.supportsGain) band.gainDb else 0f,
                 sliderRange = TenBandEqualizerAudioProcessor.MIN_PARAMETRIC_GAIN_DB..TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_GAIN_DB,
@@ -1595,6 +1597,7 @@ private fun PreampAndBandActionsCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Auto-Gain (Auto-Preamp) anti-clipping toggle (no rounded corner clip on left text edge!)
+            val eqStrings = LocalAppStrings.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1605,17 +1608,23 @@ private fun PreampAndBandActionsCard(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Auto-Gain",
+                        text = eqStrings.eqAutoGainTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                         color = cs.onSurface
                     )
                     val subtitle = if (autoPreamp && enabled && autoReductionDb > 0.05f) {
-                        String.format(Locale.US, "Preventing clipping (%.1f dB headroom)", -autoReductionDb)
+                        String.format(
+                            Locale.US,
+                            "%s (%.1f dB %s)",
+                            eqStrings.eqAutoGainPreventing,
+                            -autoReductionDb,
+                            eqStrings.eqAutoGainHeadroom
+                        )
                     } else if (autoPreamp) {
-                        "Automatically lowers gain to match peak boost"
+                        eqStrings.eqAutoGainAutoSub
                     } else {
-                        "Manual preamp only (soft limiter active)"
+                        eqStrings.eqAutoGainManualSub
                     }
                     Text(
                         text = subtitle,
@@ -1660,7 +1669,7 @@ private fun PreampAndBandActionsCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Add Band ($bandCount/${TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS})",
+                                text = "${eqStrings.eqAddBand} ($bandCount/${TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (canAddBand) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.45f),
@@ -1683,7 +1692,7 @@ private fun PreampAndBandActionsCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Reset to Flat",
+                                text = eqStrings.eqResetToFlat,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface,

@@ -445,8 +445,13 @@ fun ProfileSettingsScreen(
 
         SettingsPickerDialog.PLAY_NEXT_ORDER -> {
             OptionPickerModal(
-                title = "Play Next Order",
-                options = PlayNextOrder.entries.map { Triple(it, it.label, it.subtitle) },
+                title = strings.playNextOrderTitle,
+                options = PlayNextOrder.entries.map { order ->
+                    when (order) {
+                        PlayNextOrder.IN_ORDER -> Triple(order, strings.playNextOrderInOrder, strings.playNextOrderInOrderSub)
+                        PlayNextOrder.MOST_RECENT_FIRST -> Triple(order, strings.playNextOrderMostRecent, strings.playNextOrderMostRecentSub)
+                    }
+                },
                 selected = settings.playNextOrder,
                 closeLabel = strings.actionClose,
                 onSelect = { order ->
@@ -639,11 +644,11 @@ fun ProfileSettingsScreen(
                     )
 
                     // 2. Grouped Settings Categories
-                    SettingsSectionCard(title = "Settings") {
+                    SettingsSectionCard(title = strings.settingsCardTitle) {
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Bedtime,
                             title = strings.sectionAppearance,
-                            subtitle = "Language, Now Playing, lyrics preview & sources, library filters",
+                            subtitle = strings.settingsAppearanceHubSub,
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.APPEARANCE_LANGUAGE.name }
                         )
@@ -651,7 +656,7 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Faders,
                             title = strings.sectionAudioPlayback,
-                            subtitle = "Streaming quality, equalizer, crossfade, mono audio, Bluetooth",
+                            subtitle = strings.settingsAudioHubSub,
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.AUDIO_PLAYBACK.name }
                         )
@@ -659,41 +664,41 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Download,
                             title = strings.sectionDownloadsStorage,
-                            subtitle = "Download quality, Wi-Fi only, cache limit, storage usage",
+                            subtitle = strings.settingsDownloadsHubSub,
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.DOWNLOADS_STORAGE.name }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.MusicNote,
-                            title = "Local Files",
-                            subtitle = "Music folders, filter short clips under 30 seconds",
+                            title = strings.tabLocalFiles,
+                            subtitle = strings.settingsLocalFilesHubSub,
                             valueLabel = null,
                             onClick = { activeSettingsGroupName = SettingsGroup.LOCAL_FILES.name }
                         )
                         SettingsRowDivider()
                         val spotifySubtitle = when (val st = spotifyAuthState) {
-                            is SpotifyAuthState.Connected -> "Connected as ${st.displayName} • Transfer playlists & Liked Songs"
-                            SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
+                            is SpotifyAuthState.Connected -> "${strings.labelConnectedAs} ${st.displayName} • ${strings.settingsSpotifyConnectedSuffix}"
+                            SpotifyAuthState.Disconnected -> strings.settingsSpotifyDisconnectedSub
                         }
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.SpotifyLogo,
-                            title = "Spotify Playlist Transfer",
+                            title = strings.settingsSpotifyTitle,
                             subtitle = spotifySubtitle,
-                            valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) "Connected" else null,
+                            valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) strings.labelConnected else null,
                             onClick = { showSpotifyScreen = true }
                         )
                         SettingsRowDivider()
                         val lastFmSubtitle = if (lastFmConfig.isConnected) {
-                            "Connected as ${lastFmConfig.username} • Scrobbling, stats & discovery"
+                            "${strings.labelConnectedAs} ${lastFmConfig.username} • ${strings.settingsLastFmConnectedSuffix}"
                         } else {
-                            "Scrobbling, listening history, stats & music discovery"
+                            strings.settingsLastFmDisconnectedSub
                         }
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.LastFmLogo,
                             title = "Last.fm",
                             subtitle = lastFmSubtitle,
-                            valueLabel = if (lastFmConfig.isConnected) "Connected" else null,
+                            valueLabel = if (lastFmConfig.isConnected) strings.labelConnected else null,
                             onClick = { showLastFmScreen = true }
                         )
                         SettingsRowDivider()
@@ -704,7 +709,7 @@ fun ProfileSettingsScreen(
                         SettingsChoiceRow(
                             icon = MaterialSymbolsRounded.Share,
                             title = strings.sectionSystemIntegration,
-                            subtitle = "Open supported links, check for updates & version info",
+                            subtitle = strings.settingsSystemHubSub,
                             valueLabel = updateBadge,
                             onClick = { activeSettingsGroupName = SettingsGroup.SYSTEM_UPDATES.name }
                         )
@@ -738,11 +743,11 @@ fun ProfileSettingsScreen(
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
                 SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
-                SettingsGroup.LIBRARY_FILTERS -> "Library Filters"
-                SettingsGroup.LYRICS_SOURCES -> "Lyrics Sources"
+                SettingsGroup.LIBRARY_FILTERS -> strings.libraryFiltersTitle
+                SettingsGroup.LYRICS_SOURCES -> strings.lyricsSourcesTitle
                 SettingsGroup.AUDIO_PLAYBACK -> strings.sectionAudioPlayback
                 SettingsGroup.DOWNLOADS_STORAGE -> strings.sectionDownloadsStorage
-                SettingsGroup.LOCAL_FILES -> "Local Files"
+                SettingsGroup.LOCAL_FILES -> strings.tabLocalFiles
                 SettingsGroup.SYSTEM_UPDATES -> strings.sectionSystemIntegration
             }
 
@@ -772,7 +777,7 @@ fun ProfileSettingsScreen(
 
                     when (selectedGroup) {
                         SettingsGroup.APPEARANCE_LANGUAGE -> {
-                            SettingsSectionCard(title = "Language") {
+                            SettingsSectionCard(title = strings.sectionLanguage) {
                                 val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.Language,
@@ -787,7 +792,7 @@ fun ProfileSettingsScreen(
                                 )
                             }
 
-                            SettingsSectionCard(title = "Visual Effects & Now Playing") {
+                            SettingsSectionCard(title = strings.sectionVisualEffectsNowPlaying) {
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.Album,
                                     title = strings.nowPlayingBgTitle,
@@ -812,8 +817,8 @@ fun ProfileSettingsScreen(
                                         SettingsRowDivider()
                                         SettingsToggleRow(
                                             icon = MaterialSymbolsRounded.FrameCorners,
-                                            title = "4:3 cover art",
-                                            subtitle = "Use tall 4:3 full-screen cover art on Now Playing even without animated artwork",
+                                            title = strings.tallCoverArtTitle,
+                                            subtitle = strings.tallCoverArtSubtitle,
                                             checked = settings.tallCoverArtEnabled,
                                             onCheckedChange = appPreferences::setTallCoverArtEnabled,
                                             isSubToggle = true
@@ -855,22 +860,22 @@ fun ProfileSettingsScreen(
                                 SettingsRowDivider()
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.Lyrics,
-                                    title = "Lyrics preview",
-                                    subtitle = "Show the live synced lyrics line above the progress bar on Now Playing",
+                                    title = strings.lyricsPreview,
+                                    subtitle = strings.lyricsPreviewToggleSubtitle,
                                     checked = settings.showLyricsPreview,
                                     onCheckedChange = appPreferences::setShowLyricsPreview
                                 )
                             }
 
-                            SettingsSectionCard(title = "Library & Lyrics") {
+                            SettingsSectionCard(title = strings.sectionLibraryAndLyrics) {
                                 val visibleFilterCount = LibraryTab.entries.count { it.name !in settings.hiddenLibraryFilters }
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.LibraryMusic,
-                                    title = "Library filters",
+                                    title = strings.libraryFiltersTitle,
                                     subtitle = if (settings.hiddenLibraryFilters.isEmpty()) {
-                                        "All ${LibraryTab.entries.size} Library filters visible"
+                                        strings.libraryFiltersAllVisible
                                     } else {
-                                        "Showing $visibleFilterCount of ${LibraryTab.entries.size} filters"
+                                        "${strings.libraryFiltersShowingPrefix} $visibleFilterCount / ${LibraryTab.entries.size} ${strings.libraryFiltersFiltersUnit}"
                                     },
                                     valueLabel = "$visibleFilterCount/${LibraryTab.entries.size}",
                                     onClick = { activeSettingsGroupName = SettingsGroup.LIBRARY_FILTERS.name }
@@ -879,8 +884,8 @@ fun ProfileSettingsScreen(
                                 val enabledSources = settings.enabledLyricsProvidersInOrder
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.Lyrics,
-                                    title = "Lyrics sources & order",
-                                    subtitle = "Hide sources and set priority order for Auto (1st: ${enabledSources.first().label})",
+                                    title = strings.lyricsSourcesTitle,
+                                    subtitle = "${strings.lyricsSourcesSubtitlePrefix} (${enabledSources.first().label})",
                                     valueLabel = "${enabledSources.size}/${LyricsProvider.DEFAULT_SOURCE_ORDER.size}",
                                     onClick = { activeSettingsGroupName = SettingsGroup.LYRICS_SOURCES.name }
                                 )
@@ -888,7 +893,7 @@ fun ProfileSettingsScreen(
                         }
 
                         SettingsGroup.LIBRARY_FILTERS -> {
-                            SettingsSectionCard(title = "Visible Library Filters") {
+                            SettingsSectionCard(title = strings.visibleLibraryFiltersSection) {
                                 val allTabs = LibraryTab.entries
                                 allTabs.forEachIndexed { idx, tab ->
                                     if (idx > 0) SettingsRowDivider()
@@ -912,7 +917,7 @@ fun ProfileSettingsScreen(
                                     SettingsToggleRow(
                                         icon = tabIcon,
                                         title = tabLabel,
-                                        subtitle = if (isVisible) "Shown in Library filter bar" else "Hidden from Library filter bar",
+                                        subtitle = if (isVisible) strings.filterShownInLibrary else strings.filterHiddenFromLibrary,
                                         checked = isVisible,
                                         onCheckedChange = { checked ->
                                             appPreferences.setLibraryFilterVisible(
@@ -938,7 +943,7 @@ fun ProfileSettingsScreen(
                         }
 
                         SettingsGroup.AUDIO_PLAYBACK -> {
-                            SettingsSectionCard(title = "Audio Quality & Equalizer") {
+                            SettingsSectionCard(title = strings.sectionAudioQualityEq) {
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.Wifi,
                                     title = strings.wifiQualityTitle,
@@ -960,8 +965,13 @@ fun ProfileSettingsScreen(
                                 } else {
                                     settings.eqPresetName
                                 }
+                                val eqModeDisplay = if (settings.eqMode == EqMode.PARAMETRIC) {
+                                    strings.eqModeParametric
+                                } else {
+                                    strings.eqModeGraphic
+                                }
                                 val eqSubtitle = if (settings.eqEnabled) {
-                                    "${settings.eqMode.label} • $activeEqPreset"
+                                    "$eqModeDisplay • $activeEqPreset"
                                 } else {
                                     strings.equalizerSubtitleOff
                                 }
@@ -974,7 +984,7 @@ fun ProfileSettingsScreen(
                                 )
                             }
 
-                            SettingsSectionCard(title = "Playback Behavior") {
+                            SettingsSectionCard(title = strings.sectionPlaybackBehavior) {
                                 CrossfadeSliderBlock(
                                     seconds = settings.crossfadeSeconds,
                                     onSecondsChange = appPreferences::setCrossfadeSeconds
@@ -982,20 +992,24 @@ fun ProfileSettingsScreen(
                                 SettingsRowDivider()
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.Headphones,
-                                    title = "Mono Audio",
-                                    subtitle = "Combine left and right stereo channels into identical mono output",
+                                    title = strings.monoAudioTitle,
+                                    subtitle = strings.monoAudioSubtitle,
                                     checked = settings.monoAudio,
                                     onCheckedChange = appPreferences::setMonoAudio
                                 )
                                 SettingsRowDivider()
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.PlaylistPlay,
-                                    title = "Play Next Order",
-                                    subtitle = settings.playNextOrder.subtitle,
-                                    valueLabel = if (settings.playNextOrder == PlayNextOrder.IN_ORDER) {
-                                        "In Order"
+                                    title = strings.playNextOrderTitle,
+                                    subtitle = if (settings.playNextOrder == PlayNextOrder.IN_ORDER) {
+                                        strings.playNextOrderInOrderSub
                                     } else {
-                                        "Most Recent"
+                                        strings.playNextOrderMostRecentSub
+                                    },
+                                    valueLabel = if (settings.playNextOrder == PlayNextOrder.IN_ORDER) {
+                                        strings.playNextOrderInOrder
+                                    } else {
+                                        strings.playNextOrderMostRecentShort
                                     },
                                     onClick = { activePickerDialog = SettingsPickerDialog.PLAY_NEXT_ORDER }
                                 )
@@ -1034,8 +1048,8 @@ fun ProfileSettingsScreen(
                                 SettingsRowDivider()
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.Close,
-                                    title = "Stop playback on app close",
-                                    subtitle = "Stop playing music when TrebleWave is swiped away from recents",
+                                    title = strings.stopPlaybackOnCloseTitle,
+                                    subtitle = strings.stopPlaybackOnCloseSubtitle,
                                     checked = settings.stopPlaybackOnTaskRemoved,
                                     onCheckedChange = appPreferences::setStopPlaybackOnTaskRemoved
                                 )
@@ -1086,11 +1100,11 @@ fun ProfileSettingsScreen(
                         }
 
                         SettingsGroup.LOCAL_FILES -> {
-                            SettingsSectionCard(title = "Local Audio Library") {
+                            SettingsSectionCard(title = strings.sectionLocalAudioLibrary) {
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.MusicNote,
-                                    title = "Hide tracks under 30 seconds",
-                                    subtitle = "Exclude short audio files and clips shorter than 30 seconds from Local files",
+                                    title = strings.hideShortLocalAudioTitle,
+                                    subtitle = strings.hideShortLocalAudioSubtitle,
                                     checked = settings.hideShortLocalAudio,
                                     onCheckedChange = appPreferences::setHideShortLocalAudio
                                 )
@@ -1445,7 +1459,7 @@ private fun AccountSummaryCard(
                                 .padding(vertical = 6.dp)
                         ) {
                             Text(
-                                text = "Saved accounts",
+                                text = strings.savedAccountsHeader,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurfaceVariant,
@@ -1501,7 +1515,7 @@ private fun AccountSummaryCard(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "Add another account",
+                                    text = strings.addAnotherAccount,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.primary,
@@ -1561,7 +1575,7 @@ private fun AccountSummaryCard(
                                 .padding(vertical = 4.dp)
                         ) {
                             Text(
-                                text = "Saved accounts",
+                                text = strings.savedAccountsHeader,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurfaceVariant,
@@ -1592,7 +1606,7 @@ private fun AccountSummaryCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (savedAccounts.isNotEmpty()) "Add another account" else strings.actionSignInWithGoogle,
+                            text = if (savedAccounts.isNotEmpty()) strings.addAnotherAccount else strings.actionSignInWithGoogle,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1618,6 +1632,7 @@ private fun SavedAccountDropdownRow(
     onRemove: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1666,7 +1681,7 @@ private fun SavedAccountDropdownRow(
                 overflow = TextOverflow.Ellipsis
             )
             val subtitle = account.accountHandle?.takeIf { it.isNotBlank() }
-                ?: if (isActive) "Active account" else "Tap to switch"
+                ?: if (isActive) strings.activeAccountLabel else strings.tapToSwitchLabel
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
@@ -1817,13 +1832,14 @@ private fun CacheSizeLimitSliderBlock(
     onSelectLimitMb: (Int) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val options = UserSettings.CACHE_SIZE_OPTIONS_MB
     val normalizedMb = UserSettings.nearestCacheOptionMb(currentLimitMb)
     val initialIndex = options.indexOf(normalizedMb).coerceAtLeast(0)
     var sliderPosition by remember(initialIndex) { mutableStateOf(initialIndex.toFloat()) }
     val activeIndex = sliderPosition.roundToInt().coerceIn(0, options.lastIndex)
     val activeMb = options[activeIndex]
-    val activeLabel = UserSettings.formatCacheLimitMb(activeMb)
+    val activeLabel = if (activeMb <= 0) strings.cacheUnlimited else UserSettings.formatCacheLimitMb(activeMb)
 
     Column(
         modifier = Modifier
@@ -1839,7 +1855,7 @@ private fun CacheSizeLimitSliderBlock(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Cache size limit",
+                    text = strings.cacheSizeLimitTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface,
                     maxLines = 1,
@@ -1847,9 +1863,9 @@ private fun CacheSizeLimitSliderBlock(
                 )
                 Text(
                     text = if (activeMb <= 0) {
-                        "Audio & image cache • Never auto-evict"
+                        strings.cacheSizeNeverEvictSub
                     } else {
-                        "Combined audio & image cache"
+                        strings.cacheSizeCombinedSub
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
@@ -1910,7 +1926,7 @@ private fun CacheSizeLimitSliderBlock(
                 color = cs.onSurfaceVariant
             )
             Text(
-                text = "Unlimited",
+                text = strings.cacheUnlimited,
                 style = MaterialTheme.typography.labelSmall,
                 color = cs.onSurfaceVariant
             )
@@ -2250,6 +2266,7 @@ private fun LocalAudioDirectoriesBlock(
     onResetAll: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2264,15 +2281,15 @@ private fun LocalAudioDirectoriesBlock(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Local music folders",
+                    text = strings.localMusicFoldersTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface
                 )
                 Text(
                     text = if (directories.isEmpty()) {
-                        "Scanning all music folders on device"
+                        strings.localFoldersScanningAll
                     } else {
-                        "${directories.size} folder${if (directories.size == 1) "" else "s"} selected"
+                        "${directories.size} ${if (directories.size == 1) strings.localFolderSelectedSingular else strings.localFoldersSelectedUnit}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant
@@ -2345,7 +2362,7 @@ private fun LocalAudioDirectoriesBlock(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (directories.isEmpty()) "Choose folder" else "Add another folder",
+                    text = if (directories.isEmpty()) strings.actionChooseFolder else strings.actionAddAnotherFolder,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false
@@ -2359,7 +2376,7 @@ private fun LocalAudioDirectoriesBlock(
                     contentColor = cs.onSurface
                 ) {
                     Text(
-                        text = "Scan all",
+                        text = strings.actionScanAll,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false
@@ -2376,6 +2393,7 @@ private fun CrossfadeSliderBlock(
     onSecondsChange: (Int) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val clamped = seconds.coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS)
     Column(
         modifier = Modifier
@@ -2391,15 +2409,15 @@ private fun CrossfadeSliderBlock(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Crossfade",
+                    text = strings.crossfadeTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface
                 )
                 Text(
                     text = if (clamped == 0) {
-                        "Blend the end of one song smoothly into the next"
+                        strings.crossfadeOffSubtitle
                     } else {
-                        "Blending transitions over $clamped second${if (clamped == 1) "" else "s"}"
+                        "${strings.crossfadeActivePrefix} $clamped ${if (clamped == 1) strings.secondSingular else strings.secondsUnit}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant
@@ -2411,7 +2429,7 @@ private fun CrossfadeSliderBlock(
                 color = if (clamped > 0) cs.primaryContainer else cs.surfaceContainerHigh
             ) {
                 Text(
-                    text = if (clamped == 0) "Off" else "${clamped}s",
+                    text = if (clamped == 0) strings.sleepTimerOff else "${clamped}s",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (clamped > 0) cs.onPrimaryContainer else cs.onSurfaceVariant,
@@ -2434,7 +2452,7 @@ private fun CrossfadeSliderBlock(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Off", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text(strings.sleepTimerOff, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             Text("5s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             Text("10s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             Text("15s", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
@@ -2451,6 +2469,7 @@ private fun LyricsSourcesManagerCard(
     onResetOrder: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val defaultRowHeightPx = with(density) { 64.dp.toPx() }
@@ -2464,13 +2483,13 @@ private fun LyricsSourcesManagerCard(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Auto searches visible sources from top to bottom. Drag the handle (=) to reorder priority, or toggle switches to hide unwanted sources.",
+            text = strings.lyricsSourcesDragHint,
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
 
-        SettingsSectionCard(title = "Priority Order (First → Last)") {
+        SettingsSectionCard(title = strings.lyricsSourcesPriorityHeader) {
             orderedSources.forEachIndexed { idx, provider ->
                 key(provider.name) {
                     val isVisible = provider !in hiddenSources
@@ -2627,7 +2646,7 @@ private fun LyricsSourcesManagerCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "Reset Sources & Order",
+                text = strings.resetLyricsSourcesButton,
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.primary
             )

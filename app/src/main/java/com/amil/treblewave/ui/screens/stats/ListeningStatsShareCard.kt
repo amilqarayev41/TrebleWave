@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,9 +60,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -95,6 +101,8 @@ import com.amil.treblewave.ui.components.STORY_EXPORT_WIDTH
 import com.amil.treblewave.ui.components.STORY_REF_WIDTH_DP
 import com.amil.treblewave.ui.components.buildBlurredStoryBackdropBitmap
 import com.amil.treblewave.ui.components.ensureSoftwareBitmap
+import com.amil.treblewave.ui.i18n.AppStrings
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
@@ -119,6 +127,22 @@ private enum class StatsShareAction {
     INSTAGRAM,
     SYSTEM_SHARE,
     SAVE_GALLERY
+}
+
+private fun StatsShareCardType.localizedPillLabel(strings: AppStrings): String = when (this) {
+    StatsShareCardType.SUMMARY -> strings.statsSummaryTab
+    StatsShareCardType.TOP_SONGS -> strings.statsTopSongsTab
+    StatsShareCardType.TOP_ALBUMS -> strings.statsTopAlbumsTab
+    StatsShareCardType.TOP_ARTISTS -> strings.statsTopArtistsTab
+    StatsShareCardType.TOP_GENRES -> strings.statsTopGenresTab
+}
+
+private fun StatsShareCardType.localizedCardTitle(strings: AppStrings): String = when (this) {
+    StatsShareCardType.SUMMARY -> strings.statsListeningSummary
+    StatsShareCardType.TOP_SONGS -> strings.statsTop5Songs
+    StatsShareCardType.TOP_ALBUMS -> strings.statsTop5Albums
+    StatsShareCardType.TOP_ARTISTS -> strings.statsTop5Artists
+    StatsShareCardType.TOP_GENRES -> strings.statsTop5Genres
 }
 
 private fun heroUrlForCardType(summary: ListeningStatsSummary, cardType: StatsShareCardType): String? {
@@ -155,6 +179,7 @@ fun ListeningStatsSharePreviewOverlay(
     val context = LocalContext.current
     val artworkLoader = LocalArtworkLoader.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
 
     val isInstagramAvailable = remember(context) {
@@ -238,11 +263,12 @@ fun ListeningStatsSharePreviewOverlay(
                         summary = summary,
                         cardType = selectedCardType,
                         backdropSourceBitmap = backdropSource,
-                        itemBitmaps = itemBitmaps
+                        itemBitmaps = itemBitmaps,
+                        strings = strings
                     )
                 }
                 try {
-                    val shareTitle = "TrebleWave — ${selectedCardType.cardTitle}"
+                    val shareTitle = "TrebleWave — ${selectedCardType.localizedCardTitle(strings)}"
                     when (action) {
                         StatsShareAction.INSTAGRAM -> {
                             val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
@@ -251,7 +277,7 @@ fun ListeningStatsSharePreviewOverlay(
                                     context = context,
                                     uri = uri,
                                     title = shareTitle,
-                                    chooserTitle = "Share stats"
+                                    chooserTitle = strings.shareStatsTitle
                                 )
                                 if (!ok) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
                             } else {
@@ -266,7 +292,7 @@ fun ListeningStatsSharePreviewOverlay(
                                     context = context,
                                     uri = uri,
                                     title = shareTitle,
-                                    chooserTitle = "Share stats"
+                                    chooserTitle = strings.shareStatsTitle
                                 )
                                 if (!ok) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
                             } else {
@@ -311,12 +337,14 @@ fun ListeningStatsSharePreviewOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Top Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -337,7 +365,7 @@ fun ListeningStatsSharePreviewOverlay(
                 }
 
                 Text(
-                    text = "Share stats",
+                    text = strings.shareStatsTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
@@ -353,11 +381,33 @@ fun ListeningStatsSharePreviewOverlay(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Card Type Selector Pills
+            // Full-width Card Type Selector Pills with smooth horizontal edge fade-out dissolve
+            val chipsListState = rememberLazyListState()
             LazyRow(
-                modifier = Modifier.fillMaxWidth(),
+                state = chipsListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val fadeWidth = 28.dp.toPx().coerceAtMost(size.width * 0.14f)
+                        val fadeFrac = (fadeWidth / size.width.coerceAtLeast(1f)).coerceIn(0.02f, 0.16f)
+                        val fadeLeft = chipsListState.canScrollBackward
+                        val fadeRight = chipsListState.canScrollForward
+                        if (fadeLeft || fadeRight) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to if (fadeLeft) Color.Transparent else Color.Black,
+                                    fadeFrac to Color.Black,
+                                    (1f - fadeFrac) to Color.Black,
+                                    1.0f to if (fadeRight) Color.Transparent else Color.Black
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp)
             ) {
                 items(StatsShareCardType.entries, key = { it.name }) { type ->
                     val isSelected = selectedCardType == type
@@ -373,7 +423,7 @@ fun ListeningStatsSharePreviewOverlay(
                             .clickable { selectedCardType = type }
                     ) {
                         Text(
-                            text = type.pillLabel,
+                            text = type.localizedPillLabel(strings),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) Color(0xFF101010) else Color.White.copy(alpha = 0.88f),
@@ -389,7 +439,8 @@ fun ListeningStatsSharePreviewOverlay(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 ListeningStatsShareCard(
@@ -415,14 +466,14 @@ fun ListeningStatsSharePreviewOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isInstagramAvailable) {
                     StatsShareActionPill(
-                        label = "Stories",
-                        icon = MaterialSymbolsRounded.Share,
+                        label = strings.shareStoriesAction,
+                        icon = MaterialSymbolsRounded.InstagramLogo,
                         isPrimary = true,
                         isLoading = activeAction == StatsShareAction.INSTAGRAM,
                         enabled = activeAction == null,
@@ -432,7 +483,7 @@ fun ListeningStatsSharePreviewOverlay(
                 }
 
                 StatsShareActionPill(
-                    label = "Share",
+                    label = strings.menuShare,
                     icon = MaterialSymbolsRounded.Share,
                     isPrimary = !isInstagramAvailable,
                     isLoading = activeAction == StatsShareAction.SYSTEM_SHARE,
@@ -442,7 +493,7 @@ fun ListeningStatsSharePreviewOverlay(
                 )
 
                 StatsShareActionPill(
-                    label = if (savedSuccess) "Saved" else "Save",
+                    label = if (savedSuccess) strings.actionSaved else strings.actionSave,
                     icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
                     isPrimary = false,
                     isLoading = activeAction == StatsShareAction.SAVE_GALLERY,
@@ -520,6 +571,7 @@ fun ListeningStatsShareCard(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val strings = LocalAppStrings.current
 
     BoxWithConstraints(
         modifier = modifier
@@ -580,35 +632,21 @@ fun ListeningStatsShareCard(
                 // Header: TrebleWave wave icon + wordmark in `#808080`
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_music_note),
-                            contentDescription = null,
-                            tint = SHARE_CARD_BRAND_COLOR,
-                            modifier = Modifier.size(refDp(17f))
-                        )
-                        Spacer(modifier = Modifier.width(refDp(7f)))
-                        Text(
-                            text = "TrebleWave",
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = refSp(13f),
-                            letterSpacing = 0.01.em,
-                            color = SHARE_CARD_BRAND_COLOR,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = noFontPadStyle
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_music_note),
+                        contentDescription = null,
+                        tint = SHARE_CARD_BRAND_COLOR,
+                        modifier = Modifier.size(refDp(17f))
+                    )
+                    Spacer(modifier = Modifier.width(refDp(7f)))
                     Text(
-                        text = "ALL-TIME",
+                        text = "TrebleWave",
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = refSp(10f),
-                        letterSpacing = 0.08.em,
+                        fontSize = refSp(13f),
+                        letterSpacing = 0.01.em,
                         color = SHARE_CARD_BRAND_COLOR,
                         maxLines = 1,
                         softWrap = false,
@@ -619,8 +657,9 @@ fun ListeningStatsShareCard(
                 Spacer(modifier = Modifier.height(refDp(14f)))
 
                 // Card Title & Total Duration subtitle
+                val songsUnit = if (summary.uniqueSongsCount == 1) strings.labelSongSingular else strings.labelSongsUnit
                 Text(
-                    text = cardType.cardTitle,
+                    text = cardType.localizedCardTitle(strings),
                     fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = refSp(20f),
@@ -633,7 +672,7 @@ fun ListeningStatsShareCard(
                 )
                 Spacer(modifier = Modifier.height(refDp(3f)))
                 Text(
-                    text = "${ListeningStatsRepository.formatDuration(summary.totalListenedMs)} listened • ${summary.uniqueSongsCount} songs",
+                    text = "${ListeningStatsRepository.formatDuration(summary.totalListenedMs)} ${strings.statsListenedLabel} • ${summary.uniqueSongsCount} $songsUnit",
                     fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Normal,
                     fontSize = refSp(12f),
@@ -661,7 +700,7 @@ fun ListeningStatsShareCard(
                         style = noFontPadStyle
                     )
                     Text(
-                        text = "Total Listening Time",
+                        text = strings.statsTotalListeningTime,
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = refSp(11.5f),
@@ -673,10 +712,10 @@ fun ListeningStatsShareCard(
                     Spacer(modifier = Modifier.height(refDp(15f)))
 
                     val highlights = listOfNotNull(
-                        summary.topSongs.firstOrNull()?.let { Triple("TOP SONG", it, false) },
-                        summary.topAlbums.firstOrNull()?.let { Triple("TOP ALBUM", it, false) },
-                        summary.topArtists.firstOrNull()?.let { Triple("TOP ARTIST", it, true) },
-                        summary.topGenres.firstOrNull()?.let { Triple("TOP GENRE", it, false) }
+                        summary.topSongs.firstOrNull()?.let { Triple(strings.statsTopSongBadge, it, false) },
+                        summary.topAlbums.firstOrNull()?.let { Triple(strings.statsTopAlbumBadge, it, false) },
+                        summary.topArtists.firstOrNull()?.let { Triple(strings.statsTopArtistBadge, it, true) },
+                        summary.topGenres.firstOrNull()?.let { Triple(strings.statsTopGenreBadge, it, false) }
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(refDp(11f))) {
@@ -686,7 +725,7 @@ fun ListeningStatsShareCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (label != "TOP GENRE") {
+                                if (label != strings.statsTopGenreBadge) {
                                     StatsShareThumb(
                                         bitmap = bmp,
                                         size = refDp(36f),
@@ -752,7 +791,7 @@ fun ListeningStatsShareCard(
 
                     if (items.isEmpty()) {
                         Text(
-                            text = "Keep listening to unlock this list",
+                            text = strings.statsKeepListeningUnlock,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Medium,
                             fontSize = refSp(13f),
@@ -893,7 +932,8 @@ internal fun renderListeningStatsStoryBitmap(
     summary: ListeningStatsSummary,
     cardType: StatsShareCardType,
     backdropSourceBitmap: Bitmap?,
-    itemBitmaps: Map<String, Bitmap>
+    itemBitmaps: Map<String, Bitmap>,
+    strings: AppStrings = AppStrings()
 ): Bitmap {
     val w = STORY_EXPORT_WIDTH
     val h = STORY_EXPORT_HEIGHT
@@ -931,12 +971,6 @@ internal fun renderListeningStatsStoryBitmap(
         color = SHARE_CARD_BRAND_COLOR.toArgb()
         textSize = px(13f)
         typeface = interSemiBold
-    }
-    val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = SHARE_CARD_BRAND_COLOR.toArgb()
-        textSize = px(10f)
-        typeface = interSemiBold
-        letterSpacing = 0.08f
     }
     val cardTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
@@ -988,17 +1022,18 @@ internal fun renderListeningStatsStoryBitmap(
     }
 
     val headerH = px(20f)
-    val titleLayout = singleLineLayout(cardType.cardTitle, cardTitlePaint, innerWidth)
-    val subtitleText = "${ListeningStatsRepository.formatDuration(summary.totalListenedMs)} listened • ${summary.uniqueSongsCount} songs"
+    val songsUnit = if (summary.uniqueSongsCount == 1) strings.labelSongSingular else strings.labelSongsUnit
+    val titleLayout = singleLineLayout(cardType.localizedCardTitle(strings), cardTitlePaint, innerWidth)
+    val subtitleText = "${ListeningStatsRepository.formatDuration(summary.totalListenedMs)} ${strings.statsListenedLabel} • ${summary.uniqueSongsCount} $songsUnit"
     val subtitleLayout = singleLineLayout(subtitleText, cardSubtitlePaint, innerWidth)
 
     // Pre-calculate body height for exact vertical centering
     val summaryHighlights = if (cardType == StatsShareCardType.SUMMARY) {
         listOfNotNull(
-            summary.topSongs.firstOrNull()?.let { Triple("TOP SONG", it, false) },
-            summary.topAlbums.firstOrNull()?.let { Triple("TOP ALBUM", it, false) },
-            summary.topArtists.firstOrNull()?.let { Triple("TOP ARTIST", it, true) },
-            summary.topGenres.firstOrNull()?.let { Triple("TOP GENRE", it, false) }
+            summary.topSongs.firstOrNull()?.let { Triple(strings.statsTopSongBadge, it, false) },
+            summary.topAlbums.firstOrNull()?.let { Triple(strings.statsTopAlbumBadge, it, false) },
+            summary.topArtists.firstOrNull()?.let { Triple(strings.statsTopArtistBadge, it, true) },
+            summary.topGenres.firstOrNull()?.let { Triple(strings.statsTopGenreBadge, it, false) }
         )
     } else emptyList()
     val rankedItems = itemsForCardType(summary, cardType)
@@ -1065,7 +1100,7 @@ internal fun renderListeningStatsStoryBitmap(
     val contentRight = cardRect.right - padH
     var cursorY = cardRect.top + padTop
 
-    // Header: TrebleWave wave icon + wordmark + "ALL-TIME"
+    // Header: TrebleWave wave icon + wordmark
     val waveSize = px(17f)
     val waveDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
     if (waveDrawable != null) {
@@ -1082,12 +1117,6 @@ internal fun renderListeningStatsStoryBitmap(
     val brandFm = brandPaint.fontMetrics
     val brandBaseline = cursorY + (headerH - (brandFm.descent - brandFm.ascent)) * 0.5f - brandFm.ascent
     canvas.drawText("TrebleWave", contentLeft + waveSize + px(7f), brandBaseline, brandPaint)
-
-    val badgeText = "ALL-TIME"
-    val badgeW = badgePaint.measureText(badgeText)
-    val badgeFm = badgePaint.fontMetrics
-    val badgeBaseline = cursorY + (headerH - (badgeFm.descent - badgeFm.ascent)) * 0.5f - badgeFm.ascent
-    canvas.drawText(badgeText, contentRight - badgeW, badgeBaseline, badgePaint)
     cursorY += headerH + px(14f)
 
     // Title & Subtitle
@@ -1151,7 +1180,7 @@ internal fun renderListeningStatsStoryBitmap(
             textSize = px(11.5f)
             typeface = interMedium
         }
-        val capLayout = singleLineLayout("Total Listening Time", capPaint, innerWidth)
+        val capLayout = singleLineLayout(strings.statsTotalListeningTime, capPaint, innerWidth)
         canvas.save()
         canvas.translate(contentLeft, cursorY)
         heroLayout.draw(canvas)
@@ -1167,7 +1196,7 @@ internal fun renderListeningStatsStoryBitmap(
             val durStr = ListeningStatsRepository.formatDuration(item.listenedMs)
             val durW = durationPaint.measureText(durStr)
             var textLeft = contentLeft
-            if (label != "TOP GENRE") {
+            if (label != strings.statsTopGenreBadge) {
                 drawThumb(
                     bmp = item.thumbnailUrl?.let { itemBitmaps[it] },
                     left = contentLeft,

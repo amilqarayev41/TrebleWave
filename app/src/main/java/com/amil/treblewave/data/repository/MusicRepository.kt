@@ -110,6 +110,10 @@ class MusicRepository(
     // strictly excludes the artist's own discography without an extra artist browse call.
     private val artistOwnDiscographyCache = ConcurrentHashMap<String, Pair<Set<String>, Set<String>>>()
     private val songInfoCache = ConcurrentHashMap<String, SongInfo>()
+    private val homeRefreshCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val lastSeenCommunityIds = ConcurrentHashMap.newKeySet<String>()
+    private val lastSeenFeaturedIds = ConcurrentHashMap.newKeySet<String>()
+    private val lastSeenMixIds = ConcurrentHashMap.newKeySet<String>()
 
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
@@ -352,17 +356,25 @@ class MusicRepository(
      * 10. Featured playlists
      * 11. Mixes for you
      */
-    suspend fun fetchHomeFeed(selectedMood: HomeMoodChip? = null): Result<HomeFeed> = runCatchingCancellable {
+    suspend fun fetchHomeFeed(
+        selectedMood: HomeMoodChip? = null,
+        forceRefresh: Boolean = false
+    ): Result<HomeFeed> = runCatchingCancellable {
         if (authManager.isSignedIn) {
             innerTubeClient.syncAuthenticatedSessionConfig()
         }
+        val refreshCycle = if (forceRefresh) {
+            homeRefreshCounter.incrementAndGet()
+        } else {
+            homeRefreshCounter.get()
+        }
         if (selectedMood != null) {
-            return@runCatchingCancellable fetchMoodFilteredHomeFeed(selectedMood)
+            return@runCatchingCancellable fetchMoodFilteredHomeFeed(selectedMood, forceRefresh = forceRefresh, refreshCycle = refreshCycle)
         }
         coroutineScope {
             val isSignedIn = authManager.isSignedIn
             val homePagesDeferred = async {
-                fetchMultiPageHomeEntities(maxContinuationPages = 2)
+                fetchMultiPageHomeEntities(maxContinuationPages = if (forceRefresh) 4 else 2)
             }
             val newReleasesDeferred = async {
                 runCatching {
@@ -639,21 +651,88 @@ class MusicRepository(
             } else {
                 emptyList()
             }
-            val wave2CommunityDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? = if (communityShelfItems.size < 6) {
-                async {
-                    val communityQuery = topTasteArtistNames.firstOrNull()?.let { "$it playlist" } ?: "top hits"
-                    runCatching {
-                        val root = innerTubeClient.search(
-                            query = communityQuery,
-                            params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
-                            includeAuth = false
-                        )
-                        InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.COMMUNITY_PLAYLISTS).playlists
-                    }.getOrDefault(emptyList())
+            val rotatingDiscoverySeeds = listOf(
+                "top hits", "chill vibes", "indie", "hip hop", "pop",
+                "late night", "throwback", "workout", "electronic", "acoustic"
+            )
+            val rotatedTasteArtists = if (topTasteArtistNames.isNotEmpty()) {
+                topTasteArtistNames.indices.map { idx ->
+                    topTasteArtistNames[(idx + refreshCycle) % topTasteArtistNames.size]
                 }
             } else {
-                null
+                emptyList()
             }
+            val rotatingSeedA = rotatedTasteArtists.getOrNull(0)
+                ?: rotatingDiscoverySeeds[refreshCycle % rotatingDiscoverySeeds.size]
+            val rotatingSeedB = rotatedTasteArtists.getOrNull(1)
+                ?: rotatingDiscoverySeeds[(refreshCycle + 3) % rotatingDiscoverySeeds.size]
+            val rotatingSeedC = rotatedTasteArtists.getOrNull(2)
+                ?: rotatingDiscoverySeeds[(refreshCycle + 6) % rotatingDiscoverySeeds.size]
+
+            val wave2CommunityDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? =
+                if (forceRefresh || communityShelfItems.size < 6) {
+                    async {
+                        val communityQuery = if (refreshCycle % 2 == 0) {
+                            "$rotatingSeedA playlist"
+                        } else {
+                            "$rotatingSeedB best songs playlist"
+                        }
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                query = communityQuery,
+                                params = InnerTubeClient.COMMUNITY_PLAYLISTS_SEARCH_PARAMS,
+                                includeAuth = false
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.COMMUNITY_PLAYLISTS).playlists
+                        }.getOrDefault(emptyList())
+                    }
+                } else {
+                    null
+                }
+            val wave2FeaturedDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? =
+                if (forceRefresh) {
+                    async {
+                        val featuredQuery = if (refreshCycle % 2 == 0) {
+                            rotatingSeedB
+                        } else {
+                            rotatingDiscoverySeeds[(refreshCycle + 2) % rotatingDiscoverySeeds.size]
+                        }
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                query = featuredQuery,
+                                params = InnerTubeClient.FEATURED_PLAYLISTS_SEARCH_PARAMS,
+                                includeAuth = false
+                            )
+                            val parsed = InnerTubeParser.parseSearchResults(
+                                root,
+                                filterHint = SearchFilter.FEATURED_PLAYLISTS
+                            )
+                            parsed.featuredPlaylists.ifEmpty { parsed.playlists }
+                        }.getOrDefault(emptyList())
+                    }
+                } else {
+                    null
+                }
+            val wave2MixesDeferred: kotlinx.coroutines.Deferred<List<Playlist>>? =
+                if (forceRefresh) {
+                    async {
+                        val mixQuery = if (refreshCycle % 2 == 0) {
+                            "$rotatingSeedC mix"
+                        } else {
+                            "$rotatingSeedA radio mix"
+                        }
+                        runCatching {
+                            val root = innerTubeClient.search(
+                                query = mixQuery,
+                                params = InnerTubeClient.PLAYLISTS_SEARCH_PARAMS,
+                                includeAuth = false
+                            )
+                            InnerTubeParser.parseSearchResults(root, filterHint = SearchFilter.PLAYLISTS).playlists
+                        }.getOrDefault(emptyList())
+                    }
+                } else {
+                    null
+                }
             val initialPodcasts = (
                 shelvesMatching("podcast", "show").flatMap { it.podcasts } +
                     home.podcasts +
@@ -714,11 +793,14 @@ class MusicRepository(
                 .distinctBy { it.playlistId }
                 .take(16)
 
-            // 8. From the community (Home "From the community" shelf + YTM community playlists)
+            // 8. From the community (Home "From the community" shelf + fresh rotating YTM community playlists)
             val extraCommunity = wave2CommunityDeferred?.await().orEmpty()
-            val fromTheCommunity = (communityShelfItems + extraCommunity)
-                .distinctBy { it.playlistId }
-                .take(16)
+            val fromTheCommunity = prioritizeFreshPlaylists(
+                candidates = if (forceRefresh) extraCommunity + communityShelfItems else communityShelfItems + extraCommunity,
+                previouslySeen = lastSeenCommunityIds,
+                isRefresh = forceRefresh,
+                limit = 16
+            )
 
             // 9. Forgotten favorites (Home "Forgotten favorites" shelf + older history / liked tracks)
             val forgottenShelfTracks = homeShelvesMatching("forgotten", "throwback", "revisit", "back in")
@@ -731,7 +813,7 @@ class MusicRepository(
                 .distinctBy { it.videoId }
                 .take(16)
 
-            // 10. Mixes for you (Home "Mixed for you" / "Your mixes" shelves + RDCLAK5uy_/RDTMAK5uy_ mixes)
+            // 10. Mixes for you (Home "Mixed for you" / "Your mixes" shelves + rotating taste mixes)
             val mixesShelfItems = shelvesMatching("mixed for you", "mixes for you", "your mix", "mix")
                 .flatMap { it.playlists }
             val allHomePlaylists = home.playlists + charts.playlists + explore.playlists
@@ -740,29 +822,40 @@ class MusicRepository(
                     pl.playlistId.startsWith("RDTMAK5uy_") ||
                     pl.playlistId.startsWith("RDEM")
             }
-            val mixesForYou = (mixesShelfItems + detectedMixes)
-                .distinctBy { it.playlistId }
-                .take(16)
+            val extraMixes = wave2MixesDeferred?.await().orEmpty()
+            val mixesForYou = prioritizeFreshPlaylists(
+                candidates = if (forceRefresh) extraMixes + mixesShelfItems + detectedMixes else mixesShelfItems + detectedMixes + extraMixes,
+                previouslySeen = lastSeenMixIds,
+                isRefresh = forceRefresh,
+                limit = 16
+            )
             val mixIds = mixesForYou.map { it.playlistId }.toSet()
             val communityIds = fromTheCommunity.map { it.playlistId }.toSet()
 
-            // 11. Featured playlists (Home "Featured playlists" / "All hits" / curated editorial playlists)
+            // 11. Featured playlists (Home "Featured playlists" / "All hits" + fresh rotating editorial playlists)
             val savedThumbById = remoteLikedPlaylists
                 .mapNotNull { pl -> pl.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { pl.playlistId to it } }
                 .toMap()
             val featuredShelfItems = shelvesMatching("featured", "all hits", "playlist", "mood", "energy", "feel good", "essential")
                 .filterNot { it.title.contains("community", ignoreCase = true) || it.title.contains("mix", ignoreCase = true) }
                 .flatMap { it.playlists }
-            val featuredPlaylists = (
-                featuredShelfItems +
+            val extraFeatured = wave2FeaturedDeferred?.await().orEmpty()
+            val featuredCandidates = (
+                (if (forceRefresh) extraFeatured + featuredShelfItems else featuredShelfItems + extraFeatured) +
                     allHomePlaylists.filter { it.playlistId !in mixIds && it.playlistId !in communityIds }
                 )
                 .distinctBy { it.playlistId }
+                .filter { it.playlistId !in mixIds && it.playlistId !in communityIds }
                 .map { pl ->
                     val preferredThumb = savedThumbById[pl.playlistId] ?: pl.thumbnailUrl
                     if (preferredThumb != pl.thumbnailUrl) pl.copy(thumbnailUrl = preferredThumb) else pl
                 }
-                .take(16)
+            val featuredPlaylists = prioritizeFreshPlaylists(
+                candidates = featuredCandidates,
+                previouslySeen = lastSeenFeaturedIds,
+                isRefresh = forceRefresh,
+                limit = 16
+            )
 
             // 12. Podcasts
             val extraPodcasts = wave2PodcastsDeferred?.await().orEmpty()
@@ -790,12 +883,38 @@ class MusicRepository(
         }
     }
 
-    private suspend fun fetchMoodFilteredHomeFeed(mood: HomeMoodChip): HomeFeed = coroutineScope {
+    private fun prioritizeFreshPlaylists(
+        candidates: List<Playlist>,
+        previouslySeen: MutableSet<String>,
+        isRefresh: Boolean,
+        limit: Int = 16
+    ): List<Playlist> {
+        val distinct = candidates.distinctBy { it.playlistId }
+        if (distinct.isEmpty()) return emptyList()
+        val ordered = if (isRefresh && previouslySeen.isNotEmpty()) {
+            val fresh = distinct.filter { it.playlistId !in previouslySeen }.shuffled()
+            val seen = distinct.filter { it.playlistId in previouslySeen }.shuffled()
+            (fresh + seen).take(limit)
+        } else {
+            distinct.take(limit)
+        }
+        if (previouslySeen.size > 64) {
+            previouslySeen.clear()
+        }
+        ordered.take(8).forEach { previouslySeen.add(it.playlistId) }
+        return ordered
+    }
+
+    private suspend fun fetchMoodFilteredHomeFeed(
+        mood: HomeMoodChip,
+        forceRefresh: Boolean = false,
+        refreshCycle: Int = 0
+    ): HomeFeed = coroutineScope {
         val moodBrowseDeferred = async {
             fetchMultiPageHomeEntities(
                 browseId = mood.browseId,
                 params = mood.params,
-                maxContinuationPages = 2
+                maxContinuationPages = if (forceRefresh) 3 else 2
             )
         }
         val moodSongsDeferred = async {
@@ -863,11 +982,30 @@ class MusicRepository(
             extraMoodAlbums
         ).take(16)
 
-        val moodMixes = moodBrowse.playlists.filter { pl ->
+        val moodMixesRaw = moodBrowse.playlists.filter { pl ->
             pl.title.contains("mix", ignoreCase = true) || pl.playlistId.startsWith("RDTMAK5uy_")
         }
+        val moodMixes = prioritizeFreshPlaylists(
+            candidates = if (forceRefresh && refreshCycle > 0) moodMixesRaw.shuffled() else moodMixesRaw,
+            previouslySeen = lastSeenMixIds,
+            isRefresh = forceRefresh,
+            limit = 16
+        )
         val mixIds = moodMixes.map { it.playlistId }.toSet()
-        val moodFeatured = moodBrowse.playlists.filter { it.playlistId !in mixIds }.take(16)
+        val moodCommunity = prioritizeFreshPlaylists(
+            candidates = moodBrowse.shelves
+                .filter { it.title.contains("community", ignoreCase = true) }
+                .flatMap { it.playlists } + extraCommunity,
+            previouslySeen = lastSeenCommunityIds,
+            isRefresh = forceRefresh,
+            limit = 16
+        )
+        val moodFeatured = prioritizeFreshPlaylists(
+            candidates = moodBrowse.playlists.filter { it.playlistId !in mixIds },
+            previouslySeen = lastSeenFeaturedIds,
+            isRefresh = forceRefresh,
+            limit = 16
+        )
 
         HomeFeed(
             recents = (localRecents + mergedTracks).distinctBy { it.videoId }.take(20),
@@ -881,14 +1019,10 @@ class MusicRepository(
             recommendedAlbums = moodAlbums,
             trendingsForYou = mergedTracks.drop(4).ifEmpty { mergedTracks }.take(16),
             fromYourLibrary = emptyList(),
-            fromTheCommunity = (
-                moodBrowse.shelves
-                    .filter { it.title.contains("community", ignoreCase = true) }
-                    .flatMap { it.playlists } + extraCommunity
-                ).distinctBy { it.playlistId }.take(16),
+            fromTheCommunity = moodCommunity,
             forgottenFavorites = emptyList(),
             featuredPlaylists = moodFeatured,
-            mixesForYou = moodMixes.take(16),
+            mixesForYou = moodMixes,
             podcasts = moodBrowse.podcasts.distinctBy { it.playlistId }.take(16),
             moodChips = moodBrowse.moodChips.ifEmpty { HomeMoodChip.DEFAULT_MOOD_CHIPS }
         )
@@ -3233,6 +3367,7 @@ class MusicRepository(
     }
 
     private val lyricsCache = ConcurrentHashMap<String, TrackLyrics>()
+    private val inFlightLyricsJobs = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<TrackLyrics>>()
     private val relatedCache = ConcurrentHashMap<String, RelatedContent>()
 
     /**
@@ -3252,45 +3387,64 @@ class MusicRepository(
         val cacheKey = "${provider.name}:${allowFallback}:${orderSignature}:${track.videoId}"
         lyricsCache[cacheKey]?.let { return@runCatchingCancellable it }
 
-        // If the device has no active network connection, serve locally cached offline lyrics immediately.
+        // Check persistent local disk cache first:
+        // - If offline, serve any cached lyrics immediately.
+        // - If Auto mode & cached lyrics already have synced/syllable lines, serve immediately (0 ms!).
         val offlineSaved = withContext(Dispatchers.IO) { offlineLyricsStore?.load(track.videoId) }
-        if (!isNetworkAvailable() && offlineSaved != null && !offlineSaved.isEmpty) {
-            lyricsCache[cacheKey] = offlineSaved
-            return@runCatchingCancellable offlineSaved
-        }
-
-        val remoteResult = runCatchingCancellable {
-            lyricsFetcher.fetchLyrics(
-                track = track,
-                preferredProvider = provider,
-                allowFallback = allowFallback,
-                customOrder = currentSettings.lyricsProviderOrder,
-                hiddenProviders = currentSettings.hiddenLyricsProviders
-            )
-        }.getOrNull()
-
-        if (remoteResult != null && !remoteResult.isEmpty) {
-            lyricsCache[cacheKey] = remoteResult
-            // Persist lyrics locally for downloaded tracks (or refresh outdated offline cache)
-            val isDownloaded = track.downloadState == DownloadState.DOWNLOADED ||
-                withContext(Dispatchers.IO) {
-                    trackDao.getTrackById(track.videoId)?.downloadState == DownloadState.DOWNLOADED.name
-                }
-            if (isDownloaded || offlineSaved != null) {
-                withContext(Dispatchers.IO) {
-                    offlineLyricsStore?.save(track.videoId, remoteResult)
-                }
+        if (offlineSaved != null && !offlineSaved.isEmpty) {
+            val isOffline = !isNetworkAvailable()
+            val isAutoSyncedHit = provider == LyricsProvider.AUTO &&
+                (offlineSaved.hasNativeSyllableSync || offlineSaved.hasSyncedLyrics)
+            if (isOffline || isAutoSyncedHit) {
+                lyricsCache[cacheKey] = offlineSaved
+                return@runCatchingCancellable offlineSaved
             }
-            return@runCatchingCancellable remoteResult
         }
 
-        // Fall back to offline cached lyrics when network fails or provider returns empty
-        if (offlineSaved != null && !offlineSaved.isEmpty && (providerOverride == null || allowFallback)) {
-            lyricsCache[cacheKey] = offlineSaved
-            return@runCatchingCancellable offlineSaved
+        // Deduplicate concurrent fetches for the same track (e.g. next-track prefetch + UI open)
+        val existingDeferred = inFlightLyricsJobs[cacheKey]
+        if (existingDeferred != null && existingDeferred.isActive) {
+            return@runCatchingCancellable existingDeferred.await()
         }
 
-        remoteResult ?: TrackLyrics(videoId = track.videoId)
+        val deferred = historySyncScope.async {
+            try {
+                val remoteResult = runCatchingCancellable {
+                    lyricsFetcher.fetchLyrics(
+                        track = track,
+                        preferredProvider = provider,
+                        allowFallback = allowFallback,
+                        customOrder = currentSettings.lyricsProviderOrder,
+                        hiddenProviders = currentSettings.hiddenLyricsProviders
+                    )
+                }.getOrNull()
+
+                if (remoteResult != null && !remoteResult.isEmpty) {
+                    lyricsCache[cacheKey] = remoteResult
+                    // Persist fetched lyrics locally for instant repeat playback & offline availability
+                    if (provider == LyricsProvider.AUTO || offlineSaved != null ||
+                        track.downloadState == DownloadState.DOWNLOADED
+                    ) {
+                        withContext(Dispatchers.IO) {
+                            offlineLyricsStore?.save(track.videoId, remoteResult)
+                        }
+                    }
+                    return@async remoteResult
+                }
+
+                // Fall back to offline cached lyrics when network fails or provider returns empty
+                if (offlineSaved != null && !offlineSaved.isEmpty && (providerOverride == null || allowFallback)) {
+                    lyricsCache[cacheKey] = offlineSaved
+                    return@async offlineSaved
+                }
+
+                remoteResult ?: TrackLyrics(videoId = track.videoId)
+            } finally {
+                inFlightLyricsJobs.remove(cacheKey)
+            }
+        }
+        inFlightLyricsJobs[cacheKey] = deferred
+        deferred.await()
     }
 
     private fun isNetworkAvailable(): Boolean {

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amil.treblewave.domain.model.SongInfo
 import com.amil.treblewave.domain.model.Track
+import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 
 /**
@@ -50,6 +51,7 @@ internal fun SongInfoDialog(
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
 
     var songInfo by remember(track.videoId) { mutableStateOf<SongInfo?>(null) }
     var isLoading by remember(track.videoId) { mutableStateOf(true) }
@@ -78,7 +80,7 @@ internal fun SongInfoDialog(
     val tileBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
 
     OpaqueModalDialog(
-        title = "Song info",
+        title = strings.songInfoTitle,
         onDismissRequest = onDismiss,
         content = {
             Column(
@@ -139,7 +141,7 @@ internal fun SongInfoDialog(
                                 modifier = Modifier.size(26.dp)
                             )
                             Text(
-                                text = "Loading song info...",
+                                text = strings.songInfoLoading,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -155,16 +157,16 @@ internal fun SongInfoDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SongInfoStatTile(
-                                    label = "Album",
-                                    value = info.albumName ?: "Not available",
+                                    label = strings.labelAlbum,
+                                    value = info.albumName ?: "—",
                                     muted = info.albumName == null,
                                     backgroundColor = tileBg,
                                     borderColor = tileBorder,
                                     modifier = Modifier.weight(1f)
                                 )
                                 SongInfoStatTile(
-                                    label = "Release date",
-                                    value = info.releaseDate ?: "Not available",
+                                    label = strings.songInfoReleaseDate,
+                                    value = info.releaseDate ?: "—",
                                     muted = info.releaseDate == null,
                                     backgroundColor = tileBg,
                                     borderColor = tileBorder,
@@ -176,16 +178,16 @@ internal fun SongInfoDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SongInfoStatTile(
-                                    label = "Streams",
-                                    value = info.streamingCount ?: "Not available",
+                                    label = strings.songInfoStreams,
+                                    value = info.streamingCount ?: "—",
                                     muted = info.streamingCount == null,
                                     backgroundColor = tileBg,
                                     borderColor = tileBorder,
                                     modifier = Modifier.weight(1f)
                                 )
                                 SongInfoStatTile(
-                                    label = "Likes",
-                                    value = info.likeCount ?: "Not available",
+                                    label = strings.songInfoLikes,
+                                    value = info.likeCount ?: "—",
                                     muted = info.likeCount == null,
                                     backgroundColor = tileBg,
                                     borderColor = tileBorder,
@@ -198,37 +200,37 @@ internal fun SongInfoDialog(
 
                         // Artist name(s)
                         SongInfoCreditSection(
-                            heading = if (info.artists.size > 1) "Artists" else "Artist",
+                            heading = if (info.artists.size > 1) strings.songInfoArtists else strings.labelArtist,
                             items = info.artists.ifEmpty { listOf(track.cleanArtist) },
-                            emptyFallback = "Not available"
+                            emptyFallback = "—"
                         )
 
                         // Composition & lyrics
                         SongInfoCreditSection(
-                            heading = "Composition & lyrics",
+                            heading = strings.songInfoComposition,
                             items = info.compositionAndLyrics,
-                            emptyFallback = "Not listed"
+                            emptyFallback = "—"
                         )
 
                         // Production & engineering
                         SongInfoCreditSection(
-                            heading = "Production & engineering",
+                            heading = strings.songInfoProduction,
                             items = info.productionAndEngineering,
-                            emptyFallback = "Not listed"
+                            emptyFallback = "—"
                         )
 
                         HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
 
                         // Information source
                         SongInfoCreditSection(
-                            heading = "Information source",
+                            heading = strings.songInfoSource,
                             items = listOfNotNull(info.informationSource?.takeIf { it.isNotBlank() }),
                             emptyFallback = "YouTube Music"
                         )
 
                         if (loadFailed) {
                             Text(
-                                text = "Some online credits could not be reached.",
+                                text = strings.songInfoPartialNote,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant.copy(alpha = 0.72f)
                             )
@@ -240,7 +242,7 @@ internal fun SongInfoDialog(
         actions = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Close",
+                    text = strings.actionClose,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurface
                 )

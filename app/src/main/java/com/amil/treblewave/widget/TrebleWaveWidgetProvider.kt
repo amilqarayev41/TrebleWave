@@ -280,9 +280,9 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
         private fun buildCachedArtworks(artKey: String, source: Bitmap): CachedWidgetArtworks {
             val art4x1 = createCenterCroppedBitmap(
                 source = source,
-                targetWidthPx = 220,
-                targetHeightPx = 220,
-                cornerRadiusPx = 110f
+                targetWidthPx = 320,
+                targetHeightPx = 320,
+                cornerRadiusPx = 160f
             )
             // Always bake smooth 28dp-matched rounded corners into the bitmaps (never 0f on API 31+)
             // so custom OEM launchers that skip RemoteViews clipToOutline always stay rounded.

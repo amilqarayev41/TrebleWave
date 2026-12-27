@@ -26,7 +26,11 @@ data class RankedStatItem(
     val subtitle: String? = null,
     val thumbnailUrl: String? = null,
     val listenedMs: Long,
-    val playCount: Int = 0
+    val playCount: Int = 0,
+    val album: String? = null,
+    val albumId: String? = null,
+    val artistId: String? = null,
+    val sampleVideoId: String? = null
 )
 
 data class ListeningStatsSummary(
@@ -373,7 +377,11 @@ class ListeningStatsRepository(
                         subtitle = e.artist,
                         thumbnailUrl = e.thumbnailUrl,
                         listenedMs = e.listenedMs,
-                        playCount = e.playCount
+                        playCount = e.playCount,
+                        album = e.album,
+                        albumId = e.albumId,
+                        artistId = e.artistId,
+                        sampleVideoId = e.videoId
                     )
                 }
 
@@ -382,6 +390,9 @@ class ListeningStatsRepository(
                 val key: String,
                 var title: String,
                 var artist: String,
+                var albumId: String?,
+                var artistId: String?,
+                var sampleVideoId: String?,
                 var thumbnailUrl: String?,
                 var listenedMs: Long,
                 var playCount: Int
@@ -399,6 +410,9 @@ class ListeningStatsRepository(
                         key = key,
                         title = rawAlbum,
                         artist = primaryArtist,
+                        albumId = e.albumId?.trim()?.takeIf { it.isNotEmpty() },
+                        artistId = e.artistId?.trim()?.takeIf { it.isNotEmpty() },
+                        sampleVideoId = e.videoId,
                         thumbnailUrl = e.thumbnailUrl,
                         listenedMs = e.listenedMs,
                         playCount = e.playCount
@@ -406,6 +420,12 @@ class ListeningStatsRepository(
                 } else {
                     existing.listenedMs += e.listenedMs
                     existing.playCount += e.playCount
+                    if (existing.albumId.isNullOrBlank() && !e.albumId.isNullOrBlank()) {
+                        existing.albumId = e.albumId.trim()
+                    }
+                    if (existing.artistId.isNullOrBlank() && !e.artistId.isNullOrBlank()) {
+                        existing.artistId = e.artistId.trim()
+                    }
                     if (existing.thumbnailUrl.isNullOrBlank() && !e.thumbnailUrl.isNullOrBlank()) {
                         existing.thumbnailUrl = e.thumbnailUrl
                     }
@@ -421,7 +441,11 @@ class ListeningStatsRepository(
                         subtitle = b.artist,
                         thumbnailUrl = b.thumbnailUrl,
                         listenedMs = b.listenedMs,
-                        playCount = b.playCount
+                        playCount = b.playCount,
+                        album = b.title,
+                        albumId = b.albumId,
+                        artistId = b.artistId,
+                        sampleVideoId = b.sampleVideoId
                     )
                 }
 
@@ -430,6 +454,7 @@ class ListeningStatsRepository(
                 val key: String,
                 var displayName: String,
                 var artistId: String?,
+                var sampleVideoId: String?,
                 var topTrackThumb: String?,
                 var topTrackMs: Long,
                 var listenedMs: Long,
@@ -446,7 +471,8 @@ class ListeningStatsRepository(
                     artistBuckets[key] = ArtistBucket(
                         key = key,
                         displayName = primaryArtist,
-                        artistId = e.artistId,
+                        artistId = e.artistId?.trim()?.takeIf { it.isNotEmpty() },
+                        sampleVideoId = e.videoId,
                         topTrackThumb = e.thumbnailUrl,
                         topTrackMs = e.listenedMs,
                         listenedMs = e.listenedMs,
@@ -456,11 +482,12 @@ class ListeningStatsRepository(
                     existing.listenedMs += e.listenedMs
                     existing.playCount += e.playCount
                     if (existing.artistId.isNullOrBlank() && !e.artistId.isNullOrBlank()) {
-                        existing.artistId = e.artistId
+                        existing.artistId = e.artistId.trim()
                     }
                     if (e.listenedMs > existing.topTrackMs && !e.thumbnailUrl.isNullOrBlank()) {
                         existing.topTrackMs = e.listenedMs
                         existing.topTrackThumb = e.thumbnailUrl
+                        existing.sampleVideoId = e.videoId
                     }
                 }
             }
@@ -477,7 +504,9 @@ class ListeningStatsRepository(
                         subtitle = null,
                         thumbnailUrl = artistPhoto,
                         listenedMs = b.listenedMs,
-                        playCount = b.playCount
+                        playCount = b.playCount,
+                        artistId = b.artistId?.removePrefix("MPLA")?.trim()?.takeIf { it.isNotEmpty() },
+                        sampleVideoId = b.sampleVideoId
                     )
                 }
 

@@ -142,31 +142,22 @@ fun HomeScreen(
         }
     }
 
-    if (showListeningStats && listeningStatsRepository != null) {
-        ListeningStatsScreen(
-            listeningStatsRepository = listeningStatsRepository,
-            onBack = { showListeningStats = false },
-            onShareStats = onShareListeningStats,
-            modifier = modifier.fillMaxSize()
-        )
-        return
-    }
-
     AnimatedContent(
-        targetState = uiState.activeDetail,
-        contentKey = { detail ->
-            when (detail) {
-                is SearchDetailDestination.Artist -> "artist_${detail.artistItem.artistId}"
-                is SearchDetailDestination.Album -> "album_${detail.albumItem.playlistId}"
-                is SearchDetailDestination.Discography ->
+        targetState = uiState.activeDetail to (showListeningStats && listeningStatsRepository != null),
+        contentKey = { (detail, showingStats) ->
+            when {
+                detail is SearchDetailDestination.Artist -> "artist_${detail.artistItem.artistId}"
+                detail is SearchDetailDestination.Album -> "album_${detail.albumItem.playlistId}"
+                detail is SearchDetailDestination.Discography ->
                     "home_disco_${detail.artistName}_${detail.request.title}_${detail.request.browseId}"
-                null -> "home_feed"
+                showingStats -> "listening_stats"
+                else -> "home_feed"
             }
         },
         transitionSpec = {
             if (reducedMotion) {
                 fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-            } else if (targetState != null) {
+            } else if (targetState.first != null || targetState.second) {
                 (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
                     initialScale = 0.96f,
                     animationSpec = TrebleMotion.spatialDefault(false)
@@ -190,10 +181,10 @@ fun HomeScreen(
         },
         modifier = modifier.fillMaxSize(),
         label = "home_detail_transition"
-    ) { activeDetail ->
+    ) { (activeDetail, showingStats) ->
         val animatedVisibilityScope = this
-        when (activeDetail) {
-            is SearchDetailDestination.Artist -> {
+        when {
+            activeDetail is SearchDetailDestination.Artist -> {
                 val isSubscribed = subscribedArtists.any { it.artistId == activeDetail.artistItem.artistId }
                 val currentArtistItem = activeDetail.page?.let { page ->
                     activeDetail.artistItem.copy(
@@ -238,7 +229,7 @@ fun HomeScreen(
                 )
             }
 
-            is SearchDetailDestination.Discography -> {
+            activeDetail is SearchDetailDestination.Discography -> {
                 FullDiscographyView(
                     artistName = activeDetail.artistName,
                     request = activeDetail.request,
@@ -267,7 +258,7 @@ fun HomeScreen(
                 )
             }
 
-            is SearchDetailDestination.Album -> {
+            activeDetail is SearchDetailDestination.Album -> {
                 val albumId = activeDetail.albumItem.playlistId
                 val isSaved = savedPlaylists.any {
                     it.playlistId == albumId || it.playlistId == "VL$albumId" || "VL${it.playlistId}" == albumId
@@ -364,7 +355,19 @@ fun HomeScreen(
                 )
             }
 
-            null -> {
+            showingStats && listeningStatsRepository != null -> {
+                ListeningStatsScreen(
+                    listeningStatsRepository = listeningStatsRepository,
+                    onBack = { showListeningStats = false },
+                    onShareStats = onShareListeningStats,
+                    onSongClick = viewModel::playListeningStatsSong,
+                    onAlbumClick = viewModel::openListeningStatsAlbum,
+                    onArtistClick = viewModel::openListeningStatsArtist,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            else -> {
                 when {
                     uiState.isLoading && uiState.feed.isEmpty -> {
                         HomeLoadingSkeletonFeed(

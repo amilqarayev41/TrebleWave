@@ -581,12 +581,12 @@ fun ArtistDetailPage(
                     if (featuredOn.isNotEmpty()) {
                         item(key = "discography_featured_on_section", contentType = "carousel") {
                             DiscographyCarouselSection(
-                                title = "Featured on",
+                                title = strings.artistFeaturedOn,
                                 items = featuredOn,
                                 onAlbumClick = onAlbumClick,
                                 onShowAllClick = {
                                     val req = FullDiscographyRequest(
-                                        title = "Featured on",
+                                        title = strings.artistFeaturedOn,
                                         initialItems = featuredOn,
                                         browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage.artistId}",
                                         params = artistPage.name
@@ -875,13 +875,14 @@ private fun ArtistAboutSection(
         }
     }
 
+    val aboutStrings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 26.dp)
     ) {
         Text(
-            text = "About",
+            text = aboutStrings.artistAbout,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = cs.onSurface
@@ -918,7 +919,7 @@ private fun ArtistAboutSection(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Monthly listeners",
+                                    text = aboutStrings.artistMonthlyListeners,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
@@ -938,7 +939,7 @@ private fun ArtistAboutSection(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Subscribers",
+                                    text = aboutStrings.artistSubscribers,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
