@@ -6,7 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,13 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -700,7 +695,9 @@ internal fun SongSharePreviewOverlay(
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
-                            InstagramGlyphIcon(
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.InstagramLogo,
+                                contentDescription = null,
                                 tint = Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1111,7 +1108,9 @@ internal fun LyricsSharePreviewOverlay(
                         enabled = activeAction == null,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
-                            InstagramGlyphIcon(
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.InstagramLogo,
+                                contentDescription = null,
                                 tint = Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1302,39 +1301,5 @@ private fun ShareGlassPillButton(
                 )
             }
         }
-    }
-}
-
-/**
- * Clean minimal Instagram camera-outline vector glyph drawn cleanly at any DPI.
- */
-@Composable
-private fun InstagramGlyphIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val strokePx = size.minDimension * 0.11f
-        val inset = strokePx * 0.6f
-        val side = size.minDimension - inset * 2f
-        val corner = side * 0.28f
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(inset, inset),
-            size = Size(side, side),
-            cornerRadius = CornerRadius(corner, corner),
-            style = Stroke(width = strokePx)
-        )
-        drawCircle(
-            color = tint,
-            radius = side * 0.23f,
-            center = center,
-            style = Stroke(width = strokePx)
-        )
-        drawCircle(
-            color = tint,
-            radius = side * 0.065f,
-            center = Offset(inset + side * 0.76f, inset + side * 0.24f)
-        )
     }
 }

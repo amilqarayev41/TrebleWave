@@ -380,7 +380,7 @@ fun SpotifyTransferScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = MaterialSymbolsRounded.LibraryMusic,
+                                imageVector = MaterialSymbolsRounded.SpotifyLogo,
                                 contentDescription = null,
                                 tint = cs.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)

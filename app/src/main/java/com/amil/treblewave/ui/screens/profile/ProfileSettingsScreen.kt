@@ -623,7 +623,7 @@ fun ProfileSettingsScreen(
                             SpotifyAuthState.Disconnected -> "Transfer playlists from Spotify link or connected account"
                         }
                         SettingsChoiceRow(
-                            icon = MaterialSymbolsRounded.Sync,
+                            icon = MaterialSymbolsRounded.SpotifyLogo,
                             title = "Spotify Playlist Transfer",
                             subtitle = spotifySubtitle,
                             valueLabel = if (spotifyAuthState is SpotifyAuthState.Connected) "Connected" else null,
@@ -636,7 +636,7 @@ fun ProfileSettingsScreen(
                             "Scrobbling, listening history, stats & music discovery"
                         }
                         SettingsChoiceRow(
-                            icon = MaterialSymbolsRounded.History,
+                            icon = MaterialSymbolsRounded.LastFmLogo,
                             title = "Last.fm",
                             subtitle = lastFmSubtitle,
                             valueLabel = if (lastFmConfig.isConnected) "Connected" else null,
@@ -780,6 +780,14 @@ fun ProfileSettingsScreen(
                                     subtitle = strings.animatedCoverArtSubtitle,
                                     checked = settings.animatedCoverArtEnabled,
                                     onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.FrameCorners,
+                                    title = "4:3 cover art",
+                                    subtitle = "Use tall 4:3 full-screen cover art on Now Playing even without animated artwork",
+                                    checked = settings.tallCoverArtEnabled,
+                                    onCheckedChange = appPreferences::setTallCoverArtEnabled
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(

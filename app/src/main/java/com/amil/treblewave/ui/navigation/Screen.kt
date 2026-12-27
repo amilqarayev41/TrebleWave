@@ -13,24 +13,24 @@ enum class Screen(
         route = "home",
         label = "Home",
         selectedIcon = MaterialSymbolsRounded.HomeFilled,
-        unselectedIcon = MaterialSymbolsRounded.HomeFilled
+        unselectedIcon = MaterialSymbolsRounded.Home
     ),
     SEARCH(
         route = "search",
         label = "Search",
         selectedIcon = MaterialSymbolsRounded.SearchBold,
-        unselectedIcon = MaterialSymbolsRounded.SearchBold
+        unselectedIcon = MaterialSymbolsRounded.Search
     ),
     LIBRARY(
         route = "library",
         label = "Library",
         selectedIcon = MaterialSymbolsRounded.BookmarkFilled,
-        unselectedIcon = MaterialSymbolsRounded.BookmarkFilled
+        unselectedIcon = MaterialSymbolsRounded.Bookmark
     ),
     PROFILE(
         route = "profile",
         label = "Profile",
         selectedIcon = MaterialSymbolsRounded.AccountCircleFilled,
-        unselectedIcon = MaterialSymbolsRounded.AccountCircleFilled
+        unselectedIcon = MaterialSymbolsRounded.AccountCircle
     )
 }

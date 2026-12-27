@@ -478,75 +478,6 @@ internal fun CompactPlayingHeader(
     }
 }
 
-@Composable
-internal fun QueueRelatedTabSwitcher(
-    selectedTab: NowPlayingTab,
-    palette: NowPlayingPalette,
-    onSelectTab: (NowPlayingTab) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
-    val pillShape = RoundedCornerShape(50)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .height(40.dp)
-            .then(
-                if (liquidGlass) {
-                    Modifier.liquidGlassPill(
-                        shape = pillShape,
-                        fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
-                        isDark = palette.isDarkBackdrop
-                    )
-                } else {
-                    Modifier
-                        .clip(pillShape)
-                        .background(palette.chipContainer)
-                }
-            )
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val tabs = listOf(
-            NowPlayingTab.UP_NEXT to strings.tabUpNext,
-            NowPlayingTab.RELATED to strings.tabRelated
-        )
-        tabs.forEach { (tab, label) ->
-            val isSelected = selectedTab == tab
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(
-                        if (isSelected && liquidGlass) {
-                            Modifier.liquidGlassPill(
-                                shape = pillShape,
-                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
-                                isDark = palette.isDarkBackdrop,
-                                borderWidth = 0.75.dp
-                            )
-                        } else {
-                            Modifier
-                                .clip(pillShape)
-                                .background(if (isSelected) palette.chipSelectedContainer else Color.Transparent)
-                        }
-                    )
-                    .clickable { onSelectTab(tab) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isSelected) palette.onBackdrop else palette.onBackdropVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
 
 @Composable
 internal fun PillSeekBar(
@@ -741,7 +672,7 @@ internal fun NowPlayingBottomActionBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MaterialSymbolsRounded.LyricsFilled,
+                    imageVector = if (isLyricsActive) MaterialSymbolsRounded.LyricsFilled else MaterialSymbolsRounded.Lyrics,
                     contentDescription = "Lyrics",
                     tint = if (isLyricsActive) palette.onBackdrop else bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)
@@ -1129,7 +1060,6 @@ internal fun UpNextQueuePanel(
     queueItemIds: List<Long> = emptyList(),
     currentQueueIndex: Int,
     palette: NowPlayingPalette,
-    onClearQueue: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit,
@@ -1410,64 +1340,6 @@ internal fun UpNextQueuePanel(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header reflects exact UPCOMING songs count (excluding history & currently playing track)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val upcomingCount = (displayEntries.size - effectiveCurrentQueueIndex - 1).coerceAtLeast(0)
-            val songUnit = if (upcomingCount == 1) strings.labelSongSingular else strings.labelSongsUnit
-            Text(
-                text = "${strings.tabUpNext} • $upcomingCount $songUnit",
-                style = MaterialTheme.typography.labelLarge,
-                color = palette.onBackdropVariant
-            )
-
-            if (queue.size > 1) {
-                val liquidGlass = LocalLiquidGlassEnabled.current
-                val clearPillShape = RoundedCornerShape(50)
-                Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.liquidGlassPill(
-                                    shape = clearPillShape,
-                                    fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
-                                    isDark = palette.isDarkBackdrop,
-                                    borderWidth = 0.75.dp
-                                )
-                            } else {
-                                Modifier
-                                    .clip(clearPillShape)
-                                    .background(palette.chipContainer)
-                            }
-                        )
-                        .clickable(onClick = onClearQueue)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.ClearAll,
-                        contentDescription = strings.actionClearQueue,
-                        tint = palette.onBackdrop,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = strings.actionClearQueue,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.onBackdrop
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(color = palette.divider)
-
         if (displayEntries.isEmpty()) {
             Box(
                 modifier = Modifier

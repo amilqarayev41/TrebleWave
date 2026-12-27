@@ -51,7 +51,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,6 +69,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -1215,9 +1216,9 @@ private fun LibraryMainContent(
         (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS)
 
     // Scrollable Library header (scrolls naturally with content — ONLY pure progressive blur sits pinned at top!)
-    val libraryScrollableHeader: @Composable (insetByParent: Boolean) -> Unit = { insetByParent ->
-        val edgePad = if (insetByParent) 0.dp else 16.dp
-        val startPad = if (insetByParent) 0.dp else 14.dp
+    // Uses identical full-width screen-edge padding across Grid, List, and Empty states so switching
+    // between filters & sub-filters NEVER shifts top icons, chips, or the Sort button by even 1px.
+    val libraryScrollableHeader: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1239,7 +1240,7 @@ private fun LibraryMainContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = startPad, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -1356,8 +1357,8 @@ private fun LibraryMainContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                start = edgePad,
-                                end = if (insetByParent) 0.dp else 6.dp,
+                                start = 16.dp,
+                                end = 6.dp,
                                 top = 10.dp,
                                 bottom = 4.dp
                             ),
@@ -1419,7 +1420,7 @@ private fun LibraryMainContent(
                     .fillMaxWidth()
                     .horizontalEdgeFade(mainTabsScrollState)
                     .horizontalScroll(mainTabsScrollState)
-                    .padding(horizontal = edgePad, vertical = 2.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1489,7 +1490,7 @@ private fun LibraryMainContent(
                         .fillMaxWidth()
                         .horizontalEdgeFade(downloadsSubScrollState)
                         .horizontalScroll(downloadsSubScrollState)
-                        .padding(horizontal = edgePad, vertical = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1559,7 +1560,7 @@ private fun LibraryMainContent(
                         .fillMaxWidth()
                         .horizontalEdgeFade(localFilesSubScrollState)
                         .horizontalScroll(localFilesSubScrollState)
-                        .padding(horizontal = edgePad, vertical = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1616,104 +1617,169 @@ private fun LibraryMainContent(
                 }
             }
 
-            // 4. Subheader Utility Row: Sort dropdown + Sort direction (Up/Down) + List/Grid toggle
+            // 4. Subheader Utility Row: fixed 42.dp height & identical 16.dp insets across Grid/List
+            //    so switching between Playlists, Songs, Albums, and Artists NEVER shifts the Sort button.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(
-                        start = if (insetByParent) 0.dp else 12.dp,
-                        end = if (insetByParent) 0.dp else 8.dp,
-                        top = 2.dp,
-                        bottom = 4.dp
-                    ),
+                    .height(42.dp)
+                    .padding(start = 12.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
+                var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                Box(
+                    modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
                 ) {
-                    var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                    Box(
-                        modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { showSortMenu = true }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { showSortMenu = true }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Sort,
-                                contentDescription = "Sort library",
-                                tint = cs.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = sortOptionLabel(sortOrder),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                softWrap = false
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Sort,
+                            contentDescription = "Sort library",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = sortOptionLabel(sortOrder),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                        anchorBoundsInWindow = sortAnchorBounds,
+                        minWidth = 220.dp,
+                        maxWidth = 264.dp,
+                        maxHeight = 360.dp
+                    ) {
+                        val sortMenuItemColor = if (isDarkLib) Color.White else Color.Black
+                        LibrarySortOrder.entries.forEach { option ->
+                            val isActive = option == sortOrder
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = sortOptionLabel(option),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = sortMenuItemColor
+                                    )
+                                },
+                                trailingIcon = if (isActive) {
+                                    {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = sortMenuItemColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    if (isActive) {
+                                        onToggleSortDirection()
+                                    } else {
+                                        onSelectSortOrder(option)
+                                    }
+                                }
                             )
                         }
 
-                        com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false },
-                            anchorBoundsInWindow = sortAnchorBounds,
-                            minWidth = 200.dp,
-                            maxWidth = 250.dp,
-                            maxHeight = 300.dp
+                        HorizontalDivider(
+                            color = sortMenuItemColor.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val sortMenuItemColor = if (isDarkLib) Color.White else Color.Black
-                            LibrarySortOrder.entries.forEach { option ->
-                                val isActive = option == sortOrder
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = sortOptionLabel(option),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = sortMenuItemColor
-                                        )
-                                    },
-                                    trailingIcon = if (isActive) {
-                                        {
-                                            Icon(
-                                                imageVector = MaterialSymbolsRounded.Check,
-                                                contentDescription = "Selected",
-                                                tint = sortMenuItemColor,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                            val ascBg = if (uiState.isSortAscending) {
+                                sortMenuItemColor.copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            }
+                            val descBg = if (!uiState.isSortAscending) {
+                                sortMenuItemColor.copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ascBg)
+                                    .clickable {
+                                        if (!uiState.isSortAscending) {
+                                            onToggleSortDirection()
                                         }
-                                    } else {
-                                        null
-                                    },
-                                    onClick = {
                                         showSortMenu = false
-                                        onSelectSortOrder(option)
                                     }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.ArrowUp,
+                                    contentDescription = "Sort ascending",
+                                    tint = sortMenuItemColor.copy(alpha = if (uiState.isSortAscending) 1f else 0.65f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Asc",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (uiState.isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = sortMenuItemColor.copy(alpha = if (uiState.isSortAscending) 1f else 0.72f),
+                                    maxLines = 1
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(descBg)
+                                    .clickable {
+                                        if (uiState.isSortAscending) {
+                                            onToggleSortDirection()
+                                        }
+                                        showSortMenu = false
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.ArrowDown,
+                                    contentDescription = "Sort descending",
+                                    tint = sortMenuItemColor.copy(alpha = if (!uiState.isSortAscending) 1f else 0.65f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Desc",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (!uiState.isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = sortMenuItemColor.copy(alpha = if (!uiState.isSortAscending) 1f else 0.72f),
+                                    maxLines = 1
                                 )
                             }
                         }
-                    }
-
-                    IconButton(
-                        onClick = onToggleSortDirection,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isSortAscending) {
-                                MaterialSymbolsRounded.KeyboardArrowUp
-                            } else {
-                                MaterialSymbolsRounded.KeyboardArrowDown
-                            },
-                            contentDescription = if (uiState.isSortAscending) "Sort ascending" else "Sort descending",
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
 
@@ -1744,7 +1810,7 @@ private fun LibraryMainContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = edgePad, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1924,7 +1990,7 @@ private fun LibraryContentView(
     pinnedCanonicalIds: Set<String>,
     listState: LazyListState,
     gridState: LazyGridState,
-    headerContent: @Composable (insetByParent: Boolean) -> Unit,
+    headerContent: @Composable () -> Unit,
     isSearchActive: Boolean,
     selectedTab: LibraryTab?,
     selectedDownloadsSubView: DownloadsSubView?,
@@ -1961,7 +2027,7 @@ private fun LibraryContentView(
             else -> MaterialSymbolsRounded.LibraryMusic to strings.libraryTitle
         }
         Column(modifier = Modifier.fillMaxSize()) {
-            headerContent(false)
+            headerContent()
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -2021,20 +2087,16 @@ private fun LibraryContentView(
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
                 top = 0.dp,
                 bottom = floatingBottomInset + 24.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            )
         ) {
             item(
                 key = "library_grid_scrollable_header",
                 span = { GridItemSpan(2) },
                 contentType = "library_header"
             ) {
-                headerContent(true)
+                headerContent()
             }
             if (!trackShuffleQueue.isNullOrEmpty()) {
                 item(
@@ -2042,53 +2104,65 @@ private fun LibraryContentView(
                     span = { GridItemSpan(2) },
                     contentType = "shuffle_header"
                 ) {
-                    CompactTrackActionHeader(
-                        count = trackShuffleQueue.size,
-                        unitLabel = when {
-                            selectedTab == LibraryTab.DOWNLOADS && selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS ->
-                                strings.labelCachedUnit
-                            selectedTab == LibraryTab.DOWNLOADS -> strings.labelDownloadedUnit
-                            else -> strings.labelLikedUnit
-                        },
-                        onShuffleAll = { onShuffleTracks(trackShuffleQueue) }
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        CompactTrackActionHeader(
+                            count = trackShuffleQueue.size,
+                            unitLabel = when {
+                                selectedTab == LibraryTab.DOWNLOADS && selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS ->
+                                    strings.labelCachedUnit
+                                selectedTab == LibraryTab.DOWNLOADS -> strings.labelDownloadedUnit
+                                else -> strings.labelLikedUnit
+                            },
+                            onShuffleAll = { onShuffleTracks(trackShuffleQueue) }
+                        )
+                    }
                 }
             }
 
-            items(
+            itemsIndexed(
                 items = entries,
-                key = { it.stableKey },
-                contentType = { entry -> entry::class.simpleName }
-            ) { entry ->
+                key = { _, it -> it.stableKey },
+                contentType = { _, entry -> entry::class.simpleName }
+            ) { idx, entry ->
                 val isPinned = when (entry) {
                     is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in pinnedCanonicalIds
                     is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in pinnedCanonicalIds
                     else -> false
                 }
-                LibraryGridCard(
-                    entry = entry,
-                    isPinned = isPinned,
-                    currentPlayingVideoId = currentPlayingVideoId,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-                    onOpenArtist = onOpenArtist,
-                    onPlayTrack = onPlayTrack,
-                    onOpenTrackMenu = { track, anchor -> contextMenu?.openTrack(track, anchor) },
-                    onOpenCollectionMenu = { pl, tracks, anchor ->
-                        val isPinEligiblePlaylist = !pl.isAlbum &&
-                            !pl.playlistId.startsWith("DL_ARTIST_") &&
-                            !pl.playlistId.startsWith("DL_ALBUM_") &&
-                            !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
-                            !pl.playlistId.startsWith("LOCAL_ARTIST_")
-                        if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
-                        } else {
-                            contextMenu?.openCollection(pl, tracks, anchor)
-                        }
-                    },
-                    onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
-                )
+                val isLeftCol = idx % 2 == 0
+                Box(
+                    modifier = Modifier.padding(
+                        start = if (isLeftCol) 16.dp else 7.dp,
+                        end = if (isLeftCol) 7.dp else 16.dp,
+                        top = if (idx < 2) 6.dp else 0.dp,
+                        bottom = 18.dp
+                    )
+                ) {
+                    LibraryGridCard(
+                        entry = entry,
+                        isPinned = isPinned,
+                        currentPlayingVideoId = currentPlayingVideoId,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
+                        onOpenArtist = onOpenArtist,
+                        onPlayTrack = onPlayTrack,
+                        onOpenTrackMenu = { track, anchor -> contextMenu?.openTrack(track, anchor) },
+                        onOpenCollectionMenu = { pl, tracks, anchor ->
+                            val isPinEligiblePlaylist = !pl.isAlbum &&
+                                !pl.playlistId.startsWith("DL_ARTIST_") &&
+                                !pl.playlistId.startsWith("DL_ALBUM_") &&
+                                !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
+                                !pl.playlistId.startsWith("LOCAL_ARTIST_")
+                            if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
+                                contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
+                            } else {
+                                contextMenu?.openCollection(pl, tracks, anchor)
+                            }
+                        },
+                        onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
+                    )
+                }
             }
         }
     } else {
@@ -2101,7 +2175,7 @@ private fun LibraryContentView(
             )
         ) {
             item(key = "library_list_scrollable_header", contentType = "library_header") {
-                headerContent(false)
+                headerContent()
             }
             if (!trackShuffleQueue.isNullOrEmpty()) {
                 item(key = "list_shuffle_header", contentType = "shuffle_header") {
@@ -2742,22 +2816,27 @@ private fun CollectionListRow(
                 onLongClick = { onLongClick(moreAnchorBounds) },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
             videoId = artworkVideoId,
             thumbnailUrl = artworkUrl,
             contentDescription = title,
-            cornerRadius = if (isCircular) 27.dp else 12.dp,
+            cornerRadius = if (isCircular) 26.dp else 12.dp,
             targetSizePx = 256,
             placeholderIcon = placeholderIcon,
             modifier = Modifier
-                .size(54.dp)
+                .size(52.dp)
                 .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
         )
         Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -2812,7 +2891,7 @@ private fun CollectionListRow(
         IconButton(
             onClick = { onMoreClick(moreAnchorBounds) },
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .onGloballyPositioned { moreAnchorBounds = it.boundsInWindow() }
         ) {
             Icon(
@@ -2890,7 +2969,7 @@ private fun LocalFilesSection(
     pinnedCanonicalIds: Set<String>,
     listState: LazyListState,
     gridState: LazyGridState,
-    headerContent: @Composable (insetByParent: Boolean) -> Unit,
+    headerContent: @Composable () -> Unit,
     isSearchActive: Boolean,
     selectedSubView: LocalFilesSubView?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
@@ -2941,7 +3020,7 @@ private fun LocalFilesSection(
 
     if (!hasPermission) {
         Column(modifier = Modifier.fillMaxSize()) {
-            headerContent(false)
+            headerContent()
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -2989,7 +3068,7 @@ private fun LocalFilesSection(
 
     if (isScanning && tracks.isEmpty()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            headerContent(false)
+            headerContent()
             Box(
                 modifier = Modifier
                     .weight(1f)

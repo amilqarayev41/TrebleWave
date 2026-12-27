@@ -328,6 +328,7 @@ data class UserSettings(
     val liquidGlassEnabled: Boolean = true,
     val progressiveBlurTopBarEnabled: Boolean = true,
     val animatedCoverArtEnabled: Boolean = true,
+    val tallCoverArtEnabled: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
     val eqMode: EqMode = EqMode.GRAPHIC,
@@ -735,6 +736,7 @@ class AppPreferences(context: Context) {
             liquidGlassEnabled = prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, true),
             progressiveBlurTopBarEnabled = prefs.getBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, true),
             animatedCoverArtEnabled = prefs.getBoolean(KEY_ANIMATED_COVER_ART_ENABLED, true),
+            tallCoverArtEnabled = prefs.getBoolean(KEY_TALL_COVER_ART_ENABLED, false),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqMode = EqMode.fromNameOrDefault(prefs.getString(KEY_EQ_MODE, null), EqMode.GRAPHIC),
@@ -819,6 +821,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_LIQUID_GLASS_ENABLED, enforced.liquidGlassEnabled)
             .putBoolean(KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED, enforced.progressiveBlurTopBarEnabled)
             .putBoolean(KEY_ANIMATED_COVER_ART_ENABLED, enforced.animatedCoverArtEnabled)
+            .putBoolean(KEY_TALL_COVER_ART_ENABLED, enforced.tallCoverArtEnabled)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_MODE, enforced.eqMode.name)
@@ -947,6 +950,8 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(progressiveBlurTopBarEnabled = enabled) }
     fun setAnimatedCoverArtEnabled(enabled: Boolean) =
         updateSettings { it.copy(animatedCoverArtEnabled = enabled) }
+    fun setTallCoverArtEnabled(enabled: Boolean) =
+        updateSettings { it.copy(tallCoverArtEnabled = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setHideShortLocalAudio(enabled: Boolean) =
@@ -1169,6 +1174,7 @@ class AppPreferences(context: Context) {
                 put("liquidGlassEnabled", s.liquidGlassEnabled)
                 put("progressiveBlurTopBarEnabled", s.progressiveBlurTopBarEnabled)
                 put("animatedCoverArtEnabled", s.animatedCoverArtEnabled)
+                put("tallCoverArtEnabled", s.tallCoverArtEnabled)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
                 put("eqMode", s.eqMode.name)
@@ -1321,6 +1327,8 @@ class AppPreferences(context: Context) {
                 ?: current.progressiveBlurTopBarEnabled,
             animatedCoverArtEnabled = settingsObj["animatedCoverArtEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.animatedCoverArtEnabled,
+            tallCoverArtEnabled = settingsObj["tallCoverArtEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.tallCoverArtEnabled,
             appLanguage = AppLanguage.fromCodeOrDefault(
                 settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
             ),
@@ -1397,6 +1405,7 @@ class AppPreferences(context: Context) {
         private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
         private const val KEY_PROGRESSIVE_BLUR_TOP_BAR_ENABLED = "progressive_blur_top_bar_enabled"
         private const val KEY_ANIMATED_COVER_ART_ENABLED = "animated_cover_art_enabled"
+        private const val KEY_TALL_COVER_ART_ENABLED = "tall_cover_art_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_MODE = "eq_mode"

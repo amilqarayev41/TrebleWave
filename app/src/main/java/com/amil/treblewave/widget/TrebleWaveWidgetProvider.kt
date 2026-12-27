@@ -282,7 +282,7 @@ open class TrebleWaveWidgetProvider : AppWidgetProvider() {
                 source = source,
                 targetWidthPx = 220,
                 targetHeightPx = 220,
-                cornerRadiusPx = 44f
+                cornerRadiusPx = 110f
             )
             // Always bake smooth 28dp-matched rounded corners into the bitmaps (never 0f on API 31+)
             // so custom OEM launchers that skip RemoteViews clipToOutline always stay rounded.

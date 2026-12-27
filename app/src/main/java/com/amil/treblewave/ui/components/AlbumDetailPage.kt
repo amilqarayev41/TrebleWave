@@ -1274,9 +1274,9 @@ fun AlbumDetailPage(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
                                                     anchorBoundsInWindow = sortAnchorBounds,
-                                                    minWidth = 200.dp,
-                                                    maxWidth = 254.dp,
-                                                    maxHeight = 280.dp
+                                                    minWidth = 220.dp,
+                                                    maxWidth = 264.dp,
+                                                    maxHeight = 340.dp
                                                 ) {
                                                     val sortMenuItemColor = if (isDarkTheme) Color.White else Color.Black
                                                     val sortOptions = listOf(
@@ -1306,29 +1306,97 @@ fun AlbumDetailPage(
                                                                 }
                                                             } else null,
                                                             onClick = {
-                                                                sortOrder = option
-                                                                isSortAscending = option != PlaylistTrackSortOrder.RECENTLY_ADDED
+                                                                if (selected) {
+                                                                    isSortAscending = !isSortAscending
+                                                                } else {
+                                                                    sortOrder = option
+                                                                    isSortAscending = option != PlaylistTrackSortOrder.RECENTLY_ADDED
+                                                                }
                                                                 showSortMenu = false
                                                             }
                                                         )
                                                     }
-                                                }
-                                            }
 
-                                            IconButton(
-                                                onClick = { isSortAscending = !isSortAscending },
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isSortAscending) {
-                                                        MaterialSymbolsRounded.KeyboardArrowUp
-                                                    } else {
-                                                        MaterialSymbolsRounded.KeyboardArrowDown
-                                                    },
-                                                    contentDescription = if (isSortAscending) "Sort ascending" else "Sort descending",
-                                                    tint = cs.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                                    HorizontalDivider(
+                                                        color = sortMenuItemColor.copy(alpha = 0.14f),
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                    )
+
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        val ascBg = if (isSortAscending) {
+                                                            sortMenuItemColor.copy(alpha = 0.16f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        }
+                                                        val descBg = if (!isSortAscending) {
+                                                            sortMenuItemColor.copy(alpha = 0.16f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(ascBg)
+                                                                .clickable {
+                                                                    isSortAscending = true
+                                                                    showSortMenu = false
+                                                                }
+                                                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                            horizontalArrangement = Arrangement.Center,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = MaterialSymbolsRounded.ArrowUp,
+                                                                contentDescription = "Sort ascending",
+                                                                tint = sortMenuItemColor.copy(alpha = if (isSortAscending) 1f else 0.65f),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                text = "Asc",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = if (isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
+                                                                color = sortMenuItemColor.copy(alpha = if (isSortAscending) 1f else 0.72f),
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(descBg)
+                                                                .clickable {
+                                                                    isSortAscending = false
+                                                                    showSortMenu = false
+                                                                }
+                                                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                            horizontalArrangement = Arrangement.Center,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = MaterialSymbolsRounded.ArrowDown,
+                                                                contentDescription = "Sort descending",
+                                                                tint = sortMenuItemColor.copy(alpha = if (!isSortAscending) 1f else 0.65f),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                text = "Desc",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = if (!isSortAscending) FontWeight.SemiBold else FontWeight.Normal,
+                                                                color = sortMenuItemColor.copy(alpha = if (!isSortAscending) 1f else 0.72f),
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
 
                                             Spacer(modifier = Modifier.weight(1f))

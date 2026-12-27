@@ -66,6 +66,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -360,6 +361,28 @@ fun YtmNavHost(
     }
 
     val latestRoute by androidx.compose.runtime.rememberUpdatedState(currentRoute)
+    // Ordered cross-tab visit history so pressing Back follows the user's real navigation path
+    // (e.g., Library -> Search -> Artist => Back: Artist -> Search -> Library -> Home).
+    val tabBackStack = remember { mutableStateListOf(Screen.HOME) }
+
+    fun switchTabRoute(screen: Screen) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        navController.navigate(screen.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun popTabBackStack() {
+        if (tabBackStack.size <= 1) return
+        tabBackStack.removeAt(tabBackStack.lastIndex)
+        val previous = tabBackStack.last()
+        switchTabRoute(previous)
+    }
 
     fun navigateToTab(screen: Screen) {
         if (latestRoute == screen.route) {
@@ -383,15 +406,9 @@ fun YtmNavHost(
             }
             return
         }
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        navController.navigate(screen.route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
+        tabBackStack.remove(screen)
+        tabBackStack.add(screen)
+        switchTabRoute(screen)
     }
 
     fun openArtistDestination(artist: ArtistItem) {
@@ -1324,18 +1341,27 @@ fun YtmNavHost(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             composable(Screen.HOME.route) {
+                                BackHandler(enabled = currentRoute == Screen.HOME.route && tabBackStack.size > 1 && !isNowPlayingExpanded) {
+                                    popTabBackStack()
+                                }
                                 HomeScreen(
                                     viewModel = homeViewModel,
                                     retapTrigger = homeRetapTrigger
                                 )
                             }
                             composable(Screen.SEARCH.route) {
+                                BackHandler(enabled = currentRoute == Screen.SEARCH.route && tabBackStack.size > 1 && !isNowPlayingExpanded) {
+                                    popTabBackStack()
+                                }
                                 SearchScreen(
                                     viewModel = searchViewModel,
                                     retapTrigger = searchRetapTrigger
                                 )
                             }
                             composable(Screen.LIBRARY.route) {
+                                BackHandler(enabled = currentRoute == Screen.LIBRARY.route && tabBackStack.size > 1 && !isNowPlayingExpanded) {
+                                    popTabBackStack()
+                                }
                                 LibraryScreen(
                                     viewModel = libraryViewModel,
                                     onNavigateToAccount = { navigateToTab(Screen.PROFILE) },
@@ -1343,6 +1369,9 @@ fun YtmNavHost(
                                 )
                             }
                             composable(Screen.PROFILE.route) {
+                                BackHandler(enabled = currentRoute == Screen.PROFILE.route && tabBackStack.size > 1 && !isNowPlayingExpanded) {
+                                    popTabBackStack()
+                                }
                                 ProfileSettingsScreen(
                                     appContainer = appContainer,
                                     retapTrigger = profileRetapTrigger
@@ -1628,6 +1657,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
             edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
             animatedCoverArtEnabled = userSettings.animatedCoverArtEnabled,
+            tallCoverArtEnabled = userSettings.tallCoverArtEnabled,
             preferredAudioDeviceId = preferredAudioDeviceId
         )
     }
