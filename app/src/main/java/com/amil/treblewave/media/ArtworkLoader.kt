@@ -925,7 +925,10 @@ class ArtworkLoader(
 
             val bytes = networkSemaphore.withPermit {
                 runCatching {
-                    val req = Request.Builder().url(cleanUrl).build()
+                    val req = Request.Builder()
+                        .url(cleanUrl)
+                        .header("User-Agent", "TrebleWave/1.1 (https://github.com/amilqarayev41/TrebleWave)")
+                        .build()
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
                         resp.body?.bytes()?.takeIf { it.isNotEmpty() }

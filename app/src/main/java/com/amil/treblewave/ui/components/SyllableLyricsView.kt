@@ -99,6 +99,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private const val PRIMARY_LYRIC_SCROLL_ANIM_MS = 480
+
 private data class MeasuredSyllableToken(
     val lineIndex: Int,
     val wordIndex: Int,
@@ -411,7 +413,7 @@ internal fun SyllableLyricsView(
                             listState.animateScrollBy(
                                 value = deltaPx,
                                 animationSpec = tween(
-                                    durationMillis = 480,
+                                    durationMillis = PRIMARY_LYRIC_SCROLL_ANIM_MS,
                                     easing = FastOutSlowInEasing
                                 )
                             )
@@ -916,7 +918,8 @@ private fun LyricLineItem(
             )
         }
 
-        // Height-aware secondary/background vocal sub-line driven strictly by its own [startTime, endTime]
+        // Height-aware secondary/background vocal sub-line driven strictly by its own [startTime, endTime],
+        // matched to the primary lyrics auto-scroll duration (480ms FastOutSlowInEasing)
         if (line.hasBackgroundVocal) {
             AnimatedVisibility(
                 visible = showBackgroundVocal,
@@ -926,8 +929,8 @@ private fun LyricLineItem(
                     expandVertically(
                         expandFrom = Alignment.Top,
                         clip = true,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing))
+                        animationSpec = tween(durationMillis = PRIMARY_LYRIC_SCROLL_ANIM_MS, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(durationMillis = PRIMARY_LYRIC_SCROLL_ANIM_MS, easing = FastOutSlowInEasing))
                 },
                 exit = if (reducedMotion) {
                     fadeOut(tween(0))
@@ -935,8 +938,8 @@ private fun LyricLineItem(
                     shrinkVertically(
                         shrinkTowards = Alignment.Top,
                         clip = true,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                        animationSpec = tween(durationMillis = PRIMARY_LYRIC_SCROLL_ANIM_MS, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(durationMillis = PRIMARY_LYRIC_SCROLL_ANIM_MS, easing = FastOutSlowInEasing))
                 }
             ) {
                 val bgWordsToRender = remember(line.backgroundWords, cleanBgText, line.backgroundStartTimeMs, line.backgroundEndTimeMs, line.timeMs, line.endTimeMs) {

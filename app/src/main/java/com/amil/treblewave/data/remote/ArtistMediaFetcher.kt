@@ -40,17 +40,20 @@ data class ArtistMediaAssets(
 }
 
 /**
- * Fetches and caches official Apple Music Artist visual assets:
- * 1. Official transparent Artist Logos (`artistLogo`)
- * 2. Official looping Artist motion videos (`motionArtistSquare1x1` / `motionArtistFullscreen16x9`)
- * 3. Official Artist portraits (`circleArtwork`) for Listening Stats & Artist fallbacks
+ * Fetches and caches official Artist visual assets with multi-source logo fallback:
+ * 1. **Apple Music** (`artistLogo`, `circleArtwork` portrait, and `motionArtist*` looping HLS videos)
+ * 2. **Fanart.tv / TheAudioDB** (Fanart.tv `hdmusiclogo`/`musiclogo` when an API key is configured,
+ *    plus TheAudioDB's free public HD music logo mirror — zero API key required)
+ * 3. **Wikimedia Commons** (Wikidata `P154` official artist/band wordmark verified against music
+ *    entities and rasterized to a 1200px transparent PNG via Commons `imageinfo`)
  *
  * Uses in-memory + persistent SharedPreferences caching with 14-day TTL for hits and
  * short 20-minute TTL for misses, plus in-flight request deduplication.
  */
 class ArtistMediaFetcher(
     context: Context,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val fanartTvApiKey: String = ""
 ) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -168,7 +171,295 @@ class ArtistMediaFetcher(
             }
         }
 
+        // Fallback chain strictly in priority order when Apple Music has no artistLogo:
+        // 1. Apple Music (already tried above)
+        // 2. Fanart.tv (via MBID if API key configured) & TheAudioDB free HD music logo mirror
+        // 3. Wikimedia Commons (Wikidata P154 verified music artist/band wordmark)
+        if (bestFallback.logoUrl.isNullOrBlank()) {
+            val fanartOrAudioDb = fetchLogoFromFanartAndAudioDb(artistName, targetNorm)
+            if (fanartOrAudioDb != null) {
+                bestFallback = bestFallback.copy(
+                    logoUrl = fanartOrAudioDb.logoUrl,
+                    portraitUrl = bestFallback.portraitUrl ?: fanartOrAudioDb.portraitUrl
+                )
+            }
+        }
+
+        if (bestFallback.logoUrl.isNullOrBlank()) {
+            val wikimediaLogo = fetchLogoFromWikimediaCommons(artistName, targetNorm)
+            if (wikimediaLogo != null) {
+                bestFallback = bestFallback.copy(
+                    logoUrl = wikimediaLogo.first,
+                    logoAspectRatio = bestFallback.logoAspectRatio ?: wikimediaLogo.second
+                )
+            }
+        }
+
         return bestFallback
+    }
+
+    private data class FallbackLogoResult(
+        val logoUrl: String,
+        val portraitUrl: String? = null
+    )
+
+    /**
+     * Resolves an official transparent artist logo from Fanart.tv (when an API key is configured)
+     * and TheAudioDB's free public HD music logo endpoint (which mirrors Fanart.tv `hdmusiclogo`
+     * assets and returns the artist's MusicBrainz ID in the same lookup).
+     */
+    private fun fetchLogoFromFanartAndAudioDb(
+        artistName: String,
+        targetNorm: String
+    ): FallbackLogoResult? {
+        var matchedMbid: String? = null
+        var audioDbLogoUrl: String? = null
+        var audioDbThumbUrl: String? = null
+
+        runCatching {
+            val encoded = URLEncoder.encode(artistName, "UTF-8")
+            val url = "https://www.theaudiodb.com/api/v1/json/123/search.php?s=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@use
+                val artists = JSONObject(body).optJSONArray("artists") ?: return@use
+                for (i in 0 until artists.length()) {
+                    val obj = artists.optJSONObject(i) ?: continue
+                    val candName = obj.optString("strArtist").trim()
+                    if (scoreArtistMatch(targetNorm, artistName, candName, i) < MIN_MATCH_SCORE) {
+                        continue
+                    }
+                    matchedMbid = obj.optString("strMusicBrainzID")
+                        .trim()
+                        .takeIf { MBID_REGEX.matches(it) }
+                    audioDbLogoUrl = obj.optString("strArtistLogo")
+                        .trim()
+                        .takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        ?.replaceFirst("http://", "https://")
+                    audioDbThumbUrl = obj.optString("strArtistThumb")
+                        .trim()
+                        .takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        ?.replaceFirst("http://", "https://")
+                    if (!audioDbLogoUrl.isNullOrBlank() || !matchedMbid.isNullOrBlank()) {
+                        break
+                    }
+                }
+            }
+        }
+
+        // Priority 2a: Direct Fanart.tv v3 API (`hdmusiclogo` -> `musiclogo`) when API key is configured
+        val apiKey = fanartTvApiKey.trim()
+        if (apiKey.isNotEmpty()) {
+            val mbid = matchedMbid ?: lookupMusicBrainzId(artistName, targetNorm)
+            if (!mbid.isNullOrBlank()) {
+                val fanartUrl = fetchFanartTvLogoByMbid(mbid, apiKey)
+                if (!fanartUrl.isNullOrBlank()) {
+                    return FallbackLogoResult(logoUrl = fanartUrl, portraitUrl = audioDbThumbUrl)
+                }
+            }
+        }
+
+        // Priority 2b: TheAudioDB transparent HD music logo (Fanart.tv ecosystem, no API key required)
+        val resolvedAudioDbLogo = audioDbLogoUrl
+        if (!resolvedAudioDbLogo.isNullOrBlank()) {
+            return FallbackLogoResult(logoUrl = resolvedAudioDbLogo, portraitUrl = audioDbThumbUrl)
+        }
+        return null
+    }
+
+    private fun lookupMusicBrainzId(artistName: String, targetNorm: String): String? {
+        return runCatching {
+            val encoded = URLEncoder.encode("artist:\"$artistName\"", "UTF-8")
+            val url = "https://musicbrainz.org/ws/2/artist/?query=$encoded&limit=4&fmt=json"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return null
+                val arr = JSONObject(body).optJSONArray("artists") ?: return null
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name").trim()
+                    val id = obj.optString("id").trim()
+                    if (MBID_REGEX.matches(id) && scoreArtistMatch(targetNorm, artistName, name, i) >= MIN_MATCH_SCORE) {
+                        return id
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchFanartTvLogoByMbid(mbid: String, apiKey: String): String? {
+        return runCatching {
+            val url = "https://webservice.fanart.tv/v3/music/$mbid?api_key=${URLEncoder.encode(apiKey, "UTF-8")}"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return null
+                val root = JSONObject(body)
+                for (arrayKey in listOf("hdmusiclogo", "musiclogo")) {
+                    val arr = root.optJSONArray(arrayKey) ?: continue
+                    var bestUrl: String? = null
+                    var bestLikes = -1
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val imgUrl = item.optString("url").trim()
+                            .replaceFirst("http://", "https://")
+                        val likes = item.optString("likes").toIntOrNull() ?: 0
+                        if (imgUrl.startsWith("https://") && likes > bestLikes) {
+                            bestLikes = likes
+                            bestUrl = imgUrl
+                        }
+                    }
+                    if (!bestUrl.isNullOrBlank()) return bestUrl
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves an official transparent artist/band wordmark from Wikidata (`P154` logo image)
+     * and rasterizes SVG/PNG files into a crisp 1200px transparent PNG via Wikimedia Commons.
+     * Strictly verifies candidate entities are musicians/bands (via description or MusicBrainz P434)
+     * so ambiguous artist names (e.g. "Future", "Kiss") never pull non-music company logos.
+     */
+    private fun fetchLogoFromWikimediaCommons(
+        artistName: String,
+        targetNorm: String
+    ): Pair<String, Float?>? {
+        return runCatching {
+            val encoded = URLEncoder.encode(artistName, "UTF-8")
+            val searchUrl =
+                "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=$encoded&language=en&limit=6&format=json"
+            val searchReq = Request.Builder()
+                .url(searchUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .build()
+            val candidateQids = okHttpClient.newCall(searchReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@use emptyList()
+                val results = JSONObject(body).optJSONArray("search") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until results.length()) {
+                        val item = results.optJSONObject(i) ?: continue
+                        val qid = item.optString("id").trim()
+                        val label = item.optString("label").trim()
+                        val desc = item.optString("description").trim()
+                        if (!qid.startsWith("Q")) continue
+                        if (scoreArtistMatch(targetNorm, artistName, label, i) < MIN_MATCH_SCORE) continue
+                        // Reject albums, songs, films, books, companies, etc. right away
+                        if (WIKIDATA_NON_ARTIST_DESC_REGEX.containsMatchIn(desc)) continue
+                        val isLikelyMusicArtist = WIKIDATA_MUSIC_ARTIST_DESC_REGEX.containsMatchIn(desc)
+                        add(qid to isLikelyMusicArtist)
+                    }
+                }.sortedByDescending { it.second }
+            }
+            if (candidateQids.isEmpty()) return@runCatching null
+
+            for ((qid, descMatchedMusic) in candidateQids.take(3)) {
+                val claimsUrl =
+                    "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=$qid&props=claims&format=json"
+                val claimsReq = Request.Builder()
+                    .url(claimsUrl)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", APP_USER_AGENT)
+                    .build()
+                val logoFileName = okHttpClient.newCall(claimsReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@use null
+                    val entity = JSONObject(body)
+                        .optJSONObject("entities")
+                        ?.optJSONObject(qid)
+                        ?: return@use null
+                    val claims = entity.optJSONObject("claims") ?: return@use null
+                    val hasMusicBrainzClaim = claims.optJSONArray("P434")?.let { it.length() > 0 } == true
+                    val hasSpotifyArtistClaim = claims.optJSONArray("P1902")?.let { it.length() > 0 } == true
+                    val hasAppleMusicArtistClaim = claims.optJSONArray("P2850")?.let { it.length() > 0 } == true
+                    if (!descMatchedMusic && !hasMusicBrainzClaim && !hasSpotifyArtistClaim && !hasAppleMusicArtistClaim) {
+                        return@use null
+                    }
+                    val p154 = claims.optJSONArray("P154") ?: return@use null
+                    var pickedFile: String? = null
+                    for (j in 0 until p154.length()) {
+                        val fileVal = p154.optJSONObject(j)
+                            ?.optJSONObject("mainsnak")
+                            ?.optJSONObject("datavalue")
+                            ?.optString("value")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: continue
+                        val lower = fileVal.lowercase(Locale.US)
+                        if (lower.endsWith(".svg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+                            pickedFile = fileVal
+                            break
+                        }
+                    }
+                    pickedFile
+                } ?: continue
+
+                val resolved = resolveWikimediaCommonsPngUrl(logoFileName)
+                if (resolved != null) return@runCatching resolved
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun resolveWikimediaCommonsPngUrl(fileName: String): Pair<String, Float?>? {
+        return runCatching {
+            val normalizedTitle = "File:${fileName.replace(' ', '_')}"
+            val encodedTitle = URLEncoder.encode(normalizedTitle, "UTF-8")
+            val apiUrl =
+                "https://commons.wikimedia.org/w/api.php?action=query&titles=$encodedTitle&prop=imageinfo&iiprop=url|size&iiurlwidth=1200&format=json"
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@use null
+                val pages = JSONObject(body)
+                    .optJSONObject("query")
+                    ?.optJSONObject("pages")
+                    ?: return@use null
+                val keys = pages.keys()
+                while (keys.hasNext()) {
+                    val page = pages.optJSONObject(keys.next()) ?: continue
+                    val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                    val thumbUrl = info.optString("thumburl").trim().takeIf { it.startsWith("https://") }
+                    val directUrl = info.optString("url").trim().takeIf {
+                        it.startsWith("https://") && it.lowercase(Locale.US).endsWith(".png")
+                    }
+                    val finalUrl = thumbUrl ?: directUrl ?: continue
+                    val w = info.optInt("thumbwidth", info.optInt("width", 0))
+                    val h = info.optInt("thumbheight", info.optInt("height", 0))
+                    val aspect = if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.6f, 10f) else null
+                    return@use finalUrl to aspect
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     private fun mergeAssets(primary: ArtistMediaAssets, secondary: ArtistMediaAssets): ArtistMediaAssets {
@@ -501,12 +792,23 @@ class ArtistMediaFetcher(
 
     companion object {
         private const val PREFS_NAME = "treblewave_artist_media_cache"
-        private const val CACHE_VERSION = 1
+        private const val CACHE_VERSION = 2
         private const val MIN_MATCH_SCORE = 85
         private const val HIT_TTL_MS = 14L * 24L * 60L * 60L * 1000L // 14 days
         private const val MISS_TTL_MS = 20L * 60L * 1000L            // 20 minutes
         private const val SAFARI_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+        private const val APP_USER_AGENT =
+            "TrebleWave/1.1 (https://github.com/amilqarayev41/TrebleWave)"
         private val M3U8_REGEX = Regex("""https://mvod\.itunes\.apple\.com/[^"\\]+\.m3u8""")
+        private val MBID_REGEX = Regex("""^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""")
+        private val WIKIDATA_MUSIC_ARTIST_DESC_REGEX = Regex(
+            """\b(singer|rapper|musician|band|group|duo|trio|quartet|dj|disc jockey|record producer|music producer|songwriter|composer|vocalist|artist|recording artist|rock|pop|metal|hip[- ]hop|jazz|electronic|punk|orchestra|choir|ensemble)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val WIKIDATA_NON_ARTIST_DESC_REGEX = Regex(
+            """\b(album|song|single|ep|extended play|film|movie|television|tv series|video game|novel|book|magazine|newspaper|software|company|corporation|municipality|city|village|river|tense|timeline)\b""",
+            RegexOption.IGNORE_CASE
+        )
     }
 }
