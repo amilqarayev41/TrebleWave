@@ -1921,6 +1921,43 @@ class MusicRepository(
     }
 
     /**
+     * Clears only remote-synced account state (liked flags, subscribed artists, non-downloaded
+     * remote playlists/albums, and cached Home feed) when switching Google accounts or signing out,
+     * while preserving all offline Downloads, Local Files playlists, and App Settings.
+     */
+    suspend fun clearRemoteSyncedAccountLibrary() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                HomeFeedCache.clear(appContext)
+                trackDao.clearAllLikedStates()
+                artistDao.clearAllSubscribedArtists()
+                val downloadedCollectionIds = playlistDao.getPlaylistIdsWithDownloadedTracks().toSet()
+
+                val existingPlaylists = playlistDao.getPlaylistsByType(isAlbum = false)
+                val preservedPlaylists = existingPlaylists.filter { entity ->
+                    !isOfflineLocalPlaylistId(entity.playlistId) &&
+                        (entity.playlistId in downloadedCollectionIds ||
+                            entity.playlistId.removePrefix("VL") in downloadedCollectionIds)
+                }
+                playlistDao.clearRemotePlaylistsByType(isAlbum = false)
+                if (preservedPlaylists.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(preservedPlaylists)
+                }
+
+                val existingAlbums = playlistDao.getPlaylistsByType(isAlbum = true)
+                val preservedAlbums = existingAlbums.filter { entity ->
+                    entity.playlistId in downloadedCollectionIds ||
+                        entity.playlistId.removePrefix("VL") in downloadedCollectionIds
+                }
+                playlistDao.clearRemotePlaylistsByType(isAlbum = true)
+                if (preservedAlbums.isNotEmpty()) {
+                    playlistDao.upsertPlaylists(preservedAlbums)
+                }
+            }
+        }
+    }
+
+    /**
      * Synchronizes the authenticated user's Liked Songs (`FEmusic_liked_videos` / `VLLM` / `LM`),
      * Saved Playlists (`FEmusic_liked_playlists`), Saved Albums (`FEmusic_liked_albums`),
      * and Subscribed Artists (`FEmusic_liked_artists`) from YouTube Music into Room, cleanly

@@ -1059,7 +1059,7 @@ fun AlbumDetailPage(
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(21.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(

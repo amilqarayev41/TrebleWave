@@ -23,6 +23,7 @@ class YtmApplication : Application() {
         installCrashReporter()
         container = AppContainer(this)
         container.lastFmScrobbler.start()
+        container.listeningStatsRepository.start()
     }
 
     private fun installCrashReporter() {

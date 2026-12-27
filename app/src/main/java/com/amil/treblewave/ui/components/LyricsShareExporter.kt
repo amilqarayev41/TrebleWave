@@ -453,7 +453,7 @@ internal fun renderLyricsShareStoryBitmap(
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(0f, 1.15f)
         .setIncludePad(false)
-        .setMaxLines(2)
+        .setMaxLines(1)
         .setEllipsize(TextUtils.TruncateAt.END)
         .build()
 
@@ -463,7 +463,7 @@ internal fun renderLyricsShareStoryBitmap(
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(0f, 1.15f)
         .setIncludePad(false)
-        .setMaxLines(2)
+        .setMaxLines(1)
         .setEllipsize(TextUtils.TruncateAt.END)
         .build()
 
@@ -744,7 +744,7 @@ internal fun renderSongShareStoryBitmap(
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(0f, 1.16f)
         .setIncludePad(false)
-        .setMaxLines(2)
+        .setMaxLines(1)
         .setEllipsize(TextUtils.TruncateAt.END)
         .build()
 
@@ -754,7 +754,7 @@ internal fun renderSongShareStoryBitmap(
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(0f, 1.18f)
         .setIncludePad(false)
-        .setMaxLines(2)
+        .setMaxLines(1)
         .setEllipsize(TextUtils.TruncateAt.END)
         .build()
 
@@ -928,14 +928,28 @@ internal object LyricsShareExporter {
      * falling back cleanly to the standard Android system share sheet if Instagram is unavailable.
      */
     fun shareToInstagramStories(context: Context, uri: Uri, track: Track): Boolean {
+        return shareImageToInstagramStories(
+            context = context,
+            uri = uri,
+            title = "${track.title} — ${track.cleanArtist}",
+            chooserTitle = "Share lyrics"
+        )
+    }
+
+    fun shareImageToInstagramStories(
+        context: Context,
+        uri: Uri,
+        title: String,
+        chooserTitle: String = "Share"
+    ): Boolean {
         if (!isInstagramInstalled(context)) {
-            return shareViaSystemSheet(context, uri, track)
+            return shareImageViaSystemSheet(context, uri, title, chooserTitle)
         }
         val intent = Intent(INSTAGRAM_STORY_ACTION).apply {
             setPackage(INSTAGRAM_PACKAGE)
             setDataAndType(uri, "image/png")
             putExtra("source_application", context.packageName)
-            clipData = ClipData.newRawUri("TrebleWave Lyrics Story", uri)
+            clipData = ClipData.newRawUri("TrebleWave Story", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -950,7 +964,7 @@ internal object LyricsShareExporter {
             context.startActivity(intent)
             true
         }.getOrElse {
-            shareViaSystemSheet(context, uri, track)
+            shareImageViaSystemSheet(context, uri, title, chooserTitle)
         }
     }
 
@@ -960,10 +974,24 @@ internal object LyricsShareExporter {
         track: Track,
         chooserTitle: String = "Share lyrics"
     ): Boolean {
+        return shareImageViaSystemSheet(
+            context = context,
+            uri = uri,
+            title = "${track.title} — ${track.cleanArtist}",
+            chooserTitle = chooserTitle
+        )
+    }
+
+    fun shareImageViaSystemSheet(
+        context: Context,
+        uri: Uri,
+        title: String,
+        chooserTitle: String = "Share"
+    ): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, "${track.title} — ${track.cleanArtist}")
+            putExtra(Intent.EXTRA_TITLE, title)
             clipData = ClipData.newRawUri("TrebleWave Share", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -980,12 +1008,15 @@ internal object LyricsShareExporter {
     }
 
     suspend fun saveToGallery(context: Context, storyBitmap: Bitmap, track: Track): Boolean =
+        saveImageToGallery(context = context, storyBitmap = storyBitmap, titleSlug = track.title)
+
+    suspend fun saveImageToGallery(context: Context, storyBitmap: Bitmap, titleSlug: String): Boolean =
         withContext(Dispatchers.IO) {
-            val safeTitle = track.title
+            val safeTitle = titleSlug
                 .replace(Regex("""[^A-Za-z0-9]+"""), "_")
                 .trim('_')
                 .take(32)
-                .ifBlank { "Lyrics" }
+                .ifBlank { "TrebleWave" }
             val fileName = "TrebleWave_${safeTitle}_${System.currentTimeMillis()}.png"
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

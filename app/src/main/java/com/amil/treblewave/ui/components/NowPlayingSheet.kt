@@ -750,7 +750,7 @@ internal fun NowPlayingBottomActionBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MaterialSymbolsRounded.List,
+                    imageVector = if (isQueueActive) MaterialSymbolsRounded.QueueMusicFilled else MaterialSymbolsRounded.QueueMusic,
                     contentDescription = "Up Next queue",
                     tint = if (isQueueActive) palette.onBackdrop else bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)

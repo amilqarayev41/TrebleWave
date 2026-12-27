@@ -79,7 +79,9 @@ class HomeViewModel(
         viewModelScope.launch {
             authManager.authState
                 .distinctUntilChangedBy { state ->
-                    (state as? AuthState.SignedIn)?.sapisid ?: "signed_out"
+                    (state as? AuthState.SignedIn)?.let {
+                        "${it.sapisid}_${it.delegatedSessionId.orEmpty()}_${it.sessionIndex}"
+                    } ?: "signed_out"
                 }
                 .collect {
                     val cached = musicRepository.loadCachedHomeFeed()

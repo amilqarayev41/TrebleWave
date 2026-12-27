@@ -329,7 +329,7 @@ fun EqualizerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.GraphicEq,
+                        imageVector = MaterialSymbolsRounded.Faders,
                         contentDescription = null,
                         tint = bannerContentColor,
                         modifier = Modifier.size(24.dp)

@@ -1790,7 +1790,7 @@ private fun LibraryMainContent(
                     ) {
                         Icon(
                             imageVector = if (uiState.isGridView) {
-                                MaterialSymbolsRounded.List
+                                MaterialSymbolsRounded.ListDashes
                             } else {
                                 MaterialSymbolsRounded.GridView
                             },
@@ -2816,7 +2816,7 @@ private fun CollectionListRow(
                 onLongClick = { onLongClick(moreAnchorBounds) },
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
@@ -2891,7 +2891,7 @@ private fun CollectionListRow(
         IconButton(
             onClick = { onMoreClick(moreAnchorBounds) },
             modifier = Modifier
-                .size(40.dp)
+                .size(32.dp)
                 .onGloballyPositioned { moreAnchorBounds = it.boundsInWindow() }
         ) {
             Icon(

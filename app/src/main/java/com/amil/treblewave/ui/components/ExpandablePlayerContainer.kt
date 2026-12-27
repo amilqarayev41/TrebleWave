@@ -172,9 +172,9 @@ import kotlin.math.roundToInt
 private val SHARED_SKIP_BOX_SIZE = 54.dp
 private val SHARED_SKIP_ICON_SIZE = 42.dp
 private val SHARED_PODCAST_SKIP_ICON_SIZE = 36.dp
-private val SHARED_PLAY_BOX_SIZE = 72.dp
-private val SHARED_PLAY_ICON_SIZE = 60.dp
-private val SHARED_BUFFERING_ICON_SIZE = 38.dp
+private val SHARED_PLAY_BOX_SIZE = 60.dp
+private val SHARED_PLAY_ICON_SIZE = 42.dp
+private val SHARED_BUFFERING_ICON_SIZE = 34.dp
 private val SHARED_SIDE_TOGGLE_BOX_SIZE = 44.dp
 private val SHARED_SIDE_TOGGLE_ICON_SIZE = 22.dp
 
@@ -679,7 +679,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         playerState.queue.getOrNull(playerState.currentQueueIndex + 1)
     }
     val isTallEditorialCandidate = config.animatedCoverArtEnabled && animatedCover?.isTall == true
-    val isTallCoverLayoutActive = config.tallCoverArtEnabled || (isTallEditorialCandidate && isTallEditorialVideoReady)
+    val useDirectTallStaticCover = config.edgeToEdgeArtwork && config.tallCoverArtEnabled
+    val isTallCoverLayoutActive = useDirectTallStaticCover || (isTallEditorialCandidate && isTallEditorialVideoReady)
 
     // Precompute exact Expanded hero artwork geometry so single shared cover lands pixel-perfect
     // and Now Playing scrubber & transport buttons stay anchored at one consistent vertical height.
@@ -730,7 +731,11 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         (baseUnifiedControlsTopPx + with(density) { 2.dp.toPx() })
     ).coerceAtLeast(with(density) { 240.dp.toPx() })
     val controlsTopPaddingDp = with(density) { unifiedControlsTopPx.toDp() }
-    val swipePageSpacingPx = if (config.edgeToEdgeArtwork || config.tallCoverArtEnabled) {
+    val tallHeroHeightPx = max(
+        screenWidthPx * (4f / 3f),
+        unifiedControlsTopPx + with(density) { 100.dp.toPx() }
+    ).coerceAtMost(screenHeightPx * 0.72f)
+    val swipePageSpacingPx = if (config.edgeToEdgeArtwork) {
         screenWidthPx.coerceAtLeast(240f)
     } else {
         (classicArtSizePx + with(density) { 20.dp.toPx() }).coerceAtLeast(240f)
@@ -895,7 +900,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         miniPlayerHeightPx,
         statusBarInsetTopPx,
         screenWidthPx,
+        screenHeightPx,
         edgeArtworkHeightPx,
+        tallHeroHeightPx,
+        unifiedControlsTopPx,
         classicArtSizePx,
         classicArtTopPx,
         swipePageSpacingPx
@@ -904,7 +912,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             miniPlayerHeightPx = miniPlayerHeightPx,
             statusBarInsetTopPx = statusBarInsetTopPx,
             screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
             edgeArtworkHeightPx = edgeArtworkHeightPx,
+            tallHeroHeightPx = tallHeroHeightPx,
+            controlsTopPx = unifiedControlsTopPx,
             classicArtSizePx = classicArtSizePx,
             classicArtTopPx = classicArtTopPx,
             swipePageSpacingPx = swipePageSpacingPx
@@ -1016,7 +1027,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
         }
 
-        // --- Layer 1B: Full-Bleed Tall 4:3 / 3:4 Editorial Cover Art (Static & Animated, behind Layer 2!) ---
+        // --- Layer 1B: SINGLE SHARED MORPHING ALBUM ARTWORK (rendered behind Layer 2 controls so 4:3
+        // static covers morph directly from full 4:3 -> 1:1 mini-player with ZERO fade-out swap!) ---
         val currentSwipePx = if (effectiveProgress > 0.85f && selectedTab == NowPlayingTab.PLAYER) {
             artworkSwipeAnim.value
         } else {
@@ -1025,11 +1037,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val subTabAnimatedFade = FastOutSlowInEasing.transform(
             (1f - compactSubTabProgress / 0.42f).coerceIn(0f, 1f)
         )
-        val tallStaticVisualAlpha = if (config.tallCoverArtEnabled) {
-            ((effectiveProgress - 0.74f) / 0.26f).coerceIn(0f, 1f) * subTabAnimatedFade
-        } else {
-            0f
-        }
         val tallGestureGate = if (isTallEditorialCandidate) {
             ((effectiveProgress - 0.74f) / 0.26f).coerceIn(0f, 1f) * subTabAnimatedFade
         } else {
@@ -1041,18 +1048,31 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             label = "tall_editorial_ready_alpha"
         )
         val tallEditorialVisualAlpha = (tallReadyAlpha * tallGestureGate).coerceIn(0f, 1f)
-        val combinedTallCoverAlpha = max(tallStaticVisualAlpha, tallEditorialVisualAlpha).coerceIn(0f, 1f)
         val squareAnimatedUrl = animatedCover?.takeUnless { it.isTall }?.url
         val tallEditorialCover = animatedCover?.takeIf { isTallEditorialCandidate }
 
-        if ((config.tallCoverArtEnabled || tallEditorialCover != null) && effectiveProgress > 0.35f) {
+        SharedMorphingArtworkLayer(
+            track = track,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
+            geometry = sharedArtworkGeometry,
+            effectiveProgress = effectiveProgress,
+            compactSubTabProgress = compactSubTabProgress,
+            currentSwipePx = currentSwipePx,
+            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
+            useTallStaticCover = useDirectTallStaticCover,
+            useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
+            fallbackAmbientColor = rawAmbientColor,
+            animatedCoverArtEnabled = config.animatedCoverArtEnabled,
+            squareAnimatedCoverUrl = squareAnimatedUrl,
+            currentCoverAlpha = (1f - tallEditorialVisualAlpha).coerceIn(0f, 1f),
+            isPlaying = playerState.isPlaying
+        )
+
+        // Optional tall 3:4 animated video cover (fades in/out cleanly ONLY when animated cover art exists)
+        if (tallEditorialCover != null && effectiveProgress > 0.35f) {
             PlayerTallEditorialCoversHost(
                 track = track,
-                prevTrack = prevTrack,
-                nextTrack = nextTrack,
-                tallCoverArtEnabled = config.tallCoverArtEnabled,
-                animatedCoverArtEnabled = config.animatedCoverArtEnabled,
-                squareAnimatedUrl = squareAnimatedUrl,
                 tallEditorialCover = tallEditorialCover,
                 isPlaying = playerState.isPlaying && compactSubTabProgress < 0.55f,
                 useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
@@ -1061,10 +1081,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 currentContainerLeftPx = currentContainerLeftPx,
                 currentContainerTopPx = currentContainerTopPx,
                 controlsTopPx = unifiedControlsTopPx,
-                swipePageSpacingPx = swipePageSpacingPx,
                 currentSwipePx = currentSwipePx,
                 fallbackAmbientColor = rawAmbientColor,
-                tallStaticVisualAlpha = tallStaticVisualAlpha,
                 tallEditorialVisualAlpha = tallEditorialVisualAlpha,
                 onTallVideoReadyChanged = { ready -> isTallEditorialVideoReady = ready }
             )
@@ -1188,22 +1206,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 )
             }
         }
-
-        // --- Layer 3: SINGLE SHARED MORPHING ALBUM ARTWORK (Direct diagonal path!) ---
-        SharedMorphingArtworkLayer(
-            track = track,
-            prevTrack = prevTrack,
-            nextTrack = nextTrack,
-            geometry = sharedArtworkGeometry,
-            effectiveProgress = effectiveProgress,
-            compactSubTabProgress = compactSubTabProgress,
-            currentSwipePx = currentSwipePx,
-            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
-            animatedCoverArtEnabled = config.animatedCoverArtEnabled && !config.tallCoverArtEnabled,
-            squareAnimatedCoverUrl = squareAnimatedUrl,
-            currentCoverAlpha = (1f - combinedTallCoverAlpha).coerceIn(0f, 1f),
-            isPlaying = playerState.isPlaying
-        )
 
         // Subtle, compact top status-bar black fade keeping time, Wi-Fi, signal & battery icons legible
         // over bright album covers on Now Playing (extracted + GPU-alpha faded, zero per-frame Pair arrays).
@@ -1467,12 +1469,7 @@ private fun androidx.compose.foundation.layout.BoxScope.NowPlayingTopStatusBarSc
 @Composable
 private fun PlayerTallEditorialCoversHost(
     track: Track,
-    prevTrack: Track?,
-    nextTrack: Track?,
-    tallCoverArtEnabled: Boolean,
-    animatedCoverArtEnabled: Boolean,
-    squareAnimatedUrl: String?,
-    tallEditorialCover: AnimatedCoverResult?,
+    tallEditorialCover: AnimatedCoverResult,
     isPlaying: Boolean,
     useSolidBlackBackdrop: Boolean,
     screenWidthPx: Float,
@@ -1480,67 +1477,39 @@ private fun PlayerTallEditorialCoversHost(
     currentContainerLeftPx: Float,
     currentContainerTopPx: Float,
     controlsTopPx: Float,
-    swipePageSpacingPx: Float,
     currentSwipePx: Float,
     fallbackAmbientColor: Color,
-    tallStaticVisualAlpha: Float,
     tallEditorialVisualAlpha: Float,
     onTallVideoReadyChanged: (Boolean) -> Unit
 ) {
-    val screenSpaceModifier = Modifier.layout { measurable, constraints ->
-        val w = screenWidthPx.roundToInt().coerceAtLeast(1)
-        val h = screenHeightPx.roundToInt().coerceAtLeast(1)
-        val placeable = measurable.measure(Constraints.fixed(w, h))
-        val layoutW = constraints.maxWidth.coerceAtLeast(1)
-        val layoutH = constraints.maxHeight.coerceAtLeast(1)
-        layout(layoutW, layoutH) {
-            placeable.placeRelative(
-                x = (-currentContainerLeftPx).roundToInt(),
-                y = (-currentContainerTopPx).roundToInt()
-            )
+    Box(
+        modifier = Modifier.layout { measurable, constraints ->
+            val w = screenWidthPx.roundToInt().coerceAtLeast(1)
+            val h = screenHeightPx.roundToInt().coerceAtLeast(1)
+            val placeable = measurable.measure(Constraints.fixed(w, h))
+            val layoutW = constraints.maxWidth.coerceAtLeast(1)
+            val layoutH = constraints.maxHeight.coerceAtLeast(1)
+            layout(layoutW, layoutH) {
+                placeable.placeRelative(
+                    x = (-currentContainerLeftPx).roundToInt(),
+                    y = (-currentContainerTopPx).roundToInt()
+                )
+            }
         }
-    }
-
-    if (tallCoverArtEnabled) {
-        Box(modifier = screenSpaceModifier) {
-            TallEditorialStaticCoverLayer(
-                track = track,
-                prevTrack = prevTrack,
-                nextTrack = nextTrack,
-                swipePageSpacingPx = swipePageSpacingPx,
-                squareAnimatedCoverUrl = if (animatedCoverArtEnabled && tallEditorialCover == null) {
-                    squareAnimatedUrl
-                } else {
-                    null
-                },
-                isPlaying = isPlaying,
-                useSolidBlackBackdrop = useSolidBlackBackdrop,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx,
-                controlsTopPx = controlsTopPx,
-                currentSwipePx = currentSwipePx,
-                fallbackAmbientColor = fallbackAmbientColor,
-                visualAlpha = tallStaticVisualAlpha
-            )
-        }
-    }
-
-    if (tallEditorialCover != null) {
-        Box(modifier = screenSpaceModifier) {
-            TallEditorialAnimatedCoverLayer(
-                trackVideoId = track.videoId,
-                animatedCover = tallEditorialCover,
-                isPlaying = isPlaying,
-                useSolidBlackBackdrop = useSolidBlackBackdrop,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx,
-                controlsTopPx = controlsTopPx,
-                currentSwipePx = currentSwipePx,
-                fallbackAmbientColor = fallbackAmbientColor,
-                visualAlpha = tallEditorialVisualAlpha,
-                onReadyChanged = onTallVideoReadyChanged
-            )
-        }
+    ) {
+        TallEditorialAnimatedCoverLayer(
+            trackVideoId = track.videoId,
+            animatedCover = tallEditorialCover,
+            isPlaying = isPlaying,
+            useSolidBlackBackdrop = useSolidBlackBackdrop,
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
+            controlsTopPx = controlsTopPx,
+            currentSwipePx = currentSwipePx,
+            fallbackAmbientColor = fallbackAmbientColor,
+            visualAlpha = tallEditorialVisualAlpha,
+            onReadyChanged = onTallVideoReadyChanged
+        )
     }
 }
 
@@ -2013,7 +1982,10 @@ private class SharedArtworkGeometry(
     val miniPlayerHeightPx: Float,
     val statusBarInsetTopPx: Float,
     val screenWidthPx: Float,
+    val screenHeightPx: Float,
     val edgeArtworkHeightPx: Float,
+    val tallHeroHeightPx: Float,
+    val controlsTopPx: Float,
     val classicArtSizePx: Float,
     val classicArtTopPx: Float,
     val swipePageSpacingPx: Float
@@ -3919,158 +3891,6 @@ private fun UnifiedMiniAndMorphControlsLayer(
 }
 
 @Composable
-private fun TallEditorialStaticCoverLayer(
-    track: Track,
-    prevTrack: Track?,
-    nextTrack: Track?,
-    swipePageSpacingPx: Float,
-    squareAnimatedCoverUrl: String?,
-    isPlaying: Boolean,
-    useSolidBlackBackdrop: Boolean,
-    screenWidthPx: Float,
-    screenHeightPx: Float,
-    controlsTopPx: Float,
-    currentSwipePx: Float,
-    fallbackAmbientColor: Color,
-    visualAlpha: Float
-) {
-    val density = LocalDensity.current
-    val tallCoverHeightPx = max(
-        screenWidthPx * (4f / 3f),
-        controlsTopPx + with(density) { 100.dp.toPx() }
-    ).coerceAtMost(screenHeightPx * 0.72f)
-    val tallCoverHeightDp = with(density) { tallCoverHeightPx.toDp() }
-
-    val titleStartInCoverFrac = (controlsTopPx / tallCoverHeightPx).coerceIn(0.60f, 0.84f)
-    val coverFadeStartFrac = (titleStartInCoverFrac - 0.14f).coerceIn(0.46f, 0.72f)
-    val coverMidFadeFrac = lerpFloat(titleStartInCoverFrac, 1f, 0.45f)
-    val coverLowFadeFrac = lerpFloat(titleStartInCoverFrac, 1f, 0.78f)
-
-    val titleStartInScreenFrac = (controlsTopPx / screenHeightPx.coerceAtLeast(1f)).coerceIn(0.38f, 0.62f)
-    val editorialTintColor = remember(fallbackAmbientColor, useSolidBlackBackdrop) {
-        if (useSolidBlackBackdrop) {
-            Color.Black
-        } else {
-            resolveEditorialBackdropColor(null, fallbackAmbientColor)
-        }
-    }
-
-    val fadeMaskModifier = Modifier
-        .graphicsLayer {
-            alpha = visualAlpha
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.00f to Color.Black,
-                    coverFadeStartFrac to Color.Black,
-                    titleStartInCoverFrac to Color.Black.copy(alpha = 0.82f),
-                    coverMidFadeFrac to Color.Black.copy(alpha = 0.46f),
-                    coverLowFadeFrac to Color.Black.copy(alpha = 0.14f),
-                    1.00f to Color.Transparent
-                ),
-                blendMode = BlendMode.DstIn
-            )
-        }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Optional prev/next horizontal swipe peek for static 4:3 covers
-        if (currentSwipePx > 1f && prevTrack != null && visualAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(tallCoverHeightDp)
-                    .align(Alignment.TopStart)
-                    .graphicsLayer { translationX = currentSwipePx - swipePageSpacingPx }
-                    .then(fadeMaskModifier)
-            ) {
-                ArtworkImage(
-                    videoId = prevTrack.videoId,
-                    thumbnailUrl = prevTrack.thumbnailUrl,
-                    contentDescription = prevTrack.title,
-                    cornerRadius = 0.dp,
-                    targetSizePx = 1080,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        if (currentSwipePx < -1f && nextTrack != null && visualAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(tallCoverHeightDp)
-                    .align(Alignment.TopStart)
-                    .graphicsLayer { translationX = currentSwipePx + swipePageSpacingPx }
-                    .then(fadeMaskModifier)
-            ) {
-                ArtworkImage(
-                    videoId = nextTrack.videoId,
-                    thumbnailUrl = nextTrack.thumbnailUrl,
-                    contentDescription = nextTrack.title,
-                    cornerRadius = 0.dp,
-                    targetSizePx = 1080,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Primary 4:3 static (or square-motion) cover with smooth feathered bottom dissolve
-        if (visualAlpha > 0.005f || squareAnimatedCoverUrl != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(tallCoverHeightDp)
-                    .align(Alignment.TopStart)
-                    .graphicsLayer { translationX = currentSwipePx }
-                    .then(fadeMaskModifier)
-            ) {
-                ArtworkImage(
-                    videoId = track.videoId,
-                    thumbnailUrl = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    cornerRadius = 0.dp,
-                    targetSizePx = 1080,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (squareAnimatedCoverUrl != null) {
-                    AnimatedCoverVideo(
-                        hlsUrl = squareAnimatedCoverUrl,
-                        isPlaying = isPlaying,
-                        trackKey = track.videoId,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-
-        // Seamless color-matched atmospheric veil below the dissolved cover edge
-        if (visualAlpha > 0.005f) {
-            val veilStartFrac = (titleStartInScreenFrac - 0.09f).coerceIn(0.28f, 0.54f)
-            val veilBridgeFrac = (titleStartInScreenFrac + 0.11f).coerceIn(veilStartFrac + 0.10f, 0.78f)
-            val veilDeepFrac = (titleStartInScreenFrac + 0.24f).coerceIn(veilBridgeFrac + 0.08f, 0.90f)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = visualAlpha }
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to Color.Transparent,
-                            veilStartFrac to Color.Transparent,
-                            titleStartInScreenFrac to editorialTintColor.copy(alpha = 0.22f),
-                            veilBridgeFrac to editorialTintColor.copy(alpha = 0.62f),
-                            veilDeepFrac to editorialTintColor.copy(alpha = 0.80f),
-                            1.00f to editorialTintColor.copy(alpha = 0.88f)
-                        )
-                    )
-            )
-        }
-    }
-}
-
-@Composable
 private fun TallEditorialAnimatedCoverLayer(
     trackVideoId: String,
     animatedCover: AnimatedCoverResult,
@@ -4193,6 +4013,9 @@ private fun SharedMorphingArtworkLayer(
     compactSubTabProgress: Float,
     currentSwipePx: Float,
     edgeToEdgeArtwork: Boolean,
+    useTallStaticCover: Boolean,
+    useSolidBlackBackdrop: Boolean,
+    fallbackAmbientColor: Color,
     animatedCoverArtEnabled: Boolean,
     squareAnimatedCoverUrl: String?,
     currentCoverAlpha: Float,
@@ -4207,16 +4030,20 @@ private fun SharedMorphingArtworkLayer(
     val compactHeaderArtXPx = with(density) { 16.dp.toPx() }
     val compactHeaderArtYPx = geometry.statusBarInsetTopPx + with(density) { 10.dp.toPx() }
 
-    // Strict 1:1 SQUARE artwork geometry at EVERY progress value (0f..1f) and during sub-tab docking:
-    // width == height always, so the cover NEVER stretches into a tall or wide rectangle mid-drag!
-    val heroSquareSizePx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
+    // Expanded hero dimensions:
+    // - When 4:3 static cover art is active (under Full-screen album art), morph directly between
+    //   full-bleed 4:3 portrait bounds and the 1:1 mini-player / compact header thumbnail with ZERO fade!
+    // - Otherwise stay strictly 1:1 square at every progress value (0f..1f).
+    val heroArtWidthPx = if (edgeToEdgeArtwork) geometry.screenWidthPx else geometry.classicArtSizePx
+    val heroArtHeightPx = if (useTallStaticCover) geometry.tallHeroHeightPx else heroArtWidthPx
     val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
     val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 18.dp
 
     // Smooth unhurried cover docking into top-left 44dp square slot
     val artDockP = FastOutSlowInEasing.transform((compactSubTabProgress / 0.85f).coerceIn(0f, 1f))
-    val expandedArtSizePx = lerpFloat(heroSquareSizePx, compactHeaderArtSizePx, artDockP)
+    val expandedArtWidthPx = lerpFloat(heroArtWidthPx, compactHeaderArtSizePx, artDockP)
+    val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
     val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
     val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
     val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, artDockP)
@@ -4232,23 +4059,43 @@ private fun SharedMorphingArtworkLayer(
         0f
     }
 
+    val titleStartInTallFrac = (geometry.controlsTopPx / geometry.tallHeroHeightPx.coerceAtLeast(1f))
+        .coerceIn(0.60f, 0.84f)
+    val tallFadeStartFrac = (titleStartInTallFrac - 0.14f).coerceIn(0.46f, 0.72f)
+    val tallMidFadeFrac = lerpFloat(titleStartInTallFrac, 1f, 0.45f)
+    val tallLowFadeFrac = lerpFloat(titleStartInTallFrac, 1f, 0.78f)
+
     val edgeDissolveModifier = if (dissolveStrength > 0.01f) {
         Modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
                 val minAlpha = 1f - dissolveStrength
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.00f to Color.Black,
-                        0.60f to Color.Black,
-                        0.76f to Color.Black.copy(alpha = lerpFloat(1f, 0.78f, dissolveStrength)),
-                        0.89f to Color.Black.copy(alpha = lerpFloat(1f, 0.30f, dissolveStrength)),
-                        0.96f to Color.Black.copy(alpha = lerpFloat(1f, 0.08f, dissolveStrength)),
-                        1.00f to Color.Black.copy(alpha = minAlpha)
-                    ),
-                    blendMode = BlendMode.DstIn
-                )
+                if (useTallStaticCover) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Black,
+                            tallFadeStartFrac to Color.Black,
+                            titleStartInTallFrac to Color.Black.copy(alpha = lerpFloat(1f, 0.82f, dissolveStrength)),
+                            tallMidFadeFrac to Color.Black.copy(alpha = lerpFloat(1f, 0.46f, dissolveStrength)),
+                            tallLowFadeFrac to Color.Black.copy(alpha = lerpFloat(1f, 0.14f, dissolveStrength)),
+                            1.00f to Color.Black.copy(alpha = minAlpha)
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                } else {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Black,
+                            0.60f to Color.Black,
+                            0.76f to Color.Black.copy(alpha = lerpFloat(1f, 0.78f, dissolveStrength)),
+                            0.89f to Color.Black.copy(alpha = lerpFloat(1f, 0.30f, dissolveStrength)),
+                            0.96f to Color.Black.copy(alpha = lerpFloat(1f, 0.08f, dissolveStrength)),
+                            1.00f to Color.Black.copy(alpha = minAlpha)
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
             }
     } else {
         Modifier
@@ -4259,8 +4106,9 @@ private fun SharedMorphingArtworkLayer(
         Box(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val side = expandedArtSizePx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(side, side))
+                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
+                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx - geometry.swipePageSpacingPx).roundToInt(),
@@ -4286,8 +4134,9 @@ private fun SharedMorphingArtworkLayer(
         Box(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val side = expandedArtSizePx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(side, side))
+                    val w = expandedArtWidthPx.roundToInt().coerceAtLeast(1)
+                    val h = expandedArtHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                         placeable.placeRelative(
                             (expandedArtXPx + currentSwipePx + geometry.swipePageSpacingPx).roundToInt(),
@@ -4309,7 +4158,7 @@ private fun SharedMorphingArtworkLayer(
         }
     }
 
-    // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE (1:1 square at every progress value!)
+    // THE SINGLE SHARED ALBUM ARTWORK COMPOSABLE (morphs directly from 1:1 or 4:3 down into mini-player!)
     val classicShadowElevation = if (!edgeToEdgeArtwork && artDockP < 0.25f) {
         lerp(0.dp, 14.dp, effectiveProgress) * (1f - artDockP * 4f).coerceIn(0f, 1f)
     } else {
@@ -4319,10 +4168,11 @@ private fun SharedMorphingArtworkLayer(
         modifier = Modifier
             .layout { measurable, constraints ->
                 val p = effectiveProgress
-                val side = lerpFloat(collapsedArtSizePx, expandedArtSizePx, p).roundToInt().coerceAtLeast(1)
+                val w = lerpFloat(collapsedArtSizePx, expandedArtWidthPx, p).roundToInt().coerceAtLeast(1)
+                val h = lerpFloat(collapsedArtSizePx, expandedArtHeightPx, p).roundToInt().coerceAtLeast(1)
                 val x = lerpFloat(collapsedArtXPx, expandedArtXPx, p).coerceAtLeast(0f).roundToInt()
                 val y = lerpFloat(collapsedArtYPx, expandedArtYPx, p).roundToInt()
-                val placeable = measurable.measure(Constraints.fixed(side, side))
+                val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(constraints.maxWidth.coerceAtLeast(1), constraints.maxHeight.coerceAtLeast(1)) {
                     placeable.placeRelative(x, y)
                 }
@@ -4348,10 +4198,7 @@ private fun SharedMorphingArtworkLayer(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Optional muted looping square-only Animated Cover Art (tall editorial covers render in
-        // TallEditorialAnimatedCoverLayer behind Layer 2 controls).
-        // Fade smoothly off compactSubTabProgress (matching mini-player expand/collapse feel)
-        // while keeping the texture warm across Now Playing <-> Lyrics/Queue transitions.
+        // Optional muted looping square-only Animated Cover Art (fades cleanly on drag-down so static art remains)
         val subTabSquareFade = FastOutSlowInEasing.transform(
             (1f - compactSubTabProgress / 0.42f).coerceIn(0f, 1f)
         )
@@ -4377,6 +4224,40 @@ private fun SharedMorphingArtworkLayer(
                     .graphicsLayer { alpha = squareAnimatedVisibilityAlpha }
             )
         }
+    }
+
+    // Seamless color-matched atmospheric veil below the dissolved 4:3 cover edge (strictly behind Layer 2)
+    val tallVeilAlpha = if (useTallStaticCover && currentCoverAlpha > 0.01f) {
+        (FastOutSlowInEasing.transform(((effectiveProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)) *
+            (1f - artDockP).coerceIn(0f, 1f) *
+            currentCoverAlpha).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    if (tallVeilAlpha > 0.005f) {
+        val editorialTintColor = remember(fallbackAmbientColor, useSolidBlackBackdrop) {
+            if (useSolidBlackBackdrop) Color.Black else resolveEditorialBackdropColor(null, fallbackAmbientColor)
+        }
+        val titleStartInScreenFrac = (geometry.controlsTopPx / geometry.screenHeightPx.coerceAtLeast(1f))
+            .coerceIn(0.38f, 0.62f)
+        val veilStartFrac = (titleStartInScreenFrac - 0.09f).coerceIn(0.28f, 0.54f)
+        val veilBridgeFrac = (titleStartInScreenFrac + 0.11f).coerceIn(veilStartFrac + 0.10f, 0.78f)
+        val veilDeepFrac = (titleStartInScreenFrac + 0.24f).coerceIn(veilBridgeFrac + 0.08f, 0.90f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = tallVeilAlpha }
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        veilStartFrac to Color.Transparent,
+                        titleStartInScreenFrac to editorialTintColor.copy(alpha = 0.22f),
+                        veilBridgeFrac to editorialTintColor.copy(alpha = 0.62f),
+                        veilDeepFrac to editorialTintColor.copy(alpha = 0.80f),
+                        1.00f to editorialTintColor.copy(alpha = 0.88f)
+                    )
+                )
+        )
     }
 }
 

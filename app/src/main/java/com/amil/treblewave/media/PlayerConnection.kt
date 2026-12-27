@@ -86,6 +86,7 @@ class PlayerConnection(
     private val activeQueueIds = mutableListOf<Long>()
     private val originalUnshuffledQueue = mutableListOf<Track>()
     private val originalUnshuffledQueueIds = mutableListOf<Long>()
+    private val autoplayQueueItemIds = mutableSetOf<Long>()
     private var currentQueueIndex: Int = -1
     private var playNextInsertCount: Int = 0
 
@@ -445,6 +446,7 @@ class PlayerConnection(
 
         activeQueue.clear()
         activeQueueIds.clear()
+        autoplayQueueItemIds.clear()
         effectivePairs.forEach { (item, id) ->
             activeQueue.add(item)
             activeQueueIds.add(id)
@@ -474,6 +476,7 @@ class PlayerConnection(
         val shuffled = pairs.shuffled()
         activeQueue.clear()
         activeQueueIds.clear()
+        autoplayQueueItemIds.clear()
         shuffled.forEach { (item, id) ->
             activeQueue.add(item)
             activeQueueIds.add(id)
@@ -1020,21 +1023,32 @@ class PlayerConnection(
             return
         }
 
-        if (activeQueue.any { it.videoId == track.videoId }) {
-            return
-        }
+        // Always append a fresh independent entry at the end of the manual/current queue,
+        // right before any auto-appended Autoplay radio tracks (or at the very end if none).
+        val firstAutoplayIdx = ((currentQueueIndex + 1) until activeQueue.size)
+            .firstOrNull { idx -> activeQueueIds.getOrNull(idx) in autoplayQueueItemIds }
+            ?: activeQueue.size
+        val minInsertIndex = (currentQueueIndex + 1 + playNextInsertCount)
+            .coerceIn(0, activeQueue.size)
+        val insertIndex = firstAutoplayIdx.coerceIn(minInsertIndex, activeQueue.size)
 
         val addedId = nextQueueItemId.getAndIncrement()
-        activeQueue.add(track)
-        activeQueueIds.add(addedId)
-        originalUnshuffledQueue.add(track)
-        originalUnshuffledQueueIds.add(addedId)
+        activeQueue.add(insertIndex, track)
+        activeQueueIds.add(insertIndex.coerceIn(0, activeQueueIds.size), addedId)
+
+        val origFirstAutoplayIdx = originalUnshuffledQueueIds
+            .indexOfFirst { it in autoplayQueueItemIds }
+            .takeIf { it >= 0 }
+            ?: originalUnshuffledQueue.size
+        val origInsertIndex = origFirstAutoplayIdx.coerceIn(0, originalUnshuffledQueue.size)
+        originalUnshuffledQueue.add(origInsertIndex, track)
+        originalUnshuffledQueueIds.add(origInsertIndex.coerceIn(0, originalUnshuffledQueueIds.size), addedId)
 
         val pid = streamResolver?.getCachedAtvVideoId(track.videoId) ?: track.videoId
         registerTrackInLookup(track, pid)
         isMutatingQueue = true
         try {
-            controller?.addMediaItem(track.toMediaItem(pid))
+            controller?.addMediaItem(insertIndex, track.toMediaItem(pid))
         } finally {
             isMutatingQueue = false
         }
@@ -1043,6 +1057,7 @@ class PlayerConnection(
             it.copy(
                 queue = activeQueue.toList(),
                 queueItemIds = activeQueueIds.toList(),
+                currentQueueIndex = currentQueueIndex,
                 hasNext = true
             )
         }
@@ -1062,6 +1077,7 @@ class PlayerConnection(
         if (fromIndex in activeQueueIds.indices) {
             val movedId = activeQueueIds.removeAt(fromIndex)
             activeQueueIds.add(toIndex.coerceIn(0, activeQueueIds.size), movedId)
+            autoplayQueueItemIds.remove(movedId)
         }
         if (!_uiState.value.shuffleEnabled &&
             fromIndex in originalUnshuffledQueue.indices &&
@@ -1129,6 +1145,9 @@ class PlayerConnection(
             index in (currentQueueIndex + 1)..(currentQueueIndex + playNextInsertCount)
         val removed = activeQueue.removeAt(index)
         val removedId = if (index in activeQueueIds.indices) activeQueueIds.removeAt(index) else null
+        if (removedId != null) {
+            autoplayQueueItemIds.remove(removedId)
+        }
         val origIdIdx = if (removedId != null) originalUnshuffledQueueIds.indexOf(removedId) else -1
         if (origIdIdx in originalUnshuffledQueue.indices) {
             originalUnshuffledQueue.removeAt(origIdIdx)
@@ -1199,6 +1218,7 @@ class PlayerConnection(
         activeQueue.add(currentTrack)
         activeQueueIds.clear()
         activeQueueIds.add(keepId)
+        autoplayQueueItemIds.clear()
         originalUnshuffledQueue.clear()
         originalUnshuffledQueue.add(currentTrack)
         originalUnshuffledQueueIds.clear()
@@ -1255,6 +1275,7 @@ class PlayerConnection(
         expectedMediaId = null
         activeQueue.clear()
         activeQueueIds.clear()
+        autoplayQueueItemIds.clear()
         originalUnshuffledQueue.clear()
         originalUnshuffledQueueIds.clear()
         currentQueueIndex = -1
@@ -1328,7 +1349,7 @@ class PlayerConnection(
 
             if (queueMutationGeneration.get() != expectedGeneration) return@launch
             if (radioTracks.isNotEmpty()) {
-                appendTracksToQueueInternal(radioTracks, clearFetchingRadio = true)
+                appendTracksToQueueInternal(radioTracks, clearFetchingRadio = true, isAutoplay = true)
             } else {
                 _uiState.update { it.copy(isFetchingRadio = false) }
             }
@@ -1337,7 +1358,8 @@ class PlayerConnection(
 
     private fun appendTracksToQueueInternal(
         newTracks: List<Track>,
-        clearFetchingRadio: Boolean = false
+        clearFetchingRadio: Boolean = false,
+        isAutoplay: Boolean = false
     ) {
         val existingIds = activeQueue.map { it.videoId }.toSet()
         val uniqueNew = newTracks.filter { it.videoId !in existingIds }
@@ -1350,6 +1372,9 @@ class PlayerConnection(
 
         streamResolver?.registerTracks(uniqueNew)
         val newIds = uniqueNew.map { nextQueueItemId.getAndIncrement() }
+        if (isAutoplay) {
+            autoplayQueueItemIds.addAll(newIds)
+        }
         activeQueue.addAll(uniqueNew)
         activeQueueIds.addAll(newIds)
         originalUnshuffledQueue.addAll(uniqueNew)

@@ -276,7 +276,7 @@ internal fun LyricsShareCard(
                             lineHeight = refSp(17.4f),
                             letterSpacing = (-0.01).em,
                             color = Color.White,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = noFontPadStyle
                         )
@@ -288,7 +288,7 @@ internal fun LyricsShareCard(
                             fontSize = refSp(13f),
                             lineHeight = refSp(15f),
                             color = SHARE_CARD_ARTIST_COLOR,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = noFontPadStyle
                         )
@@ -455,7 +455,7 @@ internal fun SongShareCard(
                     lineHeight = refSp(25.5f),
                     letterSpacing = (-0.015).em,
                     color = Color.White,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = noFontPadStyle
                 )
@@ -467,7 +467,7 @@ internal fun SongShareCard(
                     fontSize = refSp(16.5f),
                     lineHeight = refSp(19.5f),
                     color = SHARE_CARD_ARTIST_COLOR,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = noFontPadStyle
                 )

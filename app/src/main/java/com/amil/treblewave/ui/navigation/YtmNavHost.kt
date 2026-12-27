@@ -105,6 +105,7 @@ import com.amil.treblewave.IncomingAppAction
 import com.amil.treblewave.IncomingIntentParser
 import com.amil.treblewave.PendingAppIntentEvent
 import com.amil.treblewave.data.preferences.LyricsProvider
+import com.amil.treblewave.data.repository.ListeningStatsSummary
 import com.amil.treblewave.data.update.AppUpdateUiState
 import com.amil.treblewave.di.AppContainer
 import com.amil.treblewave.domain.model.ArtistItem
@@ -167,6 +168,8 @@ import com.amil.treblewave.ui.screens.library.LibraryViewModel
 import com.amil.treblewave.ui.screens.profile.ProfileSettingsScreen
 import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
+import com.amil.treblewave.ui.screens.stats.ListeningStatsSharePreviewOverlay
+import com.amil.treblewave.ui.screens.stats.StatsShareCardType
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -293,6 +296,7 @@ fun YtmNavHost(
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
     var songInfoTargetTrack by remember { mutableStateOf<Track?>(null) }
     var shareSongTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var shareStatsTarget by remember { mutableStateOf<Pair<ListeningStatsSummary, StatsShareCardType>?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
     LaunchedEffect(likedTrackIds) {
@@ -1346,6 +1350,10 @@ fun YtmNavHost(
                                 }
                                 HomeScreen(
                                     viewModel = homeViewModel,
+                                    listeningStatsRepository = appContainer.listeningStatsRepository,
+                                    onShareListeningStats = { summary, cardType ->
+                                        shareStatsTarget = summary to cardType
+                                    },
                                     retapTrigger = homeRetapTrigger
                                 )
                             }
@@ -1577,6 +1585,22 @@ fun YtmNavHost(
                             null
                         },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Full-screen 9:16 "Share stats" Instagram Story card preview & exporter
+                val activeShareStats = shareStatsTarget
+                if (activeShareStats != null) {
+                    BackHandler {
+                        shareStatsTarget = null
+                    }
+                    ListeningStatsSharePreviewOverlay(
+                        summary = activeShareStats.first,
+                        initialCardType = activeShareStats.second,
+                        onDismiss = { shareStatsTarget = null },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(125f)
                     )
                 }
             }

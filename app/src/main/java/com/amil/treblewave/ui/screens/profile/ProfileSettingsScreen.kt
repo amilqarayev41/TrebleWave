@@ -9,9 +9,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -72,12 +75,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.auth.SavedAccount
 import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AudioQuality
@@ -110,6 +116,7 @@ import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
 import com.amil.treblewave.ui.screens.library.LibraryTab
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
+import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -178,6 +185,7 @@ fun ProfileSettingsScreen(
     val lastFmScrobbler = appContainer.lastFmScrobbler
 
     val authState by authManager.authState.collectAsStateWithLifecycle()
+    val savedAccounts by authManager.savedAccounts.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
     val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
@@ -276,8 +284,37 @@ fun ProfileSettingsScreen(
         statusFeedback = strings.actionSyncing
 
         scope.launch {
+            musicRepository.clearRemoteSyncedAccountLibrary()
             val accountName = musicRepository.fetchAccountProfile()
                 .getOrDefault("YouTube Music Account")
+            val syncResult = musicRepository.syncLibrary()
+            isSyncing = false
+            statusFeedback = syncResult.fold(
+                onSuccess = { summary ->
+                    "$accountName • ${summary.likedSongsCount} ${strings.labelLikedUnit}, " +
+                        "${summary.playlistsCount} ${strings.tabPlaylists.lowercase()}, " +
+                        "${summary.albumsCount} ${strings.tabAlbums.lowercase()}"
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    "$accountName (${err.localizedMessage ?: "Sync error"})"
+                }
+            )
+        }
+    }
+
+    fun onSelectSavedAccount(account: SavedAccount) {
+        if (isSyncing) return
+        if (authManager.isAccountActive(account, authState)) return
+        val switched = authManager.switchToSavedAccount(account.id) ?: return
+        streamResolver.clearStreamUrlCache()
+        isSyncing = true
+        statusFeedback = strings.actionSyncing
+
+        scope.launch {
+            musicRepository.clearRemoteSyncedAccountLibrary()
+            val accountName = musicRepository.fetchAccountProfile()
+                .getOrDefault(switched.accountName)
             val syncResult = musicRepository.syncLibrary()
             isSyncing = false
             statusFeedback = syncResult.fold(
@@ -564,6 +601,8 @@ fun ProfileSettingsScreen(
                     // 1. Profile Card at the top
                     AccountSummaryCard(
                         authState = authState,
+                        savedAccounts = savedAccounts,
+                        isAccountActive = { acc -> authManager.isAccountActive(acc, authState) },
                         isSyncing = isSyncing,
                         statusFeedback = statusFeedback,
                         onSignInClick = {
@@ -571,14 +610,29 @@ fun ProfileSettingsScreen(
                             switchAccountMode = false
                             showWebViewLogin = true
                         },
-                        onSwitchAccountClick = {
+                        onAddAnotherAccountClick = {
                             if (isSyncing) return@AccountSummaryCard
                             statusFeedback = null
                             switchAccountMode = true
                             showWebViewLogin = true
                         },
+                        onSelectSavedAccount = ::onSelectSavedAccount,
+                        onRemoveSavedAccount = { acc ->
+                            val wasActive = authManager.removeSavedAccount(acc.id)
+                            if (wasActive) {
+                                streamResolver.clearStreamUrlCache()
+                                scope.launch { musicRepository.clearRemoteSyncedAccountLibrary() }
+                            }
+                            Toast.makeText(
+                                context,
+                                "Removed ${acc.accountName}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
                         onSignOutClick = {
                             authManager.signOut()
+                            streamResolver.clearStreamUrlCache()
+                            scope.launch { musicRepository.clearRemoteSyncedAccountLibrary() }
                             appPreferences.addSyncLog("Signed out of Google account")
                             statusFeedback = null
                         }
@@ -595,7 +649,7 @@ fun ProfileSettingsScreen(
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
-                            icon = MaterialSymbolsRounded.GraphicEq,
+                            icon = MaterialSymbolsRounded.Faders,
                             title = strings.sectionAudioPlayback,
                             subtitle = "Streaming quality, equalizer, crossfade, mono audio, Bluetooth",
                             valueLabel = null,
@@ -749,6 +803,23 @@ fun ProfileSettingsScreen(
                                     checked = settings.edgeToEdgeNowPlayingArt,
                                     onCheckedChange = appPreferences::setEdgeToEdgeNowPlayingArt
                                 )
+                                AnimatedVisibility(
+                                    visible = settings.edgeToEdgeNowPlayingArt,
+                                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SettingsRowDivider()
+                                        SettingsToggleRow(
+                                            icon = MaterialSymbolsRounded.FrameCorners,
+                                            title = "4:3 cover art",
+                                            subtitle = "Use tall 4:3 full-screen cover art on Now Playing even without animated artwork",
+                                            checked = settings.tallCoverArtEnabled,
+                                            onCheckedChange = appPreferences::setTallCoverArtEnabled,
+                                            isSubToggle = true
+                                        )
+                                    }
+                                }
                                 SettingsRowDivider()
                                 SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.QueueMusic,
@@ -780,14 +851,6 @@ fun ProfileSettingsScreen(
                                     subtitle = strings.animatedCoverArtSubtitle,
                                     checked = settings.animatedCoverArtEnabled,
                                     onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
-                                )
-                                SettingsRowDivider()
-                                SettingsToggleRow(
-                                    icon = MaterialSymbolsRounded.FrameCorners,
-                                    title = "4:3 cover art",
-                                    subtitle = "Use tall 4:3 full-screen cover art on Now Playing even without animated artwork",
-                                    checked = settings.tallCoverArtEnabled,
-                                    onCheckedChange = appPreferences::setTallCoverArtEnabled
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
@@ -877,7 +940,7 @@ fun ProfileSettingsScreen(
                         SettingsGroup.AUDIO_PLAYBACK -> {
                             SettingsSectionCard(title = "Audio Quality & Equalizer") {
                                 SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.GraphicEq,
+                                    icon = MaterialSymbolsRounded.Wifi,
                                     title = strings.wifiQualityTitle,
                                     subtitle = settings.wifiQuality.subtitle,
                                     valueLabel = localizedQualityLabel(settings.wifiQuality),
@@ -885,7 +948,7 @@ fun ProfileSettingsScreen(
                                 )
                                 SettingsRowDivider()
                                 SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.Radio,
+                                    icon = MaterialSymbolsRounded.Sort,
                                     title = strings.mobileQualityTitle,
                                     subtitle = settings.mobileQuality.subtitle,
                                     valueLabel = localizedQualityLabel(settings.mobileQuality),
@@ -903,7 +966,7 @@ fun ProfileSettingsScreen(
                                     strings.equalizerSubtitleOff
                                 }
                                 SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.GraphicEq,
+                                    icon = MaterialSymbolsRounded.Faders,
                                     title = strings.equalizerTitle,
                                     subtitle = eqSubtitle,
                                     valueLabel = if (settings.eqEnabled) activeEqPreset else null,
@@ -1204,16 +1267,23 @@ private fun SettingsIconBadge(
 @Composable
 private fun AccountSummaryCard(
     authState: AuthState,
+    savedAccounts: List<SavedAccount>,
+    isAccountActive: (SavedAccount) -> Boolean,
     isSyncing: Boolean,
     statusFeedback: String?,
     onSignInClick: () -> Unit,
-    onSwitchAccountClick: () -> Unit,
+    onAddAnotherAccountClick: () -> Unit,
+    onSelectSavedAccount: (SavedAccount) -> Unit,
+    onRemoveSavedAccount: (SavedAccount) -> Unit,
     onSignOutClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    var showSwitchDropdown by remember { mutableStateOf(false) }
+    var switchButtonAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -1298,39 +1368,45 @@ private fun AccountSummaryCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         LiquidGlassActionPillButton(
-                            onClick = onSwitchAccountClick,
+                            onClick = { showSwitchDropdown = true },
                             enabled = !isSyncing,
                             selected = true,
                             height = 42.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             contentColor = cs.primary,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .onGloballyPositioned { coords ->
+                                    switchButtonAnchorBounds = coords.boundsInWindow()
+                                }
                         ) {
                             if (isSyncing) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
                                     color = cs.primary
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = strings.actionSyncing,
                                     style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             } else {
                                 Icon(
                                     imageVector = MaterialSymbolsRounded.AccountCircleFilled,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = strings.actionSwitchAccount,
                                     style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1339,16 +1415,100 @@ private fun AccountSummaryCard(
                             onClick = onSignOutClick,
                             enabled = !isSyncing,
                             height = 42.dp,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                            contentColor = cs.onSurface
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            contentColor = cs.onSurface,
+                            modifier = Modifier.weight(1f)
                         ) {
                             Text(
                                 text = strings.actionSignOut,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = cs.onSurface,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    LiquidGlassAnchoredDropdownMenu(
+                        expanded = showSwitchDropdown,
+                        onDismissRequest = { showSwitchDropdown = false },
+                        anchorBoundsInWindow = switchButtonAnchorBounds,
+                        minWidth = 250.dp,
+                        maxWidth = 310.dp,
+                        maxHeight = 380.dp,
+                        cornerRadius = 20.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Saved accounts",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+
+                            savedAccounts.forEach { acc ->
+                                val isActive = isAccountActive(acc)
+                                SavedAccountDropdownRow(
+                                    account = acc,
+                                    isActive = isActive,
+                                    onSelect = {
+                                        showSwitchDropdown = false
+                                        if (!isActive) onSelectSavedAccount(acc)
+                                    },
+                                    onRemove = {
+                                        onRemoveSavedAccount(acc)
+                                        if (savedAccounts.size <= 1) {
+                                            showSwitchDropdown = false
+                                        }
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(
+                                color = cs.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showSwitchDropdown = false
+                                        onAddAnotherAccountClick()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Add,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Add another account",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1387,6 +1547,43 @@ private fun AccountSummaryCard(
                         }
                     }
 
+                    if (savedAccounts.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cs.surfaceContainerHigh.copy(alpha = 0.55f))
+                                .border(
+                                    width = 0.75.dp,
+                                    color = cs.outlineVariant.copy(alpha = 0.30f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Saved accounts",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            savedAccounts.forEachIndexed { idx, acc ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        color = cs.outlineVariant.copy(alpha = 0.25f),
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    )
+                                }
+                                SavedAccountDropdownRow(
+                                    account = acc,
+                                    isActive = false,
+                                    onSelect = { onSelectSavedAccount(acc) },
+                                    onRemove = { onRemoveSavedAccount(acc) }
+                                )
+                            }
+                        }
+                    }
+
                     LiquidGlassActionPillButton(
                         onClick = onSignInClick,
                         selected = true,
@@ -1395,7 +1592,7 @@ private fun AccountSummaryCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = strings.actionSignInWithGoogle,
+                            text = if (savedAccounts.isNotEmpty()) "Add another account" else strings.actionSignInWithGoogle,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1409,6 +1606,97 @@ private fun AccountSummaryCard(
                     color = cs.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SavedAccountDropdownRow(
+    account: SavedAccount,
+    isActive: Boolean,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (!account.avatarUrl.isNullOrBlank()) {
+            ArtworkImage(
+                videoId = null,
+                thumbnailUrl = account.avatarUrl,
+                contentDescription = account.accountName,
+                cornerRadius = 17.dp,
+                targetSizePx = 128,
+                placeholderIcon = MaterialSymbolsRounded.AccountCircleFilled,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(cs.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = MaterialSymbolsRounded.AccountCircleFilled,
+                    contentDescription = null,
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = account.accountName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color = if (isActive) cs.primary else cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = account.accountHandle?.takeIf { it.isNotBlank() }
+                ?: if (isActive) "Active account" else "Tap to switch"
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isActive) {
+            Icon(
+                imageVector = MaterialSymbolsRounded.Check,
+                contentDescription = "Active",
+                tint = cs.primary,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .size(18.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = MaterialSymbolsRounded.Close,
+                contentDescription = "Remove saved account",
+                tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -1636,16 +1924,32 @@ private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    isSubToggle: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(
+                start = if (isSubToggle) 32.dp else 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = 12.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isSubToggle) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(cs.primary.copy(alpha = 0.35f))
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
         SettingsIconBadge(icon = icon)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {

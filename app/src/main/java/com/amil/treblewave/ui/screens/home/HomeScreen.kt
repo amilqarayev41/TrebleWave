@@ -99,6 +99,10 @@ import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
+import com.amil.treblewave.ui.screens.stats.ListeningStatsScreen
+import com.amil.treblewave.ui.screens.stats.StatsShareCardType
+import com.amil.treblewave.data.repository.ListeningStatsRepository
+import com.amil.treblewave.data.repository.ListeningStatsSummary
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
@@ -111,6 +115,8 @@ import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    listeningStatsRepository: ListeningStatsRepository? = null,
+    onShareListeningStats: (ListeningStatsSummary, StatsShareCardType) -> Unit = { _, _ -> },
     retapTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -125,13 +131,25 @@ fun HomeScreen(
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
     val homeListState = rememberLazyListState()
+    var showListeningStats by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
         if (retapTrigger > lastHandledRetap) {
             lastHandledRetap = retapTrigger
+            showListeningStats = false
             homeListState.animateScrollToItem(0)
         }
+    }
+
+    if (showListeningStats && listeningStatsRepository != null) {
+        ListeningStatsScreen(
+            listeningStatsRepository = listeningStatsRepository,
+            onBack = { showListeningStats = false },
+            onShareStats = onShareListeningStats,
+            modifier = modifier.fillMaxSize()
+        )
+        return
     }
 
     AnimatedContent(
@@ -353,6 +371,9 @@ fun HomeScreen(
                             moodChips = uiState.feed.moodChips,
                             selectedMood = uiState.selectedMood,
                             onMoodSelected = viewModel::onMoodSelected,
+                            onBrandHeaderClick = {
+                                if (listeningStatsRepository != null) showListeningStats = true
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .statusBarsPadding()
@@ -365,7 +386,11 @@ fun HomeScreen(
                                 .fillMaxSize()
                                 .statusBarsPadding()
                         ) {
-                            TrebleWaveBrandHeader()
+                            TrebleWaveBrandHeader(
+                                onClick = {
+                                    if (listeningStatsRepository != null) showListeningStats = true
+                                }
+                            )
                             HomeMoodChipsRow(
                                 moodChips = uiState.feed.moodChips,
                                 selectedMood = uiState.selectedMood,
@@ -449,7 +474,11 @@ fun HomeScreen(
                                     )
                                 ) {
                                 item(key = "home_brand_header", contentType = "brand_header") {
-                                    TrebleWaveBrandHeader()
+                                    TrebleWaveBrandHeader(
+                                        onClick = {
+                                            if (listeningStatsRepository != null) showListeningStats = true
+                                        }
+                                    )
                                 }
 
                                 item(key = "home_mood_chips", contentType = "mood_chips") {
@@ -511,7 +540,7 @@ fun HomeScreen(
                                                             onToggleDownload = viewModel::onToggleDownload,
                                                             downloadProgress = downloadProgressMap[track.videoId],
                                                             titleFontWeight = FontWeight.Bold,
-                                                            endPadding = if (hasMultiplePages) 0.dp else 16.dp
+                                                            endPadding = if (hasMultiplePages) 0.dp else 4.dp
                                                         )
                                                     }
                                                 }
@@ -856,6 +885,7 @@ private fun HomeLoadingSkeletonFeed(
     moodChips: List<HomeMoodChip>,
     selectedMood: HomeMoodChip?,
     onMoodSelected: (HomeMoodChip?) -> Unit,
+    onBrandHeaderClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -876,7 +906,7 @@ private fun HomeLoadingSkeletonFeed(
         userScrollEnabled = false
     ) {
         item(key = "skel_header") {
-            TrebleWaveBrandHeader()
+            TrebleWaveBrandHeader(onClick = onBrandHeaderClick)
             HomeMoodChipsRow(
                 moodChips = moodChips,
                 selectedMood = selectedMood,
@@ -1129,44 +1159,54 @@ private fun HomeMoodChipsRow(
 }
 
 @Composable
-private fun TrebleWaveBrandHeader() {
+private fun TrebleWaveBrandHeader(
+    onClick: () -> Unit = {}
+) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+            .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isDark) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_music_note),
-                contentDescription = "TrebleWave Logo",
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF111111)),
-                contentAlignment = Alignment.Center
-            ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isDark) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_music_note),
                     contentDescription = "TrebleWave Logo",
                     tint = Color.White,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(30.dp)
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF111111)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_music_note),
+                        contentDescription = "TrebleWave Logo",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "TrebleWave",
+                style = MaterialTheme.typography.headlineMedium,
+                color = cs.onSurface
+            )
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "TrebleWave",
-            style = MaterialTheme.typography.headlineMedium,
-            color = cs.onSurface
-        )
     }
 }
 

@@ -13,6 +13,7 @@ import com.amil.treblewave.data.remote.InnerTubeClient
 import com.amil.treblewave.data.remote.LyricsFetcher
 import com.amil.treblewave.data.remote.StreamResolver
 import com.amil.treblewave.data.repository.DownloadRepository
+import com.amil.treblewave.data.repository.ListeningStatsRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.spotify.SpotifyAuthManager
 import com.amil.treblewave.data.spotify.SpotifyClient
@@ -186,6 +187,15 @@ class AppContainer(context: Context) {
             authManager = lastFmAuthManager,
             client = lastFmClient,
             playerConnection = playerConnection
+        )
+    }
+
+    val listeningStatsRepository: ListeningStatsRepository by lazy {
+        ListeningStatsRepository(
+            statsDao = database.listeningStatsDao(),
+            artistDao = database.artistDao(),
+            playerConnection = playerConnection,
+            okHttpClient = okHttpClient
         )
     }
 

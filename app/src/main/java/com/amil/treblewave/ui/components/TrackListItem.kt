@@ -108,7 +108,7 @@ fun TrackListItem(
     showThumbnail: Boolean = true,
     showDivider: Boolean = false,
     titleFontWeight: FontWeight? = null,
-    endPadding: Dp = 16.dp,
+    endPadding: Dp = 4.dp,
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
@@ -324,7 +324,7 @@ fun TrackListItem(
                             contentDescription = "Downloaded offline",
                             tint = cs.primary,
                             modifier = Modifier
-                                .padding(start = 2.dp, end = 6.dp)
+                                .padding(start = 2.dp, end = 4.dp)
                                 .size(18.dp)
                         )
                     }
@@ -339,7 +339,7 @@ fun TrackListItem(
             ) {
                 IconButton(
                     onClick = { showMenuDropdown = true },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
@@ -669,7 +669,7 @@ private fun TrackOptionsDropdownItems(
 
     if (onToggleAutoplay != null) {
         TrackDropdownRow(
-            icon = MaterialSymbolsRounded.Radio,
+            icon = MaterialSymbolsRounded.Podcasts,
             label = if (autoplayEnabled) strings.autoplayOn else strings.autoplayOff,
             tint = dropdownItemColor,
             onClick = onToggleAutoplay
@@ -683,7 +683,7 @@ private fun TrackOptionsDropdownItems(
             strings.menuSleepTimer
         }
         TrackDropdownRow(
-            icon = MaterialSymbolsRounded.Bedtime,
+            icon = MaterialSymbolsRounded.Moon,
             label = timerText,
             tint = dropdownItemColor,
             onClick = onSleepTimerClick

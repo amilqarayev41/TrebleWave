@@ -413,7 +413,7 @@ fun ArtistDetailPage(
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(21.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
@@ -522,7 +522,7 @@ fun ArtistDetailPage(
                                                     onToggleLike = onToggleLike,
                                                     onToggleDownload = onToggleDownload,
                                                     downloadProgress = downloadProgressMap[track.videoId],
-                                                    endPadding = if (hasMultiplePages) 0.dp else 16.dp
+                                                    endPadding = if (hasMultiplePages) 0.dp else 4.dp
                                                 )
                                             }
                                         }
