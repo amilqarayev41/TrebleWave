@@ -991,7 +991,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             .clip(containerShape)
             .liquidGlassTouchObserver(
                 touchState = miniTouchState,
-                enabled = liquidGlassEnabled && collapsedGlassStrength > 0.2f
+                enabled = liquidGlass && collapsedGlassStrength > 0.2f
             )
             .then(
                 if (useHardwareLiquidGlass && collapsedGlassStrength > 0.01f) {

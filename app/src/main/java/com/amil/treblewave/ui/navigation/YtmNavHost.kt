@@ -182,6 +182,7 @@ import com.amil.treblewave.ui.screens.stats.StatsShareCardType
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
