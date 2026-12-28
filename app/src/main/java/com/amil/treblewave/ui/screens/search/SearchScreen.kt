@@ -1084,6 +1084,7 @@ private fun LiveSuggestionsPanel(
                         fillColor = LiquidGlassStyle.menuFill(cs, isDark),
                         isDark = isDark,
                         backdrop = backdrop,
+                        tier = com.amil.treblewave.ui.theme.LiquidGlassTier.ELEVATED_READABLE,
                         cornerRadius = 20.dp,
                         tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                     )

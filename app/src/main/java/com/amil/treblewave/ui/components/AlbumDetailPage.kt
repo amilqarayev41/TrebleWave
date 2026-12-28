@@ -113,7 +113,9 @@ import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -843,7 +845,26 @@ fun AlbumDetailPage(
                 }
 
                 val trackActionHandler = LocalTrackActionHandler.current
+                val actionAmbientBackdrop = rememberLiquidGlassBackdropState()
                 MaterialTheme(colorScheme = readablePageColorScheme) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                if (liquidGlass) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true)
+                            .background(pageBackdropBrush)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        lerp(pageTopColor, Color.White, 0.22f).copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    radius = 900f
+                                )
+                            )
+                    )
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -1078,6 +1099,7 @@ fun AlbumDetailPage(
                                                 }
                                             },
                                             size = 48.dp,
+                                            backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
                                             Icon(
@@ -1136,6 +1158,7 @@ fun AlbumDetailPage(
                                                 },
                                                 size = 48.dp,
                                                 selected = isAllDownloaded || isPartiallyDownloaded,
+                                                backdrop = actionAmbientBackdrop,
                                                 contentColor = Color.White
                                             ) {
                                                 when {
@@ -1193,6 +1216,7 @@ fun AlbumDetailPage(
                                             },
                                             size = 48.dp,
                                             selected = isSaved,
+                                            backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
                                             Icon(
@@ -1622,6 +1646,7 @@ fun AlbumDetailPage(
                     }
                 }
                 }
+                }
             }
         }
 
@@ -1667,10 +1692,29 @@ fun AlbumDetailPage(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val backTouch = rememberLiquidGlassTouchState()
+                val backGlow by animateFloatAsState(
+                    targetValue = if (backTouch.isPressed) 1f else 0f,
+                    animationSpec = if (reducedMotion) tween(0) else if (backTouch.isPressed) tween(80) else tween(230),
+                    label = "album_back_glow"
+                )
+                val backScale by animateFloatAsState(
+                    targetValue = if (!reducedMotion && backTouch.isPressed) 0.90f else 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "album_back_scale"
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(42.dp)
+                        .graphicsLayer {
+                            scaleX = backScale
+                            scaleY = backScale
+                        }
+                        .liquidGlassTouchObserver(backTouch, enabled = liquidGlass)
                         .then(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
@@ -1679,7 +1723,9 @@ fun AlbumDetailPage(
                                     isDark = isDarkTheme,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = cornerBtnTint,
+                                    touchPosition = backTouch.touchPosition,
+                                    touchIntensity = backGlow
                                 )
                             } else {
                                 Modifier
@@ -1709,10 +1755,29 @@ fun AlbumDetailPage(
                 // Only top-left Back & top-right 3-dot buttons stay pinned while scrolling (title scrolls away)
                 Spacer(modifier = Modifier.weight(1f))
 
+                val moreTouch = rememberLiquidGlassTouchState()
+                val moreGlow by animateFloatAsState(
+                    targetValue = if (moreTouch.isPressed) 1f else 0f,
+                    animationSpec = if (reducedMotion) tween(0) else if (moreTouch.isPressed) tween(80) else tween(230),
+                    label = "album_more_glow"
+                )
+                val moreScale by animateFloatAsState(
+                    targetValue = if (!reducedMotion && moreTouch.isPressed) 0.90f else 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "album_more_scale"
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(42.dp)
+                        .graphicsLayer {
+                            scaleX = moreScale
+                            scaleY = moreScale
+                        }
+                        .liquidGlassTouchObserver(moreTouch, enabled = liquidGlass)
                         .then(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
@@ -1721,7 +1786,9 @@ fun AlbumDetailPage(
                                     isDark = isDarkTheme,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = cornerBtnTint,
+                                    touchPosition = moreTouch.touchPosition,
+                                    touchIntensity = moreGlow
                                 )
                             } else {
                                 Modifier

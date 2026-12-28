@@ -119,7 +119,9 @@ import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 
 /**
  * Fetches the full discography (all Albums or all Singles & EPs) for an artist when tapping
@@ -492,6 +494,24 @@ fun ArtistDetailPage(
                     loopingVideoUrl.isNullOrBlank()
 
                 val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
+                val actionAmbientBackdrop = rememberLiquidGlassBackdropState()
+                if (liquidGlass) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true)
+                            .background(pageBackdropBrush)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        lerp(pageTopColor, Color.White, 0.22f).copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    radius = 900f
+                                )
+                            )
+                    )
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -679,6 +699,7 @@ fun ArtistDetailPage(
                                                 }
                                             },
                                             size = 48.dp,
+                                            backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White.copy(alpha = if (hasPlayableSongs) 1f else 0.45f)
                                         ) {
                                             Icon(
@@ -730,6 +751,7 @@ fun ArtistDetailPage(
                                             onClick = onToggleSubscribe,
                                             size = 48.dp,
                                             selected = isSubscribed,
+                                            backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
                                             Icon(
@@ -975,10 +997,29 @@ fun ArtistDetailPage(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val backTouch = rememberLiquidGlassTouchState()
+                val backGlow by animateFloatAsState(
+                    targetValue = if (backTouch.isPressed) 1f else 0f,
+                    animationSpec = if (reducedMotion) tween(0) else if (backTouch.isPressed) tween(80) else tween(230),
+                    label = "artist_back_glow"
+                )
+                val backScale by animateFloatAsState(
+                    targetValue = if (!reducedMotion && backTouch.isPressed) 0.90f else 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "artist_back_scale"
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(42.dp)
+                        .graphicsLayer {
+                            scaleX = backScale
+                            scaleY = backScale
+                        }
+                        .liquidGlassTouchObserver(backTouch, enabled = liquidGlass)
                         .then(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
@@ -987,7 +1028,9 @@ fun ArtistDetailPage(
                                     isDark = isDarkTheme,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = cornerBtnTint,
+                                    touchPosition = backTouch.touchPosition,
+                                    touchIntensity = backGlow
                                 )
                             } else {
                                 Modifier
@@ -1015,11 +1058,30 @@ fun ArtistDetailPage(
                 Spacer(modifier = Modifier.weight(1f))
 
                 if (artistPage != null) {
+                    val moreTouch = rememberLiquidGlassTouchState()
+                    val moreGlow by animateFloatAsState(
+                        targetValue = if (moreTouch.isPressed) 1f else 0f,
+                        animationSpec = if (reducedMotion) tween(0) else if (moreTouch.isPressed) tween(80) else tween(230),
+                        label = "artist_more_glow"
+                    )
+                    val moreScale by animateFloatAsState(
+                        targetValue = if (!reducedMotion && moreTouch.isPressed) 0.90f else 1f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                        ),
+                        label = "artist_more_scale"
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(42.dp)
+                            .graphicsLayer {
+                                scaleX = moreScale
+                                scaleY = moreScale
+                            }
                             .onGloballyPositioned { artistMenuAnchorBounds = it.boundsInWindow() }
+                            .liquidGlassTouchObserver(moreTouch, enabled = liquidGlass)
                             .then(
                                 if (liquidGlass) {
                                     Modifier.liquidGlassPill(
@@ -1028,7 +1090,9 @@ fun ArtistDetailPage(
                                         isDark = isDarkTheme,
                                         backdrop = pageBackdrop,
                                         cornerRadius = 21.dp,
-                                        tintColor = cornerBtnTint
+                                        tintColor = cornerBtnTint,
+                                        touchPosition = moreTouch.touchPosition,
+                                        touchIntensity = moreGlow
                                     )
                                 } else {
                                     Modifier

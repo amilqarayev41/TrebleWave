@@ -172,14 +172,20 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
+import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
-import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -747,16 +753,31 @@ internal fun NowPlayingBottomActionBar(
                 .padding(vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val npBottomBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+            val lyricsTabTouch = rememberLiquidGlassTouchState()
+            val lyricsTabGlow by animateFloatAsState(
+                targetValue = if (lyricsTabTouch.isPressed && isLyricsActive) 1f else 0f,
+                animationSpec = if (lyricsTabTouch.isPressed) tween(80) else tween(220),
+                label = "np_lyrics_tab_glow"
+            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
+                    .liquidGlassTouchObserver(lyricsTabTouch, enabled = enabled && isLyricsActive && liquidGlass)
                     .then(
                         if (isLyricsActive && liquidGlass) {
                             Modifier.liquidGlassPill(
                                 shape = pillShape,
                                 fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
                                 isDark = palette.isDarkBackdrop,
-                                borderWidth = 0.75.dp
+                                borderWidth = 0.85.dp,
+                                strength = 1.05f,
+                                backdrop = npBottomBackdrop,
+                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                cornerRadius = 17.dp,
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
+                                touchPosition = lyricsTabTouch.touchPosition,
+                                touchIntensity = lyricsTabGlow
                             )
                         } else {
                             Modifier
@@ -825,16 +846,31 @@ internal fun NowPlayingBottomActionBar(
                 .padding(vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val npQueueBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+            val queueTabTouch = rememberLiquidGlassTouchState()
+            val queueTabGlow by animateFloatAsState(
+                targetValue = if (queueTabTouch.isPressed && isQueueActive) 1f else 0f,
+                animationSpec = if (queueTabTouch.isPressed) tween(80) else tween(220),
+                label = "np_queue_tab_glow"
+            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
+                    .liquidGlassTouchObserver(queueTabTouch, enabled = enabled && isQueueActive && liquidGlass)
                     .then(
                         if (isQueueActive && liquidGlass) {
                             Modifier.liquidGlassPill(
                                 shape = pillShape,
                                 fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop, selected = true),
                                 isDark = palette.isDarkBackdrop,
-                                borderWidth = 0.75.dp
+                                borderWidth = 0.85.dp,
+                                strength = 1.05f,
+                                backdrop = npQueueBackdrop,
+                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                cornerRadius = 17.dp,
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
+                                touchPosition = queueTabTouch.touchPosition,
+                                touchIntensity = queueTabGlow
                             )
                         } else {
                             Modifier
@@ -2063,6 +2099,8 @@ private fun LyricsProviderChipDropdown(
     isLoading: Boolean,
     palette: NowPlayingPalette,
     onSelectProvider: (LyricsProvider) -> Unit,
+    backdrop: LiquidGlassBackdropState? = null,
+    underlayBackdrop: LiquidGlassBackdropState? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -2070,66 +2108,96 @@ private fun LyricsProviderChipDropdown(
     val menuItemColor = if (isDark) Color.White else Color.Black
     val menuSubtitleColor = menuItemColor.copy(alpha = 0.65f)
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val reducedMotion = com.amil.treblewave.ui.motion.LocalReducedMotion.current
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     fun providerLabel(p: LyricsProvider): String =
         if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val chipTouchState = rememberLiquidGlassTouchState()
+    val chipTouchGlow by animateFloatAsState(
+        targetValue = if (chipTouchState.isPressed) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else if (chipTouchState.isPressed) tween(80) else tween(230),
+        label = "lyrics_provider_touch_glow"
+    )
+    val chipScale by animateFloatAsState(
+        targetValue = if (!reducedMotion && chipTouchState.isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "lyrics_provider_scale"
+    )
+    val chipInteraction = remember { MutableInteractionSource() }
+    val chipShape = RoundedCornerShape(50)
     Box(
         modifier = modifier.onGloballyPositioned { anchorBounds = it.boundsInWindow() }
     ) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Surface(
-                onClick = { expanded = true },
-                shape = RoundedCornerShape(50),
-                color = if (liquidGlass) {
-                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                } else {
-                    palette.chipContainer
-                },
-                contentColor = palette.onBackdrop,
-                border = if (liquidGlass) {
-                    LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
-                } else {
-                    BorderStroke(1.dp, palette.divider)
-                },
-                modifier = Modifier.height(36.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 1.8.dp,
-                            color = palette.onBackdrop
-                        )
-                    } else {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Lyrics,
-                            contentDescription = null,
-                            tint = palette.onBackdrop,
-                            modifier = Modifier.size(16.dp)
-                        )
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .graphicsLayer {
+                        scaleX = chipScale
+                        scaleY = chipScale
                     }
-                    Text(
-                        text = providerLabel(activeProvider),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.onBackdrop,
-                        maxLines = 1,
-                        softWrap = false
+                    .liquidGlassTouchObserver(chipTouchState, enabled = liquidGlass)
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = chipShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.9.dp,
+                                strength = 1.0f,
+                                backdrop = backdrop,
+                                underlayBackdrop = underlayBackdrop,
+                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                cornerRadius = 18.dp,
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
+                                touchPosition = chipTouchState.touchPosition,
+                                touchIntensity = chipTouchGlow
+                            )
+                        } else {
+                            Modifier
+                                .clip(chipShape)
+                                .background(palette.chipContainer, chipShape)
+                                .border(BorderStroke(1.dp, palette.divider), chipShape)
+                        }
                     )
+                    .clickable(
+                        interactionSource = chipInteraction,
+                        indication = null,
+                        onClick = { expanded = true }
+                    )
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 1.8.dp,
+                        color = palette.onBackdrop
+                    )
+                } else {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
-                        contentDescription = strings.lyricsProviderTitle,
-                        tint = palette.onBackdropVariant,
+                        imageVector = MaterialSymbolsRounded.Lyrics,
+                        contentDescription = null,
+                        tint = palette.onBackdrop,
                         modifier = Modifier.size(16.dp)
                     )
                 }
+                Text(
+                    text = providerLabel(activeProvider),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.onBackdrop,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Icon(
+                    imageVector = MaterialSymbolsRounded.KeyboardArrowDown,
+                    contentDescription = strings.lyricsProviderTitle,
+                    tint = palette.onBackdropVariant,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
 
@@ -2338,9 +2406,17 @@ internal fun LyricsPanel(
         }
     }
 
-    // Unified Box: lyrics viewport spans full height while the Auto provider pill floats cleanly
-    // above the 0..52.dp clearance + 52..132.dp top alpha dissolve so exiting lines vanish before reaching buttons.
+    // Unified Box: lyrics viewport spans full height and captures into [lyricsListBackdrop] so
+    // the floating Auto/Sync/Offset/Share pills optically refract BOTH the Now Playing artwork backdrop
+    // AND live scrolling lyric lines passing behind them.
+    val nowPlayingGlassBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+    val lyricsListBackdrop = rememberLiquidGlassBackdropState()
     Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(lyricsListBackdrop, enabled = liquidGlass)
+        ) {
         when {
             isLoading && (lyrics == null || lyrics.isEmpty) -> {
                 Box(
@@ -2387,7 +2463,9 @@ internal fun LyricsPanel(
                             availableProviders = availableProviders,
                             isLoading = isLoading,
                             palette = palette,
-                            onSelectProvider = onSelectProvider
+                            onSelectProvider = onSelectProvider,
+                            backdrop = null,
+                            underlayBackdrop = nowPlayingGlassBackdrop
                         )
                         if (activeProvider != LyricsProvider.AUTO) {
                             Surface(
@@ -2556,9 +2634,10 @@ internal fun LyricsPanel(
                 }
             }
         }
+        }
 
-        // Floating Lyrics top bar: Provider switcher (Auto), Sync pill, and Share button
-        // All live in the exact same Row with identical 36.dp height and exact vertical centering.
+        // Floating Lyrics top bar: Provider switcher (Auto), Sync pill, Offset, and Share button
+        // All live in the exact same Row with identical 36.dp height and true optical Liquid Glass refraction.
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -2568,26 +2647,41 @@ internal fun LyricsPanel(
             horizontalArrangement = if (isSelectionMode) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             if (isSelectionMode) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF1A1A1A).copy(alpha = 0.86f),
-                    contentColor = Color.White,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = com.amil.treblewave.ui.i18n.LocalAppStrings.current.lyricsSelectPrompt,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false
+                val selPromptShape = RoundedCornerShape(50)
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = selPromptShape,
+                                    fillColor = Color(0xFF1A1A1A).copy(alpha = 0.86f),
+                                    isDark = true,
+                                    borderWidth = 0.9.dp,
+                                    backdrop = lyricsListBackdrop,
+                                    underlayBackdrop = nowPlayingGlassBackdrop,
+                                    tier = LiquidGlassTier.ELEVATED_READABLE,
+                                    cornerRadius = 18.dp,
+                                    tintColor = Color(0xFF121620)
+                                )
+                            } else {
+                                Modifier
+                                    .clip(selPromptShape)
+                                    .background(Color(0xFF1A1A1A).copy(alpha = 0.86f), selPromptShape)
+                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), selPromptShape)
+                            }
                         )
-                    }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = com.amil.treblewave.ui.i18n.LocalAppStrings.current.lyricsSelectPrompt,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             } else {
                 LyricsProviderChipDropdown(
@@ -2599,6 +2693,8 @@ internal fun LyricsPanel(
                         chromeInteractionNonce++
                         onSelectProvider(chosen)
                     },
+                    backdrop = lyricsListBackdrop,
+                    underlayBackdrop = nowPlayingGlassBackdrop,
                     modifier = Modifier.graphicsLayer { alpha = providerBarAlpha }
                 )
 
@@ -2613,45 +2709,171 @@ internal fun LyricsPanel(
                             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.90f, animationSpec = tween(160))
                         ) {
                             val pillShape = RoundedCornerShape(50)
-                            Surface(
-                                onClick = {
-                                    chromeInteractionNonce++
-                                    syncTriggerNonce++
-                                },
-                                shape = pillShape,
-                                color = if (liquidGlass) {
-                                    LiquidGlassStyle.playerGlassControlFill(
-                                        isDarkBackdrop = palette.isDarkBackdrop,
-                                        selected = true
+                            val syncTouch = rememberLiquidGlassTouchState()
+                            val syncGlow by animateFloatAsState(
+                                targetValue = if (syncTouch.isPressed) 1f else 0f,
+                                animationSpec = if (reducedMotion) tween(0) else if (syncTouch.isPressed) tween(80) else tween(230),
+                                label = "lyrics_sync_glow"
+                            )
+                            val syncScale by animateFloatAsState(
+                                targetValue = if (!reducedMotion && syncTouch.isPressed) 0.94f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                label = "lyrics_sync_scale"
+                            )
+                            val syncInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .graphicsLayer {
+                                        scaleX = syncScale
+                                        scaleY = syncScale
+                                    }
+                                    .liquidGlassTouchObserver(syncTouch, enabled = liquidGlass)
+                                    .then(
+                                        if (liquidGlass) {
+                                            Modifier.liquidGlassPill(
+                                                shape = pillShape,
+                                                fillColor = LiquidGlassStyle.playerGlassControlFill(
+                                                    isDarkBackdrop = palette.isDarkBackdrop,
+                                                    selected = true
+                                                ),
+                                                isDark = palette.isDarkBackdrop,
+                                                borderWidth = 0.9.dp,
+                                                strength = 1.12f,
+                                                backdrop = lyricsListBackdrop,
+                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                                cornerRadius = 18.dp,
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
+                                                touchPosition = syncTouch.touchPosition,
+                                                touchIntensity = syncGlow
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(pillShape)
+                                                .background(
+                                                    if (palette.isDarkBackdrop) Color.Black.copy(alpha = 0.72f) else palette.chipSelectedContainer,
+                                                    pillShape
+                                                )
+                                                .border(BorderStroke(1.dp, palette.divider), pillShape)
+                                        }
                                     )
-                                } else if (palette.isDarkBackdrop) {
-                                    Color.Black.copy(alpha = 0.72f)
-                                } else {
-                                    palette.chipSelectedContainer
-                                },
-                                contentColor = palette.onBackdrop,
-                                border = if (liquidGlass) {
-                                    LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
-                                } else {
-                                    BorderStroke(1.dp, palette.divider)
-                                },
-                                modifier = Modifier.height(36.dp)
+                                    .clickable(
+                                        interactionSource = syncInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            chromeInteractionNonce++
+                                            syncTriggerNonce++
+                                        }
+                                    )
+                                    .padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
-                                        .padding(horizontal = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Lyrics,
-                                        contentDescription = strings.actionSyncLyrics,
-                                        tint = palette.onBackdrop,
-                                        modifier = Modifier.size(16.dp)
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Lyrics,
+                                    contentDescription = strings.actionSyncLyrics,
+                                    tint = palette.onBackdrop,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.actionSyncLyrics,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.onBackdrop,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        if (lyrics?.hasSyncedLyrics == true) {
+                            val hasCustomOffset = lyricsOffsetMs != 0L
+                            val offsetPillShape = if (hasCustomOffset) RoundedCornerShape(50) else CircleShape
+                            val offsetTouch = rememberLiquidGlassTouchState()
+                            val offsetGlow by animateFloatAsState(
+                                targetValue = if (offsetTouch.isPressed) 1f else 0f,
+                                animationSpec = if (reducedMotion) tween(0) else if (offsetTouch.isPressed) tween(80) else tween(230),
+                                label = "lyrics_offset_glow"
+                            )
+                            val offsetScale by animateFloatAsState(
+                                targetValue = if (!reducedMotion && offsetTouch.isPressed) 0.92f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                label = "lyrics_offset_scale"
+                            )
+                            val offsetInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                modifier = Modifier
+                                    .then(
+                                        if (hasCustomOffset) {
+                                            Modifier.height(36.dp)
+                                        } else {
+                                            Modifier.size(36.dp)
+                                        }
+                                    )
+                                    .graphicsLayer {
+                                        alpha = if (hasCustomOffset) 1f else providerBarAlpha
+                                        scaleX = offsetScale
+                                        scaleY = offsetScale
+                                    }
+                                    .liquidGlassTouchObserver(offsetTouch, enabled = liquidGlass)
+                                    .then(
+                                        if (liquidGlass) {
+                                            Modifier.liquidGlassPill(
+                                                shape = offsetPillShape,
+                                                fillColor = LiquidGlassStyle.playerGlassControlFill(
+                                                    isDarkBackdrop = palette.isDarkBackdrop,
+                                                    selected = hasCustomOffset
+                                                ),
+                                                isDark = palette.isDarkBackdrop,
+                                                borderWidth = 0.9.dp,
+                                                strength = if (hasCustomOffset) 1.12f else 1.0f,
+                                                backdrop = lyricsListBackdrop,
+                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                                cornerRadius = 18.dp,
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = hasCustomOffset),
+                                                touchPosition = offsetTouch.touchPosition,
+                                                touchIntensity = offsetGlow
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(offsetPillShape)
+                                                .background(
+                                                    if (hasCustomOffset) palette.chipSelectedContainer else palette.chipContainer,
+                                                    offsetPillShape
+                                                )
+                                                .border(BorderStroke(1.dp, palette.divider), offsetPillShape)
+                                        }
+                                    )
+                                    .clickable(
+                                        interactionSource = offsetInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            chromeInteractionNonce++
+                                            showLyricsOffsetSheet = true
+                                        }
+                                    )
+                                    .padding(horizontal = if (hasCustomOffset) 11.dp else 0.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Timer,
+                                    contentDescription = strings.lyricsOffsetTitle,
+                                    tint = palette.onBackdrop,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                if (hasCustomOffset) {
+                                    val sign = if (lyricsOffsetMs >= 0L) "+" else "-"
+                                    val badgeText = String.format(
+                                        Locale.US,
+                                        "%s%.1fs",
+                                        sign,
+                                        abs(lyricsOffsetMs) / 1000.0
                                     )
                                     Text(
-                                        text = strings.actionSyncLyrics,
+                                        text = badgeText,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = palette.onBackdrop,
@@ -2662,110 +2884,67 @@ internal fun LyricsPanel(
                             }
                         }
 
-                        if (lyrics?.hasSyncedLyrics == true) {
-                            val hasCustomOffset = lyricsOffsetMs != 0L
-                            val offsetPillShape = if (hasCustomOffset) RoundedCornerShape(50) else CircleShape
-                            Surface(
-                                onClick = {
-                                    chromeInteractionNonce++
-                                    showLyricsOffsetSheet = true
-                                },
-                                shape = offsetPillShape,
-                                color = if (liquidGlass) {
-                                    LiquidGlassStyle.playerGlassControlFill(
-                                        isDarkBackdrop = palette.isDarkBackdrop,
-                                        selected = hasCustomOffset
-                                    )
-                                } else if (hasCustomOffset) {
-                                    palette.chipSelectedContainer
-                                } else {
-                                    palette.chipContainer
-                                },
-                                contentColor = palette.onBackdrop,
-                                border = if (liquidGlass) {
-                                    LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
-                                } else {
-                                    BorderStroke(1.dp, palette.divider)
-                                },
-                                modifier = Modifier
-                                    .then(
-                                        if (hasCustomOffset) {
-                                            Modifier.height(36.dp)
-                                        } else {
-                                            Modifier.size(36.dp)
-                                        }
-                                    )
-                                    .graphicsLayer { alpha = if (hasCustomOffset) 1f else providerBarAlpha }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
-                                        .padding(horizontal = if (hasCustomOffset) 11.dp else 0.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Timer,
-                                        contentDescription = strings.lyricsOffsetTitle,
-                                        tint = palette.onBackdrop,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    if (hasCustomOffset) {
-                                        val sign = if (lyricsOffsetMs >= 0L) "+" else "-"
-                                        val badgeText = String.format(
-                                            Locale.US,
-                                            "%s%.1fs",
-                                            sign,
-                                            abs(lyricsOffsetMs) / 1000.0
-                                        )
-                                        Text(
-                                            text = badgeText,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = palette.onBackdrop,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         if (hasShareableLyrics) {
-                            Surface(
-                                onClick = {
-                                    chromeInteractionNonce++
-                                    onEnterSelectionMode()
-                                },
-                                shape = CircleShape,
-                                color = if (liquidGlass) {
-                                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                                } else {
-                                    palette.chipContainer
-                                },
-                                contentColor = palette.onBackdrop,
-                                border = if (liquidGlass) {
-                                    LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
-                                } else {
-                                    BorderStroke(1.dp, palette.divider)
-                                },
+                            val shareTouch = rememberLiquidGlassTouchState()
+                            val shareGlow by animateFloatAsState(
+                                targetValue = if (shareTouch.isPressed) 1f else 0f,
+                                animationSpec = if (reducedMotion) tween(0) else if (shareTouch.isPressed) tween(80) else tween(230),
+                                label = "lyrics_share_glow"
+                            )
+                            val shareScale by animateFloatAsState(
+                                targetValue = if (!reducedMotion && shareTouch.isPressed) 0.90f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                label = "lyrics_share_scale"
+                            )
+                            val shareInteraction = remember { MutableInteractionSource() }
+                            Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .graphicsLayer { alpha = providerBarAlpha }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Share,
-                                        contentDescription = "Share lyrics",
-                                        tint = palette.onBackdrop,
-                                        modifier = Modifier.size(16.dp)
+                                    .graphicsLayer {
+                                        alpha = providerBarAlpha
+                                        scaleX = shareScale
+                                        scaleY = shareScale
+                                    }
+                                    .liquidGlassTouchObserver(shareTouch, enabled = liquidGlass)
+                                    .then(
+                                        if (liquidGlass) {
+                                            Modifier.liquidGlassPill(
+                                                shape = CircleShape,
+                                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                                                isDark = palette.isDarkBackdrop,
+                                                borderWidth = 0.9.dp,
+                                                strength = 1.0f,
+                                                backdrop = lyricsListBackdrop,
+                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                                cornerRadius = 18.dp,
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
+                                                touchPosition = shareTouch.touchPosition,
+                                                touchIntensity = shareGlow
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(palette.chipContainer, CircleShape)
+                                                .border(BorderStroke(1.dp, palette.divider), CircleShape)
+                                        }
                                     )
-                                }
+                                    .clickable(
+                                        interactionSource = shareInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            chromeInteractionNonce++
+                                            onEnterSelectionMode()
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Share,
+                                    contentDescription = "Share lyrics",
+                                    tint = palette.onBackdrop,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

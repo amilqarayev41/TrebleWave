@@ -15,6 +15,10 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -104,8 +108,16 @@ import com.amil.treblewave.ui.components.ensureSoftwareBitmap
 import com.amil.treblewave.ui.i18n.AppStrings
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -326,12 +338,44 @@ fun ListeningStatsSharePreviewOverlay(
     }
 
     val shieldInteraction = remember { MutableInteractionSource() }
+    val shareBackdrop = rememberLiquidGlassBackdropState()
+    val reducedMotion = LocalReducedMotion.current
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0A0A0A))
             .clickable(interactionSource = shieldInteraction, indication = null, onClick = {})
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .captureLiquidGlassBackdrop(shareBackdrop, enabled = liquidGlass)
+                .background(Color(0xFF0A0A0A))
+        ) {
+            if (previewBackdropBitmap != null && !previewBackdropBitmap!!.isRecycled) {
+                val bmpImg = remember(previewBackdropBitmap) { previewBackdropBitmap!!.asImageBitmap() }
+                Image(
+                    bitmap = bmpImg,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0.36f }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.48f),
+                            0.5f to Color.Black.copy(alpha = 0.28f),
+                            1.0f to Color.Black.copy(alpha = 0.56f)
+                        )
+                    )
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -347,13 +391,52 @@ fun ListeningStatsSharePreviewOverlay(
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val backTouch = rememberLiquidGlassTouchState()
+                val backGlow by animateFloatAsState(
+                    targetValue = if (backTouch.isPressed) 1f else 0f,
+                    animationSpec = if (reducedMotion) tween(0) else if (backTouch.isPressed) tween(80) else tween(230),
+                    label = "stats_share_back_glow"
+                )
+                val backScale by animateFloatAsState(
+                    targetValue = if (!reducedMotion && backTouch.isPressed) 0.90f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "stats_share_back_scale"
+                )
+                val backInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (liquidGlass) 0.14f else 0.10f))
-                        .border(0.85.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                        .clickable(onClick = onDismiss),
+                        .graphicsLayer {
+                            scaleX = backScale
+                            scaleY = backScale
+                        }
+                        .liquidGlassTouchObserver(backTouch, enabled = liquidGlass)
+                        .then(
+                            if (liquidGlass) {
+                                Modifier.liquidGlassPill(
+                                    shape = CircleShape,
+                                    fillColor = Color(0xFF181C26).copy(alpha = 0.62f),
+                                    isDark = true,
+                                    borderWidth = 0.9.dp,
+                                    backdrop = shareBackdrop,
+                                    tier = LiquidGlassTier.CLEAR_FLOATING,
+                                    cornerRadius = 20.dp,
+                                    tintColor = Color(0xFF141822),
+                                    touchPosition = backTouch.touchPosition,
+                                    touchIntensity = backGlow
+                                )
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f), CircleShape)
+                                    .border(0.85.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            }
+                        )
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = null,
+                            onClick = onDismiss
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -477,6 +560,8 @@ fun ListeningStatsSharePreviewOverlay(
                         isPrimary = true,
                         isLoading = activeAction == StatsShareAction.INSTAGRAM,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(StatsShareAction.INSTAGRAM) },
                         modifier = Modifier.weight(1.15f)
                     )
@@ -488,6 +573,8 @@ fun ListeningStatsSharePreviewOverlay(
                     isPrimary = !isInstagramAvailable,
                     isLoading = activeAction == StatsShareAction.SYSTEM_SHARE,
                     enabled = activeAction == null,
+                    liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = { performExport(StatsShareAction.SYSTEM_SHARE) },
                     modifier = Modifier.weight(1f)
                 )
@@ -498,6 +585,8 @@ fun ListeningStatsSharePreviewOverlay(
                     isPrimary = false,
                     isLoading = activeAction == StatsShareAction.SAVE_GALLERY,
                     enabled = activeAction == null,
+                    liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = { performExport(StatsShareAction.SAVE_GALLERY) },
                     modifier = Modifier.weight(0.95f)
                 )
@@ -513,52 +602,96 @@ private fun StatsShareActionPill(
     isPrimary: Boolean,
     isLoading: Boolean,
     enabled: Boolean,
+    liquidGlass: Boolean,
+    backdrop: LiquidGlassBackdropState? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val touchState = rememberLiquidGlassTouchState()
+    val touchGlow by animateFloatAsState(
+        targetValue = if (touchState.isPressed && enabled && !isPrimary) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
+        label = "stats_pill_touch_glow"
+    )
+    val pressScaleX by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "stats_pill_scale_x"
+    )
+    val pressScaleY by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.945f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "stats_pill_scale_y"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
     val bgColor = if (isPrimary) Color.White else Color.White.copy(alpha = 0.12f)
     val contentColor = if (isPrimary) Color(0xFF101010) else Color.White
-    Surface(
-        shape = CircleShape,
-        color = bgColor,
-        border = if (isPrimary) null else BorderStroke(0.9.dp, Color.White.copy(alpha = 0.22f)),
+    Row(
         modifier = modifier
             .height(48.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(18.dp)
-                )
+            .graphicsLayer {
+                scaleX = pressScaleX
+                scaleY = pressScaleY
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+            .liquidGlassTouchObserver(touchState, enabled = enabled && !isPrimary && liquidGlass)
+            .then(
+                when {
+                    isPrimary -> Modifier
+                        .clip(CircleShape)
+                        .background(bgColor, CircleShape)
+                    liquidGlass -> Modifier.liquidGlassPill(
+                        shape = CircleShape,
+                        fillColor = Color(0xFF181C26).copy(alpha = 0.62f),
+                        isDark = true,
+                        borderWidth = 0.9.dp,
+                        backdrop = backdrop,
+                        tier = LiquidGlassTier.CLEAR_FLOATING,
+                        cornerRadius = 24.dp,
+                        tintColor = Color(0xFF141822),
+                        touchPosition = touchState.touchPosition,
+                        touchIntensity = touchGlow
+                    )
+                    else -> Modifier
+                        .clip(CircleShape)
+                        .background(bgColor, CircleShape)
+                        .border(BorderStroke(0.9.dp, Color.White.copy(alpha = 0.22f)), CircleShape)
+                }
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = contentColor
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
             )
         }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

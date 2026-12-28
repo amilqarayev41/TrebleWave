@@ -14,7 +14,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,6 +26,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -96,13 +98,13 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -110,8 +112,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.LocalReducedMotion
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -170,6 +175,76 @@ class LiquidGlassBackdropState(
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
 
+/**
+ * Dedicated live GPU backdrop captured from the expanded Now Playing artwork/gradient canvas
+ * so Now Playing & Lyrics controls refract live album artwork and scrolling lyrics cleanly.
+ */
+val LocalNowPlayingLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
+
+/**
+ * Optical clarity tiers calibrated to Apple Music iOS 26 Liquid Glass:
+ * - [CLEAR_FLOATING]: crystal-clear low diffusion (`~3dp`) + light tint + strong convex rim refraction
+ *   and adaptive luminance protection for bars, pills, toast, and floating/player controls.
+ * - [ELEVATED_READABLE]: higher optical diffusion (`~9.5dp`) + balanced readability tint for dense text
+ *   overlays such as dropdown menus, bottom sheets, search suggestions, and modal dialogs.
+ */
+enum class LiquidGlassTier {
+    CLEAR_FLOATING,
+    ELEVATED_READABLE
+}
+
+/**
+ * Tracks localized pointer touch coordinates & press state for Apple Music iOS 26 specular
+ * touch-bloom illumination and subtle elastic spring feedback on Liquid Glass surfaces.
+ */
+@Stable
+class LiquidGlassTouchState {
+    var touchPosition: Offset by mutableStateOf(Offset.Zero)
+    var isPressed: Boolean by mutableStateOf(false)
+}
+
+@Composable
+fun rememberLiquidGlassTouchState(): LiquidGlassTouchState = remember { LiquidGlassTouchState() }
+
+/**
+ * Non-consuming touch observer (`PointerEventPass.Initial`) that feeds live finger coordinates
+ * into [LiquidGlassTouchState] so Liquid Glass pills and buttons emit a radial specular glow
+ * from the exact touch point without interfering with clicks, drags, or parent scrollables.
+ */
+fun Modifier.liquidGlassTouchObserver(
+    touchState: LiquidGlassTouchState,
+    enabled: Boolean = true
+): Modifier {
+    if (!enabled) return this
+    return this.pointerInput(touchState) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val startPos = down.position
+            touchState.touchPosition = startPos
+            touchState.isPressed = true
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    if (!change.pressed) break
+                    touchState.touchPosition = change.position
+                    val dx = change.position.x - startPos.x
+                    val dy = change.position.y - startPos.y
+                    if (dx * dx + dy * dy > slop * slop * 4f) {
+                        touchState.isPressed = false
+                        break
+                    }
+                }
+            } finally {
+                touchState.isPressed = false
+            }
+        }
+    }
+}
+
 @Composable
 fun rememberLiquidGlassBackdropState(): LiquidGlassBackdropState {
     val layer = rememberGraphicsLayer()
@@ -208,16 +283,22 @@ fun Modifier.captureLiquidGlassBackdrop(
 }
 
 /**
- * AGSL shader simulating physical curved optical glass over a live backdrop:
- * - Analytical rounded-capsule SDF + smooth outward normal
- * - Convex meniscus bezel refraction (Snell's law edge bending)
- * - Subtle prismatic RGB chromatic dispersion along the curved rim
- * - Adaptive vibrancy boost so underlying artwork colors glow through the glass
- * - Directional studio specular rim highlight + soft inner bevel illumination
+ * AGSL shader matching Apple Music iOS 26 Clear-Adaptive Liquid Glass:
+ * - Samples an overscanned live GPU backdrop (`overscan`) so curved-bezel refraction pulls real
+ *   surrounding pixels from outside the glass boundary (zero dark clamping seam)
+ * - Analytical rounded-capsule SDF + smooth central-difference outward normal
+ * - Steep Snell's-law convex meniscus refraction confined to the curved bezel, leaving the center
+ *   window crisp and optically clear
+ * - Delicate prismatic RGB chromatic dispersion restricted to the outer curved bevel
+ * - Adaptive per-pixel luminance protection so white text/icons stay legible over bright artwork
+ *   while keeping glass airy and transparent over dark regions
+ * - Razor-thin dual-angle studio specular rim highlights + grazing Fresnel bounce
+ * - Interactive touch-point specular light bloom radiating from the pressed finger coordinate
  */
 private const val LIQUID_GLASS_SURFACE_AGSL = """
 uniform shader content;
 uniform float2 size;
+uniform float overscan;
 uniform float cornerRadius;
 uniform float bezelWidth;
 uniform float refractionPx;
@@ -225,8 +306,11 @@ uniform float dispersionPx;
 uniform float isDark;
 uniform float3 tintColor;
 uniform float tintAlpha;
+uniform float adaptiveDarken;
 uniform float vibrancy;
 uniform float strength;
+uniform float2 touchPos;
+uniform float touchIntensity;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
@@ -236,7 +320,8 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 half4 main(float2 fragCoord) {
     float2 safeSize = max(size, float2(2.0));
     float2 halfSize = safeSize * 0.5;
-    float2 p = fragCoord - halfSize;
+    float2 localCoord = fragCoord - float2(overscan);
+    float2 p = localCoord - halfSize;
     float r = min(cornerRadius, min(halfSize.x, halfSize.y));
 
     float sdf = sdRoundedBox(p, halfSize, r);
@@ -254,17 +339,21 @@ half4 main(float2 fragCoord) {
     float bw = max(bezelWidth, 1.0);
     float u = clamp(1.0 - edgeDist / bw, 0.0, 1.0);
 
-    // Convex spherical dome slope: steep optical bending along curved bezel, clear window inside
+    // Apple iOS 26 convex meniscus profile: flat/crystal center, steep Snell bending along curved rim
     float u2 = u * u;
-    float domeFactor = u2 * (3.0 - 2.0 * u);
-    float lensSlope = u / sqrt(max(1.0 - u2 * 0.86, 0.10));
+    float smoothU = u2 * (3.0 - 2.0 * u);
+    float rimLens = pow(u, 1.85) / sqrt(max(1.0 - u2 * 0.89, 0.09));
 
-    // Inward meniscus refraction pulls adjacent pixels around the curved rim
-    float2 refractVec = -n * (refractionPx * lensSlope * 0.52 * strength);
-    float2 chromaVec = -n * (dispersionPx * domeFactor * strength);
+    // Gentle optical magnification across the center + dramatic meniscus wrap along the bezel
+    float2 centerLift = (p / max(halfSize, float2(1.0))) * (1.0 - smoothU) * (-1.35 * strength);
+    float2 refractVec = centerLift - n * (refractionPx * rimLens * 0.60 * strength);
 
+    // Prismatic RGB dispersion strictly on the curved outer bezel (never blurs center text)
+    float2 chromaVec = -n * (dispersionPx * pow(u, 2.35) * strength);
+
+    float2 totalBounds = safeSize + float2(overscan * 2.0);
     float2 minPt = float2(0.5);
-    float2 maxPt = safeSize - float2(0.5);
+    float2 maxPt = totalBounds - float2(0.5);
 
     float2 posR = clamp(fragCoord + refractVec + chromaVec, minPt, maxPt);
     float2 posG = clamp(fragCoord + refractVec,             minPt, maxPt);
@@ -275,48 +364,63 @@ half4 main(float2 fragCoord) {
     half4 sB = content.eval(posB);
     float3 rgb = float3(sR.r, sG.g, sB.b);
 
-    // Vibrancy boost so colorful album art blooms vividly through the liquid glass
+    // Vibrant optical transmission so album artwork colors bloom crisply through clear glass
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 vivid = clamp(mix(float3(luma), rgb, mix(1.0, vibrancy, strength)), 0.0, 1.0);
 
-    // Adaptive optical body tint (clearer than frosted glass, higher legibility)
-    float bodyTint = tintAlpha * strength;
+    // Per-pixel adaptive luminance protection: clear over dark regions, softly dims bright highlights
+    // right behind white text/icons so legibility stays crisp even over pure-white album art
+    float brightProtect = smoothstep(0.28, 0.88, luma) * adaptiveDarken * isDark;
+    float bodyTint = clamp((tintAlpha + brightProtect) * strength, 0.0, 0.84);
     float3 body = mix(vivid, tintColor, bodyTint);
 
-    // Subtle internal glass thickness shading near the outer curve (ultra-light in Light mode so edges stay airy)
-    float edgeShadow = smoothstep(bw * 0.9, 0.0, edgeDist) * (1.0 - smoothstep(bw * 0.22, 0.0, edgeDist));
-    float shadowFactor = mix(0.008, 0.14, isDark) * edgeShadow * strength;
-    body = clamp(body - float3(shadowFactor), 0.0, 1.0);
+    // Subtle glass-thickness depth trough just inside the outer bevel
+    float edgeTrough = smoothstep(bw * 0.85, 0.0, edgeDist) * (1.0 - smoothstep(bw * 0.24, 0.0, edgeDist));
+    float troughFactor = mix(0.006, 0.095, isDark) * edgeTrough * strength;
+    body = clamp(body - float3(troughFactor), 0.0, 1.0);
 
-    // Directional studio specular highlights along the curved glass rim
-    float topLeftLight = clamp(dot(n, normalize(float2(-0.42, -0.91))), 0.0, 1.0);
-    float bottomRightBounce = clamp(dot(n, normalize(float2(0.42, 0.91))), 0.0, 1.0);
-    float rimMask = smoothstep(3.4, 0.0, edgeDist);
-    float bevelGlowMask = smoothstep(bw * 0.45, 0.0, edgeDist);
+    // Razor-thin dual-angle studio specular rim + grazing Fresnel illumination
+    float topLeftLight = clamp(dot(n, normalize(float2(-0.38, -0.925))), 0.0, 1.0);
+    float bottomRightBounce = clamp(dot(n, normalize(float2(0.38, 0.925))), 0.0, 1.0);
+    float razorRimMask = smoothstep(2.6, 0.0, edgeDist);
+    float softRimMask = smoothstep(bw * 0.36, 0.0, edgeDist);
+    float fresnelRim = pow(u, 3.4);
 
-    float rimSpec = (pow(topLeftLight, 1.45) * 0.90 + pow(bottomRightBounce, 1.9) * 0.48 + 0.16);
-    float rimLight = mix(0.86, 0.40, isDark) * rimSpec * rimMask * strength;
-    float innerBevel = mix(0.24, 0.10, isDark) * (topLeftLight * 0.72 + bottomRightBounce * 0.28) * bevelGlowMask * strength;
+    float rimSpec = pow(topLeftLight, 1.35) * 1.05 + pow(bottomRightBounce, 1.75) * 0.58 + 0.14;
+    float rimLight = mix(0.92, 0.54, isDark) * rimSpec * razorRimMask * strength;
+    float innerBevel = mix(0.24, 0.11, isDark) * (topLeftLight * 0.72 + bottomRightBounce * 0.28) * softRimMask * strength;
+    float grazingSheen = mix(0.14, 0.065, isDark) * fresnelRim * strength;
 
-    // Faint prismatic caustic glint right on the rim corners
-    float cornerHighlight = pow(u, 3.0) * (topLeftLight + bottomRightBounce) * 0.12 * strength;
-    float3 causticTint = float3(cornerHighlight * 1.10, cornerHighlight * 0.98, cornerHighlight * 1.15);
+    // Subtle prismatic specular caustic glint on curved corners
+    float causticPower = pow(u, 3.2) * (topLeftLight + bottomRightBounce * 0.85) * 0.13 * strength;
+    float3 causticTint = float3(causticPower * 1.12, causticPower * 0.98, causticPower * 1.18);
 
-    float3 outRgb = clamp(body + float3(rimLight + innerBevel) + causticTint, 0.0, 1.0);
+    // Interactive touch-point specular light bloom radiating from finger coordinate
+    float3 touchLight = float3(0.0);
+    if (touchIntensity > 0.005) {
+        float radiusRef = max(min(safeSize.x, safeSize.y) * 0.95, 36.0);
+        float dTouch = length(localCoord - touchPos) / radiusRef;
+        float bodyBloom = exp(-dTouch * dTouch * 1.65) * mix(0.22, 0.18, isDark) * touchIntensity;
+        float rimBloom = exp(-dTouch * dTouch * 1.10) * razorRimMask * 0.36 * touchIntensity;
+        touchLight = float3(bodyBloom + rimBloom);
+    }
+
+    float3 outRgb = clamp(body + float3(rimLight + innerBevel + grazingSheen) + causticTint + touchLight, 0.0, 1.0);
     return half4(outRgb, 1.0);
 }
 """
 
 /**
- * AGSL shader for the interactive Liquid Glass active tab lens capsule:
- * - Razor-sharp, 100% readable icon & label inside the center window (zero vertical smearing!)
- * - Crisp, delicate curved glass rim with subtle specular highlight at rest
- * - Tasteful optical rim bending & subtle chromatic edge glint ONLY along the outer bevel
- *   while sliding/dragging across tabs (`interactionBoost`)
+ * AGSL shader for the interactive Apple Music Liquid Glass active tab lens droplet:
+ * - Overscan sampling (`overscan`) pulls real surrounding nav-bar content around the outer bevel
+ * - Razor-sharp, optically flat center window so active icon & label stay 100% legible
+ * - Velocity-enhanced convex rim refraction, subtle optical magnification, and crisp chromatic rim
+ *   bloom during glides and drags across tabs
  */
 private const val LIQUID_GLASS_LENS_DROPLET_AGSL = """
 uniform shader content;
 uniform float2 size;
+uniform float overscan;
 uniform float cornerRadius;
 uniform float bezelWidth;
 uniform float refractionPx;
@@ -333,7 +437,8 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 half4 main(float2 fragCoord) {
     float2 safeSize = max(size, float2(2.0));
     float2 halfSize = safeSize * 0.5;
-    float2 p = fragCoord - halfSize;
+    float2 localCoord = fragCoord - float2(overscan);
+    float2 p = localCoord - halfSize;
     float r = min(cornerRadius, min(halfSize.x, halfSize.y));
 
     float sdf = sdRoundedBox(p, halfSize, r);
@@ -347,24 +452,24 @@ half4 main(float2 fragCoord) {
 
     float edgeDist = max(-sdf, 0.0);
     float bw = max(bezelWidth, 1.0);
-    // Keep distortion strictly on the outer curved rim; center stays optically flat & razor-sharp
     float u = clamp(1.0 - edgeDist / bw, 0.0, 1.0);
-    float rimCurve = u * u * u;
+    float rimCurve = pow(u, 2.45);
 
-    // Gentle magnification only during active glide/drag
+    // Gentle optical magnification that blooms during active horizontal drag/glide
     float effMag = mix(1.0, max(magnification, 1.0), interactionBoost);
-    float2 zoomCoord = halfSize + p / effMag;
+    float2 zoomCoord = float2(overscan) + halfSize + p / effMag;
 
-    // Refined refraction: near-zero at rest so text/icons stay crystal clear; smooth optical bend on drag
-    float activeRefract = refractionPx * (0.14 + 0.86 * interactionBoost);
-    float2 refractVec = -n * (activeRefract * rimCurve * 0.55);
+    // Minimal distortion at rest for razor-sharp labels; strong fluid lens bend on glide/drag
+    float activeRefract = refractionPx * (0.08 + 0.92 * interactionBoost);
+    float2 refractVec = -n * (activeRefract * rimCurve * 0.65);
 
-    // Delicate chromatic edge sheen only at the extreme rim (never bleeds across letters)
-    float activeDisp = dispersionPx * (0.12 + 0.88 * interactionBoost);
+    // Delicate prismatic chromatic fringe along extreme outer bezel during interaction
+    float activeDisp = dispersionPx * (0.10 + 0.90 * interactionBoost);
     float2 chromaVec = -n * (activeDisp * rimCurve * u);
 
+    float2 totalBounds = safeSize + float2(overscan * 2.0);
     float2 minPt = float2(0.5);
-    float2 maxPt = safeSize - float2(0.5);
+    float2 maxPt = totalBounds - float2(0.5);
 
     float2 posR = clamp(zoomCoord + refractVec + chromaVec, minPt, maxPt);
     float2 posG = clamp(zoomCoord + refractVec,             minPt, maxPt);
@@ -377,23 +482,23 @@ half4 main(float2 fragCoord) {
     float3 rgb = float3(sR.r, sG.g, sB.b);
     float alpha = max(sG.a, max(sR.a, sB.a));
 
-    // Crystal-clear glass lens highlight so the selected white icon/label stays bright white (never dimmed to gray)
-    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.88, 0.92, 1.0), isDark);
-    float centerTintAlpha = mix(0.24, 0.08, isDark) * (1.0 - interactionBoost * 0.25);
+    // Luminous crystal lens body so the selected white icon & label pop clearly like iOS 26
+    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.92, 0.95, 1.0), isDark);
+    float centerTintAlpha = mix(0.24, 0.13, isDark) * (1.0 - interactionBoost * 0.35);
     rgb = mix(rgb, glassTint, centerTintAlpha);
 
-    // Crisp studio specular rim highlight along top-left & subtle bottom-right bounce
+    // Crisp dual-angle studio specular rim highlight + soft dome sheen
     float topLight = clamp(dot(n, normalize(float2(-0.35, -0.94))), 0.0, 1.0);
     float bottomBounce = clamp(dot(n, normalize(float2(0.35, 0.94))), 0.0, 1.0);
-    float rimMask = smoothstep(2.8, 0.0, edgeDist);
-    float innerSheen = smoothstep(bw * 0.65, 0.0, edgeDist);
+    float rimMask = smoothstep(2.6, 0.0, edgeDist);
+    float innerSheen = smoothstep(bw * 0.58, 0.0, edgeDist);
 
-    float rimSpec = pow(topLight, 1.4) * 0.90 + pow(bottomBounce, 1.8) * 0.50 + 0.16;
-    float rimGlow = mix(0.86, 0.44, isDark) * rimSpec * rimMask;
-    float domeGlow = mix(0.18, 0.09, isDark) * (topLight * 0.70 + bottomBounce * 0.30) * innerSheen;
+    float rimSpec = pow(topLight, 1.35) * 1.0 + pow(bottomBounce, 1.75) * 0.56 + 0.15;
+    float rimGlow = mix(0.90, 0.52, isDark) * rimSpec * rimMask * (1.0 + interactionBoost * 0.25);
+    float domeGlow = mix(0.20, 0.10, isDark) * (topLight * 0.72 + bottomBounce * 0.28) * innerSheen;
 
     float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow), 0.0, 1.0);
-    return half4(finalRgb, max(alpha, 0.94));
+    return half4(finalRgb, max(alpha, 0.96));
 }
 """
 
@@ -405,76 +510,76 @@ object LiquidGlassStyle {
 
     fun floatingBarFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerHigh, Color(0xFF0C0E14), 0.58f).copy(alpha = 0.72f)
+            lerp(cs.surfaceContainerHigh, Color(0xFF0E1118), 0.52f).copy(alpha = 0.54f)
         } else {
-            Color.White.copy(alpha = 0.80f)
+            Color.White.copy(alpha = 0.76f)
         }
     }
 
     fun floatingOpticalTint(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerHigh, Color(0xFF0A0C12), 0.70f)
+            lerp(cs.surfaceContainerHigh, Color(0xFF0F131C), 0.66f)
         } else {
-            lerp(Color.White, cs.primaryContainer, 0.06f)
+            lerp(Color.White, cs.primaryContainer, 0.05f)
         }
     }
 
     fun floatingCornerButtonFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            Color(0xFF141720).copy(alpha = 0.68f)
+            Color(0xFF141822).copy(alpha = 0.56f)
         } else {
-            Color.White.copy(alpha = 0.84f)
+            Color.White.copy(alpha = 0.80f)
         }
     }
 
     fun menuFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerHigh, Color(0xFF10131B), 0.56f).copy(alpha = 0.92f)
+            lerp(cs.surfaceContainerHigh, Color(0xFF121620), 0.56f).copy(alpha = 0.88f)
         } else {
-            Color.White.copy(alpha = 0.93f)
+            Color.White.copy(alpha = 0.92f)
         }
     }
 
     fun sheetFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerLow, Color(0xFF10131B), 0.56f).copy(alpha = 0.93f)
-        } else {
-            Color.White.copy(alpha = 0.95f)
-        }
-    }
-
-    fun cardFill(cs: ColorScheme, isDark: Boolean): Color {
-        return if (isDark) {
-            lerp(cs.surfaceContainerLow, Color(0xFF161922), 0.34f).copy(alpha = 0.66f)
+            lerp(cs.surfaceContainerLow, Color(0xFF121620), 0.56f).copy(alpha = 0.90f)
         } else {
             Color.White.copy(alpha = 0.94f)
         }
     }
 
+    fun cardFill(cs: ColorScheme, isDark: Boolean): Color {
+        return if (isDark) {
+            lerp(cs.surfaceContainerLow, Color(0xFF151923), 0.40f).copy(alpha = 0.62f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        }
+    }
+
     fun dialogFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            lerp(cs.surfaceContainerHigh, Color(0xFF11141C), 0.54f).copy(alpha = 0.93f)
+            lerp(cs.surfaceContainerHigh, Color(0xFF121620), 0.54f).copy(alpha = 0.90f)
         } else {
-            Color.White.copy(alpha = 0.96f)
+            Color.White.copy(alpha = 0.95f)
         }
     }
 
     fun chipFill(cs: ColorScheme, isDark: Boolean, selected: Boolean): Color {
         return when {
-            selected && isDark -> lerp(cs.secondaryContainer, Color.White, 0.16f).copy(alpha = 0.68f)
-            selected -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.86f)
-            isDark -> cs.surfaceContainerHigh.copy(alpha = 0.54f)
-            else -> Color.White.copy(alpha = 0.84f)
+            selected && isDark -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.62f)
+            selected -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.84f)
+            isDark -> Color(0xFF181C26).copy(alpha = 0.56f)
+            else -> Color.White.copy(alpha = 0.82f)
         }
     }
 
     fun activeNavLensBrush(cs: ColorScheme, isDark: Boolean): Brush {
         return if (isDark) {
-            val base = lerp(Color(0xFF141822), cs.secondaryContainer, 0.44f)
+            val base = lerp(Color(0xFF181D28), cs.secondaryContainer, 0.38f)
             Brush.verticalGradient(
-                0.0f to lerp(base, Color.White, 0.16f).copy(alpha = 0.60f),
-                0.50f to base.copy(alpha = 0.46f),
-                1.0f to lerp(base, Color.White, 0.08f).copy(alpha = 0.52f)
+                0.0f to lerp(base, Color.White, 0.24f).copy(alpha = 0.58f),
+                0.50f to base.copy(alpha = 0.42f),
+                1.0f to lerp(base, Color.White, 0.14f).copy(alpha = 0.50f)
             )
         } else {
             Brush.verticalGradient(
@@ -487,22 +592,31 @@ object LiquidGlassStyle {
 
     fun playerGlassControlFill(isDarkBackdrop: Boolean, selected: Boolean = false): Color {
         return when {
-            isDarkBackdrop && selected -> Color.White.copy(alpha = 0.28f)
-            isDarkBackdrop -> Color.White.copy(alpha = 0.15f)
+            isDarkBackdrop && selected -> Color.White.copy(alpha = 0.26f)
+            isDarkBackdrop -> Color.White.copy(alpha = 0.14f)
             selected -> Color.Black.copy(alpha = 0.14f)
             else -> Color.White.copy(alpha = 0.72f)
         }
     }
 
+    fun playerOpticalTint(isDarkBackdrop: Boolean, selected: Boolean = false): Color {
+        return when {
+            isDarkBackdrop && selected -> Color(0xFF282E3A)
+            isDarkBackdrop -> Color(0xFF141822)
+            selected -> Color(0xFFE4E8F0)
+            else -> Color.White
+        }
+    }
+
     fun rimBrush(isDark: Boolean, strength: Float = 1f): Brush {
-        val s = strength.coerceIn(0f, 1.4f)
+        val s = strength.coerceIn(0f, 1.5f)
         return if (isDark) {
             Brush.linearGradient(
                 colorStops = arrayOf(
-                    0.0f to Color.White.copy(alpha = (0.38f * s).coerceAtMost(0.72f)),
-                    0.35f to Color.White.copy(alpha = (0.14f * s).coerceAtMost(0.36f)),
-                    0.72f to Color.White.copy(alpha = (0.08f * s).coerceAtMost(0.26f)),
-                    1.0f to Color.White.copy(alpha = (0.24f * s).coerceAtMost(0.50f))
+                    0.0f to Color.White.copy(alpha = (0.48f * s).coerceAtMost(0.84f)),
+                    0.30f to Color.White.copy(alpha = (0.16f * s).coerceAtMost(0.38f)),
+                    0.68f to Color.White.copy(alpha = (0.10f * s).coerceAtMost(0.28f)),
+                    1.0f to Color.White.copy(alpha = (0.34f * s).coerceAtMost(0.62f))
                 )
             )
         } else {
@@ -517,7 +631,7 @@ object LiquidGlassStyle {
         }
     }
 
-    fun rimBorder(isDark: Boolean, width: Dp = 1.dp, strength: Float = 1f): BorderStroke {
+    fun rimBorder(isDark: Boolean, width: Dp = 0.9.dp, strength: Float = 1f): BorderStroke {
         return BorderStroke(width = width, brush = rimBrush(isDark = isDark, strength = strength))
     }
 
@@ -525,10 +639,10 @@ object LiquidGlassStyle {
         val s = strength.coerceIn(0f, 1.4f)
         return if (isDark) {
             Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = (0.16f * s).coerceAtMost(0.32f)),
-                0.26f to Color.White.copy(alpha = (0.03f * s).coerceAtMost(0.10f)),
-                0.76f to Color.Transparent,
-                1.0f to Color.White.copy(alpha = (0.07f * s).coerceAtMost(0.16f))
+                0.0f to Color.White.copy(alpha = (0.18f * s).coerceAtMost(0.34f)),
+                0.24f to Color.White.copy(alpha = (0.04f * s).coerceAtMost(0.11f)),
+                0.78f to Color.Transparent,
+                1.0f to Color.White.copy(alpha = (0.09f * s).coerceAtMost(0.18f))
             )
         } else {
             Brush.verticalGradient(
@@ -543,13 +657,9 @@ object LiquidGlassStyle {
 
 /**
  * Draws a real-time optical Liquid Glass surface sampling the live [LiquidGlassBackdropState]
- * directly behind this composable and passing it through:
- * - Subtle optical diffusion blur (`RenderEffect.createBlurEffect`)
- * - Physical SDF rounded-capsule refraction, chromatic RGB dispersion, vibrancy, and
- *   directional specular rim highlights (`RuntimeShader` on Android 13+)
- *
- * Gracefully degrades to hardware backdrop blur on Android 12 and translucent specular sheen
- * on older versions.
+ * (and optional [underlayBackdrop], e.g. Now Playing blurred cover behind scrolling Lyrics) with
+ * an overscanned GPU recording margin so curved-bezel refraction pulls real surrounding pixels
+ * from outside the glass rim at 60/120Hz.
  */
 fun Modifier.liquidGlassBackdropSurface(
     backdrop: LiquidGlassBackdropState?,
@@ -558,15 +668,21 @@ fun Modifier.liquidGlassBackdropSurface(
     cornerRadius: Dp,
     enabled: Boolean = true,
     strength: Float = 1f,
-    blurRadius: Dp = if (isDark) 7.dp else 6.5.dp,
-    bezelWidth: Dp = 18.dp,
-    refractionAmount: Dp = 15.dp,
-    dispersionAmount: Dp = 2.4.dp,
-    tintAlpha: Float = if (isDark) 0.44f else 0.56f,
-    vibrancy: Float = if (isDark) 1.18f else 1.14f,
-    explicitOriginInWindow: Offset? = null
+    blurRadius: Dp = if (isDark) 3.2.dp else 3.5.dp,
+    bezelWidth: Dp = 17.dp,
+    refractionAmount: Dp = 18.dp,
+    dispersionAmount: Dp = 2.6.dp,
+    tintAlpha: Float = if (isDark) 0.22f else 0.42f,
+    adaptiveDarken: Float = if (isDark) 0.34f else 0.0f,
+    vibrancy: Float = if (isDark) 1.24f else 1.15f,
+    explicitOriginInWindow: Offset? = null,
+    underlayBackdrop: LiquidGlassBackdropState? = null,
+    touchPosition: Offset = Offset.Zero,
+    touchIntensity: Float = 0f
 ): Modifier = composed {
-    if (!enabled || backdrop == null || strength <= 0.01f) {
+    val hasPrimary = backdrop != null
+    val hasUnderlay = underlayBackdrop != null
+    if (!enabled || (!hasPrimary && !hasUnderlay) || strength <= 0.01f) {
         return@composed this
     }
 
@@ -587,6 +703,8 @@ fun Modifier.liquidGlassBackdropSurface(
     val bezelPx = with(density) { bezelWidth.toPx() }
     val refractionPx = with(density) { refractionAmount.toPx() }
     val dispersionPx = with(density) { dispersionAmount.toPx() }
+    val overscanPx = ceil(max(refractionPx, blurPx) + 6f).coerceIn(8f, 44f)
+    val overscanInt = overscanPx.roundToInt()
 
     this
         .onGloballyPositioned { coords ->
@@ -597,18 +715,31 @@ fun Modifier.liquidGlassBackdropSurface(
         .drawWithContent {
             val w = size.width
             val h = size.height
-            if (backdrop.hasRecordedContent && !backdrop.isRecording && w >= 2f && h >= 2f && strength > 0.01f) {
+            val canDrawPrimary = backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording
+            val canDrawUnderlay = underlayBackdrop != null && underlayBackdrop.hasRecordedContent && !underlayBackdrop.isRecording
+            if ((canDrawPrimary || canDrawUnderlay) && w >= 2f && h >= 2f && strength > 0.01f) {
                 val origin = explicitOriginInWindow ?: myOriginInWindow
-                val relX = origin.x - backdrop.originInWindow.x
-                val relY = origin.y - backdrop.originInWindow.y
+                val recordW = (w.roundToInt() + overscanInt * 2).coerceAtLeast(1)
+                val recordH = (h.roundToInt() + overscanInt * 2).coerceAtLeast(1)
 
                 surfaceLayer.record(
-                    size = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
+                    size = IntSize(recordW, recordH)
                 ) {
                     // Paint solid page canvas underneath so transparent backdrop regions never sample as black
                     drawRect(color = fallbackBackgroundColor)
-                    translate(left = -relX, top = -relY) {
-                        drawLayer(backdrop.layer)
+                    if (canDrawUnderlay && underlayBackdrop != null) {
+                        val uRelX = origin.x - underlayBackdrop.originInWindow.x
+                        val uRelY = origin.y - underlayBackdrop.originInWindow.y
+                        translate(left = overscanPx - uRelX, top = overscanPx - uRelY) {
+                            drawLayer(underlayBackdrop.layer)
+                        }
+                    }
+                    if (canDrawPrimary && backdrop != null) {
+                        val relX = origin.x - backdrop.originInWindow.x
+                        val relY = origin.y - backdrop.originInWindow.y
+                        translate(left = overscanPx - relX, top = overscanPx - relY) {
+                            drawLayer(backdrop.layer)
+                        }
                     }
                 }
 
@@ -618,6 +749,7 @@ fun Modifier.liquidGlassBackdropSurface(
                         shader = runtimeShader,
                         width = w,
                         height = h,
+                        overscanPx = overscanPx,
                         cornerRadiusPx = cornerPx,
                         bezelWidthPx = bezelPx,
                         refractionPx = refractionPx,
@@ -626,19 +758,27 @@ fun Modifier.liquidGlassBackdropSurface(
                         isDark = isDark,
                         tintColor = tintColor,
                         tintAlpha = tintAlpha,
+                        adaptiveDarken = adaptiveDarken,
                         vibrancy = vibrancy,
-                        strength = strength
+                        strength = strength,
+                        touchPosX = touchPosition.x,
+                        touchPosY = touchPosition.y,
+                        touchIntensity = touchIntensity.coerceIn(0f, 1f)
                     )
-                    drawLayer(surfaceLayer)
+                    translate(left = -overscanPx, top = -overscanPx) {
+                        drawLayer(surfaceLayer)
+                    }
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val effectiveBlur = (blurPx * 1.6f * strength).coerceAtLeast(0.5f)
+                    val effectiveBlur = (blurPx * 1.5f * strength).coerceAtLeast(0.5f)
                     surfaceLayer.renderEffect = RenderEffect.createBlurEffect(
                         effectiveBlur,
                         effectiveBlur,
                         Shader.TileMode.CLAMP
                     ).asComposeRenderEffect()
-                    drawLayer(surfaceLayer)
-                    drawRect(color = tintColor.copy(alpha = (tintAlpha * 1.3f * strength).coerceIn(0f, 0.85f)))
+                    translate(left = -overscanPx, top = -overscanPx) {
+                        drawLayer(surfaceLayer)
+                    }
+                    drawRect(color = tintColor.copy(alpha = ((tintAlpha + adaptiveDarken * 0.35f) * 1.15f * strength).coerceIn(0f, 0.82f)))
                 }
             }
             drawContent()
@@ -651,6 +791,7 @@ private fun applySurfaceLiquidGlassEffect(
     shader: RuntimeShader,
     width: Float,
     height: Float,
+    overscanPx: Float,
     cornerRadiusPx: Float,
     bezelWidthPx: Float,
     refractionPx: Float,
@@ -659,10 +800,15 @@ private fun applySurfaceLiquidGlassEffect(
     isDark: Boolean,
     tintColor: Color,
     tintAlpha: Float,
+    adaptiveDarken: Float,
     vibrancy: Float,
-    strength: Float
+    strength: Float,
+    touchPosX: Float,
+    touchPosY: Float,
+    touchIntensity: Float
 ) {
     shader.setFloatUniform("size", width, height)
+    shader.setFloatUniform("overscan", overscanPx)
     shader.setFloatUniform("cornerRadius", cornerRadiusPx)
     shader.setFloatUniform("bezelWidth", bezelWidthPx)
     shader.setFloatUniform("refractionPx", refractionPx)
@@ -670,8 +816,11 @@ private fun applySurfaceLiquidGlassEffect(
     shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
     shader.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
     shader.setFloatUniform("tintAlpha", tintAlpha)
+    shader.setFloatUniform("adaptiveDarken", adaptiveDarken)
     shader.setFloatUniform("vibrancy", vibrancy)
     shader.setFloatUniform("strength", strength)
+    shader.setFloatUniform("touchPos", touchPosX, touchPosY)
+    shader.setFloatUniform("touchIntensity", touchIntensity)
 
     val shaderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
     val finalEffect = if (blurRadiusPx > 0.5f) {
@@ -681,7 +830,7 @@ private fun applySurfaceLiquidGlassEffect(
             Shader.TileMode.CLAMP
         )
         // Chain order: blurEffect runs FIRST (inner), shaderEffect runs SECOND (outer)
-        // so refraction & specular rim highlights stay razor-sharp!
+        // so refraction & razor-thin specular rim highlights stay razor-sharp!
         RenderEffect.createChainEffect(shaderEffect, blurEffect)
     } else {
         shaderEffect
@@ -691,9 +840,9 @@ private fun applySurfaceLiquidGlassEffect(
 
 /**
  * Interactive magnifying & refracting Liquid Glass lens droplet modifier.
- * Samples [sourceLayer] (for example, the bottom navigation bar's icon & label layer) at
- * `(offsetInSourceX, offsetInSourceY)` and renders a crystal-clear optical glass capsule
- * with refined outer-bezel refraction during drags/glides.
+ * Samples [sourceLayer] (for example, the bottom navigation bar's icon & label layer) with
+ * overscan padding around `(offsetInSourceX, offsetInSourceY)` so curved-bezel refraction
+ * smoothly bends surrounding navigation icons and background colors during drags/glides.
  */
 fun Modifier.liquidGlassLensDroplet(
     sourceLayer: GraphicsLayer,
@@ -701,10 +850,10 @@ fun Modifier.liquidGlassLensDroplet(
     offsetInSourceY: Float,
     isDark: Boolean,
     interactionBoost: Float = 0f,
-    bezelWidth: Dp = 8.dp,
-    refractionAmount: Dp = 8.dp,
-    dispersionAmount: Dp = 1.6.dp,
-    magnification: Float = 1.04f
+    bezelWidth: Dp = 9.dp,
+    refractionAmount: Dp = 11.dp,
+    dispersionAmount: Dp = 2.0.dp,
+    magnification: Float = 1.065f
 ): Modifier = composed {
     val density = LocalDensity.current
     val lensLayer = rememberGraphicsLayer()
@@ -718,15 +867,20 @@ fun Modifier.liquidGlassLensDroplet(
     val bezelPx = with(density) { bezelWidth.toPx() }
     val refractionPx = with(density) { refractionAmount.toPx() }
     val dispersionPx = with(density) { dispersionAmount.toPx() }
+    val overscanPx = ceil(refractionPx + 6f).coerceIn(8f, 32f)
+    val overscanInt = overscanPx.roundToInt()
 
     this.drawWithContent {
         val w = size.width
         val h = size.height
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null && w >= 2f && h >= 2f) {
             lensLayer.record(
-                size = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
+                size = IntSize(
+                    (w.roundToInt() + overscanInt * 2).coerceAtLeast(1),
+                    (h.roundToInt() + overscanInt * 2).coerceAtLeast(1)
+                )
             ) {
-                translate(left = -offsetInSourceX, top = -offsetInSourceY) {
+                translate(left = overscanPx - offsetInSourceX, top = overscanPx - offsetInSourceY) {
                     drawLayer(sourceLayer)
                 }
             }
@@ -735,6 +889,7 @@ fun Modifier.liquidGlassLensDroplet(
                 shader = runtimeShader,
                 width = w,
                 height = h,
+                overscanPx = overscanPx,
                 cornerRadiusPx = h * 0.5f,
                 bezelWidthPx = bezelPx,
                 refractionPx = refractionPx,
@@ -743,7 +898,9 @@ fun Modifier.liquidGlassLensDroplet(
                 isDark = isDark,
                 interactionBoost = interactionBoost.coerceIn(0f, 1f)
             )
-            drawLayer(lensLayer)
+            translate(left = -overscanPx, top = -overscanPx) {
+                drawLayer(lensLayer)
+            }
         }
         drawContent()
     }
@@ -755,6 +912,7 @@ private fun applyLensDropletEffect(
     shader: RuntimeShader,
     width: Float,
     height: Float,
+    overscanPx: Float,
     cornerRadiusPx: Float,
     bezelWidthPx: Float,
     refractionPx: Float,
@@ -764,6 +922,7 @@ private fun applyLensDropletEffect(
     interactionBoost: Float
 ) {
     shader.setFloatUniform("size", width, height)
+    shader.setFloatUniform("overscan", overscanPx)
     shader.setFloatUniform("cornerRadius", cornerRadiusPx)
     shader.setFloatUniform("bezelWidth", bezelWidthPx)
     shader.setFloatUniform("refractionPx", refractionPx)
@@ -776,21 +935,23 @@ private fun applyLensDropletEffect(
 }
 
 /**
- * Adds a lightweight GPU specular glass sheen overlay over a clipped surface.
+ * Adds a lightweight GPU specular glass sheen overlay (and optional radial touch bloom) over a clipped surface.
  */
 fun Modifier.liquidGlassSheen(
     isDark: Boolean,
-    strength: Float = 1f
+    strength: Float = 1f,
+    touchPosition: Offset = Offset.Zero,
+    touchIntensity: Float = 0f
 ): Modifier = this.drawWithContent {
     drawContent()
     if (strength > 0.01f) {
         drawRect(brush = LiquidGlassStyle.sheenBrush(isDark = isDark, strength = strength))
-        val topHighlightAlpha = (if (isDark) 0.24f else 0.62f) * strength.coerceIn(0f, 1f)
+        val topHighlightAlpha = (if (isDark) 0.28f else 0.64f) * strength.coerceIn(0f, 1f)
         drawLine(
             brush = Brush.horizontalGradient(
                 0.0f to Color.Transparent,
-                0.18f to Color.White.copy(alpha = topHighlightAlpha),
-                0.82f to Color.White.copy(alpha = topHighlightAlpha),
+                0.16f to Color.White.copy(alpha = topHighlightAlpha),
+                0.84f to Color.White.copy(alpha = topHighlightAlpha),
                 1.0f to Color.Transparent
             ),
             start = Offset(0f, 0.75f),
@@ -798,51 +959,106 @@ fun Modifier.liquidGlassSheen(
             strokeWidth = 1.5f
         )
     }
+    if (touchIntensity > 0.01f && size.width > 2f && size.height > 2f) {
+        val radius = max(size.width, size.height).coerceAtLeast(36f) * 0.85f
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (if (isDark) 0.22f else 0.30f) * touchIntensity),
+                    Color.Transparent
+                ),
+                center = touchPosition,
+                radius = radius
+            )
+        )
+    }
 }
 
 /**
- * Full Liquid Glass modifier for pill controls, buttons, search bars, and floating containers.
- * When [backdrop] is provided on API 31+, uses live GPU optical backdrop refraction; otherwise
- * applies clean translucent glass fill + specular sheen + directional rim border.
+ * Full Apple Music Liquid Glass modifier for pill controls, buttons, search bars, and floating containers.
+ * When [backdrop] or [underlayBackdrop] is provided on API 31+, uses live GPU overscan optical refraction
+ * calibrated by [tier]; otherwise applies clean translucent glass fill + specular sheen + directional rim border.
  */
 @Composable
 fun Modifier.liquidGlassPill(
     shape: Shape,
     fillColor: Color,
     isDark: Boolean,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = 0.9.dp,
     strength: Float = 1f,
     backdrop: LiquidGlassBackdropState? = null,
+    underlayBackdrop: LiquidGlassBackdropState? = null,
+    tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
     cornerRadius: Dp = 24.dp,
     tintColor: Color = fillColor.copy(alpha = 1f),
-    explicitOriginInWindow: Offset? = null
+    explicitOriginInWindow: Offset? = null,
+    touchPosition: Offset = Offset.Zero,
+    touchIntensity: Float = 0f
 ): Modifier {
-    val useOptical = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val effectiveRimStrength = strength * (1f + touchIntensity * 0.30f)
     return if (useOptical) {
+        val blur = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 3.0.dp else 3.4.dp
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 9.5.dp else 9.0.dp
+        }
+        val bezel = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 15.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 20.dp
+        }
+        val refract = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 16.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 15.dp
+        }
+        val dispersion = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 2.4.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 2.0.dp
+        }
+        val tAlpha = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.22f else 0.44f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.48f else 0.62f
+        }
+        val adaptiveDark = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.34f else 0.0f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.26f else 0.0f
+        }
+        val vib = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.24f else 1.15f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 1.18f else 1.12f
+        }
         this
             .clip(shape)
             .liquidGlassBackdropSurface(
                 backdrop = backdrop,
+                underlayBackdrop = underlayBackdrop,
                 isDark = isDark,
                 tintColor = tintColor,
                 cornerRadius = cornerRadius,
                 enabled = true,
                 strength = strength,
-                blurRadius = if (isDark) 6.dp else 6.5.dp,
-                bezelWidth = 12.dp,
-                refractionAmount = 10.dp,
-                dispersionAmount = 1.6.dp,
-                tintAlpha = if (isDark) 0.44f else 0.56f,
-                vibrancy = if (isDark) 1.16f else 1.12f,
-                explicitOriginInWindow = explicitOriginInWindow
+                blurRadius = blur,
+                bezelWidth = bezel,
+                refractionAmount = refract,
+                dispersionAmount = dispersion,
+                tintAlpha = tAlpha,
+                adaptiveDarken = adaptiveDark,
+                vibrancy = vib,
+                explicitOriginInWindow = explicitOriginInWindow,
+                touchPosition = touchPosition,
+                touchIntensity = touchIntensity
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = effectiveRimStrength), shape)
     } else {
         this
             .clip(shape)
             .background(fillColor, shape)
-            .liquidGlassSheen(isDark = isDark, strength = strength)
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+            .liquidGlassSheen(
+                isDark = isDark,
+                strength = strength,
+                touchPosition = touchPosition,
+                touchIntensity = touchIntensity
+            )
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = effectiveRimStrength), shape)
     }
 }
 
@@ -1110,6 +1326,91 @@ fun ProgressiveBlurTopBarOverlay(
     }
 }
 
+/**
+ * Apple Music–style airy progressive blur & soft vertical fade behind the floating Mini-Player
+ * and Bottom Navigation Bar. Gently diffuses scrolling album covers behind the floating pills
+ * while peaking around ~58–62% opacity at the very bottom edge so vibrant cover colors still
+ * travel behind and refract cleanly through both clear Liquid Glass bars.
+ */
+@Composable
+fun ProgressiveBlurBottomChromeBackdrop(
+    backdrop: LiquidGlassBackdropState?,
+    scrimColor: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = LocalLiquidGlassEnabled.current,
+    blurRadius: Dp = 11.dp,
+    maxScrimAlpha: Float = 0.60f
+) {
+    val density = LocalDensity.current
+    val blurLayer = rememberGraphicsLayer()
+    var originInWindow by remember { mutableStateOf(Offset.Zero) }
+    val blurPx = with(density) { blurRadius.toPx() }
+    val canBlur = enabled && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                originInWindow = coords.positionInWindow()
+            }
+            .drawWithContent {
+                val w = size.width
+                val h = size.height
+                if (w >= 2f && h >= 2f) {
+                    if (canBlur && backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
+                        val relX = originInWindow.x - backdrop.originInWindow.x
+                        val relY = originInWindow.y - backdrop.originInWindow.y
+                        val layerSize = IntSize(
+                            w.roundToInt().coerceAtLeast(1),
+                            h.roundToInt().coerceAtLeast(1)
+                        )
+                        blurLayer.record(size = layerSize) {
+                            drawRect(color = scrimColor)
+                            translate(left = -relX, top = -relY) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            blurLayer.renderEffect = RenderEffect.createBlurEffect(
+                                blurPx,
+                                blurPx,
+                                Shader.TileMode.CLAMP
+                            ).asComposeRenderEffect()
+                        }
+                        drawContext.canvas.saveLayer(
+                            androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                            androidx.compose.ui.graphics.Paint()
+                        )
+                        drawLayer(blurLayer)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.22f to Color.Black.copy(alpha = 0.24f),
+                                0.52f to Color.Black.copy(alpha = 0.62f),
+                                0.80f to Color.Black.copy(alpha = 0.86f),
+                                1.00f to Color.Black.copy(alpha = 0.94f)
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                        drawContext.canvas.restore()
+                    }
+
+                    // Airy bottom luminance fade (soft enough for cover colors to shine through glass)
+                    val peak = maxScrimAlpha.coerceIn(0f, 1f)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.26f to scrimColor.copy(alpha = peak * 0.24f),
+                            0.58f to scrimColor.copy(alpha = peak * 0.62f),
+                            0.84f to scrimColor.copy(alpha = peak * 0.88f),
+                            1.00f to scrimColor.copy(alpha = peak)
+                        )
+                    )
+                }
+                drawContent()
+            }
+    )
+}
+
 internal data class LiquidGlassMenuOverlayEntry(
     val token: Any,
     val anchorBoundsInWindow: Rect?,
@@ -1329,6 +1630,7 @@ fun LiquidGlassDialogHostOverlay(
                                     fillColor = LiquidGlassStyle.menuFill(cs, isDark),
                                     isDark = isDark,
                                     backdrop = backdrop,
+                                    tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = entry.cornerRadius,
                                     tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
                                     explicitOriginInWindow = cardOriginInWindow
@@ -1535,6 +1837,7 @@ fun LiquidGlassMenuHostOverlay(
                                 fillColor = LiquidGlassStyle.sheetFill(cs, isDark),
                                 isDark = isDark,
                                 backdrop = backdrop,
+                                tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 28.dp,
                                 tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
                                 explicitOriginInWindow = dynamicOrigin
@@ -1675,6 +1978,7 @@ fun LiquidGlassMenuHostOverlay(
                                 fillColor = LiquidGlassStyle.menuFill(cs, isDark),
                                 isDark = isDark,
                                 backdrop = backdrop,
+                                tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = entry.cornerRadius,
                                 tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
                                 explicitOriginInWindow = exactCardOriginInWindow
@@ -1743,6 +2047,7 @@ fun LiquidGlassMenuHostOverlay(
                                         fillColor = LiquidGlassStyle.menuFill(cs, isDark),
                                         isDark = isDark,
                                         backdrop = backdrop,
+                                        tier = LiquidGlassTier.ELEVATED_READABLE,
                                         cornerRadius = entry.cornerRadius,
                                         tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
                                         explicitOriginInWindow = centeredCardOriginInWindow
@@ -1983,8 +2288,8 @@ fun LiquidGlassDropdownMenuCard(
 }
 
 /**
- * Reusable Liquid Glass pill action button matching the top-corner back / 3-dot optical glass look
- * for secondary action buttons (Shuffle, Subscribe, Switch Account, Sign Out, Add Folder, etc.).
+ * Reusable Liquid Glass pill action button matching Apple Music iOS 26 optical glass with
+ * touch-point specular light bloom and elastic spring press/release.
  * Solid white Play buttons intentionally stay opaque for primary CTA emphasis.
  */
 @Composable
@@ -1994,6 +2299,8 @@ fun LiquidGlassActionPillButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     backdrop: LiquidGlassBackdropState? = null,
+    underlayBackdrop: LiquidGlassBackdropState? = null,
+    tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
     height: Dp = 44.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
     contentColor: Color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -2002,7 +2309,30 @@ fun LiquidGlassActionPillButton(
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
+    val touchState = rememberLiquidGlassTouchState()
+    val touchIntensity by animateFloatAsState(
+        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(0)
+        } else if (touchState.isPressed) {
+            tween(durationMillis = 90)
+        } else {
+            tween(durationMillis = 260, easing = FastOutSlowInEasing)
+        },
+        label = "lg_pill_touch_glow"
+    )
+    val elasticScaleX by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "lg_pill_scale_x"
+    )
+    val elasticScaleY by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.945f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "lg_pill_scale_y"
+    )
     val pillShape = CircleShape
     val cornerRad = height * 0.5f
 
@@ -2017,18 +2347,26 @@ fun LiquidGlassActionPillButton(
     Row(
         modifier = modifier
             .height(height)
-            .pressScale(interactionSource)
+            .graphicsLayer {
+                scaleX = elasticScaleX
+                scaleY = elasticScaleY
+            }
+            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
             .then(
                 if (liquidGlass) {
                     Modifier.liquidGlassPill(
                         shape = pillShape,
                         fillColor = fill,
                         isDark = isDark,
-                        borderWidth = 1.dp,
-                        strength = if (selected) 1.15f else 0.95f,
+                        borderWidth = 0.9.dp,
+                        strength = if (selected) 1.15f else 1.0f,
                         backdrop = backdrop,
+                        underlayBackdrop = underlayBackdrop,
+                        tier = tier,
                         cornerRadius = cornerRad,
-                        tintColor = tint
+                        tintColor = tint,
+                        touchPosition = touchState.touchPosition,
+                        touchIntensity = touchIntensity
                     )
                 } else {
                     Modifier
@@ -2053,8 +2391,8 @@ fun LiquidGlassActionPillButton(
 }
 
 /**
- * Reusable circular Liquid Glass icon button matching the top-corner back / 3-dot optical glass look
- * for circular action buttons (Edit, Download, Save, Shuffle icon, Radio icon, etc.).
+ * Reusable circular Liquid Glass icon button matching Apple Music iOS 26 optical glass with
+ * touch-point specular light bloom and elastic spring press/release.
  */
 @Composable
 fun LiquidGlassCircleButton(
@@ -2064,13 +2402,33 @@ fun LiquidGlassCircleButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     backdrop: LiquidGlassBackdropState? = null,
+    underlayBackdrop: LiquidGlassBackdropState? = null,
+    tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
     contentColor: Color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
     content: @Composable BoxScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
+    val touchState = rememberLiquidGlassTouchState()
+    val touchIntensity by animateFloatAsState(
+        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(0)
+        } else if (touchState.isPressed) {
+            tween(durationMillis = 85)
+        } else {
+            tween(durationMillis = 250, easing = FastOutSlowInEasing)
+        },
+        label = "lg_circle_touch_glow"
+    )
+    val elasticScale by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "lg_circle_scale"
+    )
     val fill = when {
         liquidGlass && selected -> LiquidGlassStyle.chipFill(cs, isDark, selected = true)
         liquidGlass -> LiquidGlassStyle.floatingCornerButtonFill(cs, isDark)
@@ -2082,18 +2440,26 @@ fun LiquidGlassCircleButton(
     Box(
         modifier = modifier
             .size(size)
-            .pressScale(interactionSource, pressedScale = 0.92f)
+            .graphicsLayer {
+                scaleX = elasticScale
+                scaleY = elasticScale
+            }
+            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
             .then(
                 if (liquidGlass) {
                     Modifier.liquidGlassPill(
                         shape = CircleShape,
                         fillColor = fill,
                         isDark = isDark,
-                        borderWidth = 1.dp,
-                        strength = if (selected) 1.15f else 0.95f,
+                        borderWidth = 0.9.dp,
+                        strength = if (selected) 1.15f else 1.0f,
                         backdrop = backdrop,
+                        underlayBackdrop = underlayBackdrop,
+                        tier = tier,
                         cornerRadius = size * 0.5f,
-                        tintColor = tint
+                        tintColor = tint,
+                        touchPosition = touchState.touchPosition,
+                        touchIntensity = touchIntensity
                     )
                 } else {
                     Modifier
@@ -2229,6 +2595,7 @@ fun LiquidGlassInWindowOverflowMenu(
                                     fillColor = LiquidGlassStyle.menuFill(cs, isDark),
                                     isDark = isDark,
                                     backdrop = backdrop,
+                                    tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = 18.dp,
                                     tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
                                     explicitOriginInWindow = slotOriginInWindow
@@ -2248,10 +2615,12 @@ fun LiquidGlassInWindowOverflowMenu(
 }
 
 /**
- * Liquid Glass toggle switch for Settings & Equalizer screens.
- * When [LocalLiquidGlassEnabled] is true, renders a sleek capsule optical glass switch with
- * luminous specular rim, translucent tinted glass track, and spring-animated convex glass thumb.
- * When Liquid Glass is off, delegates directly to standard Material 3 [Switch].
+ * iOS 26 Apple Liquid Glass toggle switch for Settings & Equalizer screens.
+ * - Supports both crisp tapping and 1:1 horizontal scrubbing across the capsule track.
+ * - While pressed or dragged, the thumb smoothly elongates into a crystal-clear translucent
+ *   liquid glass droplet with bright dual-angle specular rim highlights so the colored track
+ *   shines right through it, then snaps back elastically to a crisp convex pill on release.
+ * - When Liquid Glass is off, delegates directly to standard Material 3 [Switch].
  */
 @Composable
 fun LiquidGlassSwitch(
@@ -2273,70 +2642,214 @@ fun LiquidGlassSwitch(
 
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
-    val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val latestChecked by rememberUpdatedState(checked)
+    val latestOnChange by rememberUpdatedState(onCheckedChange)
 
+    val trackWidthDp = 54.dp
+    val trackHeightDp = 30.dp
+    val innerPadDp = 3.dp
+    val innerWidthDp = trackWidthDp - innerPadDp * 2
+    val restThumbWidthDp = 24.dp
+    val dropletThumbWidthDp = 34.dp
+    val thumbHeightDp = 24.dp
+    val innerWidthPx = with(density) { innerWidthDp.toPx() }
+    val innerPadPx = with(density) { innerPadDp.toPx() }
+
+    var isPressedOrDragging by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+
+    LaunchedEffect(checked) {
+        if (!isDragging) {
+            dragFraction = if (checked) 1f else 0f
+        }
+    }
+
+    val targetFraction = if (isDragging) dragFraction else if (checked) 1f else 0f
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (isDragging || reducedMotion) {
+            tween(0)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        },
+        label = "lg_switch_fraction"
+    )
+    val dropletProgress by animateFloatAsState(
+        targetValue = if (isPressedOrDragging && enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(0)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        },
+        label = "lg_switch_droplet"
+    )
+
+    val visualChecked = animatedFraction >= 0.5f
     val trackColor by animateColorAsState(
         targetValue = when {
-            checked && isDark -> lerp(cs.primary, Color.White, 0.14f).copy(alpha = 0.72f)
-            checked -> cs.primary.copy(alpha = 0.80f)
+            visualChecked && isDark -> lerp(cs.primary, Color.White, 0.14f).copy(alpha = 0.78f)
+            visualChecked -> cs.primary.copy(alpha = 0.84f)
             isDark -> Color.White.copy(alpha = 0.16f)
             else -> Color.Black.copy(alpha = 0.12f)
         },
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 180),
         label = "lg_switch_track"
     )
-    val thumbOffsetX by animateDpAsState(
-        targetValue = if (checked) 22.dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "lg_switch_thumb_x"
-    )
+
+    val thumbWidthDp = restThumbWidthDp + (dropletThumbWidthDp - restThumbWidthDp) * dropletProgress
+    val maxTravelDp = (innerWidthDp - thumbWidthDp).coerceAtLeast(0.dp)
+    val thumbOffsetX = maxTravelDp * animatedFraction.coerceIn(0f, 1f)
+    val dropletScaleY = 1f + 0.10f * dropletProgress
+
+    val gestureModifier = if (enabled) {
+        Modifier.pointerInput(innerWidthPx, innerPadPx) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val startX = down.position.x
+                isPressedOrDragging = true
+                var dragging = false
+                var currentFrac = if (latestChecked) 1f else 0f
+                dragFraction = currentFrac
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        if (!change.pressed) {
+                            val nextChecked = if (dragging) {
+                                currentFrac >= 0.5f
+                            } else {
+                                !latestChecked
+                            }
+                            if (nextChecked != latestChecked) {
+                                latestOnChange(nextChecked)
+                            }
+                            break
+                        }
+                        val dx = change.position.x - startX
+                        if (!dragging && abs(dx) > slop * 0.55f) {
+                            dragging = true
+                            isDragging = true
+                        }
+                        if (dragging) {
+                            change.consume()
+                            val usablePx = (innerWidthPx - with(density) { dropletThumbWidthDp.toPx() }).coerceAtLeast(1f)
+                            val rel = (change.position.x - innerPadPx - with(density) { (dropletThumbWidthDp * 0.5f).toPx() }) / usablePx
+                            currentFrac = rel.coerceIn(0f, 1f)
+                            dragFraction = currentFrac
+                        }
+                    }
+                } finally {
+                    isPressedOrDragging = false
+                    isDragging = false
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
-            .width(52.dp)
-            .height(30.dp)
-            .clip(CircleShape)
-            .background(trackColor)
-            .liquidGlassSheen(isDark = isDark, strength = if (checked) 1.05f else 0.75f)
-            .border(
-                border = LiquidGlassStyle.rimBorder(
-                    isDark = isDark,
-                    width = 1.dp,
-                    strength = if (checked) 1.15f else 0.85f
-                ),
-                shape = CircleShape
-            )
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Switch,
-                onClick = { onCheckedChange(!checked) }
-            )
-            .padding(3.dp),
+            .width(trackWidthDp)
+            .height(trackHeightDp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .then(gestureModifier),
         contentAlignment = Alignment.CenterStart
     ) {
+        // Capsule glass track
         Box(
             modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(trackColor)
+                .liquidGlassSheen(isDark = isDark, strength = if (visualChecked) 1.05f else 0.72f)
+                .border(
+                    border = LiquidGlassStyle.rimBorder(
+                        isDark = isDark,
+                        width = 0.9.dp,
+                        strength = if (visualChecked) 1.15f else 0.85f
+                    ),
+                    shape = CircleShape
+                )
+        )
+
+        // Thumb: crisp convex white pill at rest -> crystal-clear elongated Liquid Glass droplet on touch/drag
+        val opaqueAlpha = (1f - dropletProgress * 0.80f).coerceIn(0.18f, 1f)
+        Box(
+            modifier = Modifier
+                .padding(horizontal = innerPadDp)
                 .offset(x = thumbOffsetX)
-                .size(24.dp)
-                .shadow(elevation = 4.dp, shape = CircleShape, clip = false)
+                .width(thumbWidthDp)
+                .height(thumbHeightDp)
+                .graphicsLayer {
+                    scaleY = dropletScaleY
+                }
+                .shadow(
+                    elevation = 4.dp + 4.dp * dropletProgress,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.45f)
+                )
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.White,
-                        0.65f to if (isDark) Color(0xFFE8ECF4) else Color(0xFFF6F8FC),
-                        1.0f to if (isDark) Color(0xFFD0D8E8) else Color(0xFFE5EAF3)
+                        0.0f to Color.White.copy(alpha = opaqueAlpha),
+                        0.55f to (if (isDark) Color(0xFFE6ECF6) else Color(0xFFF6F8FC)).copy(alpha = opaqueAlpha * 0.92f),
+                        1.0f to (if (isDark) Color(0xFFCCD6E8) else Color(0xFFE4EAF4)).copy(alpha = opaqueAlpha * 0.88f)
                     )
                 )
+                .then(
+                    if (dropletProgress > 0.02f) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            // Crystal liquid dome specular highlights + subtle prismatic lens sheen inside droplet
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.42f * dropletProgress),
+                                        Color(0xFFC8E4FF).copy(alpha = 0.14f * dropletProgress),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.34f, size.height * 0.24f),
+                                    radius = size.width * 0.75f
+                                )
+                            )
+                            drawLine(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.22f to Color.White.copy(alpha = 0.88f * dropletProgress),
+                                    0.78f to Color.White.copy(alpha = 0.88f * dropletProgress),
+                                    1.0f to Color.Transparent
+                                ),
+                                start = Offset(0f, 1.5f),
+                                end = Offset(size.width, 1.5f),
+                                strokeWidth = 2.2f
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White,
-                        1.0f to Color.Black.copy(alpha = 0.14f)
+                    width = (0.85f + 0.55f * dropletProgress).dp,
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = (0.95f).coerceAtMost(1f)),
+                        0.38f to Color.White.copy(alpha = 0.32f + 0.35f * dropletProgress),
+                        0.72f to Color(0xFFAAD4FF).copy(alpha = 0.16f + 0.30f * dropletProgress),
+                        1.0f to Color.White.copy(alpha = 0.55f + 0.35f * dropletProgress)
                     ),
                     shape = CircleShape
                 )

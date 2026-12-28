@@ -71,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -152,13 +153,19 @@ import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.TrebleWaveColors
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -945,6 +952,19 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     // - Expanded rest (p >= 0.998): ExpandedNowPlayingLayer Title/Artist & Play/Pause ONLY
     val isContinuousPlayerMorphing = effectiveProgress > 0.002f && effectiveProgress < 0.998f
     val showUnifiedMiniAndMorph = effectiveProgress < 0.998f
+    val nowPlayingBackdrop = rememberLiquidGlassBackdropState()
+    val miniTouchState = rememberLiquidGlassTouchState()
+    val miniTouchGlow by animateFloatAsState(
+        targetValue = if (miniTouchState.isPressed && collapsedGlassStrength > 0.2f) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(0)
+        } else if (miniTouchState.isPressed) {
+            tween(durationMillis = 85)
+        } else {
+            tween(durationMillis = 260, easing = FastOutSlowInEasing)
+        },
+        label = "mini_player_touch_glow"
+    )
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -969,6 +989,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 spotColor = if (isDarkTheme) Color.Black else Color.Black.copy(alpha = 0.14f)
             )
             .clip(containerShape)
+            .liquidGlassTouchObserver(
+                touchState = miniTouchState,
+                enabled = liquidGlassEnabled && collapsedGlassStrength > 0.2f
+            )
             .then(
                 if (useHardwareLiquidGlass && collapsedGlassStrength > 0.01f) {
                     Modifier
@@ -979,20 +1003,23 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             cornerRadius = containerCornerDp,
                             enabled = true,
                             strength = collapsedGlassStrength,
-                            blurRadius = if (isDarkTheme) 6.5.dp else 7.dp,
-                            bezelWidth = 17.dp,
-                            refractionAmount = 15.dp,
-                            dispersionAmount = 2.6.dp,
-                            tintAlpha = if (isDarkTheme) 0.42f else 0.54f,
-                            vibrancy = if (isDarkTheme) 1.18f else 1.12f
+                            blurRadius = if (isDarkTheme) 3.2.dp else 3.6.dp,
+                            bezelWidth = 18.dp,
+                            refractionAmount = 19.dp,
+                            dispersionAmount = 2.8.dp,
+                            tintAlpha = if (isDarkTheme) 0.22f else 0.42f,
+                            adaptiveDarken = if (isDarkTheme) 0.36f else 0f,
+                            vibrancy = if (isDarkTheme) 1.24f else 1.15f,
+                            touchPosition = miniTouchState.touchPosition,
+                            touchIntensity = miniTouchGlow * collapsedGlassStrength
                         )
                         // Smoothly crossfade to opaque base in sync with backdrop so no empty dark void hangs mid-drag
                         .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
                         .border(
                             border = LiquidGlassStyle.rimBorder(
                                 isDark = isDarkTheme,
-                                width = 1.dp,
-                                strength = collapsedGlassStrength
+                                width = 0.9.dp,
+                                strength = collapsedGlassStrength * (1f + miniTouchGlow * 0.24f)
                             ),
                             shape = containerShape
                         )
@@ -1002,12 +1029,17 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         .then(
                             if (collapsedGlassStrength > 0.01f) {
                                 Modifier
-                                    .liquidGlassSheen(isDark = isDarkTheme, strength = collapsedGlassStrength)
+                                    .liquidGlassSheen(
+                                        isDark = isDarkTheme,
+                                        strength = collapsedGlassStrength,
+                                        touchPosition = miniTouchState.touchPosition,
+                                        touchIntensity = miniTouchGlow * collapsedGlassStrength
+                                    )
                                     .border(
                                         border = LiquidGlassStyle.rimBorder(
                                             isDark = isDarkTheme,
-                                            width = 1.dp,
-                                            strength = collapsedGlassStrength
+                                            width = 0.9.dp,
+                                            strength = collapsedGlassStrength * (1f + miniTouchGlow * 0.24f)
                                         ),
                                         shape = containerShape
                                     )
@@ -1032,16 +1064,25 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
             .then(unifiedGestureModifier)
     ) {
-        // --- Layer 1: Expanded Opaque Now Playing Backdrop (synced smoothly across 0f..1f) ---
+        // --- Layer 1: Expanded Opaque Now Playing Backdrop (captured into live GPU backdrop for player glass controls) ---
         if (effectiveProgress > 0.01f) {
-            ExpandedBackdropLayer(
-                effectiveProgress = effectiveProgress,
-                simpleBackgroundBrush = simpleBackgroundBrush,
-                backgroundStyle = config.backgroundStyle,
-                blurredBgBitmap = blurredBgBitmap,
-                isSubTabOpen = selectedTab != NowPlayingTab.PLAYER,
-                reducedMotion = reducedMotion
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .captureLiquidGlassBackdrop(
+                        state = nowPlayingBackdrop,
+                        enabled = useHardwareLiquidGlass && effectiveProgress > 0.55f
+                    )
+            ) {
+                ExpandedBackdropLayer(
+                    effectiveProgress = effectiveProgress,
+                    simpleBackgroundBrush = simpleBackgroundBrush,
+                    backgroundStyle = config.backgroundStyle,
+                    blurredBgBitmap = blurredBgBitmap,
+                    isSubTabOpen = selectedTab != NowPlayingTab.PLAYER,
+                    reducedMotion = reducedMotion
+                )
+            }
         }
 
         // --- Layer 1B: SINGLE SHARED MORPHING ALBUM ARTWORK ---
@@ -1140,7 +1181,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     }
                 }
             ) {
-                ExpandedNowPlayingLayer(
+                CompositionLocalProvider(
+                    LocalNowPlayingLiquidGlassBackdrop provides nowPlayingBackdrop
+                ) {
+                    ExpandedNowPlayingLayer(
                     state = ExpandedNowPlayingState(
                         track = track,
                         prevTrack = prevTrack,
@@ -1230,6 +1274,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     },
                     onBottomChromeHiddenChange = { hidden -> isSubTabChromeHidden = hidden }
                 )
+                }
             }
         }
 
@@ -3183,63 +3228,90 @@ private fun PersistentPlaybackChrome(
                     horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        onClick = {
-                            if (interactive) {
-                                if (isFullLoop) onClearAbLoop() else onStepAbLoop()
+                    val abBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+                    val abTouchState = rememberLiquidGlassTouchState()
+                    val abTouchGlow by animateFloatAsState(
+                        targetValue = if (abTouchState.isPressed && interactive) 1f else 0f,
+                        animationSpec = if (reducedMotion) tween(0) else if (abTouchState.isPressed) tween(85) else tween(240),
+                        label = "ab_loop_touch_glow"
+                    )
+                    val abScale by animateFloatAsState(
+                        targetValue = if (!reducedMotion && abTouchState.isPressed && interactive) 0.94f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "ab_loop_scale"
+                    )
+                    val abInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .graphicsLayer {
+                                scaleX = abScale
+                                scaleY = abScale
                             }
-                        },
-                        shape = pillShape,
-                        color = if (liquidGlass) {
-                            LiquidGlassStyle.playerGlassControlFill(
-                                isDarkBackdrop = palette.isDarkBackdrop,
-                                selected = isFullLoop
-                            )
-                        } else {
-                            palette.chipSelectedContainer
-                        },
-                        contentColor = palette.onBackdrop,
-                        border = if (liquidGlass) {
-                            LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 0.85.dp)
-                        } else {
-                            BorderStroke(1.dp, palette.divider)
-                        },
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
-                                .padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.AbLoop,
-                                contentDescription = strings.abLoopTitle,
-                                tint = palette.onBackdrop,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isFullLoop) {
-                                    "A ${formatMillis(safeA)} – B ${formatMillis(loopEndMs!!)}"
+                            .liquidGlassTouchObserver(abTouchState, enabled = interactive && liquidGlass)
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = pillShape,
+                                        fillColor = LiquidGlassStyle.playerGlassControlFill(
+                                            isDarkBackdrop = palette.isDarkBackdrop,
+                                            selected = isFullLoop
+                                        ),
+                                        isDark = palette.isDarkBackdrop,
+                                        borderWidth = 0.85.dp,
+                                        strength = if (isFullLoop) 1.12f else 0.96f,
+                                        backdrop = abBackdrop,
+                                        tier = LiquidGlassTier.CLEAR_FLOATING,
+                                        cornerRadius = 14.dp,
+                                        tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = isFullLoop),
+                                        touchPosition = abTouchState.touchPosition,
+                                        touchIntensity = abTouchGlow
+                                    )
                                 } else {
-                                    "A ${formatMillis(safeA)} • ${strings.abLoopSetB}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.onBackdrop,
-                                maxLines = 1,
-                                softWrap = false
+                                    Modifier
+                                        .clip(pillShape)
+                                        .background(palette.chipSelectedContainer, pillShape)
+                                        .border(BorderStroke(1.dp, palette.divider), pillShape)
+                                }
                             )
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.Close,
-                                contentDescription = strings.abLoopClear,
-                                tint = palette.onBackdrop.copy(alpha = 0.80f),
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clickable(enabled = interactive, onClick = onClearAbLoop)
+                            .clickable(
+                                enabled = interactive,
+                                interactionSource = abInteraction,
+                                indication = null,
+                                onClick = {
+                                    if (isFullLoop) onClearAbLoop() else onStepAbLoop()
+                                }
                             )
-                        }
+                            .padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.AbLoop,
+                            contentDescription = strings.abLoopTitle,
+                            tint = palette.onBackdrop,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isFullLoop) {
+                                "A ${formatMillis(safeA)} – B ${formatMillis(loopEndMs!!)}"
+                            } else {
+                                "A ${formatMillis(safeA)} • ${strings.abLoopSetB}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.onBackdrop,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Close,
+                            contentDescription = strings.abLoopClear,
+                            tint = palette.onBackdrop.copy(alpha = 0.80f),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable(enabled = interactive, onClick = onClearAbLoop)
+                        )
                     }
                 }
             }
@@ -4683,104 +4755,145 @@ private fun UnifiedPlayerMetadataHeader(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Circular translucent Heart button
+            // Circular true-optical Liquid Glass Heart button
             val liquidGlass = LocalLiquidGlassEnabled.current
+            val npGlassBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
             val likeInteractionSource = remember { MutableInteractionSource() }
-            Surface(
-                onClick = { if (interactive) onToggleLike() },
-                enabled = interactive,
-                interactionSource = likeInteractionSource,
-                shape = CircleShape,
-                color = if (liquidGlass) {
-                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                } else {
-                    palette.chipContainer
-                },
-                contentColor = palette.onBackdrop,
-                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
+            val likeTouchState = rememberLiquidGlassTouchState()
+            val likeTouchGlow by animateFloatAsState(
+                targetValue = if (likeTouchState.isPressed && interactive) 1f else 0f,
+                animationSpec = if (reducedMotion) tween(0) else if (likeTouchState.isPressed) tween(80) else tween(240),
+                label = "np_like_touch_glow"
+            )
+            val likePressScale by animateFloatAsState(
+                targetValue = if (!reducedMotion && likeTouchState.isPressed && interactive) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "np_like_press_scale"
+            )
+            Box(
                 modifier = Modifier
                     .size(38.dp)
                     .graphicsLayer {
                         alpha = secondaryAlpha
                         translationY = actionButtonsTranslationY
+                        scaleX = likePressScale
+                        scaleY = likePressScale
                     }
-                    .pressScale(
-                        interactionSource = likeInteractionSource,
-                        pressedScale = 0.88f
+                    .liquidGlassTouchObserver(likeTouchState, enabled = interactive && liquidGlass)
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.9.dp,
+                                strength = 1.0f,
+                                backdrop = npGlassBackdrop,
+                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                cornerRadius = 19.dp,
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
+                                touchPosition = likeTouchState.touchPosition,
+                                touchIntensity = likeTouchGlow
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(palette.chipContainer, CircleShape)
+                        }
                     )
+                    .clickable(
+                        enabled = interactive,
+                        interactionSource = likeInteractionSource,
+                        indication = null,
+                        onClick = onToggleLike
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Crossfade(
-                        targetState = track.isLiked,
-                        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
-                        label = "unified_np_heart_crossfade"
-                    ) { liked ->
-                        Icon(
-                            imageVector = if (liked) {
-                                MaterialSymbolsRounded.FavoriteFilled
-                            } else {
-                                MaterialSymbolsRounded.Favorite
-                            },
-                            contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
-                            tint = palette.onBackdrop,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer {
-                                    val s = likeScale.value
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                        )
-                    }
+                Crossfade(
+                    targetState = track.isLiked,
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                    label = "unified_np_heart_crossfade"
+                ) { liked ->
+                    Icon(
+                        imageVector = if (liked) {
+                            MaterialSymbolsRounded.FavoriteFilled
+                        } else {
+                            MaterialSymbolsRounded.Favorite
+                        },
+                        contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+                        tint = palette.onBackdrop,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer {
+                                val s = likeScale.value
+                                scaleX = s
+                                scaleY = s
+                            }
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Circular translucent Overflow button (reports exact window anchor bounds so dropdown expands from it!)
+            // Circular true-optical Liquid Glass Overflow button (reports exact window anchor bounds so dropdown blooms from it)
             val menuInteractionSource = remember { MutableInteractionSource() }
-            Surface(
-                onClick = { if (interactive) onOpenTrackMenu(menuAnchorBounds) },
-                enabled = interactive,
-                interactionSource = menuInteractionSource,
-                shape = CircleShape,
-                color = if (liquidGlass) {
-                    LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop)
-                } else {
-                    palette.chipContainer
-                },
-                contentColor = palette.onBackdrop,
-                border = if (liquidGlass) LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop) else null,
+            val menuTouchState = rememberLiquidGlassTouchState()
+            val menuTouchGlow by animateFloatAsState(
+                targetValue = if (menuTouchState.isPressed && interactive) 1f else 0f,
+                animationSpec = if (reducedMotion) tween(0) else if (menuTouchState.isPressed) tween(80) else tween(240),
+                label = "np_menu_touch_glow"
+            )
+            val menuPressScale by animateFloatAsState(
+                targetValue = if (!reducedMotion && menuTouchState.isPressed && interactive) 0.90f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "np_menu_press_scale"
+            )
+            Box(
                 modifier = Modifier
                     .size(38.dp)
                     .graphicsLayer {
                         alpha = secondaryAlpha
                         translationY = actionButtonsTranslationY
+                        scaleX = menuPressScale
+                        scaleY = menuPressScale
                     }
                     .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
-                    .pressScale(
+                    .liquidGlassTouchObserver(menuTouchState, enabled = interactive && liquidGlass)
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = CircleShape,
+                                fillColor = LiquidGlassStyle.playerGlassControlFill(palette.isDarkBackdrop),
+                                isDark = palette.isDarkBackdrop,
+                                borderWidth = 0.9.dp,
+                                strength = 1.0f,
+                                backdrop = npGlassBackdrop,
+                                tier = LiquidGlassTier.CLEAR_FLOATING,
+                                cornerRadius = 19.dp,
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
+                                touchPosition = menuTouchState.touchPosition,
+                                touchIntensity = menuTouchGlow
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(palette.chipContainer, CircleShape)
+                        }
+                    )
+                    .clickable(
+                        enabled = interactive,
                         interactionSource = menuInteractionSource,
-                        pressedScale = 0.90f
-                    )
+                        indication = null,
+                        onClick = { onOpenTrackMenu(menuAnchorBounds) }
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.MoreVert,
-                        contentDescription = "Track options",
-                        tint = palette.onBackdrop,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = MaterialSymbolsRounded.MoreVert,
+                    contentDescription = "Track options",
+                    tint = palette.onBackdrop,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

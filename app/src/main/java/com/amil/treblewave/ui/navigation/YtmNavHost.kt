@@ -190,6 +190,7 @@ import com.amil.treblewave.ui.theme.LiquidGlassDialogOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassMenuHostOverlay
 import com.amil.treblewave.ui.theme.LiquidGlassMenuOverlayState
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
@@ -199,10 +200,12 @@ import com.amil.treblewave.ui.theme.LocalLiquidGlassMenuOverlay
 import com.amil.treblewave.ui.theme.LocalModalBackdropBlurController
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ModalBlurController
+import com.amil.treblewave.ui.theme.ProgressiveBlurBottomChromeBackdrop
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassBackdropSurface
 import com.amil.treblewave.ui.theme.liquidGlassLensDroplet
+import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import androidx.compose.foundation.border
@@ -1525,27 +1528,21 @@ fun YtmNavHost(
                     )
                 }
 
-                // Smooth vertical fade scrim behind the floating Mini-Player and Bottom Navigation Bar
-                // (zIndex 43) so scrolling list items dissolve cleanly instead of slicing through the
-                // gap between pills or peeking below the nav bar.
+                // Apple Music–style airy progressive blur & soft vertical fade behind the floating
+                // Mini-Player and Bottom Navigation Bar (zIndex 43): gently diffuses scrolling rows
+                // while keeping vibrant album covers visible and refracting cleanly through both glass pills.
                 val animatedBottomScrimColor by animateColorAsState(
                     targetValue = floatingChromeScrimController.color,
                     animationSpec = tween(durationMillis = if (reducedMotion) 0 else 320),
                     label = "floating_bottom_chrome_scrim_color"
                 )
                 val bottomChromeScrimHeightDp = floatingBottomInsetDp + 34.dp
-                val bottomChromeScrimBrush = remember(animatedBottomScrimColor) {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.24f to animatedBottomScrimColor.copy(alpha = 0.44f),
-                            0.50f to animatedBottomScrimColor.copy(alpha = 0.84f),
-                            0.74f to animatedBottomScrimColor.copy(alpha = 0.96f),
-                            1.0f to animatedBottomScrimColor
-                        )
-                    )
-                }
-                Box(
+                ProgressiveBlurBottomChromeBackdrop(
+                    backdrop = liquidGlassBackdrop,
+                    scrimColor = animatedBottomScrimColor,
+                    enabled = userSettings.liquidGlassEnabled,
+                    blurRadius = 11.dp,
+                    maxScrimAlpha = if (userSettings.liquidGlassEnabled) 0.60f else 0.96f,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .zIndex(43f)
@@ -1555,7 +1552,6 @@ fun YtmNavHost(
                             val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
                             alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                         }
-                        .background(bottomChromeScrimBrush)
                 )
 
                 // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): slides & fades out smoothly
@@ -1587,7 +1583,7 @@ fun YtmNavHost(
                     )
                 }
 
-                // High-contrast opaque Play Next / Queue Toast Pill anchored cleanly ABOVE the mini-player
+                // True optical Liquid Glass Play Next / Queue Toast Pill anchored cleanly ABOVE the mini-player
                 val toastBottomOffsetDp = with(density) {
                     val basePx = if (hasActiveMiniPlayer) {
                         collapsedBottomOffsetPx + miniPlayerHeightPx + 10.dp.toPx()
@@ -1598,6 +1594,8 @@ fun YtmNavHost(
                 }
                 val isDarkToast = LocalIsDarkTheme.current
                 val toastCs = MaterialTheme.colorScheme
+                val toastLiquidGlass = userSettings.liquidGlassEnabled
+                val toastShape = RoundedCornerShape(50)
                 AnimatedVisibility(
                     visible = toastController.visible && !isNowPlayingExpanded,
                     enter = fadeIn(tween(durationMillis = if (reducedMotion) 0 else 130)) +
@@ -1616,19 +1614,41 @@ fun YtmNavHost(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = toastBottomOffsetDp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (isDarkToast) Color(0xFF181820) else Color(0xFFFFFFFF),
-                        contentColor = if (isDarkToast) Color.White else Color(0xFF111116),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isDarkToast) {
-                                Color.White.copy(alpha = 0.18f)
-                            } else {
-                                Color.Black.copy(alpha = 0.12f)
-                            }
-                        ),
-                        shadowElevation = if (isDarkToast) 10.dp else 8.dp
+                    Box(
+                        modifier = Modifier
+                            .shadow(
+                                elevation = if (isDarkToast) 14.dp else 8.dp,
+                                shape = toastShape,
+                                clip = false,
+                                ambientColor = if (isDarkToast) Color.Black else Color.Black.copy(alpha = 0.10f),
+                                spotColor = if (isDarkToast) Color.Black else Color.Black.copy(alpha = 0.14f)
+                            )
+                            .then(
+                                if (toastLiquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = toastShape,
+                                        fillColor = LiquidGlassStyle.floatingBarFill(toastCs, isDarkToast),
+                                        isDark = isDarkToast,
+                                        backdrop = liquidGlassBackdrop,
+                                        tier = LiquidGlassTier.CLEAR_FLOATING,
+                                        cornerRadius = 24.dp,
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(toastCs, isDarkToast)
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(toastShape)
+                                        .background(if (isDarkToast) Color(0xFF181820) else Color(0xFFFFFFFF))
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isDarkToast) {
+                                                Color.White.copy(alpha = 0.18f)
+                                            } else {
+                                                Color.Black.copy(alpha = 0.12f)
+                                            },
+                                            shape = toastShape
+                                        )
+                                }
+                            )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1645,6 +1665,7 @@ fun YtmNavHost(
                                 text = toastController.message,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Medium,
+                                color = if (isDarkToast) Color.White else Color(0xFF111116),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -2152,6 +2173,8 @@ private fun LiquidGlassFloatingNavBar(
     var isDraggingLens by remember { mutableStateOf(false) }
     var isPressingBar by remember { mutableStateOf(false) }
     var dragLensOffsetPx by remember { mutableFloatStateOf(0f) }
+    var dragVelocityStretch by remember { mutableFloatStateOf(0f) }
+    var barTouchPosition by remember { mutableStateOf(Offset.Zero) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -2186,15 +2209,42 @@ private fun LiquidGlassFloatingNavBar(
 
         val isMovingOrActive = isDraggingLens || isPressingBar || abs(animatedRestX - targetRestX) > 2.5f
         val lensBoost by animateFloatAsState(
-            targetValue = if (isDraggingLens) 1f else if (isMovingOrActive) 0.72f else 0f,
+            targetValue = if (isDraggingLens) 1f else if (isMovingOrActive) 0.78f else 0f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMedium
             ),
             label = "lg_nav_lens_boost"
         )
+        val barTouchGlow by animateFloatAsState(
+            targetValue = if (isPressingBar || isDraggingLens) 1f else 0f,
+            animationSpec = if (reducedMotion) {
+                tween(0)
+            } else if (isPressingBar || isDraggingLens) {
+                tween(durationMillis = 90)
+            } else {
+                tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            },
+            label = "lg_nav_touch_glow"
+        )
+        val smoothedVelocityStretch by animateFloatAsState(
+            targetValue = if (isDraggingLens) dragVelocityStretch else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "lg_nav_vel_stretch"
+        )
         val lensScaleX by animateFloatAsState(
-            targetValue = if (reducedMotion) 1f else if (isDraggingLens) 1.07f else if (isMovingOrActive) 1.04f else 1f,
+            targetValue = if (reducedMotion) {
+                1f
+            } else if (isDraggingLens) {
+                1.08f + smoothedVelocityStretch * 0.08f
+            } else if (isMovingOrActive) {
+                1.05f
+            } else {
+                1f
+            },
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessMedium
@@ -2202,7 +2252,15 @@ private fun LiquidGlassFloatingNavBar(
             label = "lg_nav_lens_scale_x"
         )
         val lensScaleY by animateFloatAsState(
-            targetValue = if (reducedMotion) 1f else if (isDraggingLens) 1.15f else if (isMovingOrActive) 1.08f else 1f,
+            targetValue = if (reducedMotion) {
+                1f
+            } else if (isDraggingLens) {
+                (1.16f - smoothedVelocityStretch * 0.04f).coerceAtLeast(1.08f)
+            } else if (isMovingOrActive) {
+                1.09f
+            } else {
+                1f
+            },
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessMedium
@@ -2212,44 +2270,57 @@ private fun LiquidGlassFloatingNavBar(
 
         val latestOnNavigate by androidx.compose.runtime.rememberUpdatedState(onNavigateToTab)
 
-        // Gesture layer: supports both crisp taps AND 1:1 horizontal liquid-lens scrubbing across tabs
+        // Gesture layer: supports crisp taps, live specular touch bloom, AND 1:1 horizontal liquid-lens scrubbing
         val barGestureModifier = Modifier.pointerInput(tabCount, tabWidthPx, barWidthPx) {
             val touchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val startX = down.position.x
+                barTouchPosition = down.position
                 isPressingBar = true
+                dragVelocityStretch = 0f
                 var dragging = false
                 var lastX = startX
 
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                        ?: event.changes.firstOrNull()
-                        ?: break
-                    if (!change.pressed) {
-                        val finalIdx = ((lastX - innerPadPx) / tabWidthPx)
-                            .toInt()
-                            .coerceIn(0, tabCount - 1)
-                        isPressingBar = false
-                        isDraggingLens = false
-                        latestOnNavigate(Screen.entries[finalIdx])
-                        break
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        if (!change.pressed) {
+                            val finalIdx = ((lastX - innerPadPx) / tabWidthPx)
+                                .toInt()
+                                .coerceIn(0, tabCount - 1)
+                            isPressingBar = false
+                            isDraggingLens = false
+                            dragVelocityStretch = 0f
+                            latestOnNavigate(Screen.entries[finalIdx])
+                            break
+                        }
+                        val nextX = change.position.x
+                        val stepDx = abs(nextX - lastX)
+                        lastX = nextX
+                        barTouchPosition = change.position
+                        if (!dragging && abs(lastX - startX) > touchSlop) {
+                            dragging = true
+                            isDraggingLens = true
+                        }
+                        if (dragging) {
+                            change.consume()
+                            dragVelocityStretch = (stepDx / 26f).coerceIn(0f, 1f)
+                            dragLensOffsetPx = (lastX - innerPadPx - tabWidthPx * 0.5f).coerceIn(0f, maxLensX)
+                        }
                     }
-                    lastX = change.position.x
-                    if (!dragging && abs(lastX - startX) > touchSlop) {
-                        dragging = true
-                        isDraggingLens = true
-                    }
-                    if (dragging) {
-                        change.consume()
-                        dragLensOffsetPx = (lastX - innerPadPx - tabWidthPx * 0.5f).coerceIn(0f, maxLensX)
-                    }
+                } finally {
+                    isPressingBar = false
+                    isDraggingLens = false
+                    dragVelocityStretch = 0f
                 }
             }
         }
 
-        // Layer 1 + Layer 2: Optical Liquid Glass Pill Bar + Tab Icons (recorded into navSceneLayer)
+        // Layer 1 + Layer 2: Apple Music Clear-Adaptive Liquid Glass Pill Bar + Tab Icons
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2281,21 +2352,32 @@ private fun LiquidGlassFloatingNavBar(
                             cornerRadius = 34.dp,
                             enabled = true,
                             strength = 1f,
-                            blurRadius = if (isDark) 8.dp else 7.5.dp,
+                            blurRadius = if (isDark) 3.2.dp else 3.6.dp,
                             bezelWidth = 18.dp,
-                            refractionAmount = 15.dp,
-                            dispersionAmount = 2.6.dp,
-                            tintAlpha = if (isDark) 0.62f else 0.56f,
-                            vibrancy = if (isDark) 1.15f else 1.12f
+                            refractionAmount = 19.dp,
+                            dispersionAmount = 2.8.dp,
+                            tintAlpha = if (isDark) 0.24f else 0.44f,
+                            adaptiveDarken = if (isDark) 0.36f else 0f,
+                            vibrancy = if (isDark) 1.24f else 1.15f,
+                            touchPosition = barTouchPosition,
+                            touchIntensity = barTouchGlow * 0.85f
                         )
                     } else {
                         Modifier
                             .background(LiquidGlassStyle.floatingBarFill(cs, isDark))
-                            .liquidGlassSheen(isDark = isDark)
+                            .liquidGlassSheen(
+                                isDark = isDark,
+                                touchPosition = barTouchPosition,
+                                touchIntensity = barTouchGlow * 0.85f
+                            )
                     }
                 )
                 .border(
-                    border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 1.dp, strength = 1.05f),
+                    border = LiquidGlassStyle.rimBorder(
+                        isDark = isDark,
+                        width = 0.9.dp,
+                        strength = 1.05f + barTouchGlow * 0.20f
+                    ),
                     shape = barShape
                 )
                 .padding(innerPadDp)
@@ -2408,10 +2490,10 @@ private fun LiquidGlassFloatingNavBar(
                         offsetInSourceY = lensTopPx,
                         isDark = isDark,
                         interactionBoost = lensBoost,
-                        bezelWidth = 8.dp,
-                        refractionAmount = 8.dp,
-                        dispersionAmount = 1.6.dp,
-                        magnification = 1.045f
+                        bezelWidth = 9.dp,
+                        refractionAmount = 11.dp,
+                        dispersionAmount = 2.0.dp,
+                        magnification = 1.065f
                     )
                     .border(
                         border = LiquidGlassStyle.rimBorder(

@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,9 +72,17 @@ import com.amil.treblewave.R
 import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
-import com.amil.treblewave.ui.theme.liquidGlassSheen
+import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.liquidGlassPill
+import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
+import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -618,6 +628,7 @@ internal fun SongSharePreviewOverlay(
     }
 
     val shieldInteraction = remember { MutableInteractionSource() }
+    val shareBackdrop = rememberLiquidGlassBackdropState()
 
     Box(
         modifier = modifier
@@ -629,6 +640,12 @@ internal fun SongSharePreviewOverlay(
                 onClick = {}
             )
     ) {
+        SharePreviewAmbientBackdrop(
+            blurredBackdropBitmap = previewBackdropBitmap,
+            backdropState = shareBackdrop,
+            liquidGlass = liquidGlass
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -646,6 +663,7 @@ internal fun SongSharePreviewOverlay(
                     icon = MaterialSymbolsRounded.Close,
                     contentDescription = "Close",
                     liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = onDismiss
                 )
 
@@ -662,6 +680,7 @@ internal fun SongSharePreviewOverlay(
                         icon = MaterialSymbolsRounded.Link,
                         contentDescription = "Share link",
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = onShareLink
                     )
                 } else {
@@ -728,6 +747,7 @@ internal fun SongSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         modifier = Modifier.weight(1f)
                     )
@@ -738,6 +758,7 @@ internal fun SongSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(0.95f)
                     )
@@ -764,6 +785,7 @@ internal fun SongSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(1f)
                     )
@@ -813,28 +835,42 @@ internal fun LyricsSelectionActionBar(
 
     val barShape = RoundedCornerShape(28.dp)
     val canProceed = selectedCount in 1..MAX_LYRICS_SHARE_LINES
+    val nowPlayingBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        shape = barShape,
-        color = Color(0xFF1A1A1A).copy(alpha = 0.90f),
-        contentColor = Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 12.dp
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .shadow(
+                elevation = 16.dp,
+                shape = barShape,
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black
+            )
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = barShape,
+                        fillColor = Color(0xFF141822).copy(alpha = 0.84f),
+                        isDark = true,
+                        borderWidth = 0.9.dp,
+                        backdrop = nowPlayingBackdrop,
+                        tier = LiquidGlassTier.ELEVATED_READABLE,
+                        cornerRadius = 28.dp,
+                        tintColor = Color(0xFF121620)
+                    )
+                } else {
+                    Modifier
+                        .clip(barShape)
+                        .background(Color(0xFF1A1A1A).copy(alpha = 0.90f), barShape)
+                        .border(androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), barShape)
+                }
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (liquidGlass) 0.06f else 0.02f),
-                            Color.Transparent
-                        )
-                    )
-                )
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -1030,6 +1066,7 @@ internal fun LyricsSharePreviewOverlay(
     }
 
     val shieldInteraction = remember { MutableInteractionSource() }
+    val shareBackdrop = rememberLiquidGlassBackdropState()
 
     Box(
         modifier = modifier
@@ -1041,6 +1078,12 @@ internal fun LyricsSharePreviewOverlay(
                 onClick = {}
             )
     ) {
+        SharePreviewAmbientBackdrop(
+            blurredBackdropBitmap = previewBackdropBitmap,
+            backdropState = shareBackdrop,
+            liquidGlass = liquidGlass
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1059,6 +1102,7 @@ internal fun LyricsSharePreviewOverlay(
                     icon = MaterialSymbolsRounded.ArrowBack,
                     contentDescription = "Edit selected lines",
                     liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = onBackToSelection
                 )
 
@@ -1074,6 +1118,7 @@ internal fun LyricsSharePreviewOverlay(
                     icon = MaterialSymbolsRounded.Close,
                     contentDescription = "Close",
                     liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = onDismissAll
                 )
             }
@@ -1140,6 +1185,7 @@ internal fun LyricsSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         modifier = Modifier.weight(1f)
                     )
@@ -1150,6 +1196,7 @@ internal fun LyricsSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(0.95f)
                     )
@@ -1176,6 +1223,7 @@ internal fun LyricsSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(1f)
                     )
@@ -1186,35 +1234,105 @@ internal fun LyricsSharePreviewOverlay(
 }
 
 @Composable
+private fun SharePreviewAmbientBackdrop(
+    blurredBackdropBitmap: Bitmap?,
+    backdropState: LiquidGlassBackdropState,
+    liquidGlass: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .captureLiquidGlassBackdrop(backdropState, enabled = liquidGlass)
+            .background(Color(0xFF0A0A0A))
+    ) {
+        if (blurredBackdropBitmap != null && !blurredBackdropBitmap.isRecycled) {
+            val bmpImage = remember(blurredBackdropBitmap) { blurredBackdropBitmap.asImageBitmap() }
+            Image(
+                bitmap = bmpImage,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.38f }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.48f),
+                        0.5f to Color.Black.copy(alpha = 0.28f),
+                        1.0f to Color.Black.copy(alpha = 0.56f)
+                    )
+                )
+        )
+    }
+}
+
+@Composable
 private fun ShareOverlayCircleIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     liquidGlass: Boolean,
+    backdrop: LiquidGlassBackdropState? = null,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = Color(0xFF1C1C20),
-        contentColor = Color.White,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = Color.White.copy(alpha = if (liquidGlass) 0.16f else 0.12f)
-        ),
-        modifier = Modifier.size(40.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true, strength = 0.55f) else Modifier),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(20.dp)
+    val reducedMotion = LocalReducedMotion.current
+    val touchState = rememberLiquidGlassTouchState()
+    val touchGlow by animateFloatAsState(
+        targetValue = if (touchState.isPressed) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
+        label = "share_circle_touch_glow"
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "share_circle_scale"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .liquidGlassTouchObserver(touchState, enabled = liquidGlass)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = CircleShape,
+                        fillColor = Color(0xFF181C26).copy(alpha = 0.62f),
+                        isDark = true,
+                        borderWidth = 0.9.dp,
+                        backdrop = backdrop,
+                        tier = LiquidGlassTier.CLEAR_FLOATING,
+                        cornerRadius = 20.dp,
+                        tintColor = Color(0xFF141822),
+                        touchPosition = touchState.touchPosition,
+                        touchIntensity = touchGlow
+                    )
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1C20), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                }
             )
-        }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -1271,51 +1389,91 @@ private fun ShareGlassPillButton(
     isBusy: Boolean,
     enabled: Boolean,
     liquidGlass: Boolean,
+    backdrop: LiquidGlassBackdropState? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(50),
-        color = Color(0xFF1C1C20),
-        contentColor = Color.White,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = Color.White.copy(alpha = if (liquidGlass) 0.16f else 0.12f)
-        ),
-        modifier = modifier.height(50.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = true, strength = 0.55f) else Modifier)
-                .padding(PaddingValues(horizontal = 12.dp)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+    val reducedMotion = LocalReducedMotion.current
+    val touchState = rememberLiquidGlassTouchState()
+    val touchGlow by animateFloatAsState(
+        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
+        label = "share_pill_touch_glow"
+    )
+    val pressScaleX by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "share_pill_scale_x"
+    )
+    val pressScaleY by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.945f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "share_pill_scale_y"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .height(50.dp)
+            .graphicsLayer {
+                scaleX = pressScaleX
+                scaleY = pressScaleY
             }
+            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = pillShape,
+                        fillColor = Color(0xFF181C26).copy(alpha = 0.62f),
+                        isDark = true,
+                        borderWidth = 0.9.dp,
+                        backdrop = backdrop,
+                        tier = LiquidGlassTier.CLEAR_FLOATING,
+                        cornerRadius = 25.dp,
+                        tintColor = Color(0xFF141822),
+                        touchPosition = touchState.touchPosition,
+                        touchIntensity = touchGlow
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(Color(0xFF1C1C20), pillShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), pillShape)
+                }
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(PaddingValues(horizontal = 12.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1629,12 +1787,18 @@ internal fun AlbumSharePreviewOverlay(
     }
 
     val shieldInteraction = remember { MutableInteractionSource() }
+    val shareBackdrop = rememberLiquidGlassBackdropState()
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0A0A0A))
             .clickable(interactionSource = shieldInteraction, indication = null, onClick = {})
     ) {
+        SharePreviewAmbientBackdrop(
+            blurredBackdropBitmap = previewBackdropBitmap,
+            backdropState = shareBackdrop,
+            liquidGlass = liquidGlass
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1652,6 +1816,7 @@ internal fun AlbumSharePreviewOverlay(
                     icon = MaterialSymbolsRounded.Close,
                     contentDescription = "Close",
                     liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = onDismiss
                 )
                 Text(
@@ -1665,6 +1830,7 @@ internal fun AlbumSharePreviewOverlay(
                         icon = MaterialSymbolsRounded.Link,
                         contentDescription = "Share link",
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = onShareLink
                     )
                 } else {
@@ -1725,6 +1891,7 @@ internal fun AlbumSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         modifier = Modifier.weight(1f)
                     )
@@ -1734,6 +1901,7 @@ internal fun AlbumSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(0.95f)
                     )
@@ -1759,6 +1927,7 @@ internal fun AlbumSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(1f)
                     )
@@ -2107,12 +2276,18 @@ internal fun ArtistSharePreviewOverlay(
     }
 
     val shieldInteraction = remember { MutableInteractionSource() }
+    val shareBackdrop = rememberLiquidGlassBackdropState()
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0A0A0A))
             .clickable(interactionSource = shieldInteraction, indication = null, onClick = {})
     ) {
+        SharePreviewAmbientBackdrop(
+            blurredBackdropBitmap = previewBackdropBitmap,
+            backdropState = shareBackdrop,
+            liquidGlass = liquidGlass
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2130,6 +2305,7 @@ internal fun ArtistSharePreviewOverlay(
                     icon = MaterialSymbolsRounded.Close,
                     contentDescription = "Close",
                     liquidGlass = liquidGlass,
+                    backdrop = shareBackdrop,
                     onClick = onDismiss
                 )
                 Text(
@@ -2143,6 +2319,7 @@ internal fun ArtistSharePreviewOverlay(
                         icon = MaterialSymbolsRounded.Link,
                         contentDescription = "Share link",
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = onShareLink
                     )
                 } else {
@@ -2204,6 +2381,7 @@ internal fun ArtistSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         modifier = Modifier.weight(1f)
                     )
@@ -2213,6 +2391,7 @@ internal fun ArtistSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(0.95f)
                     )
@@ -2238,6 +2417,7 @@ internal fun ArtistSharePreviewOverlay(
                         isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
                         enabled = activeAction == null,
                         liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
                         modifier = Modifier.weight(1f)
                     )
