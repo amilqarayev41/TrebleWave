@@ -466,6 +466,8 @@ fun TrackOptionsBottomSheet(
     onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
+    abLoopLabel: String? = null,
+    onAbLoopClick: (() -> Unit)? = null,
     onShareTrack: (() -> Unit)? = null,
     onShowSongInfo: (() -> Unit)? = null
 ) {
@@ -501,6 +503,8 @@ fun TrackOptionsBottomSheet(
                 onToggleAutoplay = onToggleAutoplay,
                 onSleepTimerClick = onSleepTimerClick,
                 sleepTimerBadge = sleepTimerBadge,
+                abLoopLabel = abLoopLabel,
+                onAbLoopClick = onAbLoopClick,
                 onShareTrack = onShareTrack,
                 onShowSongInfo = onShowSongInfo
             )
@@ -527,6 +531,8 @@ private fun TrackOptionsDropdownItems(
     onToggleAutoplay: (() -> Unit)? = null,
     onSleepTimerClick: (() -> Unit)? = null,
     sleepTimerBadge: String? = null,
+    abLoopLabel: String? = null,
+    onAbLoopClick: (() -> Unit)? = null,
     onShareTrack: (() -> Unit)? = null,
     onShowSongInfo: (() -> Unit)? = null
 ) {
@@ -687,6 +693,15 @@ private fun TrackOptionsDropdownItems(
             label = timerText,
             tint = dropdownItemColor,
             onClick = onSleepTimerClick
+        )
+    }
+
+    if (onAbLoopClick != null) {
+        TrackDropdownRow(
+            icon = MaterialSymbolsRounded.AbLoop,
+            label = abLoopLabel ?: strings.abLoopTitle,
+            tint = dropdownItemColor,
+            onClick = onAbLoopClick
         )
     }
 

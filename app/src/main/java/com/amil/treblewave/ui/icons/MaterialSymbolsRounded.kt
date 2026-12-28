@@ -977,4 +977,64 @@ object MaterialSymbolsRounded {
         )
     }
 
+    // Phosphor Icons: ph:camera
+    val Camera: ImageVector by lazy {
+        buildPhosphor(
+            name = "Camera",
+            paths = listOf(
+                PhosphorPath("M208 56h-27.72l-13.63-20.44A8 8 0 0 0 160 32H96a8 8 0 0 0-6.65 3.56L75.71 56H48a24 24 0 0 0-24 24v112a24 24 0 0 0 24 24h160a24 24 0 0 0 24-24V80a24 24 0 0 0-24-24m8 136a8 8 0 0 1-8 8H48a8 8 0 0 1-8-8V80a8 8 0 0 1 8-8h32a8 8 0 0 0 6.66-3.56L100.28 48h55.43l13.63 20.44A8 8 0 0 0 176 72h32a8 8 0 0 1 8 8ZM128 88a44 44 0 1 0 44 44a44.05 44.05 0 0 0-44-44m0 72a28 28 0 1 1 28-28a28 28 0 0 1-28 28")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:minus
+    val Minus: ImageVector by lazy {
+        buildPhosphor(
+            name = "Minus",
+            paths = listOf(
+                PhosphorPath("M224 128a8 8 0 0 1-8 8H40a8 8 0 0 1 0-16h176a8 8 0 0 1 8 8")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:timer
+    val Timer: ImageVector by lazy {
+        buildPhosphor(
+            name = "Timer",
+            paths = listOf(
+                PhosphorPath("M128 40a96 96 0 1 0 96 96a96.11 96.11 0 0 0-96-96m0 176a80 80 0 1 1 80-80a80.09 80.09 0 0 1-80 80m45.66-125.66a8 8 0 0 1 0 11.32l-40 40a8 8 0 0 1-11.32-11.32l40-40a8 8 0 0 1 11.32 0M96 16a8 8 0 0 1 8-8h48a8 8 0 0 1 0 16h-48a8 8 0 0 1-8-8")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:sliders-horizontal
+    val SlidersHorizontal: ImageVector by lazy {
+        buildPhosphor(
+            name = "SlidersHorizontal",
+            paths = listOf(
+                PhosphorPath("M40 88h33a32 32 0 0 0 62 0h81a8 8 0 0 0 0-16h-81a32 32 0 0 0-62 0H40a8 8 0 0 0 0 16m64-24a16 16 0 1 1-16 16a16 16 0 0 1 16-16m112 104h-17a32 32 0 0 0-62 0H40a8 8 0 0 0 0 16h97a32 32 0 0 0 62 0h17a8 8 0 0 0 0-16m-48 24a16 16 0 1 1 16-16a16 16 0 0 1-16 16")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:sparkle
+    val Sparkle: ImageVector by lazy {
+        buildPhosphor(
+            name = "Sparkle",
+            paths = listOf(
+                PhosphorPath("M197.58 129.06L146 110l-19-51.62a15.92 15.92 0 0 0-29.88 0L78 110l-51.62 19a15.92 15.92 0 0 0 0 29.88L78 178l19 51.62a15.92 15.92 0 0 0 29.88 0L146 178l51.62-19a15.92 15.92 0 0 0 0-29.88ZM137 164.22a8 8 0 0 0-4.74 4.74L112 223.85L91.78 169a8 8 0 0 0-4.78-4.78L32.15 144L87 123.78a8 8 0 0 0 4.78-4.78L112 64.15L132.22 119a8 8 0 0 0 4.74 4.74L191.85 144ZM144 40a8 8 0 0 1 8-8h16V16a8 8 0 0 1 16 0v16h16a8 8 0 0 1 0 16h-16v16a8 8 0 0 1-16 0V48h-16a8 8 0 0 1-8-8m104 48a8 8 0 0 1-8 8h-8v8a8 8 0 0 1-16 0v-8h-8a8 8 0 0 1 0-16h8v-8a8 8 0 0 1 16 0v8h8a8 8 0 0 1 8 8")
+            )
+        )
+    }
+
+    // Phosphor Icons: ph:arrows-left-right
+    val AbLoop: ImageVector by lazy {
+        buildPhosphor(
+            name = "AbLoop",
+            paths = listOf(
+                PhosphorPath("m213.66 181.66l-32 32a8 8 0 0 1-11.32-11.32L188.69 184H48a8 8 0 0 1 0-16h140.69l-18.35-18.34a8 8 0 0 1 11.32-11.32l32 32a8 8 0 0 1 0 11.32m-139.32-64a8 8 0 0 0 11.32-11.32L67.31 88H208a8 8 0 0 0 0-16H67.31l18.35-18.34a8 8 0 0 0-11.32-11.32l-32 32a8 8 0 0 0 0 11.32Z")
+            )
+        )
+    }
+
 }

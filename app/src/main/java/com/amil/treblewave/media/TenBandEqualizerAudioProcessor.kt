@@ -1,15 +1,20 @@
 package com.amil.treblewave.media
 
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
@@ -141,6 +146,39 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
     private var currentChannelCount: Int = 2
     private var currentEncoding: Int = C.ENCODING_PCM_16BIT
 
+    // Zero-permission real-time bass energy analyzer (~40–150 Hz band-limited single-pole RMS)
+    private val _beatIntensity = MutableStateFlow(0f)
+    val beatIntensity: StateFlow<Float> = _beatIntensity.asStateFlow()
+
+    @Volatile
+    private var beatAnalysisEnabled: Boolean = false
+    private var bassLpState: Double = 0.0
+    private var bassHpPrevIn: Double = 0.0
+    private var bassHpState: Double = 0.0
+    private var bassRollingPeak: Double = 0.06
+    private var bassSmoothedEnvelope: Double = 0.0
+    private var lastBeatEmitElapsedMs: Long = 0L
+
+    fun setBeatAnalysisEnabled(enabled: Boolean) {
+        if (beatAnalysisEnabled == enabled) return
+        beatAnalysisEnabled = enabled
+        if (!enabled) {
+            resetBeatEnergy()
+        }
+    }
+
+    fun resetBeatEnergy() {
+        bassLpState = 0.0
+        bassHpPrevIn = 0.0
+        bassHpState = 0.0
+        bassRollingPeak = 0.06
+        bassSmoothedEnvelope = 0.0
+        lastBeatEmitElapsedMs = 0L
+        if (_beatIntensity.value != 0f) {
+            _beatIntensity.value = 0f
+        }
+    }
+
     fun updateSettings(
         enabled: Boolean,
         bandGainsDb: List<Float>,
@@ -148,8 +186,10 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         mode: EqMode = EqMode.GRAPHIC,
         parametricBands: List<ParametricBand> = emptyList(),
         autoPreamp: Boolean = true,
-        monoAudio: Boolean = false
+        monoAudio: Boolean = false,
+        beatAnalysisEnabled: Boolean = this.beatAnalysisEnabled
     ) {
+        setBeatAnalysisEnabled(beatAnalysisEnabled)
         val normalizedGraphic = List(BAND_COUNT) { idx ->
             (bandGainsDb.getOrNull(idx) ?: 0f).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
@@ -194,6 +234,7 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         allocateFilterStates(currentChannelCount)
+        resetBeatEnergy()
     }
 
     override fun onReset() {
@@ -202,17 +243,100 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         y1 = emptyArray()
         y2 = emptyArray()
         activeSlotMask = BooleanArray(MAX_BAND_SLOTS)
+        resetBeatEnergy()
+    }
+
+    private fun analyzeBassBuffer(buffer: ByteBuffer, startPos: Int, byteLength: Int) {
+        if (!beatAnalysisEnabled || byteLength <= 0) return
+        val channels = currentChannelCount.coerceAtLeast(1)
+        val isFloatPcm = currentEncoding == C.ENCODING_PCM_FLOAT
+        val bytesPerSample = if (isFloatPcm) 4 else 2
+        val bytesPerFrame = bytesPerSample * channels
+        val frameCount = byteLength / bytesPerFrame
+        if (frameCount <= 0) return
+
+        val fs = currentSampleRate.coerceAtLeast(8_000).toDouble()
+        // Band-limit ~40–150 Hz using cascaded single-pole HPF (~38 Hz) + LPF (~140 Hz)
+        val lpAlpha = 1.0 - exp(-2.0 * PI * 140.0 / fs)
+        val hpAlpha = exp(-2.0 * PI * 38.0 / fs)
+        val invChannels = 1.0 / channels.toDouble()
+
+        var lp = bassLpState
+        var hpPrev = bassHpPrevIn
+        var hp = bassHpState
+        var sumSq = 0.0
+
+        var offset = startPos
+        for (f in 0 until frameCount) {
+            var mono = 0.0
+            for (c in 0 until channels) {
+                mono += if (isFloatPcm) {
+                    buffer.getFloat(offset).toDouble()
+                } else {
+                    buffer.getShort(offset).toDouble() / 32768.0
+                }
+                offset += bytesPerSample
+            }
+            mono *= invChannels
+            // Single-pole high-pass (DC / sub-rumble reject ~38 Hz)
+            val hpOut = hpAlpha * (hp + mono - hpPrev)
+            hpPrev = mono
+            hp = if (hpOut.isFinite()) hpOut else 0.0
+            // Single-pole low-pass (~140 Hz bass isolation)
+            lp += lpAlpha * (hp - lp)
+            if (!lp.isFinite()) lp = 0.0
+            sumSq += lp * lp
+        }
+
+        bassLpState = lp
+        bassHpPrevIn = hpPrev
+        bassHpState = hp
+
+        val rms = sqrt(sumSq / frameCount.toDouble())
+        val bufferDurationSec = frameCount.toDouble() / fs
+
+        // Rolling peak auto-normalization (~2.8 s gentle decay, noise floor 0.032)
+        val peakDecay = exp(-bufferDurationSec / 2.8)
+        val decayedPeak = (bassRollingPeak * peakDecay).coerceAtLeast(0.032)
+        bassRollingPeak = max(rms, decayedPeak)
+
+        val rawNormalized = (rms / bassRollingPeak.coerceAtLeast(0.032)).coerceIn(0.0, 1.0)
+        // Slight exponential shaping highlights clean kick/bass hits over steady hum
+        val shaped = rawNormalized.pow(1.35)
+
+        // Fast attack (~32 ms), smooth musical release (~230 ms)
+        val attackCoeff = 1.0 - exp(-bufferDurationSec / 0.032)
+        val releaseCoeff = 1.0 - exp(-bufferDurationSec / 0.230)
+        val env = bassSmoothedEnvelope
+        val nextEnv = if (shaped > env) {
+            env + (shaped - env) * attackCoeff
+        } else {
+            env + (shaped - env) * releaseCoeff
+        }
+        bassSmoothedEnvelope = nextEnv.coerceIn(0.0, 1.0)
+
+        // Throttle emissions to ~45 Hz (every 22 ms)
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastBeatEmitElapsedMs >= 22L) {
+            lastBeatEmitElapsedMs = nowMs
+            _beatIntensity.value = bassSmoothedEnvelope.toFloat()
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
+        val inputStartPos = inputBuffer.position()
         val filters = compiledFilters
         if (filters.sampleRate != currentSampleRate) {
             compiledFilters = compileFilters(desiredConfig.get(), currentSampleRate)
         }
         val activeFilters = compiledFilters
+
+        if (beatAnalysisEnabled) {
+            analyzeBassBuffer(inputBuffer, inputStartPos, remaining)
+        }
 
         val outputBuffer = replaceOutputBuffer(remaining)
 

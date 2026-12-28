@@ -1,12 +1,14 @@
 package com.amil.treblewave.ui.screens.profile
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -17,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -67,6 +71,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,10 +82,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -90,14 +97,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.auth.SavedAccount
 import com.amil.treblewave.data.local.LocalAudioScanner
+import com.amil.treblewave.data.local.ProfileAvatarStore
 import com.amil.treblewave.data.preferences.AppLanguage
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.AudioQuality
+import com.amil.treblewave.data.preferences.AvatarSource
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.PlayNextOrder
@@ -117,6 +128,7 @@ import com.amil.treblewave.ui.screens.auth.WebViewLoginView
 import com.amil.treblewave.ui.screens.library.LibraryTab
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
+import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -131,6 +143,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -229,6 +242,60 @@ fun ProfileSettingsScreen(
     }
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
+    var showAvatarSheet by remember { mutableStateOf(false) }
+    var pendingCameraCaptureFile by remember { mutableStateOf<File?>(null) }
+    val avatarVersion by appPreferences.avatarVersion.collectAsStateWithLifecycle()
+    val activeAccountKey = remember(authState, savedAccounts) {
+        (authState as? AuthState.SignedIn)?.let { authManager.resolveAccountKey(it) }
+    }
+
+    val galleryAvatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri ->
+        val accountKey = activeAccountKey ?: return@rememberLauncherForActivityResult
+        if (pickedUri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    ProfileAvatarStore.saveCenterCroppedAvatar(context, accountKey, pickedUri)
+                }
+                if (saved) {
+                    appPreferences.setAccountAvatarSource(accountKey, AvatarSource.USE_CUSTOM)
+                    appPreferences.notifyAvatarChanged()
+                } else {
+                    Toast.makeText(context, "Could not update profile photo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val cameraAvatarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val captureFile = pendingCameraCaptureFile
+        pendingCameraCaptureFile = null
+        val accountKey = activeAccountKey
+        if (captured && captureFile != null && accountKey != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    val ok = ProfileAvatarStore.saveCenterCroppedAvatar(
+                        context = context,
+                        accountKey = accountKey,
+                        sourceUri = Uri.fromFile(captureFile)
+                    )
+                    runCatching { captureFile.delete() }
+                    ok
+                }
+                if (saved) {
+                    appPreferences.setAccountAvatarSource(accountKey, AvatarSource.USE_CUSTOM)
+                    appPreferences.notifyAvatarChanged()
+                } else {
+                    Toast.makeText(context, "Could not save captured photo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else if (captureFile != null) {
+            runCatching { captureFile.delete() }
+        }
+    }
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
 
     BackHandler(
@@ -507,6 +574,67 @@ fun ProfileSettingsScreen(
     }
 
     // --- Clear Cache Confirmation Dialogs ---
+    if (showAvatarSheet && activeAccountKey != null && authState is AuthState.SignedIn) {
+        val currentSignedIn = authState as AuthState.SignedIn
+        val currentSource = remember(activeAccountKey, avatarVersion) {
+            appPreferences.getAccountAvatarSource(activeAccountKey)
+        }
+        val hasCustomPhoto = remember(activeAccountKey, avatarVersion) {
+            ProfileAvatarStore.hasCustomAvatar(context, activeAccountKey)
+        }
+        ProfilePhotoPickerBottomSheet(
+            accountKey = activeAccountKey,
+            googleAvatarUrl = currentSignedIn.avatarUrl,
+            accountName = currentSignedIn.accountName,
+            avatarVersion = avatarVersion,
+            appPreferences = appPreferences,
+            hasCustomPhoto = hasCustomPhoto,
+            activeSource = currentSource,
+            onChooseFromGallery = {
+                showAvatarSheet = false
+                runCatching {
+                    galleryAvatarPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }.onFailure {
+                    Toast.makeText(context, "Unable to open photo picker", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onTakePhoto = {
+                showAvatarSheet = false
+                runCatching {
+                    val (file, uri) = ProfileAvatarStore.createTempCameraCaptureFileAndUri(context)
+                    pendingCameraCaptureFile = file
+                    cameraAvatarLauncher.launch(uri)
+                }.onFailure {
+                    pendingCameraCaptureFile = null
+                    Toast.makeText(context, "No camera app available", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onToggleGoogleVsCustom = {
+                val targetSource = if (currentSource == AvatarSource.USE_CUSTOM) {
+                    AvatarSource.USE_GOOGLE
+                } else {
+                    AvatarSource.USE_CUSTOM
+                }
+                appPreferences.setAccountAvatarSource(activeAccountKey, targetSource)
+                appPreferences.notifyAvatarChanged()
+                showAvatarSheet = false
+            },
+            onRemoveCustomPhoto = {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        ProfileAvatarStore.deleteCustomAvatar(context, activeAccountKey)
+                    }
+                    appPreferences.setAccountAvatarSource(activeAccountKey, AvatarSource.USE_GOOGLE)
+                    appPreferences.notifyAvatarChanged()
+                }
+                showAvatarSheet = false
+            },
+            onDismiss = { showAvatarSheet = false }
+        )
+    }
+
     clearCacheTarget?.let { target ->
         val isAudio = target == ClearCacheConfirmTarget.AUDIO_CACHE
         OpaqueModalDialog(
@@ -606,10 +734,18 @@ fun ProfileSettingsScreen(
                     // 1. Profile Card at the top
                     AccountSummaryCard(
                         authState = authState,
+                        activeAccountKey = activeAccountKey,
+                        avatarVersion = avatarVersion,
+                        appPreferences = appPreferences,
                         savedAccounts = savedAccounts,
                         isAccountActive = { acc -> authManager.isAccountActive(acc, authState) },
                         isSyncing = isSyncing,
                         statusFeedback = statusFeedback,
+                        onAvatarClick = {
+                            if (activeAccountKey != null) {
+                                showAvatarSheet = true
+                            }
+                        },
                         onSignInClick = {
                             statusFeedback = null
                             switchAccountMode = false
@@ -856,6 +992,14 @@ fun ProfileSettingsScreen(
                                     subtitle = strings.animatedCoverArtSubtitle,
                                     checked = settings.animatedCoverArtEnabled,
                                     onCheckedChange = appPreferences::setAnimatedCoverArtEnabled
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Sparkle,
+                                    title = strings.beatReactiveGlowTitle,
+                                    subtitle = strings.beatReactiveGlowSubtitle,
+                                    checked = settings.beatReactiveGlowEnabled,
+                                    onCheckedChange = appPreferences::setBeatReactiveGlowEnabled
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
@@ -1297,10 +1441,14 @@ private fun SettingsIconBadge(
 @Composable
 private fun AccountSummaryCard(
     authState: AuthState,
+    activeAccountKey: String?,
+    avatarVersion: Int,
+    appPreferences: AppPreferences,
     savedAccounts: List<SavedAccount>,
     isAccountActive: (SavedAccount) -> Boolean,
     isSyncing: Boolean,
     statusFeedback: String?,
+    onAvatarClick: () -> Unit,
     onSignInClick: () -> Unit,
     onAddAnotherAccountClick: () -> Unit,
     onSelectSavedAccount: (SavedAccount) -> Unit,
@@ -1341,34 +1489,17 @@ private fun AccountSummaryCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!authState.avatarUrl.isNullOrBlank()) {
-                            ArtworkImage(
-                                videoId = null,
-                                thumbnailUrl = authState.avatarUrl,
-                                contentDescription = authState.accountName,
-                                cornerRadius = 28.dp,
-                                targetSizePx = 256,
-                                placeholderIcon = MaterialSymbolsRounded.AccountCircleFilled,
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbolsRounded.AccountCircleFilled,
-                                    contentDescription = authState.accountName,
-                                    tint = cs.onPrimaryContainer,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
-                        }
+                        ProfileAvatarView(
+                            accountKey = activeAccountKey,
+                            googleAvatarUrl = authState.avatarUrl,
+                            accountName = authState.accountName,
+                            avatarVersion = avatarVersion,
+                            appPreferences = appPreferences,
+                            size = 56.dp,
+                            placeholderIconSize = 34.dp,
+                            showEditBadge = true,
+                            onClick = onAvatarClick
+                        )
 
                         Spacer(modifier = Modifier.width(14.dp))
 
@@ -1486,6 +1617,8 @@ private fun AccountSummaryCard(
                                 val isActive = isAccountActive(acc)
                                 SavedAccountDropdownRow(
                                     account = acc,
+                                    avatarVersion = avatarVersion,
+                                    appPreferences = appPreferences,
                                     isActive = isActive,
                                     onSelect = {
                                         showSwitchDropdown = false
@@ -1606,6 +1739,8 @@ private fun AccountSummaryCard(
                                 }
                                 SavedAccountDropdownRow(
                                     account = acc,
+                                    avatarVersion = avatarVersion,
+                                    appPreferences = appPreferences,
                                     isActive = false,
                                     onSelect = { onSelectSavedAccount(acc) },
                                     onRemove = { onRemoveSavedAccount(acc) }
@@ -1641,8 +1776,270 @@ private fun AccountSummaryCard(
 }
 
 @Composable
+private fun ProfileAvatarView(
+    accountKey: String?,
+    googleAvatarUrl: String?,
+    accountName: String,
+    avatarVersion: Int,
+    appPreferences: AppPreferences,
+    size: Dp,
+    placeholderIconSize: Dp,
+    showEditBadge: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val source = remember(accountKey, avatarVersion) {
+        if (accountKey != null) appPreferences.getAccountAvatarSource(accountKey) else AvatarSource.USE_GOOGLE
+    }
+    val customBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = accountKey,
+        key2 = avatarVersion,
+        key3 = source
+    ) {
+        value = if (accountKey != null && source == AvatarSource.USE_CUSTOM) {
+            withContext(Dispatchers.IO) {
+                ProfileAvatarStore.loadCustomAvatarBitmap(context, accountKey)
+            }
+        } else {
+            null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val localBmp = customBitmap
+        when {
+            localBmp != null -> {
+                Image(
+                    bitmap = localBmp.asImageBitmap(),
+                    contentDescription = accountName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+            !googleAvatarUrl.isNullOrBlank() -> {
+                ArtworkImage(
+                    videoId = null,
+                    thumbnailUrl = googleAvatarUrl,
+                    contentDescription = accountName,
+                    cornerRadius = size / 2f,
+                    targetSizePx = 256,
+                    placeholderIcon = MaterialSymbolsRounded.AccountCircleFilled,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(cs.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.AccountCircleFilled,
+                        contentDescription = accountName,
+                        tint = cs.onPrimaryContainer,
+                        modifier = Modifier.size(placeholderIconSize)
+                    )
+                }
+            }
+        }
+
+        if (showEditBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xE6141414))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = MaterialSymbolsRounded.Camera,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePhotoPickerBottomSheet(
+    accountKey: String,
+    googleAvatarUrl: String?,
+    accountName: String,
+    avatarVersion: Int,
+    appPreferences: AppPreferences,
+    hasCustomPhoto: Boolean,
+    activeSource: AvatarSource,
+    onChooseFromGallery: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onToggleGoogleVsCustom: () -> Unit,
+    onRemoveCustomPhoto: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
+
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 10.dp, bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                ProfileAvatarView(
+                    accountKey = accountKey,
+                    googleAvatarUrl = googleAvatarUrl,
+                    accountName = accountName,
+                    avatarVersion = avatarVersion,
+                    appPreferences = appPreferences,
+                    size = 48.dp,
+                    placeholderIconSize = 28.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.profilePhotoTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = accountName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            ProfilePhotoOptionRow(
+                icon = MaterialSymbolsRounded.AddPhotoAlternate,
+                label = strings.profilePhotoGallery,
+                tint = Color.White,
+                onClick = onChooseFromGallery
+            )
+
+            ProfilePhotoOptionRow(
+                icon = MaterialSymbolsRounded.Camera,
+                label = strings.profilePhotoCamera,
+                tint = Color.White,
+                onClick = onTakePhoto
+            )
+
+            if (hasCustomPhoto) {
+                ProfilePhotoOptionRow(
+                    icon = if (activeSource == AvatarSource.USE_CUSTOM) {
+                        MaterialSymbolsRounded.AccountCircleFilled
+                    } else {
+                        MaterialSymbolsRounded.Person
+                    },
+                    label = if (activeSource == AvatarSource.USE_CUSTOM) {
+                        strings.profilePhotoUseGoogle
+                    } else {
+                        strings.profilePhotoUseCustom
+                    },
+                    tint = Color.White,
+                    onClick = onToggleGoogleVsCustom
+                )
+
+                HorizontalDivider(
+                    color = cs.outlineVariant.copy(alpha = 0.30f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                ProfilePhotoOptionRow(
+                    icon = MaterialSymbolsRounded.Delete,
+                    label = strings.profilePhotoRemoveCustom,
+                    tint = cs.error,
+                    onClick = onRemoveCustomPhoto
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePhotoOptionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = tint
+        )
+    }
+}
+
+@Composable
 private fun SavedAccountDropdownRow(
     account: SavedAccount,
+    avatarVersion: Int,
+    appPreferences: AppPreferences,
     isActive: Boolean,
     onSelect: () -> Unit,
     onRemove: () -> Unit
@@ -1656,34 +2053,15 @@ private fun SavedAccountDropdownRow(
             .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!account.avatarUrl.isNullOrBlank()) {
-            ArtworkImage(
-                videoId = null,
-                thumbnailUrl = account.avatarUrl,
-                contentDescription = account.accountName,
-                cornerRadius = 17.dp,
-                targetSizePx = 128,
-                placeholderIcon = MaterialSymbolsRounded.AccountCircleFilled,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(cs.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.AccountCircleFilled,
-                    contentDescription = null,
-                    tint = cs.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
+        ProfileAvatarView(
+            accountKey = account.id,
+            googleAvatarUrl = account.avatarUrl,
+            accountName = account.accountName,
+            avatarVersion = avatarVersion,
+            appPreferences = appPreferences,
+            size = 34.dp,
+            placeholderIconSize = 22.dp
+        )
 
         Spacer(modifier = Modifier.width(10.dp))
 

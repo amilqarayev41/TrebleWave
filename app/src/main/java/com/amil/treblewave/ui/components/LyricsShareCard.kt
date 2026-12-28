@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +77,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Top-level handler provided by `YtmNavHost` so Album and Artist pages or context menus
+ * open the matching 9:16 Instagram Story card preview overlay seamlessly above all chrome.
+ */
+data class ShareStoryHandler(
+    val onShareAlbum: (AlbumSharePayload) -> Unit,
+    val onShareArtist: (ArtistSharePayload) -> Unit
+)
+
+val LocalShareStoryHandler = staticCompositionLocalOf<ShareStoryHandler?> { null }
 
 /**
  * Reusable 9:16 Instagram Story lyrics share card composable.
@@ -1301,6 +1315,933 @@ private fun ShareGlassPillButton(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Reusable 9:16 Instagram Story share card for Albums, matching [SongShareCard] pixel-for-pixel
+ * with square rounded album art, single-line ellipsized title, artist, and subtle year/tracks metadata.
+ */
+@Composable
+internal fun AlbumShareCard(
+    payload: AlbumSharePayload,
+    artworkBitmap: Bitmap?,
+    blurredBackdropBitmap: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val safeArtwork = remember(artworkBitmap) { ensureSoftwareBitmap(artworkBitmap) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .aspectRatio(9f / 16f)
+            .clip(RoundedCornerShape(0.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        val scale = (maxWidth / STORY_REF_WIDTH_DP.dp).coerceAtLeast(0.1f)
+        fun refDp(value: Float): Dp = (value * scale).dp
+        fun refSp(value: Float): TextUnit = with(density) { (value * scale).dp.toSp() }
+
+        val backdropImage = remember(blurredBackdropBitmap) {
+            blurredBackdropBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+        }
+        if (backdropImage != null) {
+            Image(
+                bitmap = backdropImage,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF282A38), Color(0xFF161720), Color(0xFF0C0C12))
+                        )
+                    )
+            )
+        }
+
+        val cardShape = RoundedCornerShape(refDp(22f))
+        val cardWidth = maxWidth * 0.88f
+        val noFontPadStyle = remember {
+            TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+        }
+
+        Box(
+            modifier = Modifier
+                .padding(vertical = refDp(84f))
+                .width(cardWidth)
+                .shadow(
+                    elevation = refDp(22f),
+                    shape = cardShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.56f),
+                    spotColor = Color.Black.copy(alpha = 0.68f)
+                )
+                .clip(cardShape)
+                .background(SHARE_CARD_FILL_COLOR)
+                .border(
+                    width = refDp(1f),
+                    color = SHARE_CARD_STROKE_COLOR,
+                    shape = cardShape
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = refDp(20f),
+                        end = refDp(20f),
+                        top = refDp(20f),
+                        bottom = refDp(24f)
+                    )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_music_note),
+                        contentDescription = null,
+                        tint = SHARE_CARD_BRAND_COLOR,
+                        modifier = Modifier.size(refDp(18f))
+                    )
+                    Spacer(modifier = Modifier.width(refDp(8f)))
+                    Text(
+                        text = "TrebleWave",
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = refSp(13.5f),
+                        letterSpacing = 0.01.em,
+                        color = SHARE_CARD_BRAND_COLOR,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = noFontPadStyle
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(refDp(18f)))
+
+                val artShape = RoundedCornerShape(refDp(12f))
+                val artImage = remember(safeArtwork) {
+                    safeArtwork?.takeUnless { it.isRecycled }?.asImageBitmap()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(artShape)
+                        .background(Color(0xFF222228)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (artImage != null) {
+                        Image(
+                            bitmap = artImage,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_music_note),
+                            contentDescription = null,
+                            tint = SHARE_CARD_BRAND_COLOR,
+                            modifier = Modifier.size(refDp(52f))
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(refDp(20f)))
+
+                Text(
+                    text = payload.title,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = refSp(22f),
+                    lineHeight = refSp(25.5f),
+                    letterSpacing = (-0.015).em,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = noFontPadStyle
+                )
+                if (payload.artistName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(refDp(4f)))
+                    Text(
+                        text = payload.artistName,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = refSp(16.5f),
+                        lineHeight = refSp(19.5f),
+                        color = SHARE_CARD_ARTIST_COLOR,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = noFontPadStyle
+                    )
+                }
+                if (!payload.metadataLine.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(refDp(6f)))
+                    Text(
+                        text = payload.metadataLine,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = refSp(12.5f),
+                        lineHeight = refSp(14.5f),
+                        color = SHARE_CARD_BRAND_COLOR,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = noFontPadStyle
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen preview overlay showing the live 9:16 [AlbumShareCard] with Instagram Stories,
+ * System Share Sheet, Save to Gallery, and Share Link actions.
+ */
+@Composable
+internal fun AlbumSharePreviewOverlay(
+    payload: AlbumSharePayload,
+    onDismiss: () -> Unit,
+    onShareLink: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val artworkLoader = LocalArtworkLoader.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+
+    val isInstagramAvailable = remember(context) {
+        LyricsShareExporter.isInstagramInstalled(context)
+    }
+
+    var artworkBitmap by remember(payload.albumId, payload.thumbnailUrl) {
+        mutableStateOf(
+            ensureSoftwareBitmap(
+                artworkLoader?.getMemoryCached(null, payload.thumbnailUrl, 1080)
+                    ?: artworkLoader?.getMemoryCached(null, payload.thumbnailUrl, 512)
+            )
+        )
+    }
+    var previewBackdropBitmap by remember(payload.albumId, payload.thumbnailUrl) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(payload.albumId, payload.thumbnailUrl, artworkLoader) {
+        val loaded = if (!payload.thumbnailUrl.isNullOrBlank()) {
+            artworkLoader?.loadBitmapForTrack(null, payload.thumbnailUrl, 1080)
+        } else null
+        val safe = ensureSoftwareBitmap(loaded) ?: artworkBitmap
+        artworkBitmap = safe
+        val builtBackdrop = withContext(Dispatchers.Default) {
+            buildBlurredStoryBackdropBitmap(safe, outWidth = 540, outHeight = 960)
+        }
+        val oldBackdrop = previewBackdropBitmap
+        previewBackdropBitmap = builtBackdrop
+        if (oldBackdrop != null && oldBackdrop !== builtBackdrop && !oldBackdrop.isRecycled) {
+            oldBackdrop.recycle()
+        }
+    }
+
+    DisposableEffect(payload.albumId) {
+        onDispose {
+            val bmp = previewBackdropBitmap
+            previewBackdropBitmap = null
+            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    var activeAction by remember { mutableStateOf<ShareExportAction?>(null) }
+    var savedSuccess by remember(payload.albumId) { mutableStateOf(false) }
+
+    fun performExport(action: ShareExportAction) {
+        if (activeAction != null) return
+        activeAction = action
+        scope.launch {
+            try {
+                val highResArtwork = ensureSoftwareBitmap(
+                    artworkBitmap ?: payload.thumbnailUrl?.let { artworkLoader?.loadBitmapForTrack(null, it, 1080) }
+                )
+                val storyBitmap = withContext(Dispatchers.Default) {
+                    renderAlbumShareStoryBitmap(
+                        context = context,
+                        payload = payload,
+                        artworkBitmap = highResArtwork
+                    )
+                }
+                try {
+                    val shareTitle = listOfNotNull(
+                        payload.title.takeIf { it.isNotBlank() },
+                        payload.artistName.takeIf { it.isNotBlank() }
+                    ).joinToString(" — ")
+                    when (action) {
+                        ShareExportAction.INSTAGRAM -> {
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            if (uri != null) {
+                                val launched = LyricsShareExporter.shareImageToInstagramStories(
+                                    context = context,
+                                    uri = uri,
+                                    title = shareTitle,
+                                    chooserTitle = strings.shareAlbumTitle
+                                )
+                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        ShareExportAction.SYSTEM_SHARE -> {
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            if (uri != null) {
+                                val launched = LyricsShareExporter.shareImageViaSystemSheet(
+                                    context = context,
+                                    uri = uri,
+                                    title = shareTitle,
+                                    chooserTitle = strings.shareAlbumTitle
+                                )
+                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to prepare share image", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        ShareExportAction.SAVE_GALLERY -> {
+                            val ok = LyricsShareExporter.saveImageToGallery(context, storyBitmap, payload.title)
+                            if (ok) {
+                                savedSuccess = true
+                                Toast.makeText(context, "Saved to Pictures/TrebleWave", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Couldn't save image — try Share instead", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                } finally {
+                    if (!storyBitmap.isRecycled) storyBitmap.recycle()
+                }
+            } finally {
+                activeAction = null
+            }
+        }
+    }
+
+    val shieldInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0A))
+            .clickable(interactionSource = shieldInteraction, indication = null, onClick = {})
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                ShareOverlayCircleIconButton(
+                    icon = MaterialSymbolsRounded.Close,
+                    contentDescription = "Close",
+                    liquidGlass = liquidGlass,
+                    onClick = onDismiss
+                )
+                Text(
+                    text = strings.shareAlbumTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                if (onShareLink != null) {
+                    ShareOverlayCircleIconButton(
+                        icon = MaterialSymbolsRounded.Link,
+                        contentDescription = "Share link",
+                        liquidGlass = liquidGlass,
+                        onClick = onShareLink
+                    )
+                } else {
+                    Spacer(modifier = Modifier.size(40.dp))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val previewFrameShape = RoundedCornerShape(20.dp)
+                AlbumShareCard(
+                    payload = payload,
+                    artworkBitmap = artworkBitmap,
+                    blurredBackdropBitmap = previewBackdropBitmap,
+                    modifier = Modifier
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = previewFrameShape,
+                            ambientColor = Color.Black.copy(alpha = 0.65f),
+                            spotColor = Color.Black.copy(alpha = 0.80f)
+                        )
+                        .clip(previewFrameShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), previewFrameShape)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isInstagramAvailable) {
+                    SharePrimaryPillButton(
+                        label = strings.shareStoriesAction,
+                        isBusy = activeAction == ShareExportAction.INSTAGRAM,
+                        enabled = activeAction == null,
+                        onClick = { performExport(ShareExportAction.INSTAGRAM) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.InstagramLogo,
+                                contentDescription = null,
+                                tint = Color(0xFF101014),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.weight(1.35f)
+                    )
+                    ShareGlassPillButton(
+                        label = strings.menuShare,
+                        icon = MaterialSymbolsRounded.Share,
+                        isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ShareGlassPillButton(
+                        label = if (savedSuccess) strings.actionSaved else strings.actionSave,
+                        icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
+                        isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
+                        modifier = Modifier.weight(0.95f)
+                    )
+                } else {
+                    SharePrimaryPillButton(
+                        label = strings.menuShare,
+                        isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
+                        enabled = activeAction == null,
+                        onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Share,
+                                contentDescription = null,
+                                tint = Color(0xFF101014),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.weight(1.25f)
+                    )
+                    ShareGlassPillButton(
+                        label = if (savedSuccess) strings.actionSaved else strings.actionSave,
+                        icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
+                        isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Reusable 9:16 Instagram Story share card for Artists featuring a centered circular artist portrait,
+ * official transparent Artist Logo PNG (when available) or bold centered Artist Name, and subtle subtitle.
+ */
+@Composable
+internal fun ArtistShareCard(
+    payload: ArtistSharePayload,
+    portraitBitmap: Bitmap?,
+    logoBitmap: Bitmap?,
+    blurredBackdropBitmap: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val safePortrait = remember(portraitBitmap) { ensureSoftwareBitmap(portraitBitmap) }
+    val safeLogo = remember(logoBitmap) { ensureSoftwareBitmap(logoBitmap) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .aspectRatio(9f / 16f)
+            .clip(RoundedCornerShape(0.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        val scale = (maxWidth / STORY_REF_WIDTH_DP.dp).coerceAtLeast(0.1f)
+        fun refDp(value: Float): Dp = (value * scale).dp
+        fun refSp(value: Float): TextUnit = with(density) { (value * scale).dp.toSp() }
+
+        val backdropImage = remember(blurredBackdropBitmap) {
+            blurredBackdropBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+        }
+        if (backdropImage != null) {
+            Image(
+                bitmap = backdropImage,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF282A38), Color(0xFF161720), Color(0xFF0C0C12))
+                        )
+                    )
+            )
+        }
+
+        val cardShape = RoundedCornerShape(refDp(22f))
+        val cardWidth = maxWidth * 0.88f
+        val noFontPadStyle = remember {
+            TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+        }
+
+        Box(
+            modifier = Modifier
+                .padding(vertical = refDp(84f))
+                .width(cardWidth)
+                .shadow(
+                    elevation = refDp(22f),
+                    shape = cardShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.56f),
+                    spotColor = Color.Black.copy(alpha = 0.68f)
+                )
+                .clip(cardShape)
+                .background(SHARE_CARD_FILL_COLOR)
+                .border(
+                    width = refDp(1f),
+                    color = SHARE_CARD_STROKE_COLOR,
+                    shape = cardShape
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = refDp(20f),
+                        end = refDp(20f),
+                        top = refDp(20f),
+                        bottom = refDp(26f)
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_music_note),
+                        contentDescription = null,
+                        tint = SHARE_CARD_BRAND_COLOR,
+                        modifier = Modifier.size(refDp(18f))
+                    )
+                    Spacer(modifier = Modifier.width(refDp(8f)))
+                    Text(
+                        text = "TrebleWave",
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = refSp(13.5f),
+                        letterSpacing = 0.01.em,
+                        color = SHARE_CARD_BRAND_COLOR,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = noFontPadStyle
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(refDp(22f)))
+
+                val portraitImage = remember(safePortrait) {
+                    safePortrait?.takeUnless { it.isRecycled }?.asImageBitmap()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .aspectRatio(1f)
+                        .clip(CircleShape)
+                        .background(Color(0xFF222228))
+                        .border(refDp(1f), Color.White.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (portraitImage != null) {
+                        Image(
+                            bitmap = portraitImage,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_music_note),
+                            contentDescription = null,
+                            tint = SHARE_CARD_BRAND_COLOR,
+                            modifier = Modifier.size(refDp(48f))
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(refDp(22f)))
+
+                val logoImage = remember(safeLogo) {
+                    safeLogo?.takeUnless { it.isRecycled }?.asImageBitmap()
+                }
+                if (logoImage != null) {
+                    Image(
+                        bitmap = logoImage,
+                        contentDescription = payload.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .heightIn(max = refDp(54f))
+                    )
+                } else {
+                    Text(
+                        text = payload.name,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = refSp(24f),
+                        lineHeight = refSp(27.5f),
+                        letterSpacing = (-0.015).em,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = noFontPadStyle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (!payload.subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(refDp(8f)))
+                    Text(
+                        text = payload.subtitle,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = refSp(14.5f),
+                        lineHeight = refSp(17.5f),
+                        color = SHARE_CARD_ARTIST_COLOR,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = noFontPadStyle,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen preview overlay showing the live 9:16 [ArtistShareCard] with Instagram Stories,
+ * System Share Sheet, Save to Gallery, and Share Link actions. Automatically fetches official
+ * transparent Artist Logos & high-res portraits via [LocalArtistMediaFetcher] when not already passed.
+ */
+@Composable
+internal fun ArtistSharePreviewOverlay(
+    payload: ArtistSharePayload,
+    onDismiss: () -> Unit,
+    onShareLink: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val artworkLoader = LocalArtworkLoader.current
+    val artistMediaFetcher = LocalArtistMediaFetcher.current
+    val artistLogosEnabled = LocalArtistLogosEnabled.current
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+
+    val isInstagramAvailable = remember(context) {
+        LyricsShareExporter.isInstagramInstalled(context)
+    }
+
+    var portraitBitmap by remember(payload.artistId, payload.imageUrl) {
+        mutableStateOf(
+            ensureSoftwareBitmap(
+                payload.imageUrl?.let {
+                    artworkLoader?.getMemoryCached(null, it, 1080)
+                        ?: artworkLoader?.getMemoryCached(null, it, 512)
+                }
+            )
+        )
+    }
+    var logoBitmap by remember(payload.artistId, payload.logoUrl) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    var previewBackdropBitmap by remember(payload.artistId, payload.imageUrl) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(payload.artistId, payload.name, payload.imageUrl, payload.logoUrl, artworkLoader, artistMediaFetcher, artistLogosEnabled) {
+        val fetchedMedia = if (artistMediaFetcher != null && (payload.logoUrl.isNullOrBlank() || payload.imageUrl.isNullOrBlank())) {
+            artistMediaFetcher.getCached(payload.name) ?: artistMediaFetcher.fetchArtistMedia(payload.name)
+        } else null
+
+        val effectivePortraitUrl = payload.imageUrl?.takeIf { it.isNotBlank() }
+            ?: fetchedMedia?.portraitUrl?.takeIf { it.isNotBlank() }
+        val effectiveLogoUrl = if (artistLogosEnabled) {
+            payload.logoUrl?.takeIf { it.isNotBlank() }
+                ?: fetchedMedia?.logoUrl?.takeIf { it.isNotBlank() }
+        } else null
+
+        val loadedPortrait = if (!effectivePortraitUrl.isNullOrBlank()) {
+            artworkLoader?.loadBitmapForTrack(null, effectivePortraitUrl, 1080)
+        } else null
+        val safePortrait = ensureSoftwareBitmap(loadedPortrait) ?: portraitBitmap
+        portraitBitmap = safePortrait
+
+        val builtBackdrop = withContext(Dispatchers.Default) {
+            buildBlurredStoryBackdropBitmap(safePortrait, outWidth = 540, outHeight = 960)
+        }
+        val oldBackdrop = previewBackdropBitmap
+        previewBackdropBitmap = builtBackdrop
+        if (oldBackdrop != null && oldBackdrop !== builtBackdrop && !oldBackdrop.isRecycled) {
+            oldBackdrop.recycle()
+        }
+
+        if (!effectiveLogoUrl.isNullOrBlank()) {
+            val loadedLogo = artworkLoader?.loadTransparentPng(effectiveLogoUrl, maxSizePx = 1200)
+            logoBitmap = ensureSoftwareBitmap(loadedLogo)
+        }
+    }
+
+    DisposableEffect(payload.artistId) {
+        onDispose {
+            val bmp = previewBackdropBitmap
+            previewBackdropBitmap = null
+            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    var activeAction by remember { mutableStateOf<ShareExportAction?>(null) }
+    var savedSuccess by remember(payload.artistId) { mutableStateOf(false) }
+
+    fun performExport(action: ShareExportAction) {
+        if (activeAction != null) return
+        activeAction = action
+        scope.launch {
+            try {
+                val storyBitmap = withContext(Dispatchers.Default) {
+                    renderArtistShareStoryBitmap(
+                        context = context,
+                        payload = payload,
+                        portraitBitmap = portraitBitmap,
+                        logoBitmap = logoBitmap
+                    )
+                }
+                try {
+                    when (action) {
+                        ShareExportAction.INSTAGRAM -> {
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            if (uri != null) {
+                                val launched = LyricsShareExporter.shareImageToInstagramStories(
+                                    context = context,
+                                    uri = uri,
+                                    title = payload.name,
+                                    chooserTitle = strings.shareArtistTitle
+                                )
+                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        ShareExportAction.SYSTEM_SHARE -> {
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            if (uri != null) {
+                                val launched = LyricsShareExporter.shareImageViaSystemSheet(
+                                    context = context,
+                                    uri = uri,
+                                    title = payload.name,
+                                    chooserTitle = strings.shareArtistTitle
+                                )
+                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to prepare share image", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        ShareExportAction.SAVE_GALLERY -> {
+                            val ok = LyricsShareExporter.saveImageToGallery(context, storyBitmap, payload.name)
+                            if (ok) {
+                                savedSuccess = true
+                                Toast.makeText(context, "Saved to Pictures/TrebleWave", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Couldn't save image — try Share instead", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                } finally {
+                    if (!storyBitmap.isRecycled) storyBitmap.recycle()
+                }
+            } finally {
+                activeAction = null
+            }
+        }
+    }
+
+    val shieldInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0A))
+            .clickable(interactionSource = shieldInteraction, indication = null, onClick = {})
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                ShareOverlayCircleIconButton(
+                    icon = MaterialSymbolsRounded.Close,
+                    contentDescription = "Close",
+                    liquidGlass = liquidGlass,
+                    onClick = onDismiss
+                )
+                Text(
+                    text = strings.shareArtistTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                if (onShareLink != null) {
+                    ShareOverlayCircleIconButton(
+                        icon = MaterialSymbolsRounded.Link,
+                        contentDescription = "Share link",
+                        liquidGlass = liquidGlass,
+                        onClick = onShareLink
+                    )
+                } else {
+                    Spacer(modifier = Modifier.size(40.dp))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val previewFrameShape = RoundedCornerShape(20.dp)
+                ArtistShareCard(
+                    payload = payload,
+                    portraitBitmap = portraitBitmap,
+                    logoBitmap = logoBitmap,
+                    blurredBackdropBitmap = previewBackdropBitmap,
+                    modifier = Modifier
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = previewFrameShape,
+                            ambientColor = Color.Black.copy(alpha = 0.65f),
+                            spotColor = Color.Black.copy(alpha = 0.80f)
+                        )
+                        .clip(previewFrameShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), previewFrameShape)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isInstagramAvailable) {
+                    SharePrimaryPillButton(
+                        label = strings.shareStoriesAction,
+                        isBusy = activeAction == ShareExportAction.INSTAGRAM,
+                        enabled = activeAction == null,
+                        onClick = { performExport(ShareExportAction.INSTAGRAM) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.InstagramLogo,
+                                contentDescription = null,
+                                tint = Color(0xFF101014),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.weight(1.35f)
+                    )
+                    ShareGlassPillButton(
+                        label = strings.menuShare,
+                        icon = MaterialSymbolsRounded.Share,
+                        isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ShareGlassPillButton(
+                        label = if (savedSuccess) strings.actionSaved else strings.actionSave,
+                        icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
+                        isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
+                        modifier = Modifier.weight(0.95f)
+                    )
+                } else {
+                    SharePrimaryPillButton(
+                        label = strings.menuShare,
+                        isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
+                        enabled = activeAction == null,
+                        onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Share,
+                                contentDescription = null,
+                                tint = Color(0xFF101014),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.weight(1.25f)
+                    )
+                    ShareGlassPillButton(
+                        label = if (savedSuccess) strings.actionSaved else strings.actionSave,
+                        icon = if (savedSuccess) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.Download,
+                        isBusy = activeAction == ShareExportAction.SAVE_GALLERY,
+                        enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        onClick = { performExport(ShareExportAction.SAVE_GALLERY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }

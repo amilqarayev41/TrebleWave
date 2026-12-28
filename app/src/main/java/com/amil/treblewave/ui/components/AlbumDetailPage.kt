@@ -470,8 +470,29 @@ fun AlbumDetailPage(
         )
     }
 
+    val shareStoryHandler = LocalShareStoryHandler.current
+
     fun shareCurrentCollection() {
         val page = albumPage ?: return
+        if (!isPlaylist && shareStoryHandler != null) {
+            val metaParts = buildList {
+                page.yearOrSubtitle?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                if (page.tracks.isNotEmpty()) {
+                    val unit = if (page.tracks.size == 1) strings.labelSongSingular else strings.labelSongsUnit
+                    add("${page.tracks.size} $unit")
+                }
+            }
+            shareStoryHandler.onShareAlbum(
+                AlbumSharePayload(
+                    albumId = page.albumId,
+                    title = page.title,
+                    artistName = page.artistName,
+                    metadataLine = metaParts.joinToString(" • ").ifBlank { null },
+                    thumbnailUrl = page.highResThumbnailUrl ?: page.tracks.firstOrNull()?.thumbnailUrl
+                )
+            )
+            return
+        }
         val rawId = page.albumId.removePrefix("VL")
         val shareText = when {
             !isPlaylist && rawId.isNotBlank() -> {

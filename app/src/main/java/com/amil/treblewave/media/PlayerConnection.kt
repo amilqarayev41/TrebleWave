@@ -51,6 +51,9 @@ data class PlayerUiState(
     val isFetchingRadio: Boolean = false,
     val sleepTimerRemainingMs: Long? = null,
     val sleepTimerEndOfTrack: Boolean = false,
+    val sleepTimerSmoothFade: Boolean = true,
+    val loopStartMs: Long? = null,
+    val loopEndMs: Long? = null,
     val errorMessage: String? = null
 )
 
@@ -71,7 +74,44 @@ class PlayerConnection(
     private var progressJob: Job? = null
     private var activeCommandJob: Job? = null
     private var radioAppendJob: Job? = null
-    private var sleepTimerJob: Job? = null
+
+    private val _beatIntensity = MutableStateFlow(0f)
+    val beatIntensity: StateFlow<Float> = _beatIntensity.asStateFlow()
+
+    fun updateBeatIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        if (_beatIntensity.value != clamped) {
+            _beatIntensity.value = clamped
+        }
+    }
+
+    fun updateAbLoopState(startMs: Long?, endMs: Long?) {
+        _uiState.update {
+            if (it.loopStartMs == startMs && it.loopEndMs == endMs) it
+            else it.copy(loopStartMs = startMs, loopEndMs = endMs)
+        }
+    }
+
+    fun updateSleepTimerState(
+        remainingMs: Long?,
+        endOfTrack: Boolean,
+        smoothFade: Boolean = _uiState.value.sleepTimerSmoothFade
+    ) {
+        _uiState.update {
+            if (it.sleepTimerRemainingMs == remainingMs &&
+                it.sleepTimerEndOfTrack == endOfTrack &&
+                it.sleepTimerSmoothFade == smoothFade
+            ) {
+                it
+            } else {
+                it.copy(
+                    sleepTimerRemainingMs = remainingMs,
+                    sleepTimerEndOfTrack = endOfTrack,
+                    sleepTimerSmoothFade = smoothFade
+                )
+            }
+        }
+    }
 
     private val playbackGeneration = AtomicLong(0L)
     private val queueMutationGeneration = AtomicLong(0L)
@@ -292,13 +332,6 @@ class PlayerConnection(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val player = controller ?: return
-            if ( _uiState.value.sleepTimerEndOfTrack &&
-                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
-            ) {
-                cancelSleepTimer()
-                player.pause()
-                player.seekTo(0L)
-            }
             syncPlayerState(player)
         }
 
@@ -1309,6 +1342,7 @@ class PlayerConnection(
         radioAppendJob?.cancel()
         radioAppendJob = null
         cancelSleepTimer()
+        clearAbLoop()
         stopProgressTicker()
         isResolvingTrack = false
         isInitialTrackStart = false
@@ -1449,57 +1483,111 @@ class PlayerConnection(
         persistCurrentPlaybackSession(force = true)
     }
 
-    // --- Sleep Timer Controls ---
+    // --- Background-Safe Sleep Timer Controls (executed in PlaybackService) ---
 
     fun setSleepTimerMinutes(minutes: Int) {
-        sleepTimerJob?.cancel()
-        val totalMs = minutes.coerceAtLeast(1) * 60_000L
-        val targetEpochMs = System.currentTimeMillis() + totalMs
+        setSleepTimerDurationMs(minutes.coerceAtLeast(1) * 60_000L)
+    }
+
+    fun setSleepTimerDurationMs(durationMs: Long) {
+        val safeMs = durationMs.coerceAtLeast(1_000L)
+        val smoothFade = appPreferences?.settings?.value?.sleepTimerSmoothFade
+            ?: _uiState.value.sleepTimerSmoothFade
         _uiState.update {
             it.copy(
-                sleepTimerRemainingMs = totalMs,
-                sleepTimerEndOfTrack = false
+                sleepTimerRemainingMs = safeMs,
+                sleepTimerEndOfTrack = false,
+                sleepTimerSmoothFade = smoothFade
             )
         }
-        sleepTimerJob = scope.launch {
-            while (isActive) {
-                val remaining = (targetEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
-                _uiState.update { it.copy(sleepTimerRemainingMs = remaining) }
-                if (remaining <= 0L) {
-                    _uiState.update {
-                        it.copy(
-                            sleepTimerRemainingMs = null,
-                            sleepTimerEndOfTrack = false,
-                            isPlaying = false,
-                            isBuffering = false
-                        )
-                    }
-                    controller?.pause()
-                    break
-                }
-                delay(1_000L)
-            }
+        val c = controller ?: return
+        val args = android.os.Bundle().apply {
+            putLong(PlaybackService.EXTRA_SLEEP_DURATION_MS, safeMs)
+            putBoolean(PlaybackService.EXTRA_SLEEP_SMOOTH_FADE, smoothFade)
+        }
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER_SET_MS, android.os.Bundle.EMPTY),
+                args
+            )
         }
     }
 
     fun setSleepTimerEndOfTrack() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
+        val smoothFade = appPreferences?.settings?.value?.sleepTimerSmoothFade
+            ?: _uiState.value.sleepTimerSmoothFade
         _uiState.update {
             it.copy(
                 sleepTimerRemainingMs = null,
-                sleepTimerEndOfTrack = true
+                sleepTimerEndOfTrack = true,
+                sleepTimerSmoothFade = smoothFade
+            )
+        }
+        val c = controller ?: return
+        val args = android.os.Bundle().apply {
+            putBoolean(PlaybackService.EXTRA_SLEEP_SMOOTH_FADE, smoothFade)
+        }
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER_END_OF_TRACK, android.os.Bundle.EMPTY),
+                args
+            )
+        }
+    }
+
+    fun setSleepTimerSmoothFade(enabled: Boolean) {
+        appPreferences?.setSleepTimerSmoothFade(enabled)
+        _uiState.update { it.copy(sleepTimerSmoothFade = enabled) }
+        val c = controller ?: return
+        val args = android.os.Bundle().apply {
+            putBoolean(PlaybackService.EXTRA_SLEEP_SMOOTH_FADE, enabled)
+        }
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER_SET_FADE, android.os.Bundle.EMPTY),
+                args
             )
         }
     }
 
     fun cancelSleepTimer() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
         _uiState.update {
             it.copy(
                 sleepTimerRemainingMs = null,
                 sleepTimerEndOfTrack = false
+            )
+        }
+        val c = controller ?: return
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER_CANCEL, android.os.Bundle.EMPTY),
+                android.os.Bundle.EMPTY
+            )
+        }
+    }
+
+    // --- Background-Safe A–B Loop (Section Repeat) Controls ---
+
+    fun stepAbLoop() {
+        val c = controller ?: return
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_AB_LOOP_STEP, android.os.Bundle.EMPTY),
+                android.os.Bundle.EMPTY
+            )
+        }
+    }
+
+    fun clearAbLoop() {
+        _uiState.update {
+            if (it.loopStartMs == null && it.loopEndMs == null) it
+            else it.copy(loopStartMs = null, loopEndMs = null)
+        }
+        val c = controller ?: return
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(PlaybackService.ACTION_AB_LOOP_CLEAR, android.os.Bundle.EMPTY),
+                android.os.Bundle.EMPTY
             )
         }
     }
@@ -1580,11 +1668,6 @@ class PlayerConnection(
         val playWhenReady = player.playWhenReady
         val playbackState = player.playbackState
         val activelyPlaying = player.isPlaying
-
-        if (_uiState.value.sleepTimerEndOfTrack && playbackState == Player.STATE_ENDED) {
-            cancelSleepTimer()
-            player.pause()
-        }
 
         // Trigger autoplay radio append when reaching the end of the queue (YouTube tracks only)
         if (_uiState.value.autoplayEnabled &&

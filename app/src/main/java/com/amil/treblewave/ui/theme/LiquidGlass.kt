@@ -1451,7 +1451,15 @@ fun LiquidGlassMenuHostOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
-                    .background(Color.Black.copy(alpha = (if (isDark) 0.48f else 0.28f) * scrimStrength))
+                    .background(
+                        Color.Black.copy(
+                            alpha = (if (entry.dimBackdrop) {
+                                if (isDark) 0.48f else 0.28f
+                            } else {
+                                0.04f
+                            }) * scrimStrength
+                        )
+                    )
                     .then(
                         if (activeEntry != null) {
                             Modifier.clickable(
@@ -1816,6 +1824,7 @@ fun LiquidGlassAnchoredDropdownMenu(
 @Composable
 fun LiquidGlassBottomSheet(
     onDismissRequest: () -> Unit,
+    dimBackdrop: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val host = LocalLiquidGlassMenuOverlay.current
@@ -1830,7 +1839,7 @@ fun LiquidGlassBottomSheet(
                     maxWidth = 600.dp,
                     maxHeight = 620.dp,
                     alignment = Alignment.BottomCenter,
-                    dimBackdrop = true,
+                    dimBackdrop = dimBackdrop,
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     cornerRadius = 28.dp,
                     isBottomSheet = true,

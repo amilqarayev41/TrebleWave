@@ -122,6 +122,10 @@ import com.amil.treblewave.ui.components.EditPlaylistDetailsDialog
 import com.amil.treblewave.ui.components.FloatingChromeScrimController
 import com.amil.treblewave.ui.components.ItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalAnimatedCoverArtEnabled
+import com.amil.treblewave.ui.components.AlbumSharePayload
+import com.amil.treblewave.ui.components.AlbumSharePreviewOverlay
+import com.amil.treblewave.ui.components.ArtistSharePayload
+import com.amil.treblewave.ui.components.ArtistSharePreviewOverlay
 import com.amil.treblewave.ui.components.LocalAnimatedCoverFetcher
 import com.amil.treblewave.ui.components.LocalArtistDiscographyFetcher
 import com.amil.treblewave.ui.components.LocalArtistLogosEnabled
@@ -131,7 +135,9 @@ import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
 import com.amil.treblewave.ui.components.LocalFloatingChromeScrimController
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalLoopingArtistVideoEnabled
+import com.amil.treblewave.ui.components.LocalShareStoryHandler
 import com.amil.treblewave.ui.components.LocalTrackActionHandler
+import com.amil.treblewave.ui.components.ShareStoryHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.animateTo
@@ -299,6 +305,8 @@ fun YtmNavHost(
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
     var songInfoTargetTrack by remember { mutableStateOf<Track?>(null) }
     var shareSongTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var shareAlbumTarget by remember { mutableStateOf<AlbumSharePayload?>(null) }
+    var shareArtistTarget by remember { mutableStateOf<ArtistSharePayload?>(null) }
     var shareStatsTarget by remember { mutableStateOf<Pair<ListeningStatsSummary, StatsShareCardType>?>(null) }
 
     // Keep PlayerConnection's active track & queue liked flags 100% synced with Room DB
@@ -757,6 +765,13 @@ fun YtmNavHost(
         )
     }
 
+    val shareStoryHandler = remember {
+        ShareStoryHandler(
+            onShareAlbum = { payload -> shareAlbumTarget = payload },
+            onShareArtist = { payload -> shareArtistTarget = payload }
+        )
+    }
+
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
     val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
     val overlayMenuBackdrop = rememberLiquidGlassBackdropState()
@@ -785,6 +800,7 @@ fun YtmNavHost(
             },
             LocalTrackActionHandler provides trackActionHandler,
             LocalItemContextMenuHandler provides itemContextMenuHandler,
+            LocalShareStoryHandler provides shareStoryHandler,
             LocalFloatingBottomInset provides floatingBottomInsetDp,
             LocalReducedMotion provides reducedMotion,
             LocalIsPlaying provides isPlaying,
@@ -1082,18 +1098,36 @@ fun YtmNavHost(
                     onShare = {
                         contextMenuCollection = null
                         contextMenuCollectionPinContext = null
-                        val cleanId = collection.playlistId.removePrefix("VL")
-                        val shareUrl = if (collection.isAlbum && cleanId.startsWith("MPREb_")) {
-                            "https://music.youtube.com/browse/$cleanId"
+                        if (collection.isAlbum) {
+                            val parts = collection.subtitle
+                                ?.split("•")
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                .orEmpty()
+                            val inferredArtist = parts.firstOrNull {
+                                !it.equals("Album", ignoreCase = true) &&
+                                    !it.equals("Single", ignoreCase = true) &&
+                                    !it.equals("EP", ignoreCase = true) &&
+                                    !it.matches(Regex("\\d{4}"))
+                            }.orEmpty()
+                            val meta = parts.filter { it != inferredArtist }.joinToString(" • ").ifBlank { null }
+                            shareAlbumTarget = AlbumSharePayload(
+                                albumId = collection.playlistId,
+                                title = collection.title,
+                                artistName = inferredArtist,
+                                metadataLine = meta,
+                                thumbnailUrl = collection.highResThumbnailUrl ?: knownTracks?.firstOrNull()?.thumbnailUrl
+                            )
                         } else {
-                            "https://music.youtube.com/playlist?list=$cleanId"
+                            val cleanId = collection.playlistId.removePrefix("VL")
+                            val shareUrl = "https://music.youtube.com/playlist?list=$cleanId"
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, collection.title)
+                                putExtra(Intent.EXTRA_TEXT, "${collection.title}\n$shareUrl")
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share"))
                         }
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, collection.title)
-                            putExtra(Intent.EXTRA_TEXT, "${collection.title}\n$shareUrl")
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share"))
                     },
                     onDeletePlaylist = if (isEditableUserPlaylist) {
                         {
@@ -1181,14 +1215,12 @@ fun YtmNavHost(
                     },
                     onShare = {
                         contextMenuArtist = null
-                        val cleanId = artist.artistId.removePrefix("MPLA")
-                        val shareUrl = "https://music.youtube.com/channel/$cleanId"
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, artist.name)
-                            putExtra(Intent.EXTRA_TEXT, "${artist.name}\n$shareUrl")
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share artist"))
+                        shareArtistTarget = ArtistSharePayload(
+                            artistId = artist.artistId,
+                            name = artist.name,
+                            subtitle = artist.cleanAudienceSubtitle.takeUnless { it.equals("Artist", ignoreCase = true) },
+                            imageUrl = artist.highResThumbnailUrl
+                        )
                     },
                     anchorBoundsInWindow = contextMenuAnchorBounds
                 )
@@ -1679,6 +1711,69 @@ fun YtmNavHost(
                     )
                 }
 
+                // Full-screen 9:16 "Share album" Instagram Story card preview & exporter
+                val activeShareAlbum = shareAlbumTarget
+                if (activeShareAlbum != null) {
+                    BackHandler {
+                        shareAlbumTarget = null
+                    }
+                    val cleanAlbumId = activeShareAlbum.albumId.removePrefix("VL")
+                    AlbumSharePreviewOverlay(
+                        payload = activeShareAlbum,
+                        onDismiss = { shareAlbumTarget = null },
+                        onShareLink = if (cleanAlbumId.isNotBlank() && !cleanAlbumId.startsWith("LOCAL_")) {
+                            {
+                                val shareUrl = if (cleanAlbumId.startsWith("MPREb_")) {
+                                    "https://music.youtube.com/browse/$cleanAlbumId"
+                                } else {
+                                    "https://music.youtube.com/playlist?list=$cleanAlbumId"
+                                }
+                                val artistSuffix = activeShareAlbum.artistName.takeIf { it.isNotBlank() }?.let { " – $it" }.orEmpty()
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${activeShareAlbum.title}$artistSuffix")
+                                    putExtra(Intent.EXTRA_TEXT, "${activeShareAlbum.title}$artistSuffix\n$shareUrl")
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, appStrings.shareAlbumTitle))
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(124f)
+                    )
+                }
+
+                // Full-screen 9:16 "Share artist" Instagram Story card preview & exporter
+                val activeShareArtist = shareArtistTarget
+                if (activeShareArtist != null) {
+                    BackHandler {
+                        shareArtistTarget = null
+                    }
+                    val cleanArtistId = activeShareArtist.artistId.removePrefix("MPLA")
+                    ArtistSharePreviewOverlay(
+                        payload = activeShareArtist,
+                        onDismiss = { shareArtistTarget = null },
+                        onShareLink = if (cleanArtistId.isNotBlank()) {
+                            {
+                                val shareUrl = "https://music.youtube.com/channel/$cleanArtistId"
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, activeShareArtist.name)
+                                    putExtra(Intent.EXTRA_TEXT, "${activeShareArtist.name}\n$shareUrl")
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, appStrings.shareArtistTitle))
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(124f)
+                    )
+                }
+
                 // Full-screen 9:16 "Share stats" Instagram Story card preview & exporter
                 val activeShareStats = shareStatsTarget
                 if (activeShareStats != null) {
@@ -1762,6 +1857,8 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             .distinctUntilChanged()
     }
     val preferredAudioDeviceId by appContainer.playerConnection.preferredAudioDeviceId.collectAsStateWithLifecycle()
+    val trackLyricsOffsets by appContainer.appPreferences.trackLyricsOffsets.collectAsStateWithLifecycle()
+    val currentLyricsOffsetMs = stablePlayerState.currentTrack?.videoId?.let { trackLyricsOffsets[it] } ?: 0L
 
     val config = remember(userSettings, preferredAudioDeviceId) {
         PlayerContainerConfig(
@@ -1770,6 +1867,7 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             availableLyricsProviders = userSettings.enabledLyricsProvidersInOrder,
             showLyricsPreview = userSettings.showLyricsPreview,
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
+            beatReactiveGlowEnabled = userSettings.beatReactiveGlowEnabled,
             edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
             animatedCoverArtEnabled = userSettings.animatedCoverArtEnabled,
             tallCoverArtEnabled = userSettings.tallCoverArtEnabled,
@@ -1805,8 +1903,13 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
                 onShowToast("Starting radio for ${track.title}")
             },
             onSetSleepTimerMinutes = appContainer.playerConnection::setSleepTimerMinutes,
+            onSetSleepTimerDurationMs = appContainer.playerConnection::setSleepTimerDurationMs,
             onSetSleepTimerEndOfTrack = appContainer.playerConnection::setSleepTimerEndOfTrack,
+            onSetSleepTimerSmoothFade = appContainer.playerConnection::setSleepTimerSmoothFade,
             onCancelSleepTimer = appContainer.playerConnection::cancelSleepTimer,
+            onStepAbLoop = appContainer.playerConnection::stepAbLoop,
+            onClearAbLoop = appContainer.playerConnection::clearAbLoop,
+            onLyricsOffsetChange = appContainer.appPreferences::setTrackLyricsOffsetMs,
             onFetchLyrics = { track, provider, allowFallback ->
                 appContainer.musicRepository.fetchTrackLyrics(
                     track = track,
@@ -1851,7 +1954,9 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
         downloadProgressMap = downloadProgressMap,
         config = config,
         actions = actions,
-        positionMsFlow = positionMsFlow
+        positionMsFlow = positionMsFlow,
+        beatIntensityFlow = appContainer.playerConnection.beatIntensity,
+        lyricsOffsetMs = currentLyricsOffsetMs
     )
 }
 

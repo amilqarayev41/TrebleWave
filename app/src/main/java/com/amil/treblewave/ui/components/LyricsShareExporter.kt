@@ -41,7 +41,24 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+
+data class AlbumSharePayload(
+    val albumId: String,
+    val title: String,
+    val artistName: String,
+    val metadataLine: String? = null,
+    val thumbnailUrl: String? = null
+)
+
+data class ArtistSharePayload(
+    val artistId: String,
+    val name: String,
+    val subtitle: String? = null,
+    val imageUrl: String? = null,
+    val logoUrl: String? = null
+)
 
 internal const val MAX_LYRICS_SHARE_LINES = 5
 
@@ -865,6 +882,482 @@ internal fun renderSongShareStoryBitmap(
     canvas.translate(0f, titleLayout.height + titleToArtistGap)
     artistLayout.draw(canvas)
     canvas.restore()
+
+    return outBitmap
+}
+
+/**
+ * Renders the full-resolution `1080 × 1920` px Album Share Story PNG matching [AlbumShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred album artwork backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Full-width rounded-square album artwork
+ * - Left-aligned single-line ellipsized bold white album title, muted artist name, & optional metadata
+ */
+internal fun renderAlbumShareStoryBitmap(
+    context: Context,
+    payload: AlbumSharePayload,
+    artworkBitmap: Bitmap?,
+    prebuiltBackdrop: Bitmap? = null
+): Bitmap {
+    val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
+    val scale = outW / STORY_REF_WIDTH_DP // 3.0f
+
+    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safeArtwork, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
+
+    val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interSemiBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_semibold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interRegular = runCatching { ResourcesCompat.getFont(context, R.font.inter_regular) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+
+    val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
+    val cardPadH = 20f * scale
+    val cardPadTop = 20f * scale
+    val cardPadBottom = 24f * scale
+    val cardRadius = 22f * scale
+    val contentWidth = (cardWidth - cardPadH * 2f).roundToInt().coerceAtLeast(1)
+
+    val brandIconSize = 18f * scale
+    val brandGap = 8f * scale
+    val brandTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interSemiBold
+        textSize = 13.5f * scale
+        letterSpacing = 0.01f
+        color = SHARE_CARD_BRAND_COLOR.toArgb()
+    }
+    val headerHeight = max(brandIconSize, brandTextPaint.fontMetrics.let { it.descent - it.ascent })
+    val headerToArtGap = 18f * scale
+    val artSize = contentWidth.toFloat()
+    val artCorner = 12f * scale
+    val artToTitleGap = 20f * scale
+
+    val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interBold
+        textSize = 22f * scale
+        letterSpacing = -0.015f
+        color = android.graphics.Color.WHITE
+    }
+    val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interRegular
+        textSize = 16.5f * scale
+        color = SHARE_CARD_ARTIST_COLOR.toArgb()
+    }
+    val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interSemiBold
+        textSize = 12.5f * scale
+        color = SHARE_CARD_BRAND_COLOR.toArgb()
+    }
+
+    val titleLayout = StaticLayout.Builder
+        .obtain(payload.title, 0, payload.title.length, titlePaint, contentWidth)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(0f, 1.16f)
+        .setIncludePad(false)
+        .setMaxLines(1)
+        .setEllipsize(TextUtils.TruncateAt.END)
+        .build()
+
+    val artistText = payload.artistName.trim()
+    val artistLayout = if (artistText.isNotEmpty()) {
+        StaticLayout.Builder
+            .obtain(artistText, 0, artistText.length, artistPaint, contentWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.18f)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    } else null
+
+    val metaText = payload.metadataLine?.trim().orEmpty()
+    val metaLayout = if (metaText.isNotEmpty()) {
+        StaticLayout.Builder
+            .obtain(metaText, 0, metaText.length, metaPaint, contentWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.15f)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    } else null
+
+    val titleToArtistGap = if (artistLayout != null) 4f * scale else 0f
+    val artistToMetaGap = if (metaLayout != null) 6f * scale else 0f
+    val cardHeight = cardPadTop + headerHeight + headerToArtGap + artSize + artToTitleGap +
+        titleLayout.height + titleToArtistGap + (artistLayout?.height ?: 0) +
+        artistToMetaGap + (metaLayout?.height ?: 0) + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
+
+    val shadowRect = RectF(cardRect.left, cardRect.top + 10f * scale, cardRect.right, cardRect.bottom + 10f * scale)
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
+
+    val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = SHARE_CARD_FILL_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardFillPaint)
+
+    val borderStroke = 1f * scale
+    val borderRect = RectF(
+        cardRect.left + borderStroke * 0.5f,
+        cardRect.top + borderStroke * 0.5f,
+        cardRect.right - borderStroke * 0.5f,
+        cardRect.bottom - borderStroke * 0.5f
+    )
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = borderStroke
+        color = SHARE_CARD_STROKE_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
+
+    val contentLeft = cardRect.left + cardPadH
+    var cursorY = cardRect.top + cardPadTop
+    val headerCenterY = cursorY + headerHeight * 0.5f
+    val brandIconDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+    if (brandIconDrawable != null) {
+        DrawableCompat.setTint(brandIconDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+        brandIconDrawable.setBounds(
+            contentLeft.roundToInt(),
+            (headerCenterY - brandIconSize * 0.5f).roundToInt(),
+            (contentLeft + brandIconSize).roundToInt(),
+            (headerCenterY + brandIconSize * 0.5f).roundToInt()
+        )
+        brandIconDrawable.draw(canvas)
+    }
+    val fm = brandTextPaint.fontMetrics
+    val brandBaselineY = headerCenterY - (fm.ascent + fm.descent) * 0.5f
+    canvas.drawText("TrebleWave", contentLeft + brandIconSize + brandGap, brandBaselineY, brandTextPaint)
+    cursorY += headerHeight + headerToArtGap
+
+    val artRect = RectF(contentLeft, cursorY, contentLeft + artSize, cursorY + artSize)
+    if (safeArtwork != null && safeArtwork.width > 0 && safeArtwork.height > 0) {
+        val shader = BitmapShader(safeArtwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val srcW = safeArtwork.width.toFloat()
+        val srcH = safeArtwork.height.toFloat()
+        val artScale = max(artSize / srcW, artSize / srcH)
+        val offsetX = artRect.left + (artSize - srcW * artScale) * 0.5f
+        val offsetY = artRect.top + (artSize - srcH * artScale) * 0.5f
+        val shaderMatrix = Matrix().apply {
+            setScale(artScale, artScale)
+            postTranslate(offsetX, offsetY)
+        }
+        shader.setLocalMatrix(shaderMatrix)
+        val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.shader = shader
+        }
+        canvas.drawRoundRect(artRect, artCorner, artCorner, artPaint)
+    } else {
+        val fallbackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(255, 34, 34, 40)
+        }
+        canvas.drawRoundRect(artRect, artCorner, artCorner, fallbackBg)
+        val noteDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+        if (noteDrawable != null) {
+            DrawableCompat.setTint(noteDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+            val pad = (artSize * 0.30f).roundToInt()
+            noteDrawable.setBounds(
+                artRect.left.roundToInt() + pad,
+                artRect.top.roundToInt() + pad,
+                artRect.right.roundToInt() - pad,
+                artRect.bottom.roundToInt() - pad
+            )
+            noteDrawable.draw(canvas)
+        }
+    }
+    cursorY += artSize + artToTitleGap
+
+    canvas.save()
+    canvas.translate(contentLeft, cursorY)
+    titleLayout.draw(canvas)
+    var dy = titleLayout.height.toFloat()
+    if (artistLayout != null) {
+        dy += titleToArtistGap
+        canvas.save()
+        canvas.translate(0f, dy)
+        artistLayout.draw(canvas)
+        canvas.restore()
+        dy += artistLayout.height
+    }
+    if (metaLayout != null) {
+        dy += artistToMetaGap
+        canvas.save()
+        canvas.translate(0f, dy)
+        metaLayout.draw(canvas)
+        canvas.restore()
+    }
+    canvas.restore()
+
+    return outBitmap
+}
+
+/**
+ * Renders the full-resolution `1080 × 1920` px Artist Share Story PNG matching [ArtistShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred artist portrait backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Large centered circular artist portrait with subtle luminous rim
+ * - Centered official transparent Artist Logo PNG (when available) or bold single-line Artist Name
+ * - Subtle centered subtitle (monthly listeners / subscriber count)
+ */
+internal fun renderArtistShareStoryBitmap(
+    context: Context,
+    payload: ArtistSharePayload,
+    portraitBitmap: Bitmap?,
+    logoBitmap: Bitmap?,
+    prebuiltBackdrop: Bitmap? = null
+): Bitmap {
+    val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
+    val scale = outW / STORY_REF_WIDTH_DP // 3.0f
+
+    val safePortrait = ensureSoftwareBitmap(portraitBitmap)
+    val safeLogo = ensureSoftwareBitmap(logoBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safePortrait, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
+
+    val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interSemiBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_semibold) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val interRegular = runCatching { ResourcesCompat.getFont(context, R.font.inter_regular) }.getOrNull()
+        ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+
+    val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
+    val cardPadH = 20f * scale
+    val cardPadTop = 20f * scale
+    val cardPadBottom = 26f * scale
+    val cardRadius = 22f * scale
+    val contentWidth = (cardWidth - cardPadH * 2f).roundToInt().coerceAtLeast(1)
+
+    val brandIconSize = 18f * scale
+    val brandGap = 8f * scale
+    val brandTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interSemiBold
+        textSize = 13.5f * scale
+        letterSpacing = 0.01f
+        color = SHARE_CARD_BRAND_COLOR.toArgb()
+    }
+    val headerHeight = max(brandIconSize, brandTextPaint.fontMetrics.let { it.descent - it.ascent })
+    val headerToPortraitGap = 22f * scale
+    val portraitDiameter = contentWidth * 0.78f
+    val portraitToTitleGap = 22f * scale
+
+    val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interBold
+        textSize = 24f * scale
+        letterSpacing = -0.015f
+        color = android.graphics.Color.WHITE
+    }
+    val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = interRegular
+        textSize = 14.5f * scale
+        color = SHARE_CARD_ARTIST_COLOR.toArgb()
+    }
+
+    val maxLogoW = contentWidth * 0.84f
+    val maxLogoH = 54f * scale
+    var logoDrawW = 0f
+    var logoDrawH = 0f
+    val useLogo = safeLogo != null && safeLogo.width > 0 && safeLogo.height > 0
+    if (useLogo) {
+        val fitScale = min(maxLogoW / safeLogo!!.width.toFloat(), maxLogoH / safeLogo.height.toFloat())
+        logoDrawW = safeLogo.width * fitScale
+        logoDrawH = safeLogo.height * fitScale
+    }
+
+    val nameLayout = if (!useLogo) {
+        StaticLayout.Builder
+            .obtain(payload.name, 0, payload.name.length, namePaint, contentWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.15f)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    } else null
+
+    val titleBlockHeight = if (useLogo) logoDrawH else (nameLayout?.height?.toFloat() ?: 0f)
+    val subText = payload.subtitle?.trim().orEmpty()
+    val subtitleLayout = if (subText.isNotEmpty()) {
+        StaticLayout.Builder
+            .obtain(subText, 0, subText.length, subtitlePaint, contentWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.18f)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    } else null
+
+    val titleToSubGap = if (subtitleLayout != null) 8f * scale else 0f
+    val cardHeight = cardPadTop + headerHeight + headerToPortraitGap + portraitDiameter +
+        portraitToTitleGap + titleBlockHeight + titleToSubGap +
+        (subtitleLayout?.height?.toFloat() ?: 0f) + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
+
+    val shadowRect = RectF(cardRect.left, cardRect.top + 10f * scale, cardRect.right, cardRect.bottom + 10f * scale)
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
+
+    val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = SHARE_CARD_FILL_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardFillPaint)
+
+    val borderStroke = 1f * scale
+    val borderRect = RectF(
+        cardRect.left + borderStroke * 0.5f,
+        cardRect.top + borderStroke * 0.5f,
+        cardRect.right - borderStroke * 0.5f,
+        cardRect.bottom - borderStroke * 0.5f
+    )
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = borderStroke
+        color = SHARE_CARD_STROKE_COLOR.toArgb()
+    }
+    canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
+
+    val contentLeft = cardRect.left + cardPadH
+    val cardCenterX = cardRect.left + cardWidth * 0.5f
+    var cursorY = cardRect.top + cardPadTop
+    val headerCenterY = cursorY + headerHeight * 0.5f
+    val brandIconDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+    if (brandIconDrawable != null) {
+        DrawableCompat.setTint(brandIconDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+        brandIconDrawable.setBounds(
+            contentLeft.roundToInt(),
+            (headerCenterY - brandIconSize * 0.5f).roundToInt(),
+            (contentLeft + brandIconSize).roundToInt(),
+            (headerCenterY + brandIconSize * 0.5f).roundToInt()
+        )
+        brandIconDrawable.draw(canvas)
+    }
+    val fm = brandTextPaint.fontMetrics
+    val brandBaselineY = headerCenterY - (fm.ascent + fm.descent) * 0.5f
+    canvas.drawText("TrebleWave", contentLeft + brandIconSize + brandGap, brandBaselineY, brandTextPaint)
+    cursorY += headerHeight + headerToPortraitGap
+
+    // Circular artist portrait centered horizontally
+    val portraitRadius = portraitDiameter * 0.5f
+    val portraitCenterY = cursorY + portraitRadius
+    val portraitLeft = cardCenterX - portraitRadius
+    val portraitTop = cursorY
+    if (safePortrait != null && safePortrait.width > 0 && safePortrait.height > 0) {
+        val shader = BitmapShader(safePortrait, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val srcW = safePortrait.width.toFloat()
+        val srcH = safePortrait.height.toFloat()
+        val artScale = max(portraitDiameter / srcW, portraitDiameter / srcH)
+        val offsetX = portraitLeft + (portraitDiameter - srcW * artScale) * 0.5f
+        val offsetY = portraitTop + (portraitDiameter - srcH * artScale) * 0.5f
+        val shaderMatrix = Matrix().apply {
+            setScale(artScale, artScale)
+            postTranslate(offsetX, offsetY)
+        }
+        shader.setLocalMatrix(shaderMatrix)
+        val portraitPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.shader = shader
+        }
+        canvas.drawCircle(cardCenterX, portraitCenterY, portraitRadius, portraitPaint)
+    } else {
+        val fallbackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(255, 34, 34, 40)
+        }
+        canvas.drawCircle(cardCenterX, portraitCenterY, portraitRadius, fallbackBg)
+        val noteDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note)?.mutate()
+        if (noteDrawable != null) {
+            DrawableCompat.setTint(noteDrawable, SHARE_CARD_BRAND_COLOR.toArgb())
+            val iconR = (portraitRadius * 0.42f).roundToInt()
+            noteDrawable.setBounds(
+                cardCenterX.roundToInt() - iconR,
+                portraitCenterY.roundToInt() - iconR,
+                cardCenterX.roundToInt() + iconR,
+                portraitCenterY.roundToInt() + iconR
+            )
+            noteDrawable.draw(canvas)
+        }
+    }
+    val portraitRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * scale
+        color = Color.White.copy(alpha = 0.16f).toArgb()
+    }
+    canvas.drawCircle(cardCenterX, portraitCenterY, portraitRadius - 0.5f * scale, portraitRimPaint)
+    cursorY += portraitDiameter + portraitToTitleGap
+
+    // Official Artist Logo (if present) or bold centered Artist Name
+    if (useLogo && safeLogo != null) {
+        val logoLeft = cardCenterX - logoDrawW * 0.5f
+        val logoDest = RectF(logoLeft, cursorY, logoLeft + logoDrawW, cursorY + logoDrawH)
+        val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(safeLogo, null, logoDest, logoPaint)
+    } else if (nameLayout != null) {
+        canvas.save()
+        canvas.translate(contentLeft, cursorY)
+        nameLayout.draw(canvas)
+        canvas.restore()
+    }
+    cursorY += titleBlockHeight
+
+    if (subtitleLayout != null) {
+        cursorY += titleToSubGap
+        canvas.save()
+        canvas.translate(contentLeft, cursorY)
+        subtitleLayout.draw(canvas)
+        canvas.restore()
+    }
 
     return outBitmap
 }

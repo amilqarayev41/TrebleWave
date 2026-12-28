@@ -277,6 +277,17 @@ enum class LyricsProvider(
     }
 }
 
+enum class AvatarSource {
+    USE_GOOGLE,
+    USE_CUSTOM;
+
+    companion object {
+        fun fromNameOrDefault(raw: String?, fallback: AvatarSource = USE_GOOGLE): AvatarSource {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
+        }
+    }
+}
+
 enum class PlayNextOrder(
     val label: String,
     val subtitle: String
@@ -331,6 +342,8 @@ data class UserSettings(
     val tallCoverArtEnabled: Boolean = false,
     val artistLogosEnabled: Boolean = true,
     val loopingArtistVideoEnabled: Boolean = true,
+    val beatReactiveGlowEnabled: Boolean = false,
+    val sleepTimerSmoothFade: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
     val eqMode: EqMode = EqMode.GRAPHIC,
@@ -504,6 +517,72 @@ class AppPreferences(context: Context) {
             .putString("$KEY_PLAYLIST_SORT_ORDER_PREFIX$playlistId", sortOrderName)
             .putBoolean("$KEY_PLAYLIST_SORT_ASC_PREFIX$playlistId", isAscending)
             .apply()
+    }
+
+    // --- Per-Account Custom Profile Avatar Source ---
+    private val _avatarVersion = MutableStateFlow(0)
+    val avatarVersion: StateFlow<Int> = _avatarVersion.asStateFlow()
+
+    fun getAccountAvatarSource(accountKey: String): AvatarSource {
+        val clean = sanitizeAccountKey(accountKey)
+        if (clean.isEmpty()) return AvatarSource.USE_GOOGLE
+        return AvatarSource.fromNameOrDefault(
+            prefs.getString("$KEY_AVATAR_SOURCE_PREFIX$clean", null),
+            AvatarSource.USE_GOOGLE
+        )
+    }
+
+    fun setAccountAvatarSource(accountKey: String, source: AvatarSource) {
+        val clean = sanitizeAccountKey(accountKey)
+        if (clean.isEmpty()) return
+        prefs.edit().putString("$KEY_AVATAR_SOURCE_PREFIX$clean", source.name).apply()
+        _avatarVersion.value += 1
+    }
+
+    fun notifyAvatarChanged() {
+        _avatarVersion.value += 1
+    }
+
+    private fun sanitizeAccountKey(raw: String): String {
+        return raw.trim().lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9._-]+"), "_")
+            .take(80)
+    }
+
+    // --- Per-Track Synced Lyrics Offset (-5000ms .. +5000ms) ---
+    private val _trackLyricsOffsets = MutableStateFlow(loadAllTrackLyricsOffsets())
+    val trackLyricsOffsets: StateFlow<Map<String, Long>> = _trackLyricsOffsets.asStateFlow()
+
+    private fun loadAllTrackLyricsOffsets(): Map<String, Long> {
+        val out = linkedMapOf<String, Long>()
+        for ((k, v) in prefs.all) {
+            if (k.startsWith(KEY_TRACK_LYRICS_OFFSET_PREFIX)) {
+                val id = k.removePrefix(KEY_TRACK_LYRICS_OFFSET_PREFIX)
+                val ms = (v as? Long) ?: (v as? Int)?.toLong() ?: continue
+                if (id.isNotBlank() && ms != 0L) {
+                    out[id] = ms.coerceIn(-MAX_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+                }
+            }
+        }
+        return out
+    }
+
+    fun getTrackLyricsOffsetMs(videoId: String): Long {
+        if (videoId.isBlank()) return 0L
+        return _trackLyricsOffsets.value[videoId] ?: 0L
+    }
+
+    fun setTrackLyricsOffsetMs(videoId: String, offsetMs: Long) {
+        val id = videoId.trim()
+        if (id.isEmpty()) return
+        val clamped = offsetMs.coerceIn(-MAX_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+        if (clamped == 0L) {
+            prefs.edit().remove("$KEY_TRACK_LYRICS_OFFSET_PREFIX$id").apply()
+            _trackLyricsOffsets.value = _trackLyricsOffsets.value - id
+        } else {
+            prefs.edit().putLong("$KEY_TRACK_LYRICS_OFFSET_PREFIX$id", clamped).apply()
+            _trackLyricsOffsets.value = _trackLyricsOffsets.value + (id to clamped)
+        }
     }
 
     private fun encodeTrackToJsonObject(track: Track): JsonObject = buildJsonObject {
@@ -844,6 +923,8 @@ class AppPreferences(context: Context) {
             tallCoverArtEnabled = prefs.getBoolean(KEY_TALL_COVER_ART_ENABLED, false),
             artistLogosEnabled = prefs.getBoolean(KEY_ARTIST_LOGOS_ENABLED, true),
             loopingArtistVideoEnabled = prefs.getBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, true),
+            beatReactiveGlowEnabled = prefs.getBoolean(KEY_BEAT_REACTIVE_GLOW_ENABLED, false),
+            sleepTimerSmoothFade = prefs.getBoolean(KEY_SLEEP_TIMER_SMOOTH_FADE, true),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqMode = EqMode.fromNameOrDefault(prefs.getString(KEY_EQ_MODE, null), EqMode.GRAPHIC),
@@ -931,6 +1012,8 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_TALL_COVER_ART_ENABLED, enforced.tallCoverArtEnabled)
             .putBoolean(KEY_ARTIST_LOGOS_ENABLED, enforced.artistLogosEnabled)
             .putBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, enforced.loopingArtistVideoEnabled)
+            .putBoolean(KEY_BEAT_REACTIVE_GLOW_ENABLED, enforced.beatReactiveGlowEnabled)
+            .putBoolean(KEY_SLEEP_TIMER_SMOOTH_FADE, enforced.sleepTimerSmoothFade)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
             .putString(KEY_EQ_MODE, enforced.eqMode.name)
@@ -1065,6 +1148,10 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(artistLogosEnabled = enabled) }
     fun setLoopingArtistVideoEnabled(enabled: Boolean) =
         updateSettings { it.copy(loopingArtistVideoEnabled = enabled) }
+    fun setBeatReactiveGlowEnabled(enabled: Boolean) =
+        updateSettings { it.copy(beatReactiveGlowEnabled = enabled) }
+    fun setSleepTimerSmoothFade(enabled: Boolean) =
+        updateSettings { it.copy(sleepTimerSmoothFade = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setHideShortLocalAudio(enabled: Boolean) =
@@ -1290,6 +1377,8 @@ class AppPreferences(context: Context) {
                 put("tallCoverArtEnabled", s.tallCoverArtEnabled)
                 put("artistLogosEnabled", s.artistLogosEnabled)
                 put("loopingArtistVideoEnabled", s.loopingArtistVideoEnabled)
+                put("beatReactiveGlowEnabled", s.beatReactiveGlowEnabled)
+                put("sleepTimerSmoothFade", s.sleepTimerSmoothFade)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
                 put("eqMode", s.eqMode.name)
@@ -1448,6 +1537,10 @@ class AppPreferences(context: Context) {
                 ?: current.artistLogosEnabled,
             loopingArtistVideoEnabled = settingsObj["loopingArtistVideoEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.loopingArtistVideoEnabled,
+            beatReactiveGlowEnabled = settingsObj["beatReactiveGlowEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.beatReactiveGlowEnabled,
+            sleepTimerSmoothFade = settingsObj["sleepTimerSmoothFade"]?.jsonPrimitive?.booleanOrNull
+                ?: current.sleepTimerSmoothFade,
             appLanguage = AppLanguage.fromCodeOrDefault(
                 settingsObj["appLanguage"]?.jsonPrimitive?.contentOrNull ?: current.appLanguage.code
             ),
@@ -1527,6 +1620,8 @@ class AppPreferences(context: Context) {
         private const val KEY_TALL_COVER_ART_ENABLED = "tall_cover_art_enabled"
         private const val KEY_ARTIST_LOGOS_ENABLED = "artist_logos_enabled"
         private const val KEY_LOOPING_ARTIST_VIDEO_ENABLED = "looping_artist_video_enabled"
+        private const val KEY_BEAT_REACTIVE_GLOW_ENABLED = "beat_reactive_glow_enabled"
+        private const val KEY_SLEEP_TIMER_SMOOTH_FADE = "sleep_timer_smooth_fade"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_MODE = "eq_mode"
@@ -1550,7 +1645,10 @@ class AppPreferences(context: Context) {
         private const val KEY_LIBRARY_SORT_ASC_PREFIX = "library_sort_asc_"
         private const val KEY_PLAYLIST_SORT_ORDER_PREFIX = "playlist_sort_order_"
         private const val KEY_PLAYLIST_SORT_ASC_PREFIX = "playlist_sort_asc_"
+        private const val KEY_AVATAR_SOURCE_PREFIX = "account_avatar_source_"
+        private const val KEY_TRACK_LYRICS_OFFSET_PREFIX = "track_lyrics_offset_"
         private const val KEY_LAST_PLAYBACK_SESSION = "last_playback_session_json"
+        const val MAX_LYRICS_OFFSET_MS = 5_000L
         private const val MAX_PERSISTED_QUEUE_SIZE = 250
         private const val MAX_SYNC_LOGS = 25
     }

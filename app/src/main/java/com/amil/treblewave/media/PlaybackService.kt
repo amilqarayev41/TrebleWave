@@ -88,6 +88,13 @@ class PlaybackService : MediaSessionService() {
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var gapPauseJob: Job? = null
     private var streamRecoveryJob: Job? = null
+    private var abLoopMonitorJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var loopStartMs: Long? = null
+    private var loopEndMs: Long? = null
+    private var sleepTimerEndOfTrack: Boolean = false
+    private var sleepTimerSmoothFade: Boolean = true
+    private var isSleepTimerFading: Boolean = false
     private var audioManager: AudioManager? = null
     private var bluetoothDeviceCallback: AudioDeviceCallback? = null
 
@@ -155,8 +162,24 @@ class PlaybackService : MediaSessionService() {
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
 
         // Apply initial audio preferences immediately (both primary & crossfade DSP processors)
+        sleepTimerSmoothFade = initialSettings.sleepTimerSmoothFade
+        playerConnection.updateSleepTimerState(
+            remainingMs = null,
+            endOfTrack = false,
+            smoothFade = sleepTimerSmoothFade
+        )
         applyAudioProcessorSettings(initialSettings)
         player.skipSilenceEnabled = initialSettings.skipSilence
+
+        // Forward real-time zero-permission bass intensity to Now Playing ambient glow (0f when paused/disabled)
+        serviceScope.launch {
+            tenBandEqualizerProcessor.beatIntensity.collect { energy ->
+                val active = ::player.isInitialized &&
+                    player.isPlaying &&
+                    appPreferences.settings.value.beatReactiveGlowEnabled
+                playerConnection.updateBeatIntensity(if (active) energy else 0f)
+            }
+        }
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             onAudioSessionReady(player.audioSessionId, initialSettings)
         }
@@ -177,6 +200,16 @@ class PlaybackService : MediaSessionService() {
                     playerConnection.setStreamRecovering(false)
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     cancelActiveCrossfade()
+                    if (playbackState == Player.STATE_ENDED) {
+                        val lStart = loopStartMs
+                        val lEnd = loopEndMs
+                        if (lStart != null && lEnd != null) {
+                            player.seekTo(lStart)
+                            player.playWhenReady = true
+                        } else if (sleepTimerEndOfTrack) {
+                            finishSleepTimerAndPause(seekToStart = false)
+                        }
+                    }
                 }
                 pushWidgetUpdate()
             }
@@ -185,9 +218,18 @@ class PlaybackService : MediaSessionService() {
                 if (isPlaying) {
                     recoveryAttemptCount = 0
                     playerConnection.setStreamRecovering(false)
+                    // Guarantee volume is never stuck muted when resuming after a sleep fade
+                    if (!isSleepTimerFading && !isCrossfadeBlending && player.volume != 1f) {
+                        player.volume = 1f
+                    }
                     ensureCrossfadeMonitorRunning()
-                } else if (!suppressCrossfadeAbortForHandoff) {
-                    cancelActiveCrossfade()
+                    ensureAbLoopMonitorRunning()
+                } else {
+                    tenBandEqualizerProcessor.resetBeatEnergy()
+                    playerConnection.updateBeatIntensity(0f)
+                    if (!suppressCrossfadeAbortForHandoff) {
+                        cancelActiveCrossfade()
+                    }
                 }
                 pushWidgetUpdate()
             }
@@ -215,8 +257,16 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 streamRecoveryJob?.cancel()
+                clearAbLoopInternal()
+                if (sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    finishSleepTimerAndPause(seekToStart = true)
+                    return
+                }
                 if (!suppressCrossfadeAbortForHandoff) {
                     cancelActiveCrossfade()
+                }
+                if (!isSleepTimerFading && !isCrossfadeBlending && player.volume != 1f) {
+                    player.volume = 1f
                 }
                 recoveryVideoId = mediaItem?.mediaId
                 recoveryAttemptCount = 0
@@ -249,10 +299,15 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        // Observe live audio engine settings changes (Graphic/Parametric EQ, Mono Audio, Crossfade)
+        // Observe live audio engine settings changes (Graphic/Parametric EQ, Mono Audio, Crossfade, Beat Glow)
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
+                sleepTimerSmoothFade = settings.sleepTimerSmoothFade
                 applyAudioProcessorSettings(settings)
+                if (!settings.beatReactiveGlowEnabled) {
+                    tenBandEqualizerProcessor.resetBeatEnergy()
+                    playerConnection.updateBeatIntensity(0f)
+                }
                 if (settings.crossfadeSeconds <= 0) {
                     cancelActiveCrossfade()
                     crossfadeMonitorJob?.cancel()
@@ -376,6 +431,12 @@ class PlaybackService : MediaSessionService() {
                         .add(COMMAND_TOGGLE_SHUFFLE)
                         .add(COMMAND_CYCLE_REPEAT)
                         .add(COMMAND_SET_PREFERRED_AUDIO_DEVICE)
+                        .add(COMMAND_AB_LOOP_STEP)
+                        .add(COMMAND_AB_LOOP_CLEAR)
+                        .add(COMMAND_SLEEP_TIMER_SET_MS)
+                        .add(COMMAND_SLEEP_TIMER_END_OF_TRACK)
+                        .add(COMMAND_SLEEP_TIMER_SET_FADE)
+                        .add(COMMAND_SLEEP_TIMER_CANCEL)
                         .build()
                     val state = playerConnection.uiState.value
                     val currentButtons = buildNotificationCustomButtons(
@@ -423,6 +484,53 @@ class PlaybackService : MediaSessionService() {
                         ACTION_SET_PREFERRED_AUDIO_DEVICE -> {
                             val deviceId = args.getInt(EXTRA_AUDIO_DEVICE_ID, -1)
                             applyPreferredAudioDevice(deviceId)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_AB_LOOP_STEP -> {
+                            handleAbLoopStep()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_AB_LOOP_CLEAR -> {
+                            clearAbLoopInternal()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SLEEP_TIMER_SET_MS -> {
+                            val durMs = args.getLong(EXTRA_SLEEP_DURATION_MS, 0L)
+                            val fade = args.getBoolean(EXTRA_SLEEP_SMOOTH_FADE, appPreferences.settings.value.sleepTimerSmoothFade)
+                            if (durMs > 0L) {
+                                startTimedSleepTimer(durMs, fade)
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SLEEP_TIMER_END_OF_TRACK -> {
+                            val fade = args.getBoolean(EXTRA_SLEEP_SMOOTH_FADE, appPreferences.settings.value.sleepTimerSmoothFade)
+                            startEndOfTrackSleepTimer(fade)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SLEEP_TIMER_SET_FADE -> {
+                            val fade = args.getBoolean(EXTRA_SLEEP_SMOOTH_FADE, true)
+                            sleepTimerSmoothFade = fade
+                            if (!fade && isSleepTimerFading) {
+                                isSleepTimerFading = false
+                                if (::player.isInitialized && !isCrossfadeBlending) {
+                                    player.volume = 1f
+                                }
+                            }
+                            playerConnection.updateSleepTimerState(
+                                remainingMs = playerConnection.uiState.value.sleepTimerRemainingMs,
+                                endOfTrack = sleepTimerEndOfTrack,
+                                smoothFade = sleepTimerSmoothFade
+                            )
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+
+                        ACTION_SLEEP_TIMER_CANCEL -> {
+                            cancelSleepTimerInternal()
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -1028,7 +1136,8 @@ class PlaybackService : MediaSessionService() {
             mode = settings.eqMode,
             parametricBands = settings.parametricBands,
             autoPreamp = settings.eqAutoPreamp,
-            monoAudio = settings.monoAudio
+            monoAudio = settings.monoAudio,
+            beatAnalysisEnabled = settings.beatReactiveGlowEnabled
         )
         crossfadeEqualizerProcessor.updateSettings(
             enabled = settings.eqEnabled,
@@ -1037,7 +1146,220 @@ class PlaybackService : MediaSessionService() {
             mode = settings.eqMode,
             parametricBands = settings.parametricBands,
             autoPreamp = settings.eqAutoPreamp,
-            monoAudio = settings.monoAudio
+            monoAudio = settings.monoAudio,
+            beatAnalysisEnabled = false
+        )
+    }
+
+    // --- Background-Safe A–B Loop (Section Repeat) ---
+
+    private fun handleAbLoopStep() {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return
+        val curPos = player.currentPosition.coerceAtLeast(0L)
+        val rawDur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+            ?: playerConnection.uiState.value.durationMs.takeIf { it > 0L }
+            ?: 0L
+
+        val startA = loopStartMs
+        val endB = loopEndMs
+        when {
+            // Step 1: Set A
+            startA == null -> {
+                loopStartMs = curPos
+                loopEndMs = null
+                playerConnection.updateAbLoopState(loopStartMs, null)
+            }
+            // Step 2: Set B (enforce minimum 1.5s span)
+            endB == null -> {
+                val (finalA, finalB) = when {
+                    curPos >= startA + MIN_AB_LOOP_SPAN_MS -> startA to curPos
+                    curPos <= startA - MIN_AB_LOOP_SPAN_MS -> curPos to startA
+                    else -> {
+                        val clampedB = if (rawDur > 0L) {
+                            (startA + MIN_AB_LOOP_SPAN_MS).coerceAtMost(rawDur)
+                        } else {
+                            startA + MIN_AB_LOOP_SPAN_MS
+                        }
+                        if (clampedB - startA >= MIN_AB_LOOP_SPAN_MS) {
+                            startA to clampedB
+                        } else {
+                            val shiftedA = (clampedB - MIN_AB_LOOP_SPAN_MS).coerceAtLeast(0L)
+                            shiftedA to clampedB
+                        }
+                    }
+                }
+                if (finalB - finalA < MIN_AB_LOOP_SPAN_MS) {
+                    clearAbLoopInternal()
+                    return
+                }
+                loopStartMs = finalA
+                loopEndMs = finalB
+                playerConnection.updateAbLoopState(finalA, finalB)
+                cancelActiveCrossfade()
+                if (player.currentPosition >= finalB || player.currentPosition < finalA) {
+                    player.seekTo(finalA)
+                }
+                ensureAbLoopMonitorRunning()
+            }
+            // Step 3: Clear A–B
+            else -> {
+                clearAbLoopInternal()
+            }
+        }
+    }
+
+    private fun clearAbLoopInternal() {
+        abLoopMonitorJob?.cancel()
+        abLoopMonitorJob = null
+        if (loopStartMs != null || loopEndMs != null) {
+            loopStartMs = null
+            loopEndMs = null
+            playerConnection.updateAbLoopState(null, null)
+        }
+    }
+
+    private fun ensureAbLoopMonitorRunning() {
+        if (loopStartMs == null || loopEndMs == null) return
+        if (abLoopMonitorJob?.isActive == true) return
+        abLoopMonitorJob = serviceScope.launch {
+            while (isActive) {
+                val a = loopStartMs
+                val b = loopEndMs
+                if (a == null || b == null || !::player.isInitialized || player.mediaItemCount == 0) {
+                    break
+                }
+                if (player.isPlaying) {
+                    val pos = player.currentPosition
+                    if (pos >= b - 45L) {
+                        player.seekTo(a)
+                    }
+                }
+                delay(55L)
+            }
+        }
+    }
+
+    // --- Background-Safe Smart Sleep Timer & Smooth Volume Fade ---
+
+    private fun startTimedSleepTimer(durationMs: Long, smoothFade: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerEndOfTrack = false
+        sleepTimerSmoothFade = smoothFade
+        isSleepTimerFading = false
+        if (::player.isInitialized && !isCrossfadeBlending && player.volume != 1f) {
+            player.volume = 1f
+        }
+        val targetEpochMs = System.currentTimeMillis() + durationMs
+        val effectiveFadeWindowMs = minOf(SLEEP_FADE_DURATION_MS, durationMs).coerceAtLeast(1_000L)
+        playerConnection.updateSleepTimerState(
+            remainingMs = durationMs,
+            endOfTrack = false,
+            smoothFade = smoothFade
+        )
+        sleepTimerJob = serviceScope.launch {
+            while (isActive) {
+                val remaining = (targetEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                playerConnection.updateSleepTimerState(
+                    remainingMs = remaining,
+                    endOfTrack = false,
+                    smoothFade = sleepTimerSmoothFade
+                )
+                if (remaining <= 0L) {
+                    finishSleepTimerAndPause(seekToStart = false)
+                    break
+                }
+                if (sleepTimerSmoothFade && remaining <= effectiveFadeWindowMs && ::player.isInitialized && player.isPlaying) {
+                    if (isCrossfadeBlending) cancelActiveCrossfade()
+                    isSleepTimerFading = true
+                    val frac = (remaining.toFloat() / effectiveFadeWindowMs.toFloat()).coerceIn(0f, 1f)
+                    // Smooth quadratic perceptual fade down to near silence before pausing
+                    player.volume = (frac * frac).coerceIn(0.01f, 1f)
+                    delay(100L)
+                } else {
+                    if (isSleepTimerFading) {
+                        isSleepTimerFading = false
+                        if (::player.isInitialized && !isCrossfadeBlending) player.volume = 1f
+                    }
+                    delay(500L)
+                }
+            }
+        }
+    }
+
+    private fun startEndOfTrackSleepTimer(smoothFade: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerEndOfTrack = true
+        sleepTimerSmoothFade = smoothFade
+        isSleepTimerFading = false
+        cancelActiveCrossfade()
+        if (::player.isInitialized && player.volume != 1f) {
+            player.volume = 1f
+        }
+        playerConnection.updateSleepTimerState(
+            remainingMs = null,
+            endOfTrack = true,
+            smoothFade = smoothFade
+        )
+        sleepTimerJob = serviceScope.launch {
+            while (isActive && sleepTimerEndOfTrack) {
+                if (::player.isInitialized && player.isPlaying) {
+                    val dur = player.duration
+                    if (dur > 2_000L && dur != C.TIME_UNSET) {
+                        val remaining = (dur - player.currentPosition).coerceAtLeast(0L)
+                        val fadeWindow = minOf(SLEEP_FADE_DURATION_MS, (dur * 45L) / 100L).coerceAtLeast(1_500L)
+                        if (remaining <= 220L) {
+                            finishSleepTimerAndPause(seekToStart = false)
+                            break
+                        }
+                        if (sleepTimerSmoothFade && remaining <= fadeWindow) {
+                            isSleepTimerFading = true
+                            val frac = (remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0f, 1f)
+                            player.volume = (frac * frac).coerceIn(0.01f, 1f)
+                            delay(100L)
+                            continue
+                        } else if (isSleepTimerFading) {
+                            isSleepTimerFading = false
+                            player.volume = 1f
+                        }
+                    }
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun finishSleepTimerAndPause(seekToStart: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerEndOfTrack = false
+        isSleepTimerFading = false
+        if (::player.isInitialized) {
+            player.pause()
+            if (seekToStart) {
+                player.seekTo(0L)
+            }
+            // Immediately restore full volume right after pausing so future tracks never play silently
+            player.volume = 1f
+        }
+        playerConnection.updateSleepTimerState(
+            remainingMs = null,
+            endOfTrack = false,
+            smoothFade = sleepTimerSmoothFade
+        )
+    }
+
+    private fun cancelSleepTimerInternal() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerEndOfTrack = false
+        isSleepTimerFading = false
+        if (::player.isInitialized && !isCrossfadeBlending && player.volume != 1f) {
+            player.volume = 1f
+        }
+        playerConnection.updateSleepTimerState(
+            remainingMs = null,
+            endOfTrack = false,
+            smoothFade = sleepTimerSmoothFade
         )
     }
 
@@ -1079,7 +1401,7 @@ class PlaybackService : MediaSessionService() {
         isCrossfadeBlending = false
         crossfadePreparedIndex = C.INDEX_UNSET
         crossfadePreparedMediaId = null
-        if (::player.isInitialized && player.volume != 1f) {
+        if (::player.isInitialized && !isSleepTimerFading && player.volume != 1f) {
             player.volume = 1f
         }
         crossfadePlayer?.let { xf ->
@@ -1105,7 +1427,10 @@ class PlaybackService : MediaSessionService() {
                 if (!::player.isInitialized ||
                     !player.isPlaying ||
                     player.playbackState != Player.STATE_READY ||
-                    player.repeatMode == Player.REPEAT_MODE_ONE
+                    player.repeatMode == Player.REPEAT_MODE_ONE ||
+                    sleepTimerEndOfTrack ||
+                    isSleepTimerFading ||
+                    (loopStartMs != null && loopEndMs != null)
                 ) {
                     if (isCrossfadeBlending) cancelActiveCrossfade()
                     delay(250L)
@@ -1262,8 +1587,12 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         gapPauseJob?.cancel()
         streamRecoveryJob?.cancel()
+        abLoopMonitorJob?.cancel()
+        sleepTimerJob?.cancel()
         crossfadeMonitorJob?.cancel()
         cancelActiveCrossfade()
+        tenBandEqualizerProcessor.resetBeatEnergy()
+        playerConnection.updateBeatIntensity(0f)
         runCatching { crossfadePlayer?.release() }
         crossfadePlayer = null
         bluetoothDeviceCallback?.let { cb ->
@@ -1313,15 +1642,33 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_SET_PREFERRED_AUDIO_DEVICE = "com.amil.treblewave.action.SET_PREFERRED_AUDIO_DEVICE"
         const val EXTRA_AUDIO_DEVICE_ID = "extra_audio_device_id"
 
+        const val ACTION_AB_LOOP_STEP = "com.amil.treblewave.action.AB_LOOP_STEP"
+        const val ACTION_AB_LOOP_CLEAR = "com.amil.treblewave.action.AB_LOOP_CLEAR"
+
+        const val ACTION_SLEEP_TIMER_SET_MS = "com.amil.treblewave.action.SLEEP_TIMER_SET_MS"
+        const val ACTION_SLEEP_TIMER_END_OF_TRACK = "com.amil.treblewave.action.SLEEP_TIMER_END_OF_TRACK"
+        const val ACTION_SLEEP_TIMER_SET_FADE = "com.amil.treblewave.action.SLEEP_TIMER_SET_FADE"
+        const val ACTION_SLEEP_TIMER_CANCEL = "com.amil.treblewave.action.SLEEP_TIMER_CANCEL"
+        const val EXTRA_SLEEP_DURATION_MS = "extra_sleep_duration_ms"
+        const val EXTRA_SLEEP_SMOOTH_FADE = "extra_sleep_smooth_fade"
+
         const val ACTION_WIDGET_PLAY_PAUSE = "com.amil.treblewave.action.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.amil.treblewave.action.WIDGET_NEXT"
         const val ACTION_WIDGET_PREVIOUS = "com.amil.treblewave.action.WIDGET_PREVIOUS"
 
         private const val MAX_STREAM_RECOVERY_ATTEMPTS = 4
+        private const val MIN_AB_LOOP_SPAN_MS = 1_500L
+        private const val SLEEP_FADE_DURATION_MS = 25_000L
 
         private val COMMAND_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         private val COMMAND_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
         private val COMMAND_SET_PREFERRED_AUDIO_DEVICE = SessionCommand(ACTION_SET_PREFERRED_AUDIO_DEVICE, Bundle.EMPTY)
+        private val COMMAND_AB_LOOP_STEP = SessionCommand(ACTION_AB_LOOP_STEP, Bundle.EMPTY)
+        private val COMMAND_AB_LOOP_CLEAR = SessionCommand(ACTION_AB_LOOP_CLEAR, Bundle.EMPTY)
+        private val COMMAND_SLEEP_TIMER_SET_MS = SessionCommand(ACTION_SLEEP_TIMER_SET_MS, Bundle.EMPTY)
+        private val COMMAND_SLEEP_TIMER_END_OF_TRACK = SessionCommand(ACTION_SLEEP_TIMER_END_OF_TRACK, Bundle.EMPTY)
+        private val COMMAND_SLEEP_TIMER_SET_FADE = SessionCommand(ACTION_SLEEP_TIMER_SET_FADE, Bundle.EMPTY)
+        private val COMMAND_SLEEP_TIMER_CANCEL = SessionCommand(ACTION_SLEEP_TIMER_CANCEL, Bundle.EMPTY)
     }
 }

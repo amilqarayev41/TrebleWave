@@ -1061,8 +1061,11 @@ private fun LibraryMainContent(
                     entries.sortedByDescending { lastListenedKey(it) }
                 }
             }
-            LibrarySortOrder.NAME_ASC -> entries.sortedBy { it.sortTitle.lowercase() }
-            LibrarySortOrder.NAME_DESC -> entries.sortedByDescending { it.sortTitle.lowercase() }
+            LibrarySortOrder.NAME -> if (ascending) {
+                entries.sortedBy { it.sortTitle.lowercase() }
+            } else {
+                entries.sortedByDescending { it.sortTitle.lowercase() }
+            }
             LibrarySortOrder.MOST_TRACKS -> {
                 fun countKey(entry: LibraryEntry): Int = when (entry) {
                     is LibraryEntry.PlaylistEntry -> entry.trackCountForSort
@@ -1188,8 +1191,7 @@ private fun LibraryMainContent(
         when (option) {
             LibrarySortOrder.RECENTLY_ADDED -> strings.sortRecentlyAdded
             LibrarySortOrder.LAST_LISTENED -> strings.sortLastListened
-            LibrarySortOrder.NAME_ASC -> strings.sortNameAsc
-            LibrarySortOrder.NAME_DESC -> strings.sortNameDesc
+            LibrarySortOrder.NAME -> strings.sortName
             LibrarySortOrder.MOST_TRACKS -> if (isTrackOnly) strings.sortArtistAsc else strings.sortMostSongs
         }
     }

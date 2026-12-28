@@ -75,7 +75,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,8 +88,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -142,6 +149,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,6 +159,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
+import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.repository.TrackDownloadProgress
@@ -163,12 +172,15 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
+import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -488,6 +500,8 @@ internal fun PillSeekBar(
     onDragFinished: () -> Unit,
     onTapSeekMs: (Long) -> Unit,
     enabled: Boolean = true,
+    loopStartMs: Long? = null,
+    loopEndMs: Long? = null,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -588,6 +602,17 @@ internal fun PillSeekBar(
             0.dp
         }
 
+        val loopStartFrac = if (loopStartMs != null && durationMs > 0L) {
+            (loopStartMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        val loopEndFrac = if (loopEndMs != null && durationMs > 0L) {
+            (loopEndMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+
         // Inactive full-pill track
         Box(
             modifier = Modifier
@@ -596,6 +621,27 @@ internal fun PillSeekBar(
                 .clip(RoundedCornerShape(50))
                 .background(palette.seekTrackInactive)
         ) {
+            // Highlighted A-B loop segment inside track
+            if (loopStartFrac != null && loopEndFrac != null && loopEndFrac > loopStartFrac) {
+                val segStartDp = trackMaxWidth * loopStartFrac
+                val segWidthDp = (trackMaxWidth * (loopEndFrac - loopStartFrac)).coerceAtLeast(3.dp)
+                Box(
+                    modifier = Modifier
+                        .offset(x = segStartDp)
+                        .width(segWidthDp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = 0.52f),
+                                    Color.White.copy(alpha = 0.34f)
+                                )
+                            )
+                        )
+                )
+            }
+
             // Active full-pill progress fill
             if (filledWidth > 0.dp) {
                 Box(
@@ -604,6 +650,56 @@ internal fun PillSeekBar(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(50))
                         .background(palette.seekTrackActive)
+                )
+            }
+        }
+
+        // Glowing A and B vertical tick markers directly over the seek bar
+        if (loopStartFrac != null) {
+            val tickX = (trackMaxWidth * loopStartFrac - 3.dp).coerceIn(0.dp, (trackMaxWidth - 6.dp).coerceAtLeast(0.dp))
+            Box(
+                modifier = Modifier
+                    .offset(x = tickX)
+                    .width(6.dp)
+                    .height(barHeight + 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .height(barHeight + 5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                )
+            }
+        }
+        if (loopEndFrac != null) {
+            val tickX = (trackMaxWidth * loopEndFrac - 3.dp).coerceIn(0.dp, (trackMaxWidth - 6.dp).coerceAtLeast(0.dp))
+            Box(
+                modifier = Modifier
+                    .offset(x = tickX)
+                    .width(6.dp)
+                    .height(barHeight + 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .height(barHeight + 5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
                 )
             }
         }
@@ -2112,15 +2208,30 @@ internal fun LyricsPanel(
     isSelectionMode: Boolean = false,
     selectedLineIndices: Set<Int> = emptySet(),
     onEnterSelectionMode: () -> Unit = {},
-    onToggleSelectLine: (Int) -> Unit = {}
+    onToggleSelectLine: (Int) -> Unit = {},
+    lyricsOffsetMs: Long = 0L,
+    onLyricsOffsetChange: (Long) -> Unit = {}
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val reducedMotion = LocalReducedMotion.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     var chromeInteractionNonce by remember(trackKey) { mutableStateOf(0) }
     var isProviderBarDimmed by remember(trackKey) { mutableStateOf(false) }
+    var showLyricsOffsetSheet by remember(trackKey) { mutableStateOf(false) }
+    var offsetChangeNonce by remember(trackKey) { mutableLongStateOf(0L) }
     val latestOnScrollDirectionChange by rememberUpdatedState(onScrollDirectionChange)
     val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
+
+    LaunchedEffect(lyricsOffsetMs) {
+        offsetChangeNonce++
+    }
+    LaunchedEffect(isSelectionMode) {
+        if (isSelectionMode) {
+            showLyricsOffsetSheet = false
+        }
+    }
+
+    val effectiveLyricsPositionMs = (currentPositionMs - lyricsOffsetMs).coerceAtLeast(0L)
 
     val plainLines = remember(trackKey, lyrics?.plainLyrics) {
         lyrics?.plainLyrics
@@ -2310,18 +2421,20 @@ internal fun LyricsPanel(
                     trackKey = trackKey,
                     syncedLines = lyrics.syncedLines,
                     sourceLabel = lyrics.source,
-                    currentPositionMs = currentPositionMs,
+                    currentPositionMs = effectiveLyricsPositionMs,
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
                     isSeeking = isSeeking,
-                    seekNonce = seekNonce,
+                    seekNonce = seekNonce + offsetChangeNonce,
                     onBackdrop = palette.onBackdrop,
                     onBackdropVariant = palette.onBackdropVariant,
                     onBackdropMuted = palette.onBackdropMuted,
                     isDarkBackdrop = palette.isDarkBackdrop,
                     chipSelectedContainer = palette.chipSelectedContainer,
                     useTextShadow = palette.useTextShadow,
-                    onSeekTo = onSeekTo,
+                    onSeekTo = { lineTimeMs ->
+                        onSeekTo((lineTimeMs + lyricsOffsetMs).coerceAtLeast(0L))
+                    },
                     onUserInteraction = { chromeInteractionNonce++ },
                     onScrollDirectionChange = onScrollDirectionChange,
                     isBottomChromeVisible = isBottomChromeVisible,
@@ -2549,6 +2662,75 @@ internal fun LyricsPanel(
                             }
                         }
 
+                        if (lyrics?.hasSyncedLyrics == true) {
+                            val hasCustomOffset = lyricsOffsetMs != 0L
+                            val offsetPillShape = if (hasCustomOffset) RoundedCornerShape(50) else CircleShape
+                            Surface(
+                                onClick = {
+                                    chromeInteractionNonce++
+                                    showLyricsOffsetSheet = true
+                                },
+                                shape = offsetPillShape,
+                                color = if (liquidGlass) {
+                                    LiquidGlassStyle.playerGlassControlFill(
+                                        isDarkBackdrop = palette.isDarkBackdrop,
+                                        selected = hasCustomOffset
+                                    )
+                                } else if (hasCustomOffset) {
+                                    palette.chipSelectedContainer
+                                } else {
+                                    palette.chipContainer
+                                },
+                                contentColor = palette.onBackdrop,
+                                border = if (liquidGlass) {
+                                    LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 1.dp)
+                                } else {
+                                    BorderStroke(1.dp, palette.divider)
+                                },
+                                modifier = Modifier
+                                    .then(
+                                        if (hasCustomOffset) {
+                                            Modifier.height(36.dp)
+                                        } else {
+                                            Modifier.size(36.dp)
+                                        }
+                                    )
+                                    .graphicsLayer { alpha = if (hasCustomOffset) 1f else providerBarAlpha }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
+                                        .padding(horizontal = if (hasCustomOffset) 11.dp else 0.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Timer,
+                                        contentDescription = strings.lyricsOffsetTitle,
+                                        tint = palette.onBackdrop,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    if (hasCustomOffset) {
+                                        val sign = if (lyricsOffsetMs >= 0L) "+" else "-"
+                                        val badgeText = String.format(
+                                            Locale.US,
+                                            "%s%.1fs",
+                                            sign,
+                                            abs(lyricsOffsetMs) / 1000.0
+                                        )
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.onBackdrop,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (hasShareableLyrics) {
                             Surface(
                                 onClick = {
@@ -2586,6 +2768,158 @@ internal fun LyricsPanel(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLyricsOffsetSheet && lyrics?.hasSyncedLyrics == true && !isSelectionMode) {
+        LyricsOffsetBottomSheet(
+            offsetMs = lyricsOffsetMs,
+            onOffsetChange = { newOffsetMs ->
+                chromeInteractionNonce++
+                onLyricsOffsetChange(newOffsetMs)
+            },
+            onDismiss = { showLyricsOffsetSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun LyricsOffsetBottomSheet(
+    offsetMs: Long,
+    onOffsetChange: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val cs = MaterialTheme.colorScheme
+    val maxMs = AppPreferences.MAX_LYRICS_OFFSET_MS
+    val clampedOffsetMs = offsetMs.coerceIn(-maxMs, maxMs)
+    val sign = if (clampedOffsetMs >= 0L) "+" else "-"
+    val formattedReadout = String.format(Locale.US, "%s%.1f s", sign, abs(clampedOffsetMs) / 1000.0)
+
+    LiquidGlassBottomSheet(
+        onDismissRequest = onDismiss,
+        dimBackdrop = false
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp)
+                .padding(top = 10.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.lyricsOffsetTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = strings.lyricsOffsetHelper,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.62f)
+                    )
+                }
+
+                TextButton(
+                    onClick = { onOffsetChange(0L) },
+                    enabled = clampedOffsetMs != 0L
+                ) {
+                    Text(
+                        text = strings.lyricsOffsetReset,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (clampedOffsetMs != 0L) Color.White else Color.White.copy(alpha = 0.35f)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = formattedReadout,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { onOffsetChange((clampedOffsetMs - 100L).coerceIn(-maxMs, maxMs)) },
+                    enabled = clampedOffsetMs > -maxMs,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = if (clampedOffsetMs > -maxMs) 0.14f else 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Minus,
+                            contentDescription = "-0.1s",
+                            tint = Color.White.copy(alpha = if (clampedOffsetMs > -maxMs) 1f else 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Slider(
+                    value = (clampedOffsetMs / 100L).toFloat(),
+                    onValueChange = { step ->
+                        val nextMs = (step.roundToInt() * 100L).coerceIn(-maxMs, maxMs)
+                        if (nextMs != clampedOffsetMs) {
+                            onOffsetChange(nextMs)
+                        }
+                    },
+                    valueRange = -(maxMs / 100L).toFloat()..(maxMs / 100L).toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = cs.onSurface.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Surface(
+                    onClick = { onOffsetChange((clampedOffsetMs + 100L).coerceIn(-maxMs, maxMs)) },
+                    enabled = clampedOffsetMs < maxMs,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = if (clampedOffsetMs < maxMs) 0.14f else 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Add,
+                            contentDescription = "+0.1s",
+                            tint = Color.White.copy(alpha = if (clampedOffsetMs < maxMs) 1f else 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -2822,9 +3156,15 @@ internal fun RelatedPanel(
 internal fun SleepTimerBottomSheet(
     remainingMs: Long?,
     isEndOfTrackActive: Boolean,
+    smoothFadeEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSelectMinutes: (Int) -> Unit,
+    onSelectCustomDurationMs: (Long) -> Unit = { ms ->
+        val mins = ((ms + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        onSelectMinutes(mins)
+    },
     onSelectEndOfTrack: () -> Unit,
+    onToggleSmoothFade: (Boolean) -> Unit = {},
     onCancelTimer: () -> Unit,
     anchorBoundsInWindow: Rect? = null
 ) {
@@ -2833,12 +3173,79 @@ internal fun SleepTimerBottomSheet(
     val menuItemColor = if (isDark) Color.White else Color.Black
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val presetMinutes = listOf(5, 15, 30, 45, 60)
+    var showCustomDialog by remember { mutableStateOf(false) }
+
+    if (showCustomDialog) {
+        var minutesInput by remember { mutableStateOf("") }
+        var secondsInput by remember { mutableStateOf("") }
+        val mins = minutesInput.toLongOrNull()?.coerceIn(0L, 999L) ?: 0L
+        val secs = secondsInput.toLongOrNull()?.coerceIn(0L, 999L) ?: 0L
+        val totalMs = (mins * 60L + secs) * 1_000L
+
+        OpaqueModalDialog(
+            title = strings.sleepTimerCustom,
+            onDismissRequest = { showCustomDialog = false },
+            content = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = minutesInput,
+                        onValueChange = { raw ->
+                            minutesInput = raw.filter { it.isDigit() }.take(3)
+                        },
+                        label = { Text(strings.sleepTimerMinutesLabel) },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = opaqueDialogTextFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = secondsInput,
+                        onValueChange = { raw ->
+                            secondsInput = raw.filter { it.isDigit() }.take(2)
+                        },
+                        label = { Text(strings.sleepTimerSecondsLabel) },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = opaqueDialogTextFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            },
+            actions = {
+                TextButton(onClick = { showCustomDialog = false }) {
+                    Text(strings.actionCancel)
+                }
+                Button(
+                    onClick = {
+                        if (totalMs > 0L) {
+                            showCustomDialog = false
+                            onSelectCustomDurationMs(totalMs)
+                        }
+                    },
+                    enabled = totalMs > 0L,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text(strings.sleepTimerStart)
+                }
+            }
+        )
+        return
+    }
 
     com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
         anchorBoundsInWindow = anchorBoundsInWindow,
-        minWidth = 248.dp,
-        maxWidth = 304.dp
+        minWidth = 264.dp,
+        maxWidth = 320.dp
     ) {
         Column(
             modifier = Modifier
@@ -2873,6 +3280,35 @@ internal fun SleepTimerBottomSheet(
 
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleSmoothFade(!smoothFadeEnabled) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = strings.sleepTimerFadeOutTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = menuItemColor
+                    )
+                    Text(
+                        text = strings.sleepTimerFadeOutSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = menuItemColor.copy(alpha = 0.62f)
+                    )
+                }
+                LiquidGlassSwitch(
+                    checked = smoothFadeEnabled,
+                    onCheckedChange = onToggleSmoothFade
+                )
+            }
+
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
+
             presetMinutes.forEach { mins ->
                 DropdownMenuItem(
                     text = {
@@ -2896,6 +3332,29 @@ internal fun SleepTimerBottomSheet(
                     )
                 },
                 onClick = onSelectEndOfTrack
+            )
+
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Timer,
+                            contentDescription = null,
+                            tint = menuItemColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = strings.sleepTimerCustom,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = menuItemColor
+                        )
+                    }
+                },
+                onClick = { showCustomDialog = true }
             )
 
             if (remainingMs != null || isEndOfTrackActive) {

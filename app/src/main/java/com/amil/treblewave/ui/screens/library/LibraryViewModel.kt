@@ -59,8 +59,7 @@ enum class LocalFilesSubView(val label: String) {
 enum class LibrarySortOrder(val label: String) {
     RECENTLY_ADDED("Recently added"),
     LAST_LISTENED("Last listened"),
-    NAME_ASC("Name (A–Z)"),
-    NAME_DESC("Name (Z–A)"),
+    NAME("Name"),
     MOST_TRACKS("Most tracks")
 }
 
@@ -108,10 +107,14 @@ class LibraryViewModel(
 
     private fun loadSavedSortForTab(tabKey: String): Pair<LibrarySortOrder, Boolean> {
         val savedName = appPreferences.getLibraryTabSortOrderName(tabKey)
-        val order = LibrarySortOrder.entries.firstOrNull { it.name == savedName }
-            ?: LibrarySortOrder.RECENTLY_ADDED
-        val defaultAsc = order == LibrarySortOrder.NAME_ASC
-        val asc = appPreferences.isLibraryTabSortAscending(tabKey, defaultAsc)
+        val (order, legacyAsc) = when {
+            savedName.equals("NAME_ASC", ignoreCase = true) -> LibrarySortOrder.NAME to true
+            savedName.equals("NAME_DESC", ignoreCase = true) -> LibrarySortOrder.NAME to false
+            else -> (LibrarySortOrder.entries.firstOrNull { it.name == savedName }
+                ?: LibrarySortOrder.RECENTLY_ADDED) to null
+        }
+        val defaultAsc = legacyAsc ?: (order == LibrarySortOrder.NAME)
+        val asc = legacyAsc ?: appPreferences.isLibraryTabSortAscending(tabKey, defaultAsc)
         return order to asc
     }
 
@@ -288,8 +291,7 @@ class LibraryViewModel(
 
     fun selectSortOrder(order: LibrarySortOrder) {
         val defaultAscending = when (order) {
-            LibrarySortOrder.NAME_ASC -> true
-            LibrarySortOrder.NAME_DESC -> false
+            LibrarySortOrder.NAME -> true
             LibrarySortOrder.RECENTLY_ADDED,
             LibrarySortOrder.LAST_LISTENED,
             LibrarySortOrder.MOST_TRACKS -> false
@@ -304,11 +306,8 @@ class LibraryViewModel(
     fun toggleSortDirection() {
         _uiState.update { state ->
             val tabKey = state.activeGridTabKey
-            val (nextOrder, nextAsc) = when (state.selectedSortOrder) {
-                LibrarySortOrder.NAME_ASC -> LibrarySortOrder.NAME_DESC to false
-                LibrarySortOrder.NAME_DESC -> LibrarySortOrder.NAME_ASC to true
-                else -> state.selectedSortOrder to !state.isSortAscending
-            }
+            val nextOrder = state.selectedSortOrder
+            val nextAsc = !state.isSortAscending
             appPreferences.setLibraryTabSort(tabKey, nextOrder.name, nextAsc)
             state.copy(tabSortOrders = state.tabSortOrders + (tabKey to (nextOrder to nextAsc)))
         }

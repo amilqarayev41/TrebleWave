@@ -160,6 +160,13 @@ class AuthManager(context: Context) {
         return matchesSignedIn(account, signedIn)
     }
 
+    fun resolveAccountKey(state: AuthState.SignedIn): String {
+        val existing = _savedAccounts.value.firstOrNull { matchesSignedIn(it, state) }
+        return existing?.id
+            ?: state.accountHandle?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: "acc_${sha1Hex(state.sapisid).take(16)}"
+    }
+
     private fun upsertSavedAccountFromSignedIn(state: AuthState.SignedIn) {
         val currentList = _savedAccounts.value
         val existing = currentList.firstOrNull { matchesSignedIn(it, state) }

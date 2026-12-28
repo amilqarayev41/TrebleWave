@@ -408,8 +408,24 @@ fun ArtistDetailPage(
         label = "artist_top_bar_alpha"
     )
 
+    val shareStoryHandler = LocalShareStoryHandler.current
+
     fun shareArtist() {
         val page = artistPage ?: return
+        if (shareStoryHandler != null) {
+            val subtitle = page.monthlyListenersText?.takeIf { it.isNotBlank() }
+                ?: page.subscriberCountText?.takeIf { it.isNotBlank() }
+            shareStoryHandler.onShareArtist(
+                ArtistSharePayload(
+                    artistId = page.artistId,
+                    name = page.name,
+                    subtitle = subtitle,
+                    imageUrl = effectiveBannerUrl,
+                    logoUrl = artistMediaAssets?.logoUrl
+                )
+            )
+            return
+        }
         val shareText = "${page.name}\nhttps://music.youtube.com/channel/${page.artistId}"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

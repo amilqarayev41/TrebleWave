@@ -88,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -161,6 +162,8 @@ import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -235,6 +238,7 @@ data class PlayerContainerConfig(
     val availableLyricsProviders: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     val showLyricsPreview: Boolean = true,
     val dynamicColorsEnabled: Boolean = true,
+    val beatReactiveGlowEnabled: Boolean = false,
     val edgeToEdgeArtwork: Boolean = true,
     val animatedCoverArtEnabled: Boolean = false,
     val tallCoverArtEnabled: Boolean = false,
@@ -257,8 +261,13 @@ data class PlayerContainerActions(
     val onClearQueue: () -> Unit = {},
     val onStartRadio: (Track) -> Unit = {},
     val onSetSleepTimerMinutes: (Int) -> Unit = {},
+    val onSetSleepTimerDurationMs: (Long) -> Unit = {},
     val onSetSleepTimerEndOfTrack: () -> Unit = {},
+    val onSetSleepTimerSmoothFade: (Boolean) -> Unit = {},
     val onCancelSleepTimer: () -> Unit = {},
+    val onStepAbLoop: () -> Unit = {},
+    val onClearAbLoop: () -> Unit = {},
+    val onLyricsOffsetChange: (String, Long) -> Unit = { _, _ -> },
     val onFetchLyrics: (suspend (Track, LyricsProvider, Boolean) -> Result<TrackLyrics>)? = null,
     val onSelectLyricsProvider: (LyricsProvider) -> Unit = {},
     val onFetchRelated: (suspend (Track) -> Result<RelatedContent>)? = null,
@@ -335,6 +344,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     config: PlayerContainerConfig,
     actions: PlayerContainerActions,
     positionMsFlow: Flow<Long> = flowOf(playerState.positionMs),
+    beatIntensityFlow: StateFlow<Float> = remember { MutableStateFlow(0f) },
+    lyricsOffsetMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -1033,7 +1044,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 backgroundStyle = config.backgroundStyle,
                 blurredBgBitmap = blurredBgBitmap,
                 isSubTabOpen = selectedTab != NowPlayingTab.PLAYER,
-                reducedMotion = reducedMotion
+                reducedMotion = reducedMotion,
+                beatReactiveGlowEnabled = config.beatReactiveGlowEnabled,
+                beatIntensityFlow = beatIntensityFlow,
+                glowColor = animatedAmbientColor
             )
         }
 
@@ -1158,7 +1172,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         downloadProgressMap = downloadProgressMap,
                         isLyricsSelectionMode = isLyricsSelectionMode,
                         selectedLyricIndices = selectedLyricIndices,
-                        lyricsSelectionLimitHitNonce = lyricsSelectionLimitHitNonce
+                        lyricsSelectionLimitHitNonce = lyricsSelectionLimitHitNonce,
+                        lyricsOffsetMs = lyricsOffsetMs
                     ),
                     config = config,
                     actions = actions,
@@ -1985,7 +2000,8 @@ private class ExpandedNowPlayingState(
     val downloadProgressMap: Map<String, TrackDownloadProgress>,
     val isLyricsSelectionMode: Boolean,
     val selectedLyricIndices: Set<Int>,
-    val lyricsSelectionLimitHitNonce: Int
+    val lyricsSelectionLimitHitNonce: Int,
+    val lyricsOffsetMs: Long = 0L
 )
 
 private class SharedArtworkGeometry(
@@ -2023,20 +2039,27 @@ private fun PlayerModalSheets(
     onCollapsePlayer: () -> Unit
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
 
     if (showSleepTimerSheet) {
         SleepTimerBottomSheet(
             remainingMs = playerState.sleepTimerRemainingMs,
             isEndOfTrackActive = playerState.sleepTimerEndOfTrack,
+            smoothFadeEnabled = playerState.sleepTimerSmoothFade,
             onDismiss = onDismissSleepTimer,
             onSelectMinutes = { mins ->
                 actions.onSetSleepTimerMinutes(mins)
+                onDismissSleepTimer()
+            },
+            onSelectCustomDurationMs = { durationMs ->
+                actions.onSetSleepTimerDurationMs(durationMs)
                 onDismissSleepTimer()
             },
             onSelectEndOfTrack = {
                 actions.onSetSleepTimerEndOfTrack()
                 onDismissSleepTimer()
             },
+            onToggleSmoothFade = actions.onSetSleepTimerSmoothFade,
             onCancelTimer = {
                 actions.onCancelSleepTimer()
                 onDismissSleepTimer()
@@ -2073,9 +2096,16 @@ private fun PlayerModalSheets(
 
     if (showTrackOptionsSheet) {
         val sleepTimerBadge = when {
-            playerState.sleepTimerEndOfTrack -> "End of track"
+            playerState.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
             playerState.sleepTimerRemainingMs != null -> formatMillis(playerState.sleepTimerRemainingMs)
             else -> null
+        }
+        val loopA = playerState.loopStartMs
+        val loopB = playerState.loopEndMs
+        val abLoopLabel = when {
+            loopA == null -> "${strings.abLoopTitle} • ${strings.abLoopSetA}"
+            loopB == null -> "${strings.abLoopTitle} • ${strings.abLoopSetB} (${formatMillis(loopA)})"
+            else -> "${strings.abLoopClear} (${formatMillis(loopA)}–${formatMillis(loopB)})"
         }
 
         TrackOptionsBottomSheet(
@@ -2116,6 +2146,11 @@ private fun PlayerModalSheets(
             },
             onSleepTimerClick = onOpenSleepTimerFromOptions,
             sleepTimerBadge = sleepTimerBadge,
+            abLoopLabel = abLoopLabel,
+            onAbLoopClick = {
+                actions.onStepAbLoop()
+                onDismissTrackOptions()
+            },
             onGoToArtist = resolvedGoToArtist?.let { goToArtist ->
                 {
                     onDismissTrackOptions()
@@ -2157,7 +2192,10 @@ private fun ExpandedBackdropLayer(
     backgroundStyle: NowPlayingBackgroundStyle,
     blurredBgBitmap: Bitmap?,
     isSubTabOpen: Boolean,
-    reducedMotion: Boolean
+    reducedMotion: Boolean,
+    beatReactiveGlowEnabled: Boolean,
+    beatIntensityFlow: StateFlow<Float>,
+    glowColor: Color
 ) {
     Box(
         modifier = Modifier
@@ -2249,7 +2287,61 @@ private fun ExpandedBackdropLayer(
                     )
             )
         }
+
+        if (beatReactiveGlowEnabled && !isSubTabOpen && !reducedMotion) {
+            BeatReactiveAmbientGlowOverlay(
+                beatIntensityFlow = beatIntensityFlow,
+                baseAmbientColor = glowColor,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
+}
+
+/**
+ * Isolated beat-reactive radial ambient glow behind the Now Playing artwork.
+ * Collects [beatIntensityFlow] inside this tiny leaf composable and draws exclusively in the
+ * draw phase so 45 Hz bass-energy updates never trigger layout or parent recompositions.
+ */
+@Composable
+private fun BeatReactiveAmbientGlowOverlay(
+    beatIntensityFlow: StateFlow<Float>,
+    baseAmbientColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val beatIntensity by beatIntensityFlow.collectAsStateWithLifecycle(initialValue = 0f)
+    // Lift the dark OLED ambient color gently so the radial bloom reads vividly yet subtly
+    val luminousGlowTint = remember(baseAmbientColor) {
+        val liftedR = (baseAmbientColor.red * 1.95f + 0.14f).coerceIn(0.18f, 1.0f)
+        val liftedG = (baseAmbientColor.green * 1.95f + 0.14f).coerceIn(0.18f, 1.0f)
+        val liftedB = (baseAmbientColor.blue * 1.95f + 0.14f).coerceIn(0.18f, 1.0f)
+        Color(red = liftedR, green = liftedG, blue = liftedB, alpha = 1f)
+    }
+
+    Box(
+        modifier = modifier.drawBehind {
+            val energy = beatIntensity.coerceIn(0f, 1f)
+            if (energy <= 0.005f) return@drawBehind
+            val maxDim = max(size.width, size.height).coerceAtLeast(1f)
+            val center = Offset(size.width * 0.5f, size.height * 0.36f)
+            val radius = maxDim * (0.46f + 0.16f * energy)
+            val coreAlpha = (0.04f + 0.22f * energy).coerceIn(0f, 0.28f)
+            val midAlpha = coreAlpha * 0.44f
+
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to luminousGlowTint.copy(alpha = coreAlpha),
+                        0.48f to luminousGlowTint.copy(alpha = midAlpha),
+                        1.00f to Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                blendMode = BlendMode.Screen
+            )
+        }
+    )
 }
 
 @Composable
@@ -2323,10 +2415,11 @@ private fun ExpandedNowPlayingLayer(
         else -> livePositionMs
     }
 
-    val lyricsPreviewText = remember(state.trackLyrics, displayPositionMs, strings.lyricsPreview) {
+    val effectivePreviewPositionMs = (displayPositionMs - state.lyricsOffsetMs).coerceAtLeast(0L)
+    val lyricsPreviewText = remember(state.trackLyrics, effectivePreviewPositionMs, strings.lyricsPreview) {
         val lyrics = state.trackLyrics
         if (lyrics != null && lyrics.hasSyncedLyrics) {
-            val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= displayPositionMs + 250L }
+            val idx = lyrics.syncedLines.indexOfLast { it.timeMs <= effectivePreviewPositionMs + 250L }
             val lineText = if (idx >= 0) lyrics.syncedLines[idx].text.trim() else ""
             lineText.ifBlank { strings.lyricsPreview }
         } else {
@@ -2689,7 +2782,12 @@ private fun ExpandedNowPlayingLayer(
                                 isSelectionMode = state.isLyricsSelectionMode,
                                 selectedLineIndices = state.selectedLyricIndices,
                                 onEnterSelectionMode = onEnterLyricsSelectionMode,
-                                onToggleSelectLine = onToggleSelectLyricLine
+                                onToggleSelectLine = onToggleSelectLyricLine,
+                                lyricsOffsetMs = state.lyricsOffsetMs,
+                                onLyricsOffsetChange = { newOffsetMs ->
+                                    bumpChromeTimer()
+                                    actions.onLyricsOffsetChange(track.videoId, newOffsetMs)
+                                }
                             )
                         }
 
@@ -2879,6 +2977,14 @@ private fun ExpandedNowPlayingLayer(
                     bumpChromeTimer()
                     actions.onCycleRepeatMode()
                 },
+                onStepAbLoop = {
+                    bumpChromeTimer()
+                    actions.onStepAbLoop()
+                },
+                onClearAbLoop = {
+                    bumpChromeTimer()
+                    actions.onClearAbLoop()
+                },
                 onToggleLyrics = {
                     if (expandedControlsInteractive) {
                         revealAndResetChromeTimer()
@@ -3057,6 +3163,8 @@ private fun PersistentPlaybackChrome(
     onSkipNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
+    onStepAbLoop: () -> Unit,
+    onClearAbLoop: () -> Unit,
     onToggleLyrics: () -> Unit,
     onOpenAudioOutput: () -> Unit,
     onToggleQueue: () -> Unit,
@@ -3107,6 +3215,89 @@ private fun PersistentPlaybackChrome(
                 .graphicsLayer { alpha = secondaryAlpha }
                 .padding(horizontal = 24.dp)
         ) {
+            val loopStartMs = playerState.loopStartMs
+            val loopEndMs = playerState.loopEndMs
+            AnimatedVisibility(
+                visible = loopStartMs != null,
+                enter = fadeIn(tween(if (reducedMotion) 0 else 180)) + expandVertically(
+                    animationSpec = tween(if (reducedMotion) 0 else 180)
+                ),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 140)) + shrinkVertically(
+                    animationSpec = tween(if (reducedMotion) 0 else 140)
+                )
+            ) {
+                val safeA = loopStartMs ?: 0L
+                val isFullLoop = loopEndMs != null
+                val liquidGlass = LocalLiquidGlassEnabled.current
+                val pillShape = RoundedCornerShape(50)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = {
+                            if (interactive) {
+                                if (isFullLoop) onClearAbLoop() else onStepAbLoop()
+                            }
+                        },
+                        shape = pillShape,
+                        color = if (liquidGlass) {
+                            LiquidGlassStyle.playerGlassControlFill(
+                                isDarkBackdrop = palette.isDarkBackdrop,
+                                selected = isFullLoop
+                            )
+                        } else {
+                            palette.chipSelectedContainer
+                        },
+                        contentColor = palette.onBackdrop,
+                        border = if (liquidGlass) {
+                            LiquidGlassStyle.rimBorder(isDark = palette.isDarkBackdrop, width = 0.85.dp)
+                        } else {
+                            BorderStroke(1.dp, palette.divider)
+                        },
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .then(if (liquidGlass) Modifier.liquidGlassSheen(isDark = palette.isDarkBackdrop) else Modifier)
+                                .padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.AbLoop,
+                                contentDescription = strings.abLoopTitle,
+                                tint = palette.onBackdrop,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isFullLoop) {
+                                    "A ${formatMillis(safeA)} – B ${formatMillis(loopEndMs!!)}"
+                                } else {
+                                    "A ${formatMillis(safeA)} • ${strings.abLoopSetB}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.onBackdrop,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = MaterialSymbolsRounded.Close,
+                                contentDescription = strings.abLoopClear,
+                                tint = palette.onBackdrop.copy(alpha = 0.80f),
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clickable(enabled = interactive, onClick = onClearAbLoop)
+                            )
+                        }
+                    }
+                }
+            }
+
             PillSeekBar(
                 positionMs = displayPositionMs,
                 durationMs = durationMs,
@@ -3114,7 +3305,9 @@ private fun PersistentPlaybackChrome(
                 onDragPositionMs = onSliderDragChange,
                 onDragFinished = onSliderDragFinished,
                 onTapSeekMs = onSeekDirect,
-                enabled = interactive
+                enabled = interactive,
+                loopStartMs = loopStartMs,
+                loopEndMs = loopEndMs
             )
             val timestampColor = if (palette.isDarkBackdrop) Color(0x80FFFFFF) else palette.onBackdropVariant
             Row(
