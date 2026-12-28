@@ -125,6 +125,7 @@ fun LastFmScreen(
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onBack)
 
     val cs = MaterialTheme.colorScheme
+    val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
@@ -1010,6 +1011,13 @@ fun LastFmScreen(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                LastFmToggleRow(
+                                    title = strings.lastFmHomeRecsTitle,
+                                    subtitle = strings.lastFmHomeRecsSubtitle,
+                                    checked = config.homeRecommendationsEnabled,
+                                    onCheckedChange = authManager::setHomeRecommendationsEnabled
+                                )
+                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.24f))
                                 LastFmToggleRow(
                                     title = "Enable Scrobbling",
                                     subtitle = "Log listened songs automatically to your Last.fm profile",

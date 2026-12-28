@@ -73,6 +73,7 @@ fun ListeningStatsScreen(
     onSongClick: (RankedStatItem, List<RankedStatItem>) -> Unit = { _, _ -> },
     onAlbumClick: (RankedStatItem) -> Unit = {},
     onArtistClick: (RankedStatItem) -> Unit = {},
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -90,7 +91,6 @@ fun ListeningStatsScreen(
 
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onBack)
 
-    val listState = rememberLazyListState()
     val backdrop = rememberLiquidGlassBackdropState()
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTopPadding + 62.dp

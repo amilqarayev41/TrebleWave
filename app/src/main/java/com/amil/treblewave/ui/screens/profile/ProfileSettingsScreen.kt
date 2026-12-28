@@ -184,6 +184,9 @@ fun ProfileSettingsScreen(
     val floatingBottomInset = LocalFloatingBottomInset.current
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
+    val groupScrollStates = SettingsGroup.entries.associateWith { group ->
+        key("settings_group_scroll_${group.name}") { rememberScrollState() }
+    }
 
     val authManager = appContainer.authManager
     val musicRepository = appContainer.musicRepository
@@ -874,7 +877,7 @@ fun ProfileSettingsScreen(
             }
         } else {
             // Dedicated Category Sub-Screen with ONLY top-left Back button pinned over pure progressive blur
-            val subScrollState = rememberScrollState()
+            val subScrollState = groupScrollStates.getValue(selectedGroup)
             val subBackdrop = rememberLiquidGlassBackdropState()
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
@@ -1148,6 +1151,14 @@ fun ProfileSettingsScreen(
                                 CrossfadeSliderBlock(
                                     seconds = settings.crossfadeSeconds,
                                     onSecondsChange = appPreferences::setCrossfadeSeconds
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.Moon,
+                                    title = strings.sleepTimerFadeOutTitle,
+                                    subtitle = strings.sleepTimerFadeOutSubtitle,
+                                    checked = settings.sleepTimerSmoothFade,
+                                    onCheckedChange = appPreferences::setSleepTimerSmoothFade
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
@@ -1910,19 +1921,9 @@ private fun ProfilePhotoPickerBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 10.dp, bottom = 20.dp),
+                .padding(top = 6.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.28f))
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

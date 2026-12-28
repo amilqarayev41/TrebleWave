@@ -1338,11 +1338,11 @@ internal fun renderArtistShareStoryBitmap(
     cursorY += portraitDiameter + portraitToTitleGap
 
     // Official Artist Logo (if present) or bold centered Artist Name
-    if (useLogo && safeLogo != null) {
+    if (useLogo) {
         val logoLeft = cardCenterX - logoDrawW * 0.5f
         val logoDest = RectF(logoLeft, cursorY, logoLeft + logoDrawW, cursorY + logoDrawH)
         val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(safeLogo, null, logoDest, logoPaint)
+        canvas.drawBitmap(safeLogo!!, null, logoDest, logoPaint)
     } else if (nameLayout != null) {
         canvas.save()
         canvas.translate(contentLeft, cursorY)

@@ -113,6 +113,18 @@ class MainActivity : ComponentActivity() {
         enableHighRefreshRate()
     }
 
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enableHighRefreshRate()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -120,8 +132,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Requests the display's highest supported refresh rate (e.g. 90Hz / 120Hz / 144Hz)
-     * once the window is attached so OEM frame-rate governors allow smooth high-Hz scrolling.
+     * Matches the window's active display mode to the device display's highest supported refresh
+     * rate at its native physical resolution (e.g. 90Hz / 120Hz / 144Hz / 165Hz), falling back
+     * to a 120Hz preferred refresh-rate hint when OEM governors report a single mode.
+     * Setting both `preferredDisplayModeId` and `preferredRefreshRate` ensures Samsung One UI,
+     * Xiaomi HyperOS, OnePlus, and Pixel LTPO governors keep the UI running at full native Hz.
      */
     private fun enableHighRefreshRate() {
         runCatching {
@@ -132,14 +147,31 @@ class MainActivity : ComponentActivity() {
                 windowManager.defaultDisplay
             } ?: return
 
-            val maxRefreshRate = currentDisplay.supportedModes
-                .maxOfOrNull { it.refreshRate }
-                ?.takeIf { it > 60f }
-                ?: return
+            val currentMode = currentDisplay.mode
+            val supportedModes = currentDisplay.supportedModes
+            val sameResolutionModes = supportedModes.filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            val bestMode = (if (sameResolutionModes.isNotEmpty()) sameResolutionModes else supportedModes.toList())
+                .maxByOrNull { it.refreshRate }
+
+            val targetRefreshRate = bestMode?.refreshRate?.takeIf { it > 60.5f } ?: 120f
+            val targetModeId = bestMode?.modeId ?: 0
+
+            val currentAttrs = window.attributes
+            if (currentAttrs.preferredDisplayModeId == targetModeId &&
+                kotlin.math.abs(currentAttrs.preferredRefreshRate - targetRefreshRate) < 0.5f
+            ) {
+                return
+            }
 
             val lp = WindowManager.LayoutParams().apply {
-                copyFrom(window.attributes)
-                preferredRefreshRate = maxRefreshRate
+                copyFrom(currentAttrs)
+                if (targetModeId != 0) {
+                    preferredDisplayModeId = targetModeId
+                }
+                preferredRefreshRate = targetRefreshRate
             }
             window.attributes = lp
         }

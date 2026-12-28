@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.lastfm.LastFmAuthManager
 import com.amil.treblewave.data.repository.DownloadRepository
 import com.amil.treblewave.data.repository.MusicRepository
 import com.amil.treblewave.data.repository.RankedStatItem
@@ -24,7 +25,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,7 +53,8 @@ class HomeViewModel(
     private val downloadRepository: DownloadRepository,
     private val authManager: AuthManager,
     private val playerConnection: PlayerConnection,
-    private val artworkLoader: ArtworkLoader
+    private val artworkLoader: ArtworkLoader,
+    private val lastFmAuthManager: LastFmAuthManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -99,6 +104,18 @@ class HomeViewModel(
                     }
                     loadHomeFeed()
                 }
+        }
+        // Reload Home automatically whenever Last.fm connects, disconnects, or toggles Home recommendations
+        if (lastFmAuthManager != null) {
+            viewModelScope.launch {
+                lastFmAuthManager.state
+                    .map { Triple(it.isConnected, it.homeRecommendationsEnabled, it.username) }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect {
+                        loadHomeFeed(isPullRefresh = false, isMoodSwitch = false)
+                    }
+            }
         }
         viewModelScope.launch {
             musicRepository.recentVideoIds.collect {
@@ -771,7 +788,8 @@ class HomeViewModel(
             downloadRepository: DownloadRepository,
             authManager: AuthManager,
             playerConnection: PlayerConnection,
-            artworkLoader: ArtworkLoader
+            artworkLoader: ArtworkLoader,
+            lastFmAuthManager: LastFmAuthManager? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -780,7 +798,8 @@ class HomeViewModel(
                     downloadRepository = downloadRepository,
                     authManager = authManager,
                     playerConnection = playerConnection,
-                    artworkLoader = artworkLoader
+                    artworkLoader = artworkLoader,
+                    lastFmAuthManager = lastFmAuthManager
                 ) as T
             }
         }

@@ -2808,19 +2808,9 @@ private fun LyricsOffsetBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp)
-                .padding(top = 10.dp, bottom = 18.dp),
+                .padding(top = 6.dp, bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.28f))
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3156,7 +3146,6 @@ internal fun RelatedPanel(
 internal fun SleepTimerBottomSheet(
     remainingMs: Long?,
     isEndOfTrackActive: Boolean,
-    smoothFadeEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSelectMinutes: (Int) -> Unit,
     onSelectCustomDurationMs: (Long) -> Unit = { ms ->
@@ -3164,7 +3153,6 @@ internal fun SleepTimerBottomSheet(
         onSelectMinutes(mins)
     },
     onSelectEndOfTrack: () -> Unit,
-    onToggleSmoothFade: (Boolean) -> Unit = {},
     onCancelTimer: () -> Unit,
     anchorBoundsInWindow: Rect? = null
 ) {
@@ -3276,35 +3264,6 @@ internal fun SleepTimerBottomSheet(
                         color = menuItemColor.copy(alpha = 0.78f)
                     )
                 }
-            }
-
-            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleSmoothFade(!smoothFadeEnabled) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        text = strings.sleepTimerFadeOutTitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = menuItemColor
-                    )
-                    Text(
-                        text = strings.sleepTimerFadeOutSubtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = menuItemColor.copy(alpha = 0.62f)
-                    )
-                }
-                LiquidGlassSwitch(
-                    checked = smoothFadeEnabled,
-                    onCheckedChange = onToggleSmoothFade
-                )
             }
 
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))

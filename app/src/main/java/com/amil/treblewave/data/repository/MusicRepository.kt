@@ -3,6 +3,8 @@ package com.amil.treblewave.data.repository
 import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
+import com.amil.treblewave.data.lastfm.LastFmAuthManager
+import com.amil.treblewave.data.lastfm.LastFmHomeRecommender
 import com.amil.treblewave.data.local.HomeFeedCache
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.dao.ArtistDao
@@ -77,6 +79,8 @@ class MusicRepository(
     private val streamResolver: StreamResolver? = null,
     private val artworkLoader: ArtworkLoader? = null,
     private val offlineLyricsStore: OfflineLyricsStore? = null,
+    private val lastFmAuthManager: LastFmAuthManager? = null,
+    private val lastFmHomeRecommender: LastFmHomeRecommender? = null,
     private val onAutoDownloadTracks: ((List<Track>) -> Unit)? = null,
     private val onTrackLikeChanged: ((Track, Boolean) -> Unit)? = null
 ) {
@@ -117,10 +121,16 @@ class MusicRepository(
 
     private fun accountCacheKey(): String {
         val state = authManager.authState.value
-        return if (state is AuthState.SignedIn) {
+        val base = if (state is AuthState.SignedIn) {
             "signed_in_${state.sapisid.take(12)}"
         } else {
             "signed_out"
+        }
+        val lfm = lastFmAuthManager?.state?.value
+        return if (lfm != null && lfm.isHomeRecommendationsActive) {
+            "${base}_lfm_${lfm.username.lowercase().take(16)}"
+        } else {
+            base
         }
     }
 
@@ -373,6 +383,19 @@ class MusicRepository(
         }
         coroutineScope {
             val isSignedIn = authManager.isSignedIn
+            val activeLastFmConfig = lastFmAuthManager?.state?.value?.takeIf { it.isHomeRecommendationsActive }
+            val lastFmRecsDeferred = if (activeLastFmConfig != null && lastFmHomeRecommender != null) {
+                async {
+                    runCatching {
+                        lastFmHomeRecommender.buildHomeRecommendations(
+                            config = activeLastFmConfig,
+                            refreshCycle = refreshCycle
+                        )
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
             val homePagesDeferred = async {
                 fetchMultiPageHomeEntities(maxContinuationPages = if (forceRefresh) 4 else 2)
             }
@@ -867,16 +890,51 @@ class MusicRepository(
                 .distinctBy { it.playlistId }
                 .take(16)
 
+            // When Last.fm is connected (and Home recommendations enabled), power personalized
+            // discovery sections from the user's Last.fm listening graph with seamless fallback
+            // to YouTube Music for any section that doesn't have enough scrobbles yet.
+            val lfmRecs = lastFmRecsDeferred?.await()
+            val finalNewReleases = if (lfmRecs != null && lfmRecs.newReleases.size >= 2) {
+                (lfmRecs.newReleases + newReleases).distinctBy { it.playlistId }.take(16)
+            } else {
+                newReleases
+            }
+            val finalTopPicks = if (lfmRecs != null && lfmRecs.topPicks.size >= 2) {
+                lfmRecs.topPicks.map(::resolveTrack).distinctBy { it.videoId }.take(16)
+            } else {
+                topPicks
+            }
+            val finalFavouriteArtists = if (lfmRecs != null && lfmRecs.favouriteArtists.size >= 2) {
+                lfmRecs.favouriteArtists.distinctBy { it.artistId }.take(16)
+            } else {
+                favouriteArtists
+            }
+            val finalRecommendedAlbums = if (lfmRecs != null && lfmRecs.recommendedAlbums.size >= 2) {
+                lfmRecs.recommendedAlbums.distinctBy { it.playlistId }.take(16)
+            } else {
+                recommendedAlbums
+            }
+            val finalTrendingsForYou = if (lfmRecs != null && lfmRecs.trendingsForYou.size >= 2) {
+                lfmRecs.trendingsForYou.map(::resolveTrack).distinctBy { it.videoId }.take(16)
+            } else {
+                trendingsForYou
+            }
+            val finalForgottenFavorites = if (lfmRecs != null && lfmRecs.forgottenFavorites.size >= 2) {
+                lfmRecs.forgottenFavorites.map(::resolveTrack).distinctBy { it.videoId }.take(16)
+            } else {
+                forgottenFavorites
+            }
+
             val resultFeed = HomeFeed(
                 recents = recents,
-                newReleases = newReleases,
-                topPicks = topPicks,
-                favouriteArtists = favouriteArtists,
-                recommendedAlbums = recommendedAlbums,
-                trendingsForYou = trendingsForYou,
+                newReleases = finalNewReleases,
+                topPicks = finalTopPicks,
+                favouriteArtists = finalFavouriteArtists,
+                recommendedAlbums = finalRecommendedAlbums,
+                trendingsForYou = finalTrendingsForYou,
                 fromYourLibrary = fromYourLibrary,
                 fromTheCommunity = fromTheCommunity,
-                forgottenFavorites = forgottenFavorites,
+                forgottenFavorites = finalForgottenFavorites,
                 featuredPlaylists = featuredPlaylists,
                 mixesForYou = mixesForYou,
                 podcasts = homePodcasts,

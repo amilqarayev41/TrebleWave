@@ -155,7 +155,8 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
     private var bassLpState: Double = 0.0
     private var bassHpPrevIn: Double = 0.0
     private var bassHpState: Double = 0.0
-    private var bassRollingPeak: Double = 0.06
+    private var bassRollingPeak: Double = 0.045
+    private var bassBaselineRms: Double = 0.0
     private var bassSmoothedEnvelope: Double = 0.0
     private var lastBeatEmitElapsedMs: Long = 0L
 
@@ -171,7 +172,8 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         bassLpState = 0.0
         bassHpPrevIn = 0.0
         bassHpState = 0.0
-        bassRollingPeak = 0.06
+        bassRollingPeak = 0.045
+        bassBaselineRms = 0.0
         bassSmoothedEnvelope = 0.0
         lastBeatEmitElapsedMs = 0L
         if (_beatIntensity.value != 0f) {
@@ -295,18 +297,24 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         val rms = sqrt(sumSq / frameCount.toDouble())
         val bufferDurationSec = frameCount.toDouble() / fs
 
-        // Rolling peak auto-normalization (~2.8 s gentle decay, noise floor 0.032)
-        val peakDecay = exp(-bufferDurationSec / 2.8)
-        val decayedPeak = (bassRollingPeak * peakDecay).coerceAtLeast(0.032)
+        // Adaptive rolling peak (~1.8 s decay, noise floor 0.024) + slow bass baseline (~0.42 s)
+        // Combining normalized level + kick-drum transient delta makes every beat hit read clearly
+        // instead of flattening out on loud mastered tracks.
+        val peakDecay = exp(-bufferDurationSec / 1.8)
+        val decayedPeak = (bassRollingPeak * peakDecay).coerceAtLeast(0.024)
         bassRollingPeak = max(rms, decayedPeak)
 
-        val rawNormalized = (rms / bassRollingPeak.coerceAtLeast(0.032)).coerceIn(0.0, 1.0)
-        // Slight exponential shaping highlights clean kick/bass hits over steady hum
-        val shaped = rawNormalized.pow(1.35)
+        val baselineCoeff = 1.0 - exp(-bufferDurationSec / 0.42)
+        bassBaselineRms += (rms - bassBaselineRms) * baselineCoeff
 
-        // Fast attack (~32 ms), smooth musical release (~230 ms)
-        val attackCoeff = 1.0 - exp(-bufferDurationSec / 0.032)
-        val releaseCoeff = 1.0 - exp(-bufferDurationSec / 0.230)
+        val normLevel = (rms / bassRollingPeak.coerceAtLeast(0.024)).coerceIn(0.0, 1.0)
+        val transientDelta = ((rms - bassBaselineRms * 0.68) / (bassRollingPeak * 0.42).coerceAtLeast(0.020))
+            .coerceIn(0.0, 1.0)
+        val shaped = (normLevel * 0.42 + transientDelta.pow(0.82) * 0.80).coerceIn(0.0, 1.0)
+
+        // Snappy kick attack (~18 ms), punchy musical release (~185 ms)
+        val attackCoeff = 1.0 - exp(-bufferDurationSec / 0.018)
+        val releaseCoeff = 1.0 - exp(-bufferDurationSec / 0.185)
         val env = bassSmoothedEnvelope
         val nextEnv = if (shaped > env) {
             env + (shaped - env) * attackCoeff
@@ -315,9 +323,9 @@ class TenBandEqualizerAudioProcessor : BaseAudioProcessor() {
         }
         bassSmoothedEnvelope = nextEnv.coerceIn(0.0, 1.0)
 
-        // Throttle emissions to ~45 Hz (every 22 ms)
+        // Emit up to ~60 Hz (every 16 ms) for crisp animation on 120Hz/144Hz displays
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastBeatEmitElapsedMs >= 22L) {
+        if (nowMs - lastBeatEmitElapsedMs >= 16L) {
             lastBeatEmitElapsedMs = nowMs
             _beatIntensity.value = bassSmoothedEnvelope.toFloat()
         }

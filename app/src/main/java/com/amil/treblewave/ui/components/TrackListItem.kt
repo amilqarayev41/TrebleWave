@@ -322,7 +322,7 @@ fun TrackListItem(
                         Icon(
                             imageVector = MaterialSymbolsRounded.DownloadDone,
                             contentDescription = "Downloaded offline",
-                            tint = cs.primary,
+                            tint = cs.onSurfaceVariant,
                             modifier = Modifier
                                 .padding(start = 2.dp, end = 4.dp)
                                 .size(18.dp)

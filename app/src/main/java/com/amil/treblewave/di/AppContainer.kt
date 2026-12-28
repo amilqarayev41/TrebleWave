@@ -4,6 +4,7 @@ import android.content.Context
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.lastfm.LastFmAuthManager
 import com.amil.treblewave.data.lastfm.LastFmClient
+import com.amil.treblewave.data.lastfm.LastFmHomeRecommender
 import com.amil.treblewave.data.lastfm.LastFmScrobbler
 import com.amil.treblewave.data.local.OfflineLyricsStore
 import com.amil.treblewave.data.local.YtmDatabase
@@ -75,6 +76,13 @@ class AppContainer(context: Context) {
         LastFmClient(okHttpClient = okHttpClient)
     }
 
+    val lastFmHomeRecommender: LastFmHomeRecommender by lazy {
+        LastFmHomeRecommender(
+            lastFmClient = lastFmClient,
+            innerTubeClient = innerTubeClient
+        )
+    }
+
     val innerTubeClient: InnerTubeClient by lazy {
         InnerTubeClient(
             okHttpClient = okHttpClient,
@@ -136,6 +144,8 @@ class AppContainer(context: Context) {
             streamResolver = streamResolver,
             artworkLoader = artworkLoader,
             offlineLyricsStore = offlineLyricsStore,
+            lastFmAuthManager = lastFmAuthManager,
+            lastFmHomeRecommender = lastFmHomeRecommender,
             onAutoDownloadTracks = { tracks ->
                 downloadRepository.downloadTracks(tracks)
             },

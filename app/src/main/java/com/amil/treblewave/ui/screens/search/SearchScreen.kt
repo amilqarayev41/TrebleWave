@@ -130,7 +130,11 @@ fun SearchScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
-    val resultsListState = rememberLazyListState()
+    val recentSearchesListState = rememberLazyListState()
+    val filterResultListStates = SearchFilter.entries.associateWith { filter ->
+        androidx.compose.runtime.key("search_results_${filter.name}") { rememberLazyListState() }
+    }
+    val resultsListState = filterResultListStates.getValue(uiState.selectedFilter)
 
     // Double-tapping the active Search bottom nav button automatically focuses the search bar & shows keyboard
     var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
@@ -534,6 +538,7 @@ fun SearchScreen(
                 if (recentSearches.isNotEmpty()) {
                     RecentSearchesList(
                         recentSearches = recentSearches,
+                        listState = recentSearchesListState,
                         onRecentClick = { recent ->
                             keyboardController?.hide()
                             viewModel.onRecentSearchSelected(recent)
@@ -1004,10 +1009,11 @@ fun SearchScreen(
 
                     val searchDensity = androidx.compose.ui.platform.LocalDensity.current
                     val searchBlurRampPx = with(searchDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
-                    val searchScrollBlur by remember(resultsListState, searchBlurRampPx) {
+                    val activeBlurListState = if (uiState.query.isBlank()) recentSearchesListState else resultsListState
+                    val searchScrollBlur by remember(activeBlurListState, searchBlurRampPx) {
                         androidx.compose.runtime.derivedStateOf {
-                            if (resultsListState.firstVisibleItemIndex > 0) 1f
-                            else (resultsListState.firstVisibleItemScrollOffset / searchBlurRampPx).coerceIn(0f, 1f)
+                            if (activeBlurListState.firstVisibleItemIndex > 0) 1f
+                            else (activeBlurListState.firstVisibleItemScrollOffset / searchBlurRampPx).coerceIn(0f, 1f)
                         }
                     }
                     ProgressiveBlurTopBarOverlay(
@@ -1138,6 +1144,7 @@ private fun LiveSuggestionsPanel(
 @Composable
 private fun RecentSearchesList(
     recentSearches: List<String>,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onRecentClick: (String) -> Unit,
     onFillClick: (String) -> Unit,
     onDeleteClick: (String) -> Unit,
@@ -1146,6 +1153,7 @@ private fun RecentSearchesList(
     val strings = LocalAppStrings.current
     val cs = MaterialTheme.colorScheme
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {

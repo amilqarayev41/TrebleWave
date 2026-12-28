@@ -434,6 +434,171 @@ class LastFmClient(
         }
     }
 
+    suspend fun fetchArtistTopAlbums(
+        config: LastFmConfigState,
+        artistName: String,
+        limit: Int = 8
+    ): Result<List<LastFmRankedAlbum>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(config.apiKey.isNotBlank()) { "Missing Last.fm API key" }
+            val root = executeGet(
+                mapOf(
+                    "method" to "artist.getTopAlbums",
+                    "artist" to artistName.trim(),
+                    "autocorrect" to "1",
+                    "limit" to limit.coerceIn(1, 30).toString(),
+                    "api_key" to config.apiKey
+                )
+            )
+            val list = asJsonObjectList(root["topalbums"]?.jsonObject?.get("album"))
+            list.mapIndexedNotNull { idx, obj ->
+                val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.equals("(null)", ignoreCase = true) }
+                    ?: return@mapIndexedNotNull null
+                val artist = (obj["artist"] as? JsonObject)?.get("name")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: artistName.trim()
+                val plays = obj["playcount"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                LastFmRankedAlbum(
+                    rank = idx + 1,
+                    title = title,
+                    artist = artist,
+                    playCount = plays,
+                    imageUrl = extractBestImage(obj["image"])
+                )
+            }
+        }
+    }
+
+    suspend fun fetchArtistTopTracks(
+        config: LastFmConfigState,
+        artistName: String,
+        limit: Int = 8
+    ): Result<List<LastFmRankedTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(config.apiKey.isNotBlank()) { "Missing Last.fm API key" }
+            val root = executeGet(
+                mapOf(
+                    "method" to "artist.getTopTracks",
+                    "artist" to artistName.trim(),
+                    "autocorrect" to "1",
+                    "limit" to limit.coerceIn(1, 30).toString(),
+                    "api_key" to config.apiKey
+                )
+            )
+            val list = asJsonObjectList(root["toptracks"]?.jsonObject?.get("track"))
+            list.mapIndexedNotNull { idx, obj ->
+                val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                val artist = (obj["artist"] as? JsonObject)?.get("name")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: artistName.trim()
+                val plays = obj["playcount"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                LastFmRankedTrack(
+                    rank = idx + 1,
+                    title = title,
+                    artist = artist,
+                    playCount = plays,
+                    imageUrl = extractBestImage(obj["image"])
+                )
+            }
+        }
+    }
+
+    suspend fun fetchArtistTopTags(
+        config: LastFmConfigState,
+        artistName: String,
+        limit: Int = 5
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(config.apiKey.isNotBlank()) { "Missing Last.fm API key" }
+            val root = executeGet(
+                mapOf(
+                    "method" to "artist.getTopTags",
+                    "artist" to artistName.trim(),
+                    "autocorrect" to "1",
+                    "api_key" to config.apiKey
+                )
+            )
+            val list = asJsonObjectList(root["toptags"]?.jsonObject?.get("tag"))
+            list.mapNotNull { obj ->
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.length in 2..32 && !it.equals("seen live", ignoreCase = true) }
+                    ?: return@mapNotNull null
+                val count = obj["count"]?.jsonPrimitive?.intOrNull ?: 0
+                if (count >= 15) name else null
+            }.take(limit.coerceIn(1, 10))
+        }
+    }
+
+    suspend fun fetchTagTopTracks(
+        config: LastFmConfigState,
+        tag: String,
+        limit: Int = 16
+    ): Result<List<LastFmRankedTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(config.apiKey.isNotBlank()) { "Missing Last.fm API key" }
+            val root = executeGet(
+                mapOf(
+                    "method" to "tag.getTopTracks",
+                    "tag" to tag.trim(),
+                    "limit" to limit.coerceIn(1, 30).toString(),
+                    "api_key" to config.apiKey
+                )
+            )
+            val list = asJsonObjectList(root["tracks"]?.jsonObject?.get("track"))
+            list.mapIndexedNotNull { idx, obj ->
+                val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                val artist = (obj["artist"] as? JsonObject)?.get("name")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                LastFmRankedTrack(
+                    rank = idx + 1,
+                    title = title,
+                    artist = artist,
+                    playCount = 0L,
+                    imageUrl = extractBestImage(obj["image"])
+                )
+            }
+        }
+    }
+
+    suspend fun fetchChartTopTracks(
+        config: LastFmConfigState,
+        limit: Int = 16
+    ): Result<List<LastFmRankedTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(config.apiKey.isNotBlank()) { "Missing Last.fm API key" }
+            val root = executeGet(
+                mapOf(
+                    "method" to "chart.getTopTracks",
+                    "limit" to limit.coerceIn(1, 30).toString(),
+                    "api_key" to config.apiKey
+                )
+            )
+            val list = asJsonObjectList(root["tracks"]?.jsonObject?.get("track"))
+            list.mapIndexedNotNull { idx, obj ->
+                val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                val artist = (obj["artist"] as? JsonObject)?.get("name")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                val plays = obj["playcount"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                LastFmRankedTrack(
+                    rank = idx + 1,
+                    title = title,
+                    artist = artist,
+                    playCount = plays,
+                    imageUrl = extractBestImage(obj["image"])
+                )
+            }
+        }
+    }
+
     private fun executeGet(params: Map<String, String>): JsonObject {
         val urlBuilder = API_BASE_URL.toHttpUrl().newBuilder()
         for ((k, v) in params) {

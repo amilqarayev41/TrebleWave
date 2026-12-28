@@ -131,6 +131,7 @@ fun HomeScreen(
     val reducedMotion = LocalReducedMotion.current
     val strings = LocalAppStrings.current
     val homeListState = rememberLazyListState()
+    val statsListState = rememberLazyListState()
     var showListeningStats by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
@@ -363,6 +364,7 @@ fun HomeScreen(
                     onSongClick = viewModel::playListeningStatsSong,
                     onAlbumClick = viewModel::openListeningStatsAlbum,
                     onArtistClick = viewModel::openListeningStatsArtist,
+                    listState = statsListState,
                     modifier = Modifier.fillMaxSize()
                 )
             }

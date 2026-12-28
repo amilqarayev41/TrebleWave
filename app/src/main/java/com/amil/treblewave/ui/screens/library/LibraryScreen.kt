@@ -270,9 +270,42 @@ fun LibraryScreen(
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
-    val mainListState = rememberLazyListState()
-    val mainGridState = rememberLazyGridState()
-    val localFilesListState = rememberLazyListState()
+    // Per-filter & sub-filter persistent scroll states so switching Library tabs, sub-views,
+    // bottom tabs, or returning from History/Playlists/Albums/Artists always lands on the exact spot.
+    val allTabListState = rememberLazyListState()
+    val allTabGridState = rememberLazyGridState()
+    val perTabListStates = LibraryTab.entries.associateWith { tab ->
+        androidx.compose.runtime.key("lib_list_${tab.name}") { rememberLazyListState() }
+    }
+    val perTabGridStates = LibraryTab.entries.associateWith { tab ->
+        androidx.compose.runtime.key("lib_grid_${tab.name}") { rememberLazyGridState() }
+    }
+    val downloadsSubListStates = DownloadsSubView.entries.associateWith { sub ->
+        androidx.compose.runtime.key("lib_dl_list_${sub.name}") { rememberLazyListState() }
+    }
+    val downloadsSubGridStates = DownloadsSubView.entries.associateWith { sub ->
+        androidx.compose.runtime.key("lib_dl_grid_${sub.name}") { rememberLazyGridState() }
+    }
+    val localFilesAllListState = rememberLazyListState()
+    val localFilesSubListStates = LocalFilesSubView.entries.associateWith { sub ->
+        androidx.compose.runtime.key("lib_local_list_${sub.name}") { rememberLazyListState() }
+    }
+    val historyListState = rememberLazyListState()
+
+    val mainListState = when (val tab = uiState.selectedTab) {
+        null -> allTabListState
+        LibraryTab.DOWNLOADS -> uiState.downloadsSubView?.let { downloadsSubListStates[it] }
+            ?: perTabListStates.getValue(LibraryTab.DOWNLOADS)
+        else -> perTabListStates.getValue(tab)
+    }
+    val mainGridState = when (val tab = uiState.selectedTab) {
+        null -> allTabGridState
+        LibraryTab.DOWNLOADS -> uiState.downloadsSubView?.let { downloadsSubGridStates[it] }
+            ?: perTabGridStates.getValue(LibraryTab.DOWNLOADS)
+        else -> perTabGridStates.getValue(tab)
+    }
+    val localFilesListState = uiState.localFilesSubView?.let { localFilesSubListStates[it] }
+        ?: localFilesAllListState
 
     // Monitor network connectivity and automatically select Downloads when offline
     DisposableEffect(context) {
@@ -389,6 +422,7 @@ fun LibraryScreen(
                     onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                     onToggleLike = viewModel::toggleLike,
                     onToggleDownload = viewModel::toggleDownload,
+                    historyListState = historyListState,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2884,7 +2918,7 @@ private fun CollectionListRow(
             Icon(
                 imageVector = MaterialSymbolsRounded.DownloadDone,
                 contentDescription = strings.labelOffline,
-                tint = cs.primary,
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier
                     .padding(end = 4.dp)
                     .size(17.dp)

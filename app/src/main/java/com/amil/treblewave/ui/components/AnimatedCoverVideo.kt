@@ -99,6 +99,8 @@ fun AnimatedCoverVideo(
                 volume = 0f
                 repeatMode = Player.REPEAT_MODE_ONE
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                // Never let 24/30fps animated cover art force Android to drop a 120Hz/144Hz screen to 60Hz
+                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                 playWhenReady = true
             }
     }

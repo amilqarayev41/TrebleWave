@@ -107,6 +107,7 @@ fun HistoryScreen(
     onTrackClick: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
+    historyListState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -170,8 +171,6 @@ fun HistoryScreen(
     val allQueueTracks = remember(filteredEntries) {
         filteredEntries.map { it.track }.distinctBy { it.videoId }
     }
-
-    val historyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     Box(
         modifier = modifier

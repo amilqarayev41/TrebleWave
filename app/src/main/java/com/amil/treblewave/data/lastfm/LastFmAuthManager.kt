@@ -33,6 +33,7 @@ data class LastFmConfigState(
     val scrobbleEnabled: Boolean = true,
     val nowPlayingEnabled: Boolean = true,
     val loveSyncEnabled: Boolean = true,
+    val homeRecommendationsEnabled: Boolean = true,
     val scrobbleThresholdPercent: Int = 50,
     val pendingScrobbles: List<PendingScrobble> = emptyList()
 ) {
@@ -41,6 +42,9 @@ data class LastFmConfigState(
             apiSecret.isNotBlank() &&
             username.isNotBlank() &&
             sessionKey.isNotBlank()
+
+    val isHomeRecommendationsActive: Boolean
+        get() = isConnected && homeRecommendationsEnabled
 }
 
 /**
@@ -72,6 +76,7 @@ class LastFmAuthManager(context: Context) {
             scrobbleEnabled = prefs.getBoolean(KEY_SCROBBLE_ENABLED, true),
             nowPlayingEnabled = prefs.getBoolean(KEY_NOW_PLAYING_ENABLED, true),
             loveSyncEnabled = prefs.getBoolean(KEY_LOVE_SYNC_ENABLED, true),
+            homeRecommendationsEnabled = prefs.getBoolean(KEY_HOME_RECOMMENDATIONS_ENABLED, true),
             scrobbleThresholdPercent = prefs.getInt(KEY_THRESHOLD_PERCENT, 50).coerceIn(30, 90),
             pendingScrobbles = loadPendingScrobbles()
         )
@@ -127,6 +132,11 @@ class LastFmAuthManager(context: Context) {
     fun setLoveSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_LOVE_SYNC_ENABLED, enabled).apply()
         _state.value = _state.value.copy(loveSyncEnabled = enabled)
+    }
+
+    fun setHomeRecommendationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HOME_RECOMMENDATIONS_ENABLED, enabled).apply()
+        _state.value = _state.value.copy(homeRecommendationsEnabled = enabled)
     }
 
     fun setScrobbleThresholdPercent(percent: Int) {
@@ -211,6 +221,7 @@ class LastFmAuthManager(context: Context) {
         private const val KEY_SCROBBLE_ENABLED = "scrobble_enabled"
         private const val KEY_NOW_PLAYING_ENABLED = "now_playing_enabled"
         private const val KEY_LOVE_SYNC_ENABLED = "love_sync_enabled"
+        private const val KEY_HOME_RECOMMENDATIONS_ENABLED = "home_recommendations_enabled"
         private const val KEY_THRESHOLD_PERCENT = "scrobble_threshold_percent"
         private const val KEY_PENDING_SCROBBLES = "pending_scrobbles_json"
         private const val MAX_PENDING_SCROBBLES = 500

@@ -347,7 +347,8 @@ fun YtmNavHost(
             downloadRepository = appContainer.downloadRepository,
             authManager = appContainer.authManager,
             playerConnection = appContainer.playerConnection,
-            artworkLoader = appContainer.artworkLoader
+            artworkLoader = appContainer.artworkLoader,
+            lastFmAuthManager = appContainer.lastFmAuthManager
         )
     )
 
