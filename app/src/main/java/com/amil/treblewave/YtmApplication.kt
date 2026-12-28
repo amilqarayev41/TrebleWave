@@ -22,7 +22,6 @@ class YtmApplication : Application() {
         super.onCreate()
         installCrashReporter()
         container = AppContainer(this)
-        container.lastFmScrobbler.start()
         container.listeningStatsRepository.start()
     }
 

@@ -252,6 +252,7 @@ fun LibraryScreen(
     val downloadedCollectionIds by viewModel.downloadedCollectionIds.collectAsStateWithLifecycle()
     val pinnedPlaylistIds by viewModel.pinnedPlaylistIds.collectAsStateWithLifecycle()
     val pinnedDownloadPlaylistIds by viewModel.pinnedDownloadPlaylistIds.collectAsStateWithLifecycle()
+    val libraryFilterOrder by viewModel.libraryFilterOrder.collectAsStateWithLifecycle()
     val hiddenLibraryFilters by viewModel.hiddenLibraryFilters.collectAsStateWithLifecycle()
     val localAudioSettingsKey by viewModel.localAudioSettingsKey.collectAsStateWithLifecycle()
 
@@ -291,6 +292,16 @@ fun LibraryScreen(
         androidx.compose.runtime.key("lib_local_list_${sub.name}") { rememberLazyListState() }
     }
     val historyListState = rememberLazyListState()
+
+    // Stack-based scroll reset: fresh entry into History starts at top (no exit-fade jump),
+    // while going deeper (History -> Artist -> Back) preserves scroll because showHistoryScreen stays true.
+    var prevShowHistory by remember { mutableStateOf(uiState.showHistoryScreen) }
+    LaunchedEffect(uiState.showHistoryScreen) {
+        if (uiState.showHistoryScreen && !prevShowHistory) {
+            historyListState.scrollToItem(0)
+        }
+        prevShowHistory = uiState.showHistoryScreen
+    }
 
     val mainListState: LazyListState = when (val tab = uiState.selectedTab) {
         null -> allTabListState
@@ -654,6 +665,7 @@ fun LibraryScreen(
                     downloadedCollectionIds = downloadedCollectionIds,
                     pinnedPlaylistIds = pinnedPlaylistIds,
                     pinnedDownloadPlaylistIds = pinnedDownloadPlaylistIds,
+                    libraryFilterOrder = libraryFilterOrder,
                     hiddenLibraryFilters = hiddenLibraryFilters,
                     mainListState = mainListState,
                     mainGridState = mainGridState,
@@ -708,6 +720,7 @@ private fun LibraryMainContent(
     downloadedCollectionIds: Set<String>,
     pinnedPlaylistIds: List<String>,
     pinnedDownloadPlaylistIds: List<String>,
+    libraryFilterOrder: List<String>,
     hiddenLibraryFilters: Set<String>,
     mainListState: LazyListState,
     mainGridState: LazyGridState,
@@ -1237,8 +1250,11 @@ private fun LibraryMainContent(
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    val visibleLibraryTabs = remember(hiddenLibraryFilters) {
-        LibraryTab.entries.filter { it.name !in hiddenLibraryFilters }.ifEmpty { listOf(LibraryTab.PLAYLISTS) }
+    val visibleLibraryTabs = remember(libraryFilterOrder, hiddenLibraryFilters) {
+        val ordered = com.amil.treblewave.data.preferences.UserSettings
+            .normalizeLibraryFilterOrder(libraryFilterOrder)
+            .mapNotNull { key -> LibraryTab.entries.firstOrNull { it.name == key } }
+        ordered.filter { it.name !in hiddenLibraryFilters }.ifEmpty { listOf(LibraryTab.PLAYLISTS) }
     }
     LaunchedEffect(uiState.selectedTab, visibleLibraryTabs) {
         if (uiState.selectedTab != null && uiState.selectedTab !in visibleLibraryTabs) {

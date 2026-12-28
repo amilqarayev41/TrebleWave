@@ -166,6 +166,9 @@ class LibraryViewModel(
     val downloadedCollectionIds: StateFlow<Set<String>> = musicRepository.downloadedCollectionIds
     val pinnedPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedPlaylistIds
     val pinnedDownloadPlaylistIds: StateFlow<List<String>> = appPreferences.pinnedDownloadPlaylistIds
+    val libraryFilterOrder: StateFlow<List<String>> = appPreferences.settings
+        .map { it.libraryFilterOrder }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), appPreferences.settings.value.libraryFilterOrder)
     val hiddenLibraryFilters: StateFlow<Set<String>> = appPreferences.settings
         .map { it.hiddenLibraryFilters }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), appPreferences.settings.value.hiddenLibraryFilters)

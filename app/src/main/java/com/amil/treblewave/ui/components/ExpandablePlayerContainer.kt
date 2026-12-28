@@ -88,7 +88,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -162,8 +161,6 @@ import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -238,7 +235,6 @@ data class PlayerContainerConfig(
     val availableLyricsProviders: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     val showLyricsPreview: Boolean = true,
     val dynamicColorsEnabled: Boolean = true,
-    val beatReactiveGlowEnabled: Boolean = false,
     val edgeToEdgeArtwork: Boolean = true,
     val animatedCoverArtEnabled: Boolean = false,
     val tallCoverArtEnabled: Boolean = false,
@@ -344,7 +340,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     config: PlayerContainerConfig,
     actions: PlayerContainerActions,
     positionMsFlow: Flow<Long> = flowOf(playerState.positionMs),
-    beatIntensityFlow: StateFlow<Float> = remember { MutableStateFlow(0f) },
     lyricsOffsetMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
@@ -1045,15 +1040,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 backgroundStyle = config.backgroundStyle,
                 blurredBgBitmap = blurredBgBitmap,
                 isSubTabOpen = selectedTab != NowPlayingTab.PLAYER,
-                reducedMotion = reducedMotion,
-                beatReactiveGlowEnabled = config.beatReactiveGlowEnabled,
-                beatIntensityFlow = beatIntensityFlow,
-                glowColor = animatedAmbientColor
+                reducedMotion = reducedMotion
             )
         }
 
-        // --- Layer 1B: SINGLE SHARED MORPHING ALBUM ARTWORK (rendered behind Layer 2 controls so 4:3
-        // static covers morph directly from full 4:3 -> 1:1 mini-player with ZERO fade-out swap!) ---
+        // --- Layer 1B: SINGLE SHARED MORPHING ALBUM ARTWORK ---
+        // Behind Layer 2 on PLAYER tab so 4:3 static covers dissolve smoothly behind title/controls,
+        // and elevated cleanly ABOVE Layer 2 (zIndex = 2f) while shrinking/expanding into Lyrics or Queue
+        // so the album art ALWAYS sits on top of the lyrics source / offset / share buttons & header.
         val currentSwipePx = if (effectiveProgress > 0.85f && selectedTab == NowPlayingTab.PLAYER) {
             artworkSwipeAnim.value
         } else {
@@ -1076,23 +1070,29 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val squareAnimatedUrl = animatedCover?.takeUnless { it.isTall }?.url
         val tallEditorialCover = animatedCover?.takeIf { isTallEditorialCandidate }
 
-        SharedMorphingArtworkLayer(
-            track = track,
-            prevTrack = prevTrack,
-            nextTrack = nextTrack,
-            geometry = sharedArtworkGeometry,
-            effectiveProgress = effectiveProgress,
-            compactSubTabProgress = compactSubTabProgress,
-            currentSwipePx = currentSwipePx,
-            edgeToEdgeArtwork = config.edgeToEdgeArtwork,
-            useTallStaticCover = useDirectTallStaticCover,
-            useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
-            fallbackAmbientColor = rawAmbientColor,
-            animatedCoverArtEnabled = config.animatedCoverArtEnabled,
-            squareAnimatedCoverUrl = squareAnimatedUrl,
-            currentCoverAlpha = (1f - tallEditorialVisualAlpha).coerceIn(0f, 1f),
-            isPlaying = playerState.isPlaying
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(if (compactSubTabProgress > 0.01f && effectiveProgress > 0.85f) 2f else 0f)
+        ) {
+            SharedMorphingArtworkLayer(
+                track = track,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
+                geometry = sharedArtworkGeometry,
+                effectiveProgress = effectiveProgress,
+                compactSubTabProgress = compactSubTabProgress,
+                currentSwipePx = currentSwipePx,
+                edgeToEdgeArtwork = config.edgeToEdgeArtwork,
+                useTallStaticCover = useDirectTallStaticCover,
+                useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
+                fallbackAmbientColor = rawAmbientColor,
+                animatedCoverArtEnabled = config.animatedCoverArtEnabled,
+                squareAnimatedCoverUrl = squareAnimatedUrl,
+                currentCoverAlpha = (1f - tallEditorialVisualAlpha).coerceIn(0f, 1f),
+                isPlaying = playerState.isPlaying
+            )
+        }
 
         // Optional tall 3:4 animated video cover (fades in/out cleanly ONLY when animated cover art exists)
         if (tallEditorialCover != null && effectiveProgress > 0.35f) {
@@ -1110,24 +1110,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 fallbackAmbientColor = rawAmbientColor,
                 tallEditorialVisualAlpha = tallEditorialVisualAlpha,
                 onTallVideoReadyChanged = { ready -> isTallEditorialVideoReady = ready }
-            )
-        }
-
-        // --- Layer 1C: Beat-Reactive Soft Halo & Lower-Screen Atmospheric Pulse ---
-        // Rendered above the cover art layer (with zero wash over the cover center) and below
-        // controls/text so the beat pulse remains unmistakably vivid even with Full-Screen / 4:3 covers.
-        if (config.beatReactiveGlowEnabled &&
-            effectiveProgress > 0.25f &&
-            selectedTab == NowPlayingTab.PLAYER &&
-            !reducedMotion
-        ) {
-            BeatReactiveForegroundHaloOverlay(
-                beatIntensityFlow = beatIntensityFlow,
-                baseAmbientColor = animatedAmbientColor,
-                visibilityAlpha = FastOutSlowInEasing.transform(
-                    ((effectiveProgress - 0.25f) / 0.55f).coerceIn(0f, 1f)
-                ) * subTabAnimatedFade,
-                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -1255,17 +1237,20 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         // over bright album covers on Now Playing (extracted + GPU-alpha faded, zero per-frame Pair arrays).
         val topStatusScrimAlpha = ((effectiveProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
         if (topStatusScrimAlpha > 0.01f && npPalette.isDarkBackdrop) {
-            NowPlayingTopStatusBarScrim(
-                statusBarInsetTopPx = statusBarInsetTopPx,
-                scrimAlpha = topStatusScrimAlpha
-            )
+            Box(modifier = Modifier.fillMaxSize().zIndex(4f)) {
+                NowPlayingTopStatusBarScrim(
+                    statusBarInsetTopPx = statusBarInsetTopPx,
+                    scrimAlpha = topStatusScrimAlpha
+                )
+            }
         }
 
         // --- Layer 4: SINGLE Unified Resting Mini-Player + Continuous Morph Overlay (above artwork) ---
         // Rendered continuously for all `effectiveProgress < 0.998f` (including resting `0f`) so
         // touching or dragging upward never swaps composables, never resizes text, and never jumps.
         if (showUnifiedMiniAndMorph) {
-            UnifiedMiniAndMorphControlsLayer(
+            Box(modifier = Modifier.fillMaxSize().zIndex(5f)) {
+                UnifiedMiniAndMorphControlsLayer(
                 track = track,
                 prevTrack = prevTrack,
                 nextTrack = nextTrack,
@@ -1297,7 +1282,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 onPageWidthChanged = { miniTextPageWidthPx = it },
                 onExpand = ::expandPlayer,
                 onTogglePlayPause = actions.onTogglePlayPause
-            )
+                )
+            }
         }
     }
 
@@ -2209,10 +2195,7 @@ private fun ExpandedBackdropLayer(
     backgroundStyle: NowPlayingBackgroundStyle,
     blurredBgBitmap: Bitmap?,
     isSubTabOpen: Boolean,
-    reducedMotion: Boolean,
-    beatReactiveGlowEnabled: Boolean,
-    beatIntensityFlow: StateFlow<Float>,
-    glowColor: Color
+    reducedMotion: Boolean
 ) {
     Box(
         modifier = Modifier
@@ -2304,172 +2287,7 @@ private fun ExpandedBackdropLayer(
                     )
             )
         }
-
-        if (beatReactiveGlowEnabled && !isSubTabOpen && !reducedMotion) {
-            BeatReactiveAmbientGlowOverlay(
-                beatIntensityFlow = beatIntensityFlow,
-                baseAmbientColor = glowColor,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
     }
-}
-
-/**
- * Computes a rich, luminous, high-saturation tint from the dark OLED ambient color so the
- * beat-reactive glow radiates genuine vivid artwork color rather than dim gray.
- */
-private fun computeVibrantBeatGlowColor(baseAmbientColor: Color): Color {
-    val maxCh = max(baseAmbientColor.red, max(baseAmbientColor.green, baseAmbientColor.blue))
-    val normalizedR: Float
-    val normalizedG: Float
-    val normalizedB: Float
-    if (maxCh > 0.04f) {
-        val gain = (0.98f / maxCh).coerceIn(1.2f, 4.5f)
-        normalizedR = (baseAmbientColor.red * gain).coerceIn(0f, 1f)
-        normalizedG = (baseAmbientColor.green * gain).coerceIn(0f, 1f)
-        normalizedB = (baseAmbientColor.blue * gain).coerceIn(0f, 1f)
-    } else {
-        // Fallback crisp indigo-violet aura for pure monochrome black covers
-        normalizedR = 0.56f
-        normalizedG = 0.62f
-        normalizedB = 0.96f
-    }
-    val luma = normalizedR * 0.299f + normalizedG * 0.587f + normalizedB * 0.114f
-    val satBoost = 1.55f
-    val r = (luma + (normalizedR - luma) * satBoost).coerceIn(0.10f, 1f)
-    val g = (luma + (normalizedG - luma) * satBoost).coerceIn(0.10f, 1f)
-    val b = (luma + (normalizedB - luma) * satBoost).coerceIn(0.10f, 1f)
-    return Color(red = r, green = g, blue = b, alpha = 1f)
-}
-
-/**
- * Isolated beat-reactive radial ambient glow behind the Now Playing artwork & lower backdrop.
- * Collects [beatIntensityFlow] inside this tiny leaf composable and draws exclusively in the
- * draw phase so 60 Hz bass-energy updates never trigger layout or parent recompositions.
- */
-@Composable
-private fun BeatReactiveAmbientGlowOverlay(
-    beatIntensityFlow: StateFlow<Float>,
-    baseAmbientColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val beatIntensity by beatIntensityFlow.collectAsStateWithLifecycle(initialValue = 0f)
-    val luminousGlowTint = remember(baseAmbientColor) {
-        computeVibrantBeatGlowColor(baseAmbientColor)
-    }
-
-    Box(
-        modifier = modifier.drawBehind {
-            val energy = beatIntensity.coerceIn(0f, 1f)
-            if (energy <= 0.008f) return@drawBehind
-            val maxDim = max(size.width, size.height).coerceAtLeast(1f)
-
-            // 1. Wide upper artwork aura (shines dramatically around 1:1 covers & past full-screen edges)
-            val upperCenter = Offset(size.width * 0.5f, size.height * 0.34f)
-            val upperRadius = maxDim * (0.54f + 0.24f * energy)
-            val upperCoreAlpha = (0.12f + 0.50f * energy).coerceIn(0f, 0.64f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to luminousGlowTint.copy(alpha = upperCoreAlpha),
-                        0.50f to luminousGlowTint.copy(alpha = upperCoreAlpha * 0.52f),
-                        1.00f to Color.Transparent
-                    ),
-                    center = upperCenter,
-                    radius = upperRadius
-                ),
-                blendMode = BlendMode.Screen
-            )
-
-            // 2. Full-backdrop lower bloom behind Title, Scrubber & Transport Controls
-            val lowerCenter = Offset(size.width * 0.5f, size.height * 0.72f)
-            val lowerRadius = maxDim * (0.48f + 0.26f * energy)
-            val lowerCoreAlpha = (0.08f + 0.44f * energy).coerceIn(0f, 0.54f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to luminousGlowTint.copy(alpha = lowerCoreAlpha),
-                        0.52f to luminousGlowTint.copy(alpha = lowerCoreAlpha * 0.45f),
-                        1.00f to Color.Transparent
-                    ),
-                    center = lowerCenter,
-                    radius = lowerRadius
-                ),
-                blendMode = BlendMode.Screen
-            )
-        }
-    )
-}
-
-/**
- * Soft edge halo & lower-transition bloom rendered cleanly above full-bleed cover art and below
- * text/controls so bass hits visibly radiate outward from the cover perimeter even when
- * Full-Screen or 4:3 cover art occupies the upper screen.
- */
-@Composable
-private fun BeatReactiveForegroundHaloOverlay(
-    beatIntensityFlow: StateFlow<Float>,
-    baseAmbientColor: Color,
-    visibilityAlpha: Float,
-    modifier: Modifier = Modifier
-) {
-    val beatIntensity by beatIntensityFlow.collectAsStateWithLifecycle(initialValue = 0f)
-    val luminousGlowTint = remember(baseAmbientColor) {
-        computeVibrantBeatGlowColor(baseAmbientColor)
-    }
-
-    Box(
-        modifier = modifier.drawBehind {
-            val energy = beatIntensity.coerceIn(0f, 1f)
-            val vis = visibilityAlpha.coerceIn(0f, 1f)
-            if (energy <= 0.008f || vis <= 0.01f) return@drawBehind
-            val maxDim = max(size.width, size.height).coerceAtLeast(1f)
-
-            // Halo radiating from the cover's lower blend zone across the lower half
-            val seamCenter = Offset(size.width * 0.5f, size.height * 0.62f)
-            val seamRadius = maxDim * (0.42f + 0.22f * energy)
-            val seamAlpha = ((0.05f + 0.34f * energy) * vis).coerceIn(0f, 0.42f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to luminousGlowTint.copy(alpha = seamAlpha),
-                        0.48f to luminousGlowTint.copy(alpha = seamAlpha * 0.46f),
-                        1.00f to Color.Transparent
-                    ),
-                    center = seamCenter,
-                    radius = seamRadius
-                ),
-                blendMode = BlendMode.Screen
-            )
-
-            // Subtle ambient edge-rim glow framing left/right sides near the cover perimeter
-            val sideAlpha = ((0.03f + 0.22f * energy) * vis).coerceIn(0f, 0.28f)
-            val sideRadius = size.width * (0.58f + 0.16f * energy)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to luminousGlowTint.copy(alpha = sideAlpha),
-                        0.65f to Color.Transparent
-                    ),
-                    center = Offset(-size.width * 0.08f, size.height * 0.46f),
-                    radius = sideRadius
-                ),
-                blendMode = BlendMode.Screen
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.00f to luminousGlowTint.copy(alpha = sideAlpha),
-                        0.65f to Color.Transparent
-                    ),
-                    center = Offset(size.width * 1.08f, size.height * 0.46f),
-                    radius = sideRadius
-                ),
-                blendMode = BlendMode.Screen
-            )
-        }
-    )
 }
 
 @Composable

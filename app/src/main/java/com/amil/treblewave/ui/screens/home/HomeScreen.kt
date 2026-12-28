@@ -115,6 +115,8 @@ import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    visibleHomeSections: List<com.amil.treblewave.data.preferences.HomeSection> =
+        com.amil.treblewave.data.preferences.HomeSection.DEFAULT_ORDER,
     listeningStatsRepository: ListeningStatsRepository? = null,
     onShareListeningStats: (ListeningStatsSummary, StatsShareCardType) -> Unit = { _, _ -> },
     retapTrigger: Int = 0,
@@ -133,6 +135,16 @@ fun HomeScreen(
     val homeListState = rememberLazyListState()
     val statsListState = rememberLazyListState()
     var showListeningStats by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
+    // Stack-based scroll reset: fresh entry into Listening Stats starts at top (no exit-fade jump),
+    // while going deeper (Stats -> Artist/Album -> Back) preserves scroll because showListeningStats stays true.
+    var prevShowStats by remember { mutableStateOf(showListeningStats) }
+    LaunchedEffect(showListeningStats) {
+        if (showListeningStats && !prevShowStats) {
+            statsListState.scrollToItem(0)
+        }
+        prevShowStats = showListeningStats
+    }
 
     var lastHandledRetap by remember { mutableIntStateOf(retapTrigger) }
     LaunchedEffect(retapTrigger) {
@@ -486,300 +498,317 @@ fun HomeScreen(
                                     )
                                 }
 
-                                item(key = "home_mood_chips", contentType = "mood_chips") {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        HomeMoodChipsRow(
-                                            moodChips = feed.moodChips,
-                                            selectedMood = uiState.selectedMood,
-                                            onMoodSelected = viewModel::onMoodSelected
-                                        )
-                                        if (uiState.isMoodLoading) {
-                                            LinearProgressIndicator(
-                                                color = MaterialTheme.colorScheme.primary,
-                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 2.dp)
-                                                    .height(2.dp)
-                                                    .clip(RoundedCornerShape(1.dp))
-                                            )
-                                        } else {
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                        }
-                                    }
-                                }
-
-                                // 1. Recents (5 pages × 4 songs, strict 1-page-at-a-time snapping)
-                                if (recentColumns.isNotEmpty()) {
-                                    item(key = "section_recents", contentType = "recents_shelf") {
-                                        HomeSectionTitle(title = strings.sectionRecents)
-                                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                            val hasMultiplePages = recentColumns.size > 1
-                                            val colWidth = if (hasMultiplePages) maxWidth * 0.89f else maxWidth
-                                            val trailingSnapPadding = if (hasMultiplePages) {
-                                                (maxWidth - colWidth).coerceAtLeast(16.dp)
-                                            } else {
-                                                0.dp
-                                            }
-                                            HorizontalPager(
-                                                state = recentsPagerState,
-                                                pageSize = PageSize.Fixed(colWidth),
-                                                contentPadding = PaddingValues(end = trailingSnapPadding),
-                                                flingBehavior = recentsSnapFling,
-                                                beyondViewportPageCount = 1,
-                                                key = { pageIdx ->
-                                                    "recent_col_${pageIdx}_${recentColumns.getOrNull(pageIdx)?.firstOrNull()?.videoId}"
-                                                },
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) { pageIdx ->
-                                                val columnTracks = recentColumns.getOrNull(pageIdx) ?: return@HorizontalPager
+                                visibleHomeSections.forEach { homeSection ->
+                                    when (homeSection) {
+                                        com.amil.treblewave.data.preferences.HomeSection.MOOD_CHIPS -> {
+                                            item(key = "home_mood_chips", contentType = "mood_chips") {
                                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                                    columnTracks.forEach { track ->
-                                                        TrackListItem(
-                                                            track = track,
-                                                            isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                            onTrackClick = { clicked ->
-                                                                viewModel.onTrackSelected(clicked, feed.recents)
-                                                            },
-                                                            onToggleLike = viewModel::onToggleLike,
-                                                            onToggleDownload = viewModel::onToggleDownload,
-                                                            downloadProgress = downloadProgressMap[track.videoId],
-                                                            titleFontWeight = FontWeight.Bold,
-                                                            endPadding = if (hasMultiplePages) 0.dp else 4.dp
+                                                    HomeMoodChipsRow(
+                                                        moodChips = feed.moodChips,
+                                                        selectedMood = uiState.selectedMood,
+                                                        onMoodSelected = viewModel::onMoodSelected
+                                                    )
+                                                    if (uiState.isMoodLoading) {
+                                                        LinearProgressIndicator(
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 16.dp, vertical = 2.dp)
+                                                                .height(2.dp)
+                                                                .clip(RoundedCornerShape(1.dp))
                                                         )
+                                                    } else {
+                                                        Spacer(modifier = Modifier.height(6.dp))
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 2. New releases
-                                if (feed.newReleases.isNotEmpty()) {
-                                    item(key = "section_new_releases", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionNewReleases)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.newReleases,
-                                                key = { "new_rel_${it.playlistId}" },
-                                                contentType = { "album_card" }
-                                            ) { release ->
-                                                HomeAlbumCard(
-                                                    album = release,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(release) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 3. Top picks for you
-                                if (feed.topPicks.isNotEmpty()) {
-                                    item(key = "section_top_picks", contentType = "media_shelf") {
-                                        val title = uiState.activeFeedMood?.let { "${it.title} • ${strings.sectionTopPicks}" }
-                                            ?: strings.sectionTopPicks
-                                        HomeSectionTitle(title = title)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.topPicks,
-                                                key = { "top_pick_${it.videoId}" },
-                                                contentType = { "song_card" }
-                                            ) { track ->
-                                                TopPickSongCard(
-                                                    track = track,
-                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                    onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 4. Your favourite artists
-                                if (feed.favouriteArtists.isNotEmpty()) {
-                                    item(key = "section_favourite_artists", contentType = "artist_shelf") {
-                                        HomeSectionTitle(title = strings.sectionFavouriteArtists)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                                        ) {
-                                            items(
-                                                items = feed.favouriteArtists,
-                                                key = { "fav_artist_${it.artistId}" },
-                                                contentType = { "artist_circle" }
-                                            ) { artist ->
-                                                FavouriteArtistCircleItem(
-                                                    artist = artist,
-                                                    onClick = { viewModel.openArtist(artist) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 5. Albums you might like
-                                if (feed.recommendedAlbums.isNotEmpty()) {
-                                    item(key = "section_recommended_albums", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionRecommendedAlbums)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.recommendedAlbums,
-                                                key = { "rec_album_${it.playlistId}" },
-                                                contentType = { "album_card" }
-                                            ) { album ->
-                                                HomeAlbumCard(
-                                                    album = album,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(album) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 6. From your library
-                                if (feed.fromYourLibrary.isNotEmpty()) {
-                                    item(key = "section_from_your_library", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionFromYourLibrary)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.fromYourLibrary,
-                                                key = { "from_lib_${it.playlistId}" },
-                                                contentType = { if (it.isAlbum) "album_card" else "playlist_card" }
-                                            ) { item ->
-                                                if (item.isAlbum) {
-                                                    HomeAlbumCard(
-                                                        album = item,
-                                                        onClick = { viewModel.openAlbumOrPlaylist(item) }
-                                                    )
-                                                } else {
-                                                    HomePlaylistCard(
-                                                        playlist = item,
-                                                        onClick = { viewModel.openAlbumOrPlaylist(item) }
-                                                    )
+                                        com.amil.treblewave.data.preferences.HomeSection.RECENTS -> {
+                                            if (recentColumns.isNotEmpty()) {
+                                                item(key = "section_recents", contentType = "recents_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionRecents)
+                                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                                        val hasMultiplePages = recentColumns.size > 1
+                                                        val colWidth = if (hasMultiplePages) maxWidth * 0.89f else maxWidth
+                                                        val trailingSnapPadding = if (hasMultiplePages) {
+                                                            (maxWidth - colWidth).coerceAtLeast(16.dp)
+                                                        } else {
+                                                            0.dp
+                                                        }
+                                                        HorizontalPager(
+                                                            state = recentsPagerState,
+                                                            pageSize = PageSize.Fixed(colWidth),
+                                                            contentPadding = PaddingValues(end = trailingSnapPadding),
+                                                            flingBehavior = recentsSnapFling,
+                                                            beyondViewportPageCount = 1,
+                                                            key = { pageIdx ->
+                                                                "recent_col_${pageIdx}_${recentColumns.getOrNull(pageIdx)?.firstOrNull()?.videoId}"
+                                                            },
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) { pageIdx ->
+                                                            val columnTracks = recentColumns.getOrNull(pageIdx) ?: return@HorizontalPager
+                                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                                columnTracks.forEach { track ->
+                                                                    TrackListItem(
+                                                                        track = track,
+                                                                        isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                                        onTrackClick = { clicked ->
+                                                                            viewModel.onTrackSelected(clicked, feed.recents)
+                                                                        },
+                                                                        onToggleLike = viewModel::onToggleLike,
+                                                                        onToggleDownload = viewModel::onToggleDownload,
+                                                                        downloadProgress = downloadProgressMap[track.videoId],
+                                                                        titleFontWeight = FontWeight.Bold,
+                                                                        endPadding = if (hasMultiplePages) 0.dp else 4.dp
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 7. From the community
-                                if (feed.fromTheCommunity.isNotEmpty()) {
-                                    item(key = "section_from_the_community", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionFromTheCommunity)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.fromTheCommunity,
-                                                key = { "community_${it.playlistId}" },
-                                                contentType = { "playlist_card" }
-                                            ) { playlist ->
-                                                HomePlaylistCard(
-                                                    playlist = playlist,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(playlist) }
-                                                )
+                                        com.amil.treblewave.data.preferences.HomeSection.NEW_RELEASES -> {
+                                            if (feed.newReleases.isNotEmpty()) {
+                                                item(key = "section_new_releases", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionNewReleases)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.newReleases,
+                                                            key = { "new_rel_${it.playlistId}" },
+                                                            contentType = { "album_card" }
+                                                        ) { release ->
+                                                            HomeAlbumCard(
+                                                                album = release,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(release) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 8. Forgotten favorites
-                                if (feed.forgottenFavorites.isNotEmpty()) {
-                                    item(key = "section_forgotten_favorites", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionForgottenFavorites)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.forgottenFavorites,
-                                                key = { "forgotten_${it.videoId}" },
-                                                contentType = { "song_card" }
-                                            ) { track ->
-                                                TopPickSongCard(
-                                                    track = track,
-                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                    onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
-                                                )
+                                        com.amil.treblewave.data.preferences.HomeSection.TOP_PICKS -> {
+                                            if (feed.topPicks.isNotEmpty()) {
+                                                item(key = "section_top_picks", contentType = "media_shelf") {
+                                                    val title = uiState.activeFeedMood?.let { "${it.title} • ${strings.sectionTopPicks}" }
+                                                        ?: strings.sectionTopPicks
+                                                    HomeSectionTitle(title = title)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.topPicks,
+                                                            key = { "top_pick_${it.videoId}" },
+                                                            contentType = { "song_card" }
+                                                        ) { track ->
+                                                            TopPickSongCard(
+                                                                track = track,
+                                                                isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                                onClick = { viewModel.onTrackSelected(track, feed.topPicks) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 10. Featured playlists
-                                if (feed.featuredPlaylists.isNotEmpty()) {
-                                    item(key = "section_featured_playlists", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionFeaturedPlaylists)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.featuredPlaylists,
-                                                key = { "feat_playlist_${it.playlistId}" },
-                                                contentType = { "playlist_card" }
-                                            ) { playlist ->
-                                                HomePlaylistCard(
-                                                    playlist = playlist,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(playlist) }
-                                                )
+                                        com.amil.treblewave.data.preferences.HomeSection.FAVOURITE_ARTISTS -> {
+                                            if (feed.favouriteArtists.isNotEmpty()) {
+                                                item(key = "section_favourite_artists", contentType = "artist_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionFavouriteArtists)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.favouriteArtists,
+                                                            key = { "fav_artist_${it.artistId}" },
+                                                            contentType = { "artist_circle" }
+                                                        ) { artist ->
+                                                            FavouriteArtistCircleItem(
+                                                                artist = artist,
+                                                                onClick = { viewModel.openArtist(artist) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 11. Mixes for you
-                                if (feed.mixesForYou.isNotEmpty()) {
-                                    item(key = "section_mixes_for_you", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionMixesForYou)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.mixesForYou,
-                                                key = { "mix_${it.playlistId}" },
-                                                contentType = { "playlist_card" }
-                                            ) { mix ->
-                                                HomePlaylistCard(
-                                                    playlist = mix,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(mix) }
-                                                )
+                                        com.amil.treblewave.data.preferences.HomeSection.RECOMMENDED_ALBUMS -> {
+                                            if (feed.recommendedAlbums.isNotEmpty()) {
+                                                item(key = "section_recommended_albums", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionRecommendedAlbums)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.recommendedAlbums,
+                                                            key = { "rec_album_${it.playlistId}" },
+                                                            contentType = { "album_card" }
+                                                        ) { album ->
+                                                            HomeAlbumCard(
+                                                                album = album,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(album) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                // 12. Podcasts
-                                if (feed.podcasts.isNotEmpty()) {
-                                    item(key = "section_podcasts", contentType = "media_shelf") {
-                                        HomeSectionTitle(title = strings.sectionPodcasts)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(
-                                                items = feed.podcasts,
-                                                key = { "podcast_${it.playlistId}" },
-                                                contentType = { "playlist_card" }
-                                            ) { podcast ->
-                                                HomePlaylistCard(
-                                                    playlist = podcast,
-                                                    onClick = { viewModel.openAlbumOrPlaylist(podcast) }
-                                                )
+                                        com.amil.treblewave.data.preferences.HomeSection.FROM_YOUR_LIBRARY -> {
+                                            if (feed.fromYourLibrary.isNotEmpty()) {
+                                                item(key = "section_from_your_library", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionFromYourLibrary)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.fromYourLibrary,
+                                                            key = { "from_lib_${it.playlistId}" },
+                                                            contentType = { if (it.isAlbum) "album_card" else "playlist_card" }
+                                                        ) { item ->
+                                                            if (item.isAlbum) {
+                                                                HomeAlbumCard(
+                                                                    album = item,
+                                                                    onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                                                )
+                                                            } else {
+                                                                HomePlaylistCard(
+                                                                    playlist = item,
+                                                                    onClick = { viewModel.openAlbumOrPlaylist(item) }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        com.amil.treblewave.data.preferences.HomeSection.FROM_THE_COMMUNITY -> {
+                                            if (feed.fromTheCommunity.isNotEmpty()) {
+                                                item(key = "section_from_the_community", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionFromTheCommunity)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.fromTheCommunity,
+                                                            key = { "community_${it.playlistId}" },
+                                                            contentType = { "playlist_card" }
+                                                        ) { playlist ->
+                                                            HomePlaylistCard(
+                                                                playlist = playlist,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        com.amil.treblewave.data.preferences.HomeSection.FORGOTTEN_FAVORITES -> {
+                                            if (feed.forgottenFavorites.isNotEmpty()) {
+                                                item(key = "section_forgotten_favorites", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionForgottenFavorites)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.forgottenFavorites,
+                                                            key = { "forgotten_${it.videoId}" },
+                                                            contentType = { "song_card" }
+                                                        ) { track ->
+                                                            TopPickSongCard(
+                                                                track = track,
+                                                                isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                                onClick = { viewModel.onTrackSelected(track, feed.forgottenFavorites) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        com.amil.treblewave.data.preferences.HomeSection.FEATURED_PLAYLISTS -> {
+                                            if (feed.featuredPlaylists.isNotEmpty()) {
+                                                item(key = "section_featured_playlists", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionFeaturedPlaylists)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.featuredPlaylists,
+                                                            key = { "feat_playlist_${it.playlistId}" },
+                                                            contentType = { "playlist_card" }
+                                                        ) { playlist ->
+                                                            HomePlaylistCard(
+                                                                playlist = playlist,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(playlist) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        com.amil.treblewave.data.preferences.HomeSection.MIXES_FOR_YOU -> {
+                                            if (feed.mixesForYou.isNotEmpty()) {
+                                                item(key = "section_mixes_for_you", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionMixesForYou)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.mixesForYou,
+                                                            key = { "mix_${it.playlistId}" },
+                                                            contentType = { "playlist_card" }
+                                                        ) { mix ->
+                                                            HomePlaylistCard(
+                                                                playlist = mix,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(mix) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        com.amil.treblewave.data.preferences.HomeSection.PODCASTS -> {
+                                            if (feed.podcasts.isNotEmpty()) {
+                                                item(key = "section_podcasts", contentType = "media_shelf") {
+                                                    HomeSectionTitle(title = strings.sectionPodcasts)
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(
+                                                            items = feed.podcasts,
+                                                            key = { "podcast_${it.playlistId}" },
+                                                            contentType = { "playlist_card" }
+                                                        ) { podcast ->
+                                                            HomePlaylistCard(
+                                                                playlist = podcast,
+                                                                onClick = { viewModel.openAlbumOrPlaylist(podcast) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

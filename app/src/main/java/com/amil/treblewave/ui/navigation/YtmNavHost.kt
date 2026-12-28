@@ -347,8 +347,7 @@ fun YtmNavHost(
             downloadRepository = appContainer.downloadRepository,
             authManager = appContainer.authManager,
             playerConnection = appContainer.playerConnection,
-            artworkLoader = appContainer.artworkLoader,
-            lastFmAuthManager = appContainer.lastFmAuthManager
+            artworkLoader = appContainer.artworkLoader
         )
     )
 
@@ -1474,6 +1473,7 @@ fun YtmNavHost(
                                 }
                                 HomeScreen(
                                     viewModel = homeViewModel,
+                                    visibleHomeSections = userSettings.visibleHomeSectionsInOrder,
                                     listeningStatsRepository = appContainer.listeningStatsRepository,
                                     onShareListeningStats = { summary, cardType ->
                                         shareStatsTarget = summary to cardType
@@ -1868,7 +1868,6 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
             availableLyricsProviders = userSettings.enabledLyricsProvidersInOrder,
             showLyricsPreview = userSettings.showLyricsPreview,
             dynamicColorsEnabled = userSettings.dynamicNowPlayingColors,
-            beatReactiveGlowEnabled = userSettings.beatReactiveGlowEnabled,
             edgeToEdgeArtwork = userSettings.edgeToEdgeNowPlayingArt,
             animatedCoverArtEnabled = userSettings.animatedCoverArtEnabled,
             tallCoverArtEnabled = userSettings.tallCoverArtEnabled,
@@ -1956,7 +1955,6 @@ private fun BoxScope.UnifiedPlayerOverlaySlot(
         config = config,
         actions = actions,
         positionMsFlow = positionMsFlow,
-        beatIntensityFlow = appContainer.playerConnection.beatIntensity,
         lyricsOffsetMs = currentLyricsOffsetMs
     )
 }

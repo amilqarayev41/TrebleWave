@@ -277,6 +277,28 @@ enum class LyricsProvider(
     }
 }
 
+enum class HomeSection {
+    MOOD_CHIPS,
+    RECENTS,
+    NEW_RELEASES,
+    TOP_PICKS,
+    FAVOURITE_ARTISTS,
+    RECOMMENDED_ALBUMS,
+    FROM_YOUR_LIBRARY,
+    FROM_THE_COMMUNITY,
+    FORGOTTEN_FAVORITES,
+    FEATURED_PLAYLISTS,
+    MIXES_FOR_YOU,
+    PODCASTS;
+
+    companion object {
+        val DEFAULT_ORDER: List<HomeSection> = entries.toList()
+
+        fun fromNameOrNull(raw: String?): HomeSection? =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+    }
+}
+
 enum class AvatarSource {
     USE_GOOGLE,
     USE_CUSTOM;
@@ -331,7 +353,10 @@ data class UserSettings(
     val lyricsProviderOrder: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     val hiddenLyricsProviders: Set<LyricsProvider> = emptySet(),
     val showLyricsPreview: Boolean = true,
+    val libraryFilterOrder: List<String> = DEFAULT_LIBRARY_FILTER_ORDER,
     val hiddenLibraryFilters: Set<String> = emptySet(),
+    val homeSectionOrder: List<HomeSection> = HomeSection.DEFAULT_ORDER,
+    val hiddenHomeSections: Set<HomeSection> = emptySet(),
     val dynamicNowPlayingColors: Boolean = true,
     val highResArtwork: Boolean = true,
     val edgeToEdgeNowPlayingArt: Boolean = true,
@@ -342,7 +367,6 @@ data class UserSettings(
     val tallCoverArtEnabled: Boolean = false,
     val artistLogosEnabled: Boolean = true,
     val loopingArtistVideoEnabled: Boolean = true,
-    val beatReactiveGlowEnabled: Boolean = false,
     val sleepTimerSmoothFade: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val eqEnabled: Boolean = false,
@@ -378,8 +402,44 @@ data class UserSettings(
             return visible.ifEmpty { listOf(ordered.first()) }
         }
 
+    val visibleHomeSectionsInOrder: List<HomeSection>
+        get() {
+            val ordered = normalizeHomeSectionOrder(homeSectionOrder)
+            val visible = ordered.filter { it !in hiddenHomeSections }
+            return visible.ifEmpty { listOf(ordered.first()) }
+        }
+
     companion object {
         const val MAX_CROSSFADE_SECONDS = 15
+
+        val DEFAULT_LIBRARY_FILTER_ORDER: List<String> = listOf(
+            "DOWNLOADS",
+            "PLAYLISTS",
+            "SONGS",
+            "ALBUMS",
+            "ARTISTS",
+            "LOCAL_FILES"
+        )
+
+        fun normalizeLibraryFilterOrder(raw: List<String>): List<String> {
+            val allowed = DEFAULT_LIBRARY_FILTER_ORDER.toSet()
+            val seen = LinkedHashSet<String>()
+            for (item in raw) {
+                val clean = item.trim().uppercase()
+                if (clean in allowed) seen.add(clean)
+            }
+            for (def in DEFAULT_LIBRARY_FILTER_ORDER) {
+                seen.add(def)
+            }
+            return seen.toList()
+        }
+
+        fun normalizeHomeSectionOrder(raw: List<HomeSection>): List<HomeSection> {
+            val seen = LinkedHashSet<HomeSection>()
+            for (s in raw) seen.add(s)
+            for (s in HomeSection.DEFAULT_ORDER) seen.add(s)
+            return seen.toList()
+        }
 
         fun normalizeLyricsOrder(raw: List<LyricsProvider>): List<LyricsProvider> {
             val defaults = LyricsProvider.DEFAULT_SOURCE_ORDER
@@ -794,6 +854,23 @@ class AppPreferences(context: Context) {
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
+    private fun parseLibraryFilterOrder(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return UserSettings.DEFAULT_LIBRARY_FILTER_ORDER
+        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return UserSettings.normalizeLibraryFilterOrder(parsed)
+    }
+
+    private fun parseHomeSectionOrder(raw: String?): List<HomeSection> {
+        if (raw.isNullOrBlank()) return HomeSection.DEFAULT_ORDER
+        val parsed = raw.split(",").mapNotNull { HomeSection.fromNameOrNull(it) }
+        return UserSettings.normalizeHomeSectionOrder(parsed)
+    }
+
+    private fun parseHiddenHomeSections(raw: String?): Set<HomeSection> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return raw.split(",").mapNotNull { HomeSection.fromNameOrNull(it) }.toSet()
+    }
+
     private fun serializeEqBands(bands: List<Float>): String {
         return List(10) { idx ->
             String.format(Locale.US, "%.1f", (bands.getOrNull(idx) ?: 0f).coerceIn(-12f, 12f))
@@ -912,7 +989,10 @@ class AppPreferences(context: Context) {
             lyricsProviderOrder = parseLyricsProviderList(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
             hiddenLyricsProviders = parseHiddenLyricsProviders(prefs.getString(KEY_HIDDEN_LYRICS_PROVIDERS, null)),
             showLyricsPreview = prefs.getBoolean(KEY_SHOW_LYRICS_PREVIEW, true),
+            libraryFilterOrder = parseLibraryFilterOrder(prefs.getString(KEY_LIBRARY_FILTER_ORDER, null)),
             hiddenLibraryFilters = parseHiddenLibraryFilters(prefs.getString(KEY_HIDDEN_LIBRARY_FILTERS, null)),
+            homeSectionOrder = parseHomeSectionOrder(prefs.getString(KEY_HOME_SECTION_ORDER, null)),
+            hiddenHomeSections = parseHiddenHomeSections(prefs.getString(KEY_HIDDEN_HOME_SECTIONS, null)),
             dynamicNowPlayingColors = true,
             highResArtwork = true,
             edgeToEdgeNowPlayingArt = prefs.getBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, true),
@@ -923,7 +1003,6 @@ class AppPreferences(context: Context) {
             tallCoverArtEnabled = prefs.getBoolean(KEY_TALL_COVER_ART_ENABLED, false),
             artistLogosEnabled = prefs.getBoolean(KEY_ARTIST_LOGOS_ENABLED, true),
             loopingArtistVideoEnabled = prefs.getBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, true),
-            beatReactiveGlowEnabled = prefs.getBoolean(KEY_BEAT_REACTIVE_GLOW_ENABLED, false),
             sleepTimerSmoothFade = prefs.getBoolean(KEY_SLEEP_TIMER_SMOOTH_FADE, true),
             appLanguage = AppLanguage.fromCodeOrDefault(prefs.getString(KEY_APP_LANGUAGE, null)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
@@ -959,6 +1038,10 @@ class AppPreferences(context: Context) {
         } else {
             updated.lyricsProvider
         }
+        val normalizedLibraryOrder = UserSettings.normalizeLibraryFilterOrder(updated.libraryFilterOrder)
+        val normalizedHomeOrder = UserSettings.normalizeHomeSectionOrder(updated.homeSectionOrder)
+        val safeHiddenHome = updated.hiddenHomeSections
+            .let { if (it.size >= normalizedHomeOrder.size) emptySet() else it }
         val enforced = updated.copy(
             appearanceMode = AppAppearanceMode.DARK,
             themeMode = ThemeMode.PURE_BLACK,
@@ -968,6 +1051,9 @@ class AppPreferences(context: Context) {
             lyricsProvider = safeActiveProvider,
             lyricsProviderOrder = normalizedLyricsOrder,
             hiddenLyricsProviders = safeHiddenLyrics,
+            libraryFilterOrder = normalizedLibraryOrder,
+            homeSectionOrder = normalizedHomeOrder,
+            hiddenHomeSections = safeHiddenHome,
             eqPreampDb = updated.eqPreampDb.coerceIn(-24f, 24f),
             parametricBands = updated.parametricBands
                 .take(TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS)
@@ -1001,7 +1087,10 @@ class AppPreferences(context: Context) {
             .putString(KEY_LYRICS_PROVIDER_ORDER, enforced.lyricsProviderOrder.joinToString(",") { it.name })
             .putString(KEY_HIDDEN_LYRICS_PROVIDERS, enforced.hiddenLyricsProviders.joinToString(",") { it.name })
             .putBoolean(KEY_SHOW_LYRICS_PREVIEW, enforced.showLyricsPreview)
+            .putString(KEY_LIBRARY_FILTER_ORDER, enforced.libraryFilterOrder.joinToString(","))
             .putString(KEY_HIDDEN_LIBRARY_FILTERS, enforced.hiddenLibraryFilters.joinToString(","))
+            .putString(KEY_HOME_SECTION_ORDER, enforced.homeSectionOrder.joinToString(",") { it.name })
+            .putString(KEY_HIDDEN_HOME_SECTIONS, enforced.hiddenHomeSections.joinToString(",") { it.name })
             .putBoolean(KEY_DYNAMIC_NOW_PLAYING_COLORS, true)
             .putBoolean(KEY_HIGH_RES_ARTWORK, true)
             .putBoolean(KEY_EDGE_TO_EDGE_NOW_PLAYING_ART, enforced.edgeToEdgeNowPlayingArt)
@@ -1012,7 +1101,6 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_TALL_COVER_ART_ENABLED, enforced.tallCoverArtEnabled)
             .putBoolean(KEY_ARTIST_LOGOS_ENABLED, enforced.artistLogosEnabled)
             .putBoolean(KEY_LOOPING_ARTIST_VIDEO_ENABLED, enforced.loopingArtistVideoEnabled)
-            .putBoolean(KEY_BEAT_REACTIVE_GLOW_ENABLED, enforced.beatReactiveGlowEnabled)
             .putBoolean(KEY_SLEEP_TIMER_SMOOTH_FADE, enforced.sleepTimerSmoothFade)
             .putString(KEY_APP_LANGUAGE, enforced.appLanguage.code)
             .putBoolean(KEY_EQ_ENABLED, enforced.eqEnabled)
@@ -1128,6 +1216,61 @@ class AppPreferences(context: Context) {
             current.copy(hiddenLibraryFilters = updated)
         }
     }
+
+    fun moveLibraryFilter(fromIndex: Int, toIndex: Int) {
+        updateSettings { current ->
+            val list = UserSettings.normalizeLibraryFilterOrder(current.libraryFilterOrder).toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+                return@updateSettings current
+            }
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            current.copy(libraryFilterOrder = list)
+        }
+    }
+
+    fun resetLibraryFiltersConfig() {
+        updateSettings {
+            it.copy(
+                libraryFilterOrder = UserSettings.DEFAULT_LIBRARY_FILTER_ORDER,
+                hiddenLibraryFilters = emptySet()
+            )
+        }
+    }
+
+    fun setHomeSectionVisible(section: HomeSection, visible: Boolean) {
+        updateSettings { current ->
+            val allCount = HomeSection.DEFAULT_ORDER.size
+            val updated = if (visible) {
+                current.hiddenHomeSections - section
+            } else {
+                val candidate = current.hiddenHomeSections + section
+                if (candidate.size >= allCount) current.hiddenHomeSections else candidate
+            }
+            current.copy(hiddenHomeSections = updated)
+        }
+    }
+
+    fun moveHomeSection(fromIndex: Int, toIndex: Int) {
+        updateSettings { current ->
+            val list = UserSettings.normalizeHomeSectionOrder(current.homeSectionOrder).toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+                return@updateSettings current
+            }
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            current.copy(homeSectionOrder = list)
+        }
+    }
+
+    fun resetHomeSectionsConfig() {
+        updateSettings {
+            it.copy(
+                homeSectionOrder = HomeSection.DEFAULT_ORDER,
+                hiddenHomeSections = emptySet()
+            )
+        }
+    }
     fun setDynamicNowPlayingColors(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
         updateSettings { it.copy(dynamicNowPlayingColors = true) }
     fun setHighResArtwork(@Suppress("UNUSED_PARAMETER") enabled: Boolean) =
@@ -1148,8 +1291,6 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(artistLogosEnabled = enabled) }
     fun setLoopingArtistVideoEnabled(enabled: Boolean) =
         updateSettings { it.copy(loopingArtistVideoEnabled = enabled) }
-    fun setBeatReactiveGlowEnabled(enabled: Boolean) =
-        updateSettings { it.copy(beatReactiveGlowEnabled = enabled) }
     fun setSleepTimerSmoothFade(enabled: Boolean) =
         updateSettings { it.copy(sleepTimerSmoothFade = enabled) }
     fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
@@ -1364,8 +1505,17 @@ class AppPreferences(context: Context) {
                 putJsonArray("hiddenLyricsProviders") {
                     s.hiddenLyricsProviders.forEach { add(JsonPrimitive(it.name)) }
                 }
+                putJsonArray("libraryFilterOrder") {
+                    s.libraryFilterOrder.forEach { add(JsonPrimitive(it)) }
+                }
                 putJsonArray("hiddenLibraryFilters") {
                     s.hiddenLibraryFilters.forEach { add(JsonPrimitive(it)) }
+                }
+                putJsonArray("homeSectionOrder") {
+                    s.homeSectionOrder.forEach { add(JsonPrimitive(it.name)) }
+                }
+                putJsonArray("hiddenHomeSections") {
+                    s.hiddenHomeSections.forEach { add(JsonPrimitive(it.name)) }
                 }
                 put("dynamicNowPlayingColors", s.dynamicNowPlayingColors)
                 put("highResArtwork", s.highResArtwork)
@@ -1377,7 +1527,6 @@ class AppPreferences(context: Context) {
                 put("tallCoverArtEnabled", s.tallCoverArtEnabled)
                 put("artistLogosEnabled", s.artistLogosEnabled)
                 put("loopingArtistVideoEnabled", s.loopingArtistVideoEnabled)
-                put("beatReactiveGlowEnabled", s.beatReactiveGlowEnabled)
                 put("sleepTimerSmoothFade", s.sleepTimerSmoothFade)
                 put("appLanguage", s.appLanguage.code)
                 put("eqEnabled", s.eqEnabled)
@@ -1456,10 +1605,24 @@ class AppPreferences(context: Context) {
             }
             ?.toSet()
             ?: current.hiddenLyricsProviders
+        val importedLibraryFilterOrder = (settingsObj["libraryFilterOrder"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { UserSettings.normalizeLibraryFilterOrder(it) }
+            ?: current.libraryFilterOrder
         val importedHiddenLibFilters = (settingsObj["hiddenLibraryFilters"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
             ?.toSet()
             ?: current.hiddenLibraryFilters
+        val importedHomeSectionOrder = (settingsObj["homeSectionOrder"] as? JsonArray)
+            ?.mapNotNull { HomeSection.fromNameOrNull(it.jsonPrimitive.contentOrNull) }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { UserSettings.normalizeHomeSectionOrder(it) }
+            ?: current.homeSectionOrder
+        val importedHiddenHomeSections = (settingsObj["hiddenHomeSections"] as? JsonArray)
+            ?.mapNotNull { HomeSection.fromNameOrNull(it.jsonPrimitive.contentOrNull) }
+            ?.toSet()
+            ?: current.hiddenHomeSections
         val importedLocalDirs = (settingsObj["localAudioDirectories"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { d -> d.isNotEmpty() } }
             ?.distinct()
@@ -1514,7 +1677,10 @@ class AppPreferences(context: Context) {
             hiddenLyricsProviders = importedHiddenLyrics,
             showLyricsPreview = settingsObj["showLyricsPreview"]?.jsonPrimitive?.booleanOrNull
                 ?: current.showLyricsPreview,
+            libraryFilterOrder = importedLibraryFilterOrder,
             hiddenLibraryFilters = importedHiddenLibFilters,
+            homeSectionOrder = importedHomeSectionOrder,
+            hiddenHomeSections = importedHiddenHomeSections,
             playNextOrder = PlayNextOrder.fromNameOrDefault(
                 settingsObj["playNextOrder"]?.jsonPrimitive?.contentOrNull,
                 current.playNextOrder
@@ -1537,8 +1703,6 @@ class AppPreferences(context: Context) {
                 ?: current.artistLogosEnabled,
             loopingArtistVideoEnabled = settingsObj["loopingArtistVideoEnabled"]?.jsonPrimitive?.booleanOrNull
                 ?: current.loopingArtistVideoEnabled,
-            beatReactiveGlowEnabled = settingsObj["beatReactiveGlowEnabled"]?.jsonPrimitive?.booleanOrNull
-                ?: current.beatReactiveGlowEnabled,
             sleepTimerSmoothFade = settingsObj["sleepTimerSmoothFade"]?.jsonPrimitive?.booleanOrNull
                 ?: current.sleepTimerSmoothFade,
             appLanguage = AppLanguage.fromCodeOrDefault(
@@ -1609,7 +1773,10 @@ class AppPreferences(context: Context) {
         private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"
         private const val KEY_HIDDEN_LYRICS_PROVIDERS = "hidden_lyrics_providers"
         private const val KEY_SHOW_LYRICS_PREVIEW = "show_lyrics_preview"
+        private const val KEY_LIBRARY_FILTER_ORDER = "library_filter_order"
         private const val KEY_HIDDEN_LIBRARY_FILTERS = "hidden_library_filters"
+        private const val KEY_HOME_SECTION_ORDER = "home_section_order"
+        private const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
         private const val KEY_DYNAMIC_NOW_PLAYING_COLORS = "dynamic_now_playing_colors"
         private const val KEY_HIGH_RES_ARTWORK = "high_res_artwork"
         private const val KEY_EDGE_TO_EDGE_NOW_PLAYING_ART = "edge_to_edge_now_playing_art"
@@ -1620,7 +1787,6 @@ class AppPreferences(context: Context) {
         private const val KEY_TALL_COVER_ART_ENABLED = "tall_cover_art_enabled"
         private const val KEY_ARTIST_LOGOS_ENABLED = "artist_logos_enabled"
         private const val KEY_LOOPING_ARTIST_VIDEO_ENABLED = "looping_artist_video_enabled"
-        private const val KEY_BEAT_REACTIVE_GLOW_ENABLED = "beat_reactive_glow_enabled"
         private const val KEY_SLEEP_TIMER_SMOOTH_FADE = "sleep_timer_smooth_fade"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_EQ_ENABLED = "eq_enabled"

@@ -170,16 +170,6 @@ class PlaybackService : MediaSessionService() {
         )
         applyAudioProcessorSettings(initialSettings)
         player.skipSilenceEnabled = initialSettings.skipSilence
-
-        // Forward real-time zero-permission bass intensity to Now Playing ambient glow (0f when paused/disabled)
-        serviceScope.launch {
-            tenBandEqualizerProcessor.beatIntensity.collect { energy ->
-                val active = ::player.isInitialized &&
-                    player.isPlaying &&
-                    appPreferences.settings.value.beatReactiveGlowEnabled
-                playerConnection.updateBeatIntensity(if (active) energy else 0f)
-            }
-        }
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             onAudioSessionReady(player.audioSessionId, initialSettings)
         }
@@ -225,8 +215,6 @@ class PlaybackService : MediaSessionService() {
                     ensureCrossfadeMonitorRunning()
                     ensureAbLoopMonitorRunning()
                 } else {
-                    tenBandEqualizerProcessor.resetBeatEnergy()
-                    playerConnection.updateBeatIntensity(0f)
                     if (!suppressCrossfadeAbortForHandoff) {
                         cancelActiveCrossfade()
                     }
@@ -313,10 +301,6 @@ class PlaybackService : MediaSessionService() {
                     smoothFade = sleepTimerSmoothFade
                 )
                 applyAudioProcessorSettings(settings)
-                if (!settings.beatReactiveGlowEnabled) {
-                    tenBandEqualizerProcessor.resetBeatEnergy()
-                    playerConnection.updateBeatIntensity(0f)
-                }
                 if (settings.crossfadeSeconds <= 0) {
                     cancelActiveCrossfade()
                     crossfadeMonitorJob?.cancel()
@@ -1145,8 +1129,7 @@ class PlaybackService : MediaSessionService() {
             mode = settings.eqMode,
             parametricBands = settings.parametricBands,
             autoPreamp = settings.eqAutoPreamp,
-            monoAudio = settings.monoAudio,
-            beatAnalysisEnabled = settings.beatReactiveGlowEnabled
+            monoAudio = settings.monoAudio
         )
         crossfadeEqualizerProcessor.updateSettings(
             enabled = settings.eqEnabled,
@@ -1155,8 +1138,7 @@ class PlaybackService : MediaSessionService() {
             mode = settings.eqMode,
             parametricBands = settings.parametricBands,
             autoPreamp = settings.eqAutoPreamp,
-            monoAudio = settings.monoAudio,
-            beatAnalysisEnabled = false
+            monoAudio = settings.monoAudio
         )
     }
 
@@ -1600,8 +1582,6 @@ class PlaybackService : MediaSessionService() {
         sleepTimerJob?.cancel()
         crossfadeMonitorJob?.cancel()
         cancelActiveCrossfade()
-        tenBandEqualizerProcessor.resetBeatEnergy()
-        playerConnection.updateBeatIntensity(0f)
         runCatching { crossfadePlayer?.release() }
         crossfadePlayer = null
         bluetoothDeviceCallback?.let { cb ->

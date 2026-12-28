@@ -109,6 +109,7 @@ import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.AudioQuality
 import com.amil.treblewave.data.preferences.AvatarSource
+import com.amil.treblewave.data.preferences.HomeSection
 import com.amil.treblewave.data.preferences.LyricsProvider
 import com.amil.treblewave.data.preferences.NowPlayingBackgroundStyle
 import com.amil.treblewave.data.preferences.PlayNextOrder
@@ -149,6 +150,7 @@ import kotlin.math.roundToInt
 
 private enum class SettingsGroup {
     APPEARANCE_LANGUAGE,
+    HOME_SECTIONS,
     LIBRARY_FILTERS,
     LYRICS_SOURCES,
     AUDIO_PLAYBACK,
@@ -196,22 +198,17 @@ fun ProfileSettingsScreen(
     val spotifyAuthManager = appContainer.spotifyAuthManager
     val spotifyClient = appContainer.spotifyClient
     val spotifyTransferManager = appContainer.spotifyTransferManager
-    val lastFmAuthManager = appContainer.lastFmAuthManager
-    val lastFmClient = appContainer.lastFmClient
-    val lastFmScrobbler = appContainer.lastFmScrobbler
 
     val authState by authManager.authState.collectAsStateWithLifecycle()
     val savedAccounts by authManager.savedAccounts.collectAsStateWithLifecycle()
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val storageBreakdown by downloadRepository.storageBreakdown.collectAsStateWithLifecycle()
     val spotifyAuthState by spotifyAuthManager.authState.collectAsStateWithLifecycle()
-    val lastFmConfig by lastFmAuthManager.state.collectAsStateWithLifecycle()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
     var switchAccountMode by remember { mutableStateOf(false) }
     var showEqualizerScreen by rememberSaveable { mutableStateOf(false) }
     var showSpotifyScreen by rememberSaveable { mutableStateOf(false) }
-    var showLastFmScreen by rememberSaveable { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -301,16 +298,27 @@ fun ProfileSettingsScreen(
     }
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
 
+    // Forward navigation helper: always resets the destination group's scroll to 0 BEFORE
+    // switching into it so entering a sub-page fresh starts cleanly at the top, while going Back
+    // directly restores the parent group's exact scroll offset with zero exit-fade jump.
+    fun openSettingsGroup(target: SettingsGroup) {
+        scope.launch {
+            groupScrollStates[target]?.scrollTo(0)
+            activeSettingsGroupName = target.name
+        }
+    }
+
     BackHandler(
         enabled = activeSettingsGroup != null &&
             !showEqualizerScreen &&
             !showSpotifyScreen &&
-            !showLastFmScreen &&
             !showWebViewLogin &&
             !isNowPlayingExpanded
     ) {
         activeSettingsGroupName = when (activeSettingsGroup) {
-            SettingsGroup.LIBRARY_FILTERS, SettingsGroup.LYRICS_SOURCES -> SettingsGroup.APPEARANCE_LANGUAGE.name
+            SettingsGroup.HOME_SECTIONS,
+            SettingsGroup.LIBRARY_FILTERS,
+            SettingsGroup.LYRICS_SOURCES -> SettingsGroup.APPEARANCE_LANGUAGE.name
             else -> null
         }
     }
@@ -323,7 +331,6 @@ fun ProfileSettingsScreen(
             showEqualizerScreen = false
             showWebViewLogin = false
             showSpotifyScreen = false
-            showLastFmScreen = false
             scrollState.animateScrollTo(0)
         }
     }
@@ -430,19 +437,6 @@ fun ProfileSettingsScreen(
             spotifyTransferManager = spotifyTransferManager,
             isYtmSignedIn = authState is AuthState.SignedIn,
             onBack = { showSpotifyScreen = false },
-            modifier = modifier
-        )
-        return
-    }
-
-    if (showLastFmScreen) {
-        LastFmScreen(
-            authManager = lastFmAuthManager,
-            client = lastFmClient,
-            scrobbler = lastFmScrobbler,
-            musicRepository = musicRepository,
-            playerConnection = appContainer.playerConnection,
-            onBack = { showLastFmScreen = false },
             modifier = modifier
         )
         return
@@ -789,7 +783,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionAppearance,
                             subtitle = strings.settingsAppearanceHubSub,
                             valueLabel = null,
-                            onClick = { activeSettingsGroupName = SettingsGroup.APPEARANCE_LANGUAGE.name }
+                            onClick = { openSettingsGroup(SettingsGroup.APPEARANCE_LANGUAGE) }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -797,7 +791,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionAudioPlayback,
                             subtitle = strings.settingsAudioHubSub,
                             valueLabel = null,
-                            onClick = { activeSettingsGroupName = SettingsGroup.AUDIO_PLAYBACK.name }
+                            onClick = { openSettingsGroup(SettingsGroup.AUDIO_PLAYBACK) }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -805,7 +799,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionDownloadsStorage,
                             subtitle = strings.settingsDownloadsHubSub,
                             valueLabel = null,
-                            onClick = { activeSettingsGroupName = SettingsGroup.DOWNLOADS_STORAGE.name }
+                            onClick = { openSettingsGroup(SettingsGroup.DOWNLOADS_STORAGE) }
                         )
                         SettingsRowDivider()
                         SettingsChoiceRow(
@@ -813,7 +807,7 @@ fun ProfileSettingsScreen(
                             title = strings.tabLocalFiles,
                             subtitle = strings.settingsLocalFilesHubSub,
                             valueLabel = null,
-                            onClick = { activeSettingsGroupName = SettingsGroup.LOCAL_FILES.name }
+                            onClick = { openSettingsGroup(SettingsGroup.LOCAL_FILES) }
                         )
                         SettingsRowDivider()
                         val spotifySubtitle = when (val st = spotifyAuthState) {
@@ -828,19 +822,6 @@ fun ProfileSettingsScreen(
                             onClick = { showSpotifyScreen = true }
                         )
                         SettingsRowDivider()
-                        val lastFmSubtitle = if (lastFmConfig.isConnected) {
-                            "${strings.labelConnectedAs} ${lastFmConfig.username} • ${strings.settingsLastFmConnectedSuffix}"
-                        } else {
-                            strings.settingsLastFmDisconnectedSub
-                        }
-                        SettingsChoiceRow(
-                            icon = MaterialSymbolsRounded.LastFmLogo,
-                            title = "Last.fm",
-                            subtitle = lastFmSubtitle,
-                            valueLabel = if (lastFmConfig.isConnected) strings.labelConnected else null,
-                            onClick = { showLastFmScreen = true }
-                        )
-                        SettingsRowDivider()
                         val updateBadge = when (val st = updateState) {
                             is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName}"
                             else -> "v$installedVersion"
@@ -850,7 +831,7 @@ fun ProfileSettingsScreen(
                             title = strings.sectionSystemIntegration,
                             subtitle = strings.settingsSystemHubSub,
                             valueLabel = updateBadge,
-                            onClick = { activeSettingsGroupName = SettingsGroup.SYSTEM_UPDATES.name }
+                            onClick = { openSettingsGroup(SettingsGroup.SYSTEM_UPDATES) }
                         )
                     }
                 }
@@ -882,6 +863,7 @@ fun ProfileSettingsScreen(
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
                 SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
+                SettingsGroup.HOME_SECTIONS -> strings.homeSectionsTitle
                 SettingsGroup.LIBRARY_FILTERS -> strings.libraryFiltersTitle
                 SettingsGroup.LYRICS_SOURCES -> strings.lyricsSourcesTitle
                 SettingsGroup.AUDIO_PLAYBACK -> strings.sectionAudioPlayback
@@ -998,14 +980,6 @@ fun ProfileSettingsScreen(
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
-                                    icon = MaterialSymbolsRounded.Sparkle,
-                                    title = strings.beatReactiveGlowTitle,
-                                    subtitle = strings.beatReactiveGlowSubtitle,
-                                    checked = settings.beatReactiveGlowEnabled,
-                                    onCheckedChange = appPreferences::setBeatReactiveGlowEnabled
-                                )
-                                SettingsRowDivider()
-                                SettingsToggleRow(
                                     icon = MaterialSymbolsRounded.ArtistLogo,
                                     title = strings.artistLogosTitle,
                                     subtitle = strings.artistLogosSubtitle,
@@ -1031,6 +1005,19 @@ fun ProfileSettingsScreen(
                             }
 
                             SettingsSectionCard(title = strings.sectionLibraryAndLyrics) {
+                                val visibleHomeCount = HomeSection.DEFAULT_ORDER.count { it !in settings.hiddenHomeSections }
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Home,
+                                    title = strings.homeSectionsTitle,
+                                    subtitle = if (settings.hiddenHomeSections.isEmpty()) {
+                                        strings.homeSectionsAllVisible
+                                    } else {
+                                        "${strings.homeSectionsShowingPrefix} $visibleHomeCount / ${HomeSection.DEFAULT_ORDER.size} ${strings.homeSectionsUnit}"
+                                    },
+                                    valueLabel = "$visibleHomeCount/${HomeSection.DEFAULT_ORDER.size}",
+                                    onClick = { openSettingsGroup(SettingsGroup.HOME_SECTIONS) }
+                                )
+                                SettingsRowDivider()
                                 val visibleFilterCount = LibraryTab.entries.count { it.name !in settings.hiddenLibraryFilters }
                                 SettingsChoiceRow(
                                     icon = MaterialSymbolsRounded.LibraryMusic,
@@ -1041,7 +1028,7 @@ fun ProfileSettingsScreen(
                                         "${strings.libraryFiltersShowingPrefix} $visibleFilterCount / ${LibraryTab.entries.size} ${strings.libraryFiltersFiltersUnit}"
                                     },
                                     valueLabel = "$visibleFilterCount/${LibraryTab.entries.size}",
-                                    onClick = { activeSettingsGroupName = SettingsGroup.LIBRARY_FILTERS.name }
+                                    onClick = { openSettingsGroup(SettingsGroup.LIBRARY_FILTERS) }
                                 )
                                 SettingsRowDivider()
                                 val enabledSources = settings.enabledLyricsProvidersInOrder
@@ -1050,18 +1037,54 @@ fun ProfileSettingsScreen(
                                     title = strings.lyricsSourcesTitle,
                                     subtitle = "${strings.lyricsSourcesSubtitlePrefix} (${enabledSources.first().label})",
                                     valueLabel = "${enabledSources.size}/${LyricsProvider.DEFAULT_SOURCE_ORDER.size}",
-                                    onClick = { activeSettingsGroupName = SettingsGroup.LYRICS_SOURCES.name }
+                                    onClick = { openSettingsGroup(SettingsGroup.LYRICS_SOURCES) }
                                 )
                             }
                         }
 
+                        SettingsGroup.HOME_SECTIONS -> {
+                            val orderedHomeSections = UserSettings.normalizeHomeSectionOrder(settings.homeSectionOrder)
+                            ReorderableToggleManagerCard(
+                                items = orderedHomeSections,
+                                itemKey = { it.name },
+                                itemTitle = { section ->
+                                    when (section) {
+                                        HomeSection.MOOD_CHIPS -> strings.sectionMoodChips
+                                        HomeSection.RECENTS -> strings.sectionRecents
+                                        HomeSection.NEW_RELEASES -> strings.sectionNewReleases
+                                        HomeSection.TOP_PICKS -> strings.sectionTopPicks
+                                        HomeSection.FAVOURITE_ARTISTS -> strings.sectionFavouriteArtists
+                                        HomeSection.RECOMMENDED_ALBUMS -> strings.sectionRecommendedAlbums
+                                        HomeSection.FROM_YOUR_LIBRARY -> strings.sectionFromYourLibrary
+                                        HomeSection.FROM_THE_COMMUNITY -> strings.sectionFromTheCommunity
+                                        HomeSection.FORGOTTEN_FAVORITES -> strings.sectionForgottenFavorites
+                                        HomeSection.FEATURED_PLAYLISTS -> strings.sectionFeaturedPlaylists
+                                        HomeSection.MIXES_FOR_YOU -> strings.sectionMixesForYou
+                                        HomeSection.PODCASTS -> strings.sectionPodcasts
+                                    }
+                                },
+                                itemSubtitle = { section, isVisible ->
+                                    if (isVisible) strings.sectionShownOnHome else strings.sectionHiddenFromHome
+                                },
+                                isItemVisible = { it !in settings.hiddenHomeSections },
+                                dragHint = strings.homeSectionsDragHint,
+                                sectionHeader = strings.homeSectionsOrderHeader,
+                                resetButtonLabel = strings.resetHomeSectionsButton,
+                                showIndexPrefix = true,
+                                onToggleVisible = appPreferences::setHomeSectionVisible,
+                                onMove = appPreferences::moveHomeSection,
+                                onReset = appPreferences::resetHomeSectionsConfig
+                            )
+                        }
+
                         SettingsGroup.LIBRARY_FILTERS -> {
-                            SettingsSectionCard(title = strings.visibleLibraryFiltersSection) {
-                                val allTabs = LibraryTab.entries
-                                allTabs.forEachIndexed { idx, tab ->
-                                    if (idx > 0) SettingsRowDivider()
-                                    val isVisible = tab.name !in settings.hiddenLibraryFilters
-                                    val tabLabel = when (tab) {
+                            val orderedTabs = UserSettings.normalizeLibraryFilterOrder(settings.libraryFilterOrder)
+                                .mapNotNull { key -> LibraryTab.entries.firstOrNull { it.name == key } }
+                            ReorderableToggleManagerCard(
+                                items = orderedTabs,
+                                itemKey = { it.name },
+                                itemTitle = { tab ->
+                                    when (tab) {
                                         LibraryTab.DOWNLOADS -> strings.tabDownloads
                                         LibraryTab.PLAYLISTS -> strings.tabPlaylists
                                         LibraryTab.SONGS -> strings.tabSongs
@@ -1069,39 +1092,42 @@ fun ProfileSettingsScreen(
                                         LibraryTab.ARTISTS -> strings.tabArtists
                                         LibraryTab.LOCAL_FILES -> strings.tabLocalFiles
                                     }
-                                    val tabIcon = when (tab) {
-                                        LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.Download
-                                        LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic
-                                        LibraryTab.SONGS -> MaterialSymbolsRounded.MusicNote
-                                        LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album
-                                        LibraryTab.ARTISTS -> MaterialSymbolsRounded.Person
-                                        LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen
-                                    }
-                                    SettingsToggleRow(
-                                        icon = tabIcon,
-                                        title = tabLabel,
-                                        subtitle = if (isVisible) strings.filterShownInLibrary else strings.filterHiddenFromLibrary,
-                                        checked = isVisible,
-                                        onCheckedChange = { checked ->
-                                            appPreferences.setLibraryFilterVisible(
-                                                filterKey = tab.name,
-                                                visible = checked,
-                                                totalAvailableFilters = allTabs.size
-                                            )
-                                        }
+                                },
+                                itemSubtitle = { _, isVisible ->
+                                    if (isVisible) strings.filterShownInLibrary else strings.filterHiddenFromLibrary
+                                },
+                                isItemVisible = { it.name !in settings.hiddenLibraryFilters },
+                                dragHint = strings.libraryFiltersDragHint,
+                                sectionHeader = strings.visibleLibraryFiltersSection,
+                                resetButtonLabel = strings.resetLibraryFiltersButton,
+                                showIndexPrefix = false,
+                                onToggleVisible = { tab, checked ->
+                                    appPreferences.setLibraryFilterVisible(
+                                        filterKey = tab.name,
+                                        visible = checked,
+                                        totalAvailableFilters = LibraryTab.entries.size
                                     )
-                                }
-                            }
+                                },
+                                onMove = appPreferences::moveLibraryFilter,
+                                onReset = appPreferences::resetLibraryFiltersConfig
+                            )
                         }
 
                         SettingsGroup.LYRICS_SOURCES -> {
                             val orderedSources = UserSettings.normalizeLyricsOrder(settings.lyricsProviderOrder)
-                            LyricsSourcesManagerCard(
-                                orderedSources = orderedSources,
-                                hiddenSources = settings.hiddenLyricsProviders,
+                            ReorderableToggleManagerCard(
+                                items = orderedSources,
+                                itemKey = { it.name },
+                                itemTitle = { it.label },
+                                itemSubtitle = { provider, _ -> provider.subtitle },
+                                isItemVisible = { it !in settings.hiddenLyricsProviders },
+                                dragHint = strings.lyricsSourcesDragHint,
+                                sectionHeader = strings.lyricsSourcesPriorityHeader,
+                                resetButtonLabel = strings.resetLyricsSourcesButton,
+                                showIndexPrefix = true,
                                 onToggleVisible = appPreferences::setLyricsProviderVisible,
                                 onMove = appPreferences::moveLyricsProvider,
-                                onResetOrder = appPreferences::resetLyricsSourcesConfig
+                                onReset = appPreferences::resetLyricsSourcesConfig
                             )
                         }
 
@@ -1406,7 +1432,9 @@ fun ProfileSettingsScreen(
                                 )
                                 .clickable {
                                     activeSettingsGroupName = when (selectedGroup) {
-                                        SettingsGroup.LIBRARY_FILTERS, SettingsGroup.LYRICS_SOURCES ->
+                                        SettingsGroup.HOME_SECTIONS,
+                                        SettingsGroup.LIBRARY_FILTERS,
+                                        SettingsGroup.LYRICS_SOURCES ->
                                             SettingsGroup.APPEARANCE_LANGUAGE.name
                                         else -> null
                                     }
@@ -2856,39 +2884,47 @@ private fun CrossfadeSliderBlock(
 }
 
 @Composable
-private fun LyricsSourcesManagerCard(
-    orderedSources: List<LyricsProvider>,
-    hiddenSources: Set<LyricsProvider>,
-    onToggleVisible: (LyricsProvider, Boolean) -> Unit,
+private fun <T> ReorderableToggleManagerCard(
+    items: List<T>,
+    itemKey: (T) -> String,
+    itemTitle: (T) -> String,
+    itemSubtitle: (T, Boolean) -> String,
+    isItemVisible: (T) -> Boolean,
+    dragHint: String,
+    sectionHeader: String,
+    resetButtonLabel: String,
+    showIndexPrefix: Boolean,
+    onToggleVisible: (T, Boolean) -> Unit,
     onMove: (Int, Int) -> Unit,
-    onResetOrder: () -> Unit
+    onReset: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val defaultRowHeightPx = with(density) { 64.dp.toPx() }
 
-    var draggedProvider by remember { mutableStateOf<LyricsProvider?>(null) }
+    var draggedItemKey by remember { mutableStateOf<String?>(null) }
     var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
     var measuredRowHeightPx by remember { mutableFloatStateOf(defaultRowHeightPx) }
 
-    val latestOrderedSources by rememberUpdatedState(orderedSources)
+    val latestItems by rememberUpdatedState(items)
+    val latestItemKey by rememberUpdatedState(itemKey)
     val latestOnMove by rememberUpdatedState(onMove)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = strings.lyricsSourcesDragHint,
+            text = dragHint,
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
 
-        SettingsSectionCard(title = strings.lyricsSourcesPriorityHeader) {
-            orderedSources.forEachIndexed { idx, provider ->
-                key(provider.name) {
-                    val isVisible = provider !in hiddenSources
-                    val isBeingDragged = draggedProvider == provider
+        SettingsSectionCard(title = sectionHeader) {
+            items.forEachIndexed { idx, item ->
+                val stableKey = itemKey(item)
+                key(stableKey) {
+                    val isVisible = isItemVisible(item)
+                    val isBeingDragged = draggedItemKey == stableKey
                     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
                     Column(
@@ -2934,99 +2970,100 @@ private fun LyricsSourcesManagerCard(
                                 .padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                        // Queue-style drag handle (`=`) tracking untransformed window Y coordinates
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .onGloballyPositioned { handleCoords = it }
-                                .pointerInput(provider.name) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        val startCoords = handleCoords ?: return@awaitEachGesture
-                                        var lastWindowY = startCoords.localToWindow(down.position).y
-                                        down.consume()
-                                        draggedProvider = provider
-                                        dragVisualOffsetY = 0f
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        try {
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes.firstOrNull { it.id == down.id }
-                                                    ?: event.changes.firstOrNull()
-                                                    ?: break
-                                                if (!change.pressed) break
-                                                val curCoords = handleCoords ?: break
-                                                val curWindowY = curCoords.localToWindow(change.position).y
-                                                val windowDeltaY = curWindowY - lastWindowY
-                                                lastWindowY = curWindowY
-                                                change.consume()
-                                                if (windowDeltaY == 0f) continue
+                            // Queue-style drag handle (`=`) tracking untransformed window Y coordinates
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .onGloballyPositioned { handleCoords = it }
+                                    .pointerInput(stableKey) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val startCoords = handleCoords ?: return@awaitEachGesture
+                                            var lastWindowY = startCoords.localToWindow(down.position).y
+                                            down.consume()
+                                            draggedItemKey = stableKey
+                                            dragVisualOffsetY = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                        ?: event.changes.firstOrNull()
+                                                        ?: break
+                                                    if (!change.pressed) break
+                                                    val curCoords = handleCoords ?: break
+                                                    val curWindowY = curCoords.localToWindow(change.position).y
+                                                    val windowDeltaY = curWindowY - lastWindowY
+                                                    lastWindowY = curWindowY
+                                                    change.consume()
+                                                    if (windowDeltaY == 0f) continue
 
-                                                dragVisualOffsetY += windowDeltaY
-                                                val rowH = measuredRowHeightPx.coerceAtLeast(1f)
-                                                val threshold = rowH * 0.50f
-                                                var curIdx = latestOrderedSources.indexOf(provider)
-                                                val lastIdx = latestOrderedSources.lastIndex
-                                                while (curIdx in 0..lastIdx) {
-                                                    if (dragVisualOffsetY >= threshold && curIdx < lastIdx) {
-                                                        latestOnMove(curIdx, curIdx + 1)
-                                                        curIdx++
-                                                        dragVisualOffsetY -= rowH
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    } else if (dragVisualOffsetY <= -threshold && curIdx > 0) {
-                                                        latestOnMove(curIdx, curIdx - 1)
-                                                        curIdx--
-                                                        dragVisualOffsetY += rowH
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    } else {
-                                                        break
+                                                    dragVisualOffsetY += windowDeltaY
+                                                    val rowH = measuredRowHeightPx.coerceAtLeast(1f)
+                                                    val threshold = rowH * 0.50f
+                                                    var curIdx = latestItems.indexOfFirst { latestItemKey(it) == stableKey }
+                                                    val lastIdx = latestItems.lastIndex
+                                                    while (curIdx in 0..lastIdx) {
+                                                        if (dragVisualOffsetY >= threshold && curIdx < lastIdx) {
+                                                            latestOnMove(curIdx, curIdx + 1)
+                                                            curIdx++
+                                                            dragVisualOffsetY -= rowH
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        } else if (dragVisualOffsetY <= -threshold && curIdx > 0) {
+                                                            latestOnMove(curIdx, curIdx - 1)
+                                                            curIdx--
+                                                            dragVisualOffsetY += rowH
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        } else {
+                                                            break
+                                                        }
                                                     }
                                                 }
-                                            }
-                                        } finally {
-                                            if (draggedProvider == provider) {
-                                                draggedProvider = null
-                                                dragVisualOffsetY = 0f
+                                            } finally {
+                                                if (draggedItemKey == stableKey) {
+                                                    draggedItemKey = null
+                                                    dragVisualOffsetY = 0f
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.DragHandle,
-                                contentDescription = "Drag to reorder",
-                                tint = if (isBeingDragged) cs.primary else cs.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.DragHandle,
+                                    contentDescription = "Drag to reorder",
+                                    tint = if (isBeingDragged) cs.primary else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                val rawTitle = itemTitle(item)
+                                Text(
+                                    text = if (showIndexPrefix) "${idx + 1}. $rawTitle" else rawTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isVisible) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.50f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = itemSubtitle(item, isVisible),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isVisible) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.42f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            LiquidGlassSwitch(
+                                checked = isVisible,
+                                onCheckedChange = { checked -> onToggleVisible(item, checked) }
                             )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${idx + 1}. ${provider.label}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isVisible) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.50f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = provider.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isVisible) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.42f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        LiquidGlassSwitch(
-                            checked = isVisible,
-                            onCheckedChange = { checked -> onToggleVisible(provider, checked) }
-                        )
                         }
                     }
                 }
@@ -3034,14 +3071,14 @@ private fun LyricsSourcesManagerCard(
         }
 
         LiquidGlassActionPillButton(
-            onClick = onResetOrder,
+            onClick = onReset,
             height = 42.dp,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
             contentColor = cs.primary,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = strings.resetLyricsSourcesButton,
+                text = resetButtonLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.primary
             )

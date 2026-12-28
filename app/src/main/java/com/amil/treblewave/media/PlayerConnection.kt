@@ -75,16 +75,6 @@ class PlayerConnection(
     private var activeCommandJob: Job? = null
     private var radioAppendJob: Job? = null
 
-    private val _beatIntensity = MutableStateFlow(0f)
-    val beatIntensity: StateFlow<Float> = _beatIntensity.asStateFlow()
-
-    fun updateBeatIntensity(intensity: Float) {
-        val clamped = intensity.coerceIn(0f, 1f)
-        if (_beatIntensity.value != clamped) {
-            _beatIntensity.value = clamped
-        }
-    }
-
     fun updateAbLoopState(startMs: Long?, endMs: Long?) {
         _uiState.update {
             if (it.loopStartMs == startMs && it.loopEndMs == endMs) it
