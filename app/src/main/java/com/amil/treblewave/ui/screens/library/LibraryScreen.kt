@@ -292,19 +292,19 @@ fun LibraryScreen(
     }
     val historyListState = rememberLazyListState()
 
-    val mainListState = when (val tab = uiState.selectedTab) {
+    val mainListState: LazyListState = when (val tab = uiState.selectedTab) {
         null -> allTabListState
-        LibraryTab.DOWNLOADS -> uiState.downloadsSubView?.let { downloadsSubListStates[it] }
+        LibraryTab.DOWNLOADS -> uiState.selectedDownloadsSubView?.let { downloadsSubListStates[it] }
             ?: perTabListStates.getValue(LibraryTab.DOWNLOADS)
         else -> perTabListStates.getValue(tab)
     }
-    val mainGridState = when (val tab = uiState.selectedTab) {
+    val mainGridState: LazyGridState = when (val tab = uiState.selectedTab) {
         null -> allTabGridState
-        LibraryTab.DOWNLOADS -> uiState.downloadsSubView?.let { downloadsSubGridStates[it] }
+        LibraryTab.DOWNLOADS -> uiState.selectedDownloadsSubView?.let { downloadsSubGridStates[it] }
             ?: perTabGridStates.getValue(LibraryTab.DOWNLOADS)
         else -> perTabGridStates.getValue(tab)
     }
-    val localFilesListState = uiState.localFilesSubView?.let { localFilesSubListStates[it] }
+    val localFilesListState: LazyListState = uiState.selectedLocalFilesSubView?.let { localFilesSubListStates[it] }
         ?: localFilesAllListState
 
     // Monitor network connectivity and automatically select Downloads when offline

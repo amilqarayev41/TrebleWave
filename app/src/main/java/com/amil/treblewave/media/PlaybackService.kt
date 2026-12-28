@@ -303,12 +303,12 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             appPreferences.settings.collect { settings ->
                 sleepTimerSmoothFade = settings.sleepTimerSmoothFade
-                if (!settings.sleepTimerSmoothFade && isSleepFadeActive && ::player.isInitialized) {
-                    isSleepFadeActive = false
+                if (!settings.sleepTimerSmoothFade && isSleepTimerFading && ::player.isInitialized) {
+                    isSleepTimerFading = false
                     player.volume = 1f
                 }
                 playerConnection.updateSleepTimerState(
-                    remainingMs = sleepTimerEndElapsedMs?.let { (it - SystemClock.elapsedRealtime()).coerceAtLeast(0L) },
+                    remainingMs = playerConnection.uiState.value.sleepTimerRemainingMs,
                     endOfTrack = sleepTimerEndOfTrack,
                     smoothFade = sleepTimerSmoothFade
                 )
