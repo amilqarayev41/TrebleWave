@@ -265,6 +265,7 @@ fun ProfileSettingsScreen(
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
     var showAvatarSheet by remember { mutableStateOf(false) }
+    var showAccentColorSheet by remember { mutableStateOf(false) }
     var pendingCameraCaptureFile by remember { mutableStateOf<File?>(null) }
     val avatarVersion by appPreferences.avatarVersion.collectAsStateWithLifecycle()
     val activeAccountKey = remember(authState, savedAccounts) {
@@ -490,6 +491,14 @@ fun ProfileSettingsScreen(
     fun localizedBgStyleSubtitle(style: NowPlayingBackgroundStyle): String = when (style) {
         NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefaultSub
         NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimpleSub
+    }
+
+    if (showAccentColorSheet) {
+        AccentColorPickerSheet(
+            currentAccentArgb = settings.accentColorArgb,
+            onAccentChange = appPreferences::setAccentColorArgb,
+            onDismiss = { showAccentColorSheet = false }
+        )
     }
 
     // --- Picker Dialogs ---
@@ -902,6 +911,23 @@ fun ProfileSettingsScreen(
                                     )
                                 )
                             }
+                            val accentSummaryLabel = when (settings.accentColorArgb) {
+                                AppPreferences.DEFAULT_ACCENT_COLOR_ARGB -> strings.accentColorApplePink
+                                AppPreferences.MONOCHROME_ACCENT_ARGB -> strings.accentColorMonochrome
+                                else -> String.format(Locale.US, "#%06X", settings.accentColorArgb and 0x00FFFFFF)
+                            }
+                            add(
+                                SearchableSettingEntry(
+                                    id = "accent_color",
+                                    icon = MaterialSymbolsRounded.Palette,
+                                    title = strings.accentColorTitle,
+                                    subtitle = strings.accentColorSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "accent color pink wheel palette tint apple music fa2d48 custom theme",
+                                    valueLabel = accentSummaryLabel,
+                                    onClick = { showAccentColorSheet = true }
+                                )
+                            )
                             add(
                                 SearchableSettingEntry(
                                     id = "language",
@@ -1555,6 +1581,64 @@ fun ProfileSettingsScreen(
                                             isSubToggle = true
                                         )
                                     }
+                                }
+                                SettingsRowDivider()
+                                val currentAccentPreview = com.amil.treblewave.ui.theme.resolveAccentColor(
+                                    accentColorArgb = settings.accentColorArgb,
+                                    darkTheme = isDarkProfile
+                                )
+                                val currentAccentLabel = when (settings.accentColorArgb) {
+                                    AppPreferences.DEFAULT_ACCENT_COLOR_ARGB -> strings.accentColorApplePink
+                                    AppPreferences.MONOCHROME_ACCENT_ARGB -> strings.accentColorMonochrome
+                                    else -> String.format(Locale.US, "#%06X", settings.accentColorArgb and 0x00FFFFFF)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showAccentColorSheet = true }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Palette,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.accentColorTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = cs.onSurface
+                                        )
+                                        Text(
+                                            text = currentAccentLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(currentAccentPreview, CircleShape)
+                                            .border(
+                                                width = 1.25.dp,
+                                                color = cs.outlineVariant.copy(alpha = 0.7f),
+                                                shape = CircleShape
+                                            )
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
 

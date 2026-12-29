@@ -154,6 +154,7 @@ import com.amil.treblewave.ui.motion.pressScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassTier
+import com.amil.treblewave.ui.theme.LocalAppAccentColor
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
@@ -3608,9 +3609,9 @@ private fun TransportSideToggleButton(
     onClick: () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val cs = MaterialTheme.colorScheme
+    val accentColor = LocalAppAccentColor.current
     val interactionSource = remember { MutableInteractionSource() }
-    val activeTint = if (palette.isDarkBackdrop) Color.White else cs.primary
+    val activeTint = accentColor
     val inactiveTint = if (palette.isDarkBackdrop) Color(0x80FFFFFF) else palette.onBackdropVariant
     val iconTint by animateColorAsState(
         targetValue = if (isActive) activeTint else inactiveTint,
@@ -4848,6 +4849,7 @@ private fun UnifiedPlayerMetadataHeader(
                     ),
                 contentAlignment = Alignment.Center
             ) {
+                val accentColor = LocalAppAccentColor.current
                 Crossfade(
                     targetState = track.isLiked,
                     animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
@@ -4860,7 +4862,7 @@ private fun UnifiedPlayerMetadataHeader(
                             MaterialSymbolsRounded.Favorite
                         },
                         contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
-                        tint = palette.onBackdrop,
+                        tint = if (liked) accentColor else palette.onBackdrop,
                         modifier = Modifier
                             .size(20.dp)
                             .graphicsLayer {

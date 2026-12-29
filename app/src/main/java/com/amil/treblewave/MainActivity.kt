@@ -77,7 +77,8 @@ class MainActivity : ComponentActivity() {
             YtmClientTheme(
                 appearanceMode = userSettings.appearanceMode,
                 themeMode = userSettings.themeMode,
-                amoledBlackEnabled = userSettings.amoledBlackEnabled
+                amoledBlackEnabled = userSettings.amoledBlackEnabled,
+                accentColorArgb = userSettings.accentColorArgb
             ) {
                 val isDark = LocalIsDarkTheme.current
                 val bgArgb = MaterialTheme.colorScheme.background.toArgb()

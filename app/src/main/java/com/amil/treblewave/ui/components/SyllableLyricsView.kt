@@ -236,8 +236,8 @@ internal fun SyllableLyricsView(
     var hasInitialPositioned by remember(trackKey, preparedLines.isNotEmpty()) { mutableStateOf(false) }
     var isProgrammaticScroll by remember(trackKey) { mutableStateOf(false) }
     var isAutoScrollPaused by remember(trackKey) { mutableStateOf(false) }
+    var isCatchingUpAutoScroll by remember(trackKey) { mutableStateOf(false) }
     var isUserTouching by remember(trackKey) { mutableStateOf(false) }
-    var lastManualScrollTimestamp by remember(trackKey) { mutableLongStateOf(0L) }
     var lastScrolledLineIndex by remember(trackKey) { mutableIntStateOf(-1) }
 
     // Report auto-scroll paused state to LyricsPanel so the "Sync" pill renders inside the
@@ -259,8 +259,13 @@ internal fun SyllableLyricsView(
         }
     }
 
-    // Un-blur every line instantly while user touches, manually scrolls, browses ahead, or selects lines
-    val suppressBlur = isAutoScrollPaused || isSelectionMode || isUserTouching || (listState.isScrollInProgress && !isProgrammaticScroll)
+    // Un-blur every line while user touches, manually scrolls, browses ahead, selects lines,
+    // AND throughout the catch-up animation until auto-scroll has cleanly landed on the active line.
+    val suppressBlur = isAutoScrollPaused ||
+        isCatchingUpAutoScroll ||
+        isSelectionMode ||
+        isUserTouching ||
+        (listState.isScrollInProgress && !isProgrammaticScroll)
 
     // Top alpha mask clears the 0..46.dp Auto/Sync pill row completely, then ramps crisply into full
     // opacity by 62.dp so the active line anchored right at 60.dp sits cleanly as the FIRST visible line.
@@ -344,10 +349,8 @@ internal fun SyllableLyricsView(
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && !isProgrammaticScroll) {
             isAutoScrollPaused = true
-            lastManualScrollTimestamp = System.currentTimeMillis()
+            isCatchingUpAutoScroll = false
             onUserInteraction()
-        } else if (!listState.isScrollInProgress && isAutoScrollPaused) {
-            lastManualScrollTimestamp = System.currentTimeMillis()
         }
     }
 
@@ -397,11 +400,14 @@ internal fun SyllableLyricsView(
         }
 
         // Smooth pixel-accurate auto-scroll & tap-to-seek scroll (avoids abrupt LazyListState jump snaps)
-        suspend fun scrollToActiveLine(targetLineIdx: Int) {
+        suspend fun scrollToActiveLine(targetLineIdx: Int, isCatchUp: Boolean = false) {
             if (preparedLines.isEmpty()) return
             val clampedLine = targetLineIdx.coerceAtLeast(0)
             val itemIndex = clampedLine + 1
             isProgrammaticScroll = true
+            if (isCatchUp) {
+                isCatchingUpAutoScroll = true
+            }
             try {
                 if (reducedMotion) {
                     listState.scrollToItem(index = itemIndex, scrollOffset = -upperAnchorOffsetPx)
@@ -457,6 +463,9 @@ internal fun SyllableLyricsView(
             } finally {
                 lastScrolledLineIndex = clampedLine
                 isProgrammaticScroll = false
+                if (isCatchUp) {
+                    isCatchingUpAutoScroll = false
+                }
             }
         }
 
@@ -465,29 +474,37 @@ internal fun SyllableLyricsView(
         LaunchedEffect(syncToActiveNonce) {
             if (syncToActiveNonce > handledSyncNonce) {
                 handledSyncNonce = syncToActiveNonce
+                val wasPaused = isAutoScrollPaused
                 isAutoScrollPaused = false
                 onUserInteraction()
-                scrollToActiveLine(primaryActiveIndex)
+                scrollToActiveLine(primaryActiveIndex, isCatchUp = wasPaused)
             }
         }
 
-        LaunchedEffect(isAutoScrollPaused, lastManualScrollTimestamp, listState.isScrollInProgress, isSelectionMode) {
-            if (!isSelectionMode && isAutoScrollPaused && !listState.isScrollInProgress) {
-                delay(4_500L)
-                isAutoScrollPaused = false
-                scrollToActiveLine(primaryActiveIndex)
-            }
-        }
-
+        val nearAnchorTolerancePx = with(density) { 120.dp.toPx() }
         LaunchedEffect(primaryActiveIndex, trackKey, hasInitialPositioned, isSelectionMode) {
             if (hasInitialPositioned &&
                 !isSelectionMode &&
-                !isAutoScrollPaused &&
+                !isUserTouching &&
                 !listState.isScrollInProgress &&
                 primaryActiveIndex >= 0 &&
                 primaryActiveIndex != lastScrolledLineIndex
             ) {
-                scrollToActiveLine(primaryActiveIndex)
+                if (!isAutoScrollPaused) {
+                    scrollToActiveLine(primaryActiveIndex)
+                } else {
+                    // Stay locked wherever the user scrolled unless the newly activating line
+                    // is already sitting right near the top anchor (within ~1 line).
+                    val targetItemIndex = primaryActiveIndex + 1
+                    val visibleInfo = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull { it.index == targetItemIndex }
+                    val isVeryCloseToAnchor = visibleInfo != null &&
+                        abs(visibleInfo.offset - upperAnchorOffsetPx) <= nearAnchorTolerancePx
+                    if (isVeryCloseToAnchor) {
+                        isAutoScrollPaused = false
+                        scrollToActiveLine(primaryActiveIndex, isCatchUp = true)
+                    }
+                }
             }
         }
 
@@ -674,6 +691,7 @@ internal fun SyllableLyricsView(
                             val nowTap = SystemClock.elapsedRealtime()
                             if (nowTap - lastTapSeekElapsedMs < 120L) return@LyricLineItem
                             lastTapSeekElapsedMs = nowTap
+                            val wasPaused = isAutoScrollPaused
                             isAutoScrollPaused = false
                             onUserInteraction()
                             // Positive offset past startTimeMs + active target line lock prevents keyframe rounding flash
@@ -683,7 +701,7 @@ internal fun SyllableLyricsView(
                             seekLockStartedElapsedMs = nowTap
                             localSeekNonce++
                             onSeekTo(safeSeekMs)
-                            scope.launch { scrollToActiveLine(index) }
+                            scope.launch { scrollToActiveLine(index, isCatchUp = wasPaused) }
                         }
                     )
 

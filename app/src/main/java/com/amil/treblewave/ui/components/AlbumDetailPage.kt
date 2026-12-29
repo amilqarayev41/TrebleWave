@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -717,7 +718,9 @@ fun AlbumDetailPage(
         }
     }
     val readablePageColorScheme = remember(cs, pageTopColor) {
+        val readablePrimary = if (cs.primary.luminance() < 0.14f) Color.White else cs.primary
         cs.copy(
+            primary = readablePrimary,
             onBackground = Color.White,
             onSurface = Color.White,
             onSurfaceVariant = Color.White.copy(alpha = 0.72f),
@@ -1146,18 +1149,23 @@ fun AlbumDetailPage(
                                             )
                                         }
 
-                                        LiquidGlassActionPillButton(
+                                        val playInteraction = remember { MutableInteractionSource() }
+                                        Button(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onPlayAll(activeQueue)
                                             },
-                                            primary = true,
-                                            forceDarkGlass = true,
-                                            backdrop = actionAmbientBackdrop,
-                                            height = 48.dp,
+                                            interactionSource = playInteraction,
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color.White,
+                                                contentColor = Color(0xFF0E0E10)
+                                            ),
                                             contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
-                                            contentColor = if (liquidGlass) Color.White else Color(0xFF0E0E10),
-                                            modifier = Modifier.widthIn(min = 148.dp)
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .widthIn(min = 148.dp)
+                                                .pressScale(playInteraction)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
