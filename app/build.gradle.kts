@@ -67,6 +67,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":backdrop"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

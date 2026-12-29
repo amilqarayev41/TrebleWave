@@ -89,8 +89,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -172,6 +170,7 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.KyantLiquidSlider
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
@@ -515,6 +514,112 @@ internal fun PillSeekBar(
         (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
+    }
+
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    if (liquidGlass) {
+        val npBackdrop = com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop.current?.backdrop
+        val loopStartFrac = if (loopStartMs != null && durationMs > 0L) {
+            (loopStartMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        val loopEndFrac = if (loopEndMs != null && durationMs > 0L) {
+            (loopEndMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+
+        KyantLiquidSlider(
+            value = positionMs.toFloat().coerceIn(0f, safeDuration.toFloat()),
+            onValueChange = { nextMs ->
+                onDragPositionMs(nextMs)
+            },
+            onValueChangeFinished = {
+                onDragFinished()
+            },
+            valueRange = 0f..safeDuration.toFloat(),
+            enabled = enabled && durationMs > 0L,
+            backdrop = npBackdrop,
+            activeTrackColor = palette.seekTrackActive,
+            inactiveTrackColor = palette.seekTrackInactive,
+            thumbColor = Color.White,
+            trackHeight = 7.dp,
+            thumbWidth = 34.dp,
+            thumbHeight = 20.dp,
+            modifier = modifier,
+            trackOverlay = { trackMaxWidth ->
+                if (loopStartFrac != null && loopEndFrac != null && loopEndFrac > loopStartFrac) {
+                    val segStartDp = trackMaxWidth * loopStartFrac
+                    val segWidthDp = (trackMaxWidth * (loopEndFrac - loopStartFrac)).coerceAtLeast(3.dp)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = segStartDp)
+                            .width(segWidthDp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.34f),
+                                        Color.White.copy(alpha = 0.56f),
+                                        Color.White.copy(alpha = 0.34f)
+                                    )
+                                )
+                            )
+                    )
+                }
+                if (loopStartFrac != null) {
+                    val tickX = (trackMaxWidth * loopStartFrac - 3.dp).coerceIn(0.dp, (trackMaxWidth - 6.dp).coerceAtLeast(0.dp))
+                    Box(
+                        modifier = Modifier
+                            .offset(x = tickX)
+                            .width(6.dp)
+                            .height(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.28f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White)
+                        )
+                    }
+                }
+                if (loopEndFrac != null) {
+                    val tickX = (trackMaxWidth * loopEndFrac - 3.dp).coerceIn(0.dp, (trackMaxWidth - 6.dp).coerceAtLeast(0.dp))
+                    Box(
+                        modifier = Modifier
+                            .offset(x = tickX)
+                            .width(6.dp)
+                            .height(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.28f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+        )
+        return
     }
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -2998,7 +3103,7 @@ private fun LyricsOffsetBottomSheet(
                     )
                 }
 
-                Slider(
+                KyantLiquidSlider(
                     value = (clampedOffsetMs / 100L).toFloat(),
                     onValueChange = { step ->
                         val nextMs = (step.roundToInt() * 100L).coerceIn(-maxMs, maxMs)
@@ -3007,11 +3112,10 @@ private fun LyricsOffsetBottomSheet(
                         }
                     },
                     valueRange = -(maxMs / 100L).toFloat()..(maxMs / 100L).toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                    ),
+                    backdrop = com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop.current?.backdrop,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+                    thumbColor = Color.White,
                     modifier = Modifier.weight(1f)
                 )
 

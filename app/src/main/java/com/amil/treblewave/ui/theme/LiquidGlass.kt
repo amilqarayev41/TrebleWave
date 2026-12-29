@@ -1,16 +1,13 @@
 package com.amil.treblewave.ui.theme
 
 import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.activity.compose.BackHandler
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -61,7 +58,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -114,11 +110,22 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -162,29 +169,22 @@ class ModalBlurController {
 val LocalModalBackdropBlurController = compositionLocalOf<ModalBlurController?> { null }
 
 /**
- * Holds a live GPU-recorded [GraphicsLayer] of the underlying screen content and its window
- * origin so floating Liquid Glass chrome can refract, disperse, and illuminate the real pixels
- * directly behind it at 60/120Hz with zero CPU bitmap readbacks.
+ * Holds a Kyant0 [LayerBackdrop] capturing live GPU scene content so floating Liquid Glass
+ * controls can refract, disperse, and illuminate the real pixels directly behind them at 60/120Hz.
  */
 @Stable
 class LiquidGlassBackdropState(
-    val layer: GraphicsLayer
+    val backdrop: LayerBackdrop
 ) {
-    var originInWindow: Offset by mutableStateOf(Offset.Zero)
-    var hasRecordedContent: Boolean by mutableStateOf(false)
-    var isRecording: Boolean = false
-    var version: Long by mutableLongStateOf(0L)
-        internal set
-    internal var lastSnapshotKey: Any? = null
-    internal var lastRefreshTick: Long = -1L
-    internal var lastRecordedSize: IntSize = IntSize.Zero
+    val layer: GraphicsLayer get() = backdrop.graphicsLayer
+    val originInWindow: Offset get() = backdrop.originInWindow
+    val hasRecordedContent: Boolean get() = backdrop.hasRecordedContent
+    val isRecording: Boolean get() = backdrop.isRecording
+    val version: Long get() = backdrop.version
 
     /** Forces the next draw pass to capture a fresh GPU snapshot (e.g. when a new menu opens). */
     fun invalidate() {
-        hasRecordedContent = false
-        lastSnapshotKey = null
-        lastRefreshTick = -1L
-        lastRecordedSize = IntSize.Zero
+        backdrop.invalidateSnapshot()
     }
 }
 
@@ -296,325 +296,31 @@ fun Modifier.liquidGlassTouchObserver(
 
 @Composable
 fun rememberLiquidGlassBackdropState(): LiquidGlassBackdropState {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LiquidGlassBackdropState(layer) }
+    val layerBackdrop = rememberLayerBackdrop()
+    return remember(layerBackdrop) { LiquidGlassBackdropState(layerBackdrop) }
 }
 
 /**
- * Records the decorated content (typically the root navigation viewport) into [state] when
- * [enabled] is true so floating Liquid Glass pills above it can optically refract the live scene.
- *
- * - When [snapshotKey] is non-null (static/slow-changing backdrops like Now Playing blurred artwork
- *   or detail page gradients), the layer is recorded ONLY when [snapshotKey] or layout size changes,
- *   eliminating redundant 60/120Hz full-screen GPU recordings.
- * - When [freeze] is true (e.g. root backdrop captured for an open dropdown menu, bottom sheet, or
- *   modal dialog), captures ONE fresh GPU snapshot on the first frame after activation/invalidation
- *   and reuses it while letting live underlying content continue drawing smoothly at 120fps.
+ * Records the decorated content into Kyant0's [LayerBackdrop] when [enabled] is true so floating
+ * Liquid Glass components above it can optically refract the live scene via [drawBackdrop].
  */
 fun Modifier.captureLiquidGlassBackdrop(
     state: LiquidGlassBackdropState,
     enabled: Boolean,
     snapshotKey: Any? = null,
     freeze: Boolean = false,
-    drawLiveContent: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") drawLiveContent: Boolean = false,
     refreshTick: Long = 0L
 ): Modifier {
     if (!enabled) return this
-    return this
-        .onGloballyPositioned { coords ->
-            state.originInWindow = coords.positionInWindow()
-        }
-        .drawWithContent {
-            // Read refreshTick inside draw scope so throttled ~30fps video ticks re-capture TextureView frames
-            val tick = refreshTick
-            val w = size.width.roundToInt()
-            val h = size.height.roundToInt()
-            if (w >= 1 && h >= 1) {
-                val curSize = IntSize(w, h)
-                val sizeChanged = curSize != state.lastRecordedSize
-                when {
-                    freeze -> {
-                        if (!state.hasRecordedContent || sizeChanged) {
-                            state.isRecording = true
-                            try {
-                                state.layer.record(size = curSize) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } finally {
-                                state.isRecording = false
-                            }
-                            state.lastRecordedSize = curSize
-                            state.lastRefreshTick = tick
-                            state.hasRecordedContent = true
-                            state.version++
-                            drawLayer(state.layer)
-                        } else {
-                            // Keep live underlying scene (e.g. synced lyrics) animating at 120fps
-                            // while overlays sample the crisp frozen GPU backdrop snapshot!
-                            drawContent()
-                        }
-                    }
-                    snapshotKey != null -> {
-                        if (!state.hasRecordedContent || sizeChanged || state.lastSnapshotKey != snapshotKey || state.lastRefreshTick != tick) {
-                            state.isRecording = true
-                            try {
-                                state.layer.record(size = curSize) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } finally {
-                                state.isRecording = false
-                            }
-                            state.lastSnapshotKey = snapshotKey
-                            state.lastRefreshTick = tick
-                            state.lastRecordedSize = curSize
-                            state.hasRecordedContent = true
-                            state.version++
-                        }
-                        if (drawLiveContent) {
-                            drawContent()
-                        } else {
-                            drawLayer(state.layer)
-                        }
-                    }
-                    else -> {
-                        state.isRecording = true
-                        try {
-                            state.layer.record(size = curSize) {
-                                this@drawWithContent.drawContent()
-                            }
-                        } finally {
-                            state.isRecording = false
-                        }
-                        state.lastRefreshTick = tick
-                        state.lastRecordedSize = curSize
-                        state.hasRecordedContent = true
-                        state.version++
-                        if (drawLiveContent) {
-                            drawContent()
-                        } else {
-                            drawLayer(state.layer)
-                        }
-                    }
-                }
-            } else {
-                drawContent()
-            }
-        }
+    return this.layerBackdrop(
+        backdrop = state.backdrop,
+        enabled = true,
+        snapshotKey = snapshotKey,
+        freeze = freeze,
+        refreshTick = refreshTick
+    )
 }
-
-/**
- * AGSL shader matching Apple Music iOS 26 Clear-Adaptive Liquid Glass:
- * - Samples an overscanned live GPU backdrop (`overscan`) so curved-bezel refraction pulls real
- *   surrounding pixels from outside the glass boundary (zero dark clamping seam)
- * - Analytical rounded-capsule SDF + smooth central-difference outward normal
- * - Steep Snell's-law convex meniscus refraction confined to the curved bezel, leaving the center
- *   window crisp and optically clear
- * - Delicate prismatic RGB chromatic dispersion restricted to the outer curved bevel
- * - Adaptive per-pixel luminance protection so white text/icons stay legible over bright artwork
- *   while keeping glass airy and transparent over dark regions
- * - Razor-thin dual-angle studio specular rim highlights + grazing Fresnel bounce
- */
-private const val LIQUID_GLASS_SURFACE_AGSL = """
-uniform shader content;
-uniform float2 size;
-uniform float overscan;
-uniform float cornerRadius;
-uniform float bezelWidth;
-uniform float refractionPx;
-uniform float dispersionPx;
-uniform float isDark;
-uniform float3 tintColor;
-uniform float tintAlpha;
-uniform float adaptiveDarken;
-uniform float vibrancy;
-uniform float strength;
-
-float sdRoundedBox(float2 p, float2 b, float r) {
-    float2 q = abs(p) - b + float2(r);
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
-half4 main(float2 fragCoord) {
-    float2 safeSize = max(size, float2(2.0));
-    float2 halfSize = safeSize * 0.5;
-    float2 localCoord = fragCoord - float2(overscan);
-    float2 p = localCoord - halfSize;
-    float r = min(cornerRadius, min(halfSize.x, halfSize.y));
-
-    float sdf = sdRoundedBox(p, halfSize, r);
-
-    // Smooth central-difference outward normal (zero corner seam artifacts)
-    float eps = 1.25;
-    float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
-    float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-    float2 grad = float2(gx, gy);
-    float gLen = length(grad);
-    float2 n = (gLen > 0.0001) ? (grad / gLen) : float2(0.0, -1.0);
-
-    // Distance inward from outer glass rim
-    float edgeDist = max(-sdf, 0.0);
-    float bw = max(bezelWidth, 1.0);
-    float u = clamp(1.0 - edgeDist / bw, 0.0, 1.0);
-
-    // Apple iOS 26 convex meniscus profile: flat/crystal center, steep Snell bending along curved rim
-    float u2 = u * u;
-    float smoothU = u2 * (3.0 - 2.0 * u);
-    float rimLens = pow(u, 1.85) / sqrt(max(1.0 - u2 * 0.89, 0.09));
-
-    // Gentle optical magnification across the center + dramatic meniscus wrap along the bezel
-    float2 centerLift = (p / max(halfSize, float2(1.0))) * (1.0 - smoothU) * (-1.35 * strength);
-    float2 refractVec = centerLift - n * (refractionPx * rimLens * 0.60 * strength);
-
-    // Prismatic RGB dispersion strictly on the curved outer bezel (never blurs center text)
-    float2 chromaVec = -n * (dispersionPx * pow(u, 2.35) * strength);
-
-    float2 totalBounds = safeSize + float2(overscan * 2.0);
-    float2 minPt = float2(0.5);
-    float2 maxPt = totalBounds - float2(0.5);
-
-    float2 posR = clamp(fragCoord + refractVec + chromaVec, minPt, maxPt);
-    float2 posG = clamp(fragCoord + refractVec,             minPt, maxPt);
-    float2 posB = clamp(fragCoord + refractVec - chromaVec, minPt, maxPt);
-
-    half4 sR = content.eval(posR);
-    half4 sG = content.eval(posG);
-    half4 sB = content.eval(posB);
-    float3 rgb = float3(sR.r, sG.g, sB.b);
-
-    // Vibrant optical transmission so album artwork colors bloom crisply through clear glass
-    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    float3 vivid = clamp(mix(float3(luma), rgb, mix(1.0, vibrancy, strength)), 0.0, 1.0);
-
-    // Per-pixel adaptive luminance protection:
-    // - Dark mode: keeps vibrant dark artwork clear while gently darkening very bright highlights
-    // - Light mode: keeps bright pages airy while lifting/frosting dark covers & dark detail pages
-    //   so dark icons & labels stay effortlessly readable over any background
-    float baseTint = clamp(tintAlpha * strength, 0.0, 0.88);
-    float3 body = mix(vivid, tintColor, baseTint);
-    float brightProtect = smoothstep(0.46, 0.94, luma) * adaptiveDarken * isDark * strength;
-    body = mix(body, float3(0.05, 0.07, 0.11), clamp(brightProtect, 0.0, 0.42));
-    float darkProtect = (1.0 - smoothstep(0.05, 0.56, luma)) * adaptiveDarken * (1.0 - isDark) * strength;
-    body = mix(body, float3(0.96, 0.97, 0.99), clamp(darkProtect, 0.0, 0.54));
-
-    // Subtle glass-thickness depth trough just inside the outer bevel
-    float edgeTrough = smoothstep(bw * 0.85, 0.0, edgeDist) * (1.0 - smoothstep(bw * 0.24, 0.0, edgeDist));
-    float troughFactor = mix(0.032, 0.068, isDark) * edgeTrough * strength;
-    body = clamp(body - float3(troughFactor), 0.0, 1.0);
-
-    // Razor-thin dual-angle studio specular rim + grazing Fresnel illumination
-    float topLeftLight = clamp(dot(n, normalize(float2(-0.38, -0.925))), 0.0, 1.0);
-    float bottomRightBounce = clamp(dot(n, normalize(float2(0.38, 0.925))), 0.0, 1.0);
-    float razorRimMask = smoothstep(2.6, 0.0, edgeDist);
-    float softRimMask = smoothstep(bw * 0.36, 0.0, edgeDist);
-    float fresnelRim = pow(u, 3.4);
-
-    float rimSpec = pow(topLeftLight, 1.35) * 1.05 + pow(bottomRightBounce, 1.75) * 0.58 + 0.14;
-    float rimLight = mix(0.92, 0.54, isDark) * rimSpec * razorRimMask * strength;
-    float innerBevel = mix(0.24, 0.11, isDark) * (topLeftLight * 0.72 + bottomRightBounce * 0.28) * softRimMask * strength;
-    float grazingSheen = mix(0.14, 0.065, isDark) * fresnelRim * strength;
-
-    // Subtle prismatic specular caustic glint on curved corners
-    float causticPower = pow(u, 3.2) * (topLeftLight + bottomRightBounce * 0.85) * 0.13 * strength;
-    float3 causticTint = float3(causticPower * 1.12, causticPower * 0.98, causticPower * 1.18);
-
-    float3 outRgb = clamp(body + float3(rimLight + innerBevel + grazingSheen) + causticTint, 0.0, 1.0);
-    return half4(outRgb, 1.0);
-}
-"""
-
-/**
- * AGSL shader for the interactive Apple Music Liquid Glass active tab lens droplet:
- * - Overscan sampling (`overscan`) pulls real surrounding nav-bar content around the outer bevel
- * - Razor-sharp, optically flat center window so active icon & label stay 100% legible
- * - Velocity-enhanced convex rim refraction, subtle optical magnification, and crisp chromatic rim
- *   bloom during glides and drags across tabs
- */
-private const val LIQUID_GLASS_LENS_DROPLET_AGSL = """
-uniform shader content;
-uniform float2 size;
-uniform float overscan;
-uniform float cornerRadius;
-uniform float bezelWidth;
-uniform float refractionPx;
-uniform float dispersionPx;
-uniform float magnification;
-uniform float isDark;
-uniform float interactionBoost;
-
-float sdRoundedBox(float2 p, float2 b, float r) {
-    float2 q = abs(p) - b + float2(r);
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
-half4 main(float2 fragCoord) {
-    float2 safeSize = max(size, float2(2.0));
-    float2 halfSize = safeSize * 0.5;
-    float2 localCoord = fragCoord - float2(overscan);
-    float2 p = localCoord - halfSize;
-    float r = min(cornerRadius, min(halfSize.x, halfSize.y));
-
-    float sdf = sdRoundedBox(p, halfSize, r);
-
-    float eps = 1.25;
-    float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
-    float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-    float2 grad = float2(gx, gy);
-    float gLen = length(grad);
-    float2 n = (gLen > 0.0001) ? (grad / gLen) : float2(0.0, -1.0);
-
-    float edgeDist = max(-sdf, 0.0);
-    float bw = max(bezelWidth, 1.0);
-    float u = clamp(1.0 - edgeDist / bw, 0.0, 1.0);
-    float rimCurve = pow(u, 2.45);
-
-    // Gentle optical magnification that blooms during active horizontal drag/glide
-    float effMag = mix(1.0, max(magnification, 1.0), interactionBoost);
-    float2 zoomCoord = float2(overscan) + halfSize + p / effMag;
-
-    // Minimal distortion at rest for razor-sharp labels; strong fluid lens bend on glide/drag
-    float activeRefract = refractionPx * (0.08 + 0.92 * interactionBoost);
-    float2 refractVec = -n * (activeRefract * rimCurve * 0.65);
-
-    // Delicate prismatic chromatic fringe along extreme outer bezel during interaction
-    float activeDisp = dispersionPx * (0.10 + 0.90 * interactionBoost);
-    float2 chromaVec = -n * (activeDisp * rimCurve * u);
-
-    float2 totalBounds = safeSize + float2(overscan * 2.0);
-    float2 minPt = float2(0.5);
-    float2 maxPt = totalBounds - float2(0.5);
-
-    float2 posR = clamp(zoomCoord + refractVec + chromaVec, minPt, maxPt);
-    float2 posG = clamp(zoomCoord + refractVec,             minPt, maxPt);
-    float2 posB = clamp(zoomCoord + refractVec - chromaVec, minPt, maxPt);
-
-    half4 sR = content.eval(posR);
-    half4 sG = content.eval(posG);
-    half4 sB = content.eval(posB);
-
-    float3 rgb = float3(sR.r, sG.g, sB.b);
-    float alpha = max(sG.a, max(sR.a, sB.a));
-
-    // Luminous crystal lens body so the selected icon & label pop cleanly
-    float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.92, 0.95, 1.0), isDark);
-    float centerTintAlpha = mix(0.32, 0.13, isDark) * (1.0 - interactionBoost * 0.30);
-    rgb = mix(rgb, glassTint, centerTintAlpha);
-
-    // Crisp dual-angle studio specular rim highlight + soft dome sheen
-    float topLight = clamp(dot(n, normalize(float2(-0.35, -0.94))), 0.0, 1.0);
-    float bottomBounce = clamp(dot(n, normalize(float2(0.35, 0.94))), 0.0, 1.0);
-    float rimMask = smoothstep(2.6, 0.0, edgeDist);
-    float innerSheen = smoothstep(bw * 0.58, 0.0, edgeDist);
-
-    float rimSpec = pow(topLight, 1.35) * 1.0 + pow(bottomBounce, 1.75) * 0.56 + 0.15;
-    float rimGlow = mix(0.45, 0.52, isDark) * rimSpec * rimMask * (1.0 + interactionBoost * 0.25);
-    float domeGlow = mix(0.14, 0.10, isDark) * (topLight * 0.72 + bottomBounce * 0.28) * innerSheen;
-    // Subtle neutral graphite outer edge definition in Light Mode so the droplet rim reads crisply on white
-    float lightRimEdge = (1.0 - isDark) * smoothstep(2.4, 0.0, edgeDist) * (0.12 + 0.05 * interactionBoost);
-
-    float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow) - float3(lightRimEdge), 0.0, 1.0);
-    return half4(finalRgb, max(alpha, 0.96));
-}
-"""
 
 /**
  * Optical Liquid Glass styling tokens & helpers across the entire app (bars, menus, dropdowns,
@@ -782,10 +488,9 @@ object LiquidGlassStyle {
 }
 
 /**
- * Draws a real-time optical Liquid Glass surface sampling the live [LiquidGlassBackdropState]
- * (and optional [underlayBackdrop], e.g. Now Playing blurred cover behind scrolling Lyrics) with
- * an overscanned GPU recording margin so curved-bezel refraction pulls real surrounding pixels
- * from outside the glass rim at 60/120Hz.
+ * Draws a real-time Kyant0 `Backdrop` optical Liquid Glass surface sampling [backdrop] (and
+ * optional [underlayBackdrop]) with 7-band chromatic dispersion lens refraction, vibrancy,
+ * directional specular highlight, and subtle inner shadow.
  */
 fun Modifier.liquidGlassBackdropSurface(
     backdrop: LiquidGlassBackdropState?,
@@ -794,310 +499,92 @@ fun Modifier.liquidGlassBackdropSurface(
     cornerRadius: Dp,
     enabled: Boolean = true,
     strength: Float = 1f,
-    blurRadius: Dp = if (isDark) 3.2.dp else 3.5.dp,
-    bezelWidth: Dp = 17.dp,
-    refractionAmount: Dp = 18.dp,
+    blurRadius: Dp = if (isDark) 4.dp else 8.dp,
+    bezelWidth: Dp = 18.dp,
+    refractionAmount: Dp = 24.dp,
     dispersionAmount: Dp = 2.6.dp,
-    tintAlpha: Float = if (isDark) 0.22f else 0.42f,
-    adaptiveDarken: Float = if (isDark) 0.34f else 0.0f,
-    vibrancy: Float = if (isDark) 1.24f else 1.15f,
-    explicitOriginInWindow: Offset? = null,
+    tintAlpha: Float = if (isDark) 0.24f else 0.56f,
+    adaptiveDarken: Float = if (isDark) 0.36f else 0.42f,
+    vibrancy: Float = if (isDark) 1.24f else 1.10f,
+    @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null,
     underlayBackdrop: LiquidGlassBackdropState? = null
 ): Modifier = composed {
     val hasPrimary = backdrop != null
     val hasUnderlay = underlayBackdrop != null
-    if (!enabled || (!hasPrimary && !hasUnderlay) || strength <= 0.01f) {
+    val clampedStrength = strength.coerceIn(0f, 1f)
+    if (!enabled || (!hasPrimary && !hasUnderlay) || clampedStrength <= 0.01f) {
         return@composed this
     }
 
-    val density = LocalDensity.current
-    val fallbackBackgroundColor = MaterialTheme.colorScheme.background
-    val surfaceLayer = rememberGraphicsLayer()
-    val runtimeShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_SURFACE_AGSL) }.getOrNull()
-        } else {
-            null
-        }
+    val fallbackBg = MaterialTheme.colorScheme.background
+    val surfaceShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val resolvedBackdrop: Backdrop = when {
+        backdrop != null && underlayBackdrop != null ->
+            rememberCombinedBackdrop(underlayBackdrop.backdrop, backdrop.backdrop)
+        backdrop != null -> backdrop.backdrop
+        underlayBackdrop != null -> underlayBackdrop.backdrop
+        else -> emptyBackdrop()
     }
-    var myOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+    val useDispersion = dispersionAmount > 0.1.dp
 
-    val cornerPx = with(density) { cornerRadius.toPx() }
-    val blurPx = with(density) { blurRadius.toPx() }
-    val bezelPx = with(density) { bezelWidth.toPx() }
-    val refractionPx = with(density) { refractionAmount.toPx() }
-    val dispersionPx = with(density) { dispersionAmount.toPx() }
-    val overscanPx = ceil(max(refractionPx, blurPx) + 6f).coerceIn(8f, 44f)
-    val overscanInt = overscanPx.roundToInt()
-
-    // Texture cache signature: skips redundant surfaceLayer.record + RenderEffect churn when
-    // neither the captured backdrop version nor this pill's geometry changed.
-    val cacheState = remember {
-        object {
-            var initialized = false
-            var primaryVer = -1L
-            var underlayVer = -1L
-            var w = 0
-            var h = 0
-            var originX = Float.NaN
-            var originY = Float.NaN
-            var strength = Float.NaN
-            var tintArgb = 0
-            var isDark = false
-            var blurPx = Float.NaN
-        }
-    }
-
-    this
-        .onGloballyPositioned { coords ->
-            if (explicitOriginInWindow == null) {
-                myOriginInWindow = coords.positionInWindow()
-            }
-        }
-        .drawWithContent {
-            val w = size.width
-            val h = size.height
-            val canDrawPrimary = backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording
-            val canDrawUnderlay = underlayBackdrop != null && underlayBackdrop.hasRecordedContent && !underlayBackdrop.isRecording
-            if ((canDrawPrimary || canDrawUnderlay) && w >= 2f && h >= 2f && strength > 0.01f) {
-                val origin = explicitOriginInWindow ?: myOriginInWindow
-                val wInt = w.roundToInt().coerceAtLeast(1)
-                val hInt = h.roundToInt().coerceAtLeast(1)
-                val pVer = if (canDrawPrimary) backdrop.version else -1L
-                val uVer = if (canDrawUnderlay) underlayBackdrop.version else -1L
-                val tintHash = tintColor.hashCode()
-
-                val needsRedraw = !cacheState.initialized ||
-                    cacheState.primaryVer != pVer ||
-                    cacheState.underlayVer != uVer ||
-                    cacheState.w != wInt ||
-                    cacheState.h != hInt ||
-                    abs(cacheState.originX - origin.x) > 0.5f ||
-                    abs(cacheState.originY - origin.y) > 0.5f ||
-                    abs(cacheState.strength - strength) > 0.005f ||
-                    cacheState.tintArgb != tintHash ||
-                    cacheState.isDark != isDark ||
-                    abs(cacheState.blurPx - blurPx) > 0.25f
-
-                if (needsRedraw) {
-                    val recordW = (wInt + overscanInt * 2).coerceAtLeast(1)
-                    val recordH = (hInt + overscanInt * 2).coerceAtLeast(1)
-
-                    surfaceLayer.record(
-                        size = IntSize(recordW, recordH)
-                    ) {
-                        // Paint solid page canvas underneath so transparent backdrop regions never sample as black
-                        drawRect(color = fallbackBackgroundColor)
-                        if (canDrawUnderlay) {
-                            val uRelX = origin.x - underlayBackdrop.originInWindow.x
-                            val uRelY = origin.y - underlayBackdrop.originInWindow.y
-                            translate(left = overscanPx - uRelX, top = overscanPx - uRelY) {
-                                drawLayer(underlayBackdrop.layer)
-                            }
-                        }
-                        if (canDrawPrimary) {
-                            val relX = origin.x - backdrop.originInWindow.x
-                            val relY = origin.y - backdrop.originInWindow.y
-                            translate(left = overscanPx - relX, top = overscanPx - relY) {
-                                drawLayer(backdrop.layer)
-                            }
-                        }
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
-                        applySurfaceLiquidGlassEffect(
-                            layer = surfaceLayer,
-                            shader = runtimeShader,
-                            width = w,
-                            height = h,
-                            overscanPx = overscanPx,
-                            cornerRadiusPx = cornerPx,
-                            bezelWidthPx = bezelPx,
-                            refractionPx = refractionPx,
-                            dispersionPx = dispersionPx,
-                            blurRadiusPx = blurPx * strength,
-                            isDark = isDark,
-                            tintColor = tintColor,
-                            tintAlpha = tintAlpha,
-                            adaptiveDarken = adaptiveDarken,
-                            vibrancy = vibrancy,
-                            strength = strength
-                        )
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val effectiveBlur = (blurPx * 1.5f * strength).coerceAtLeast(0.5f)
-                        surfaceLayer.renderEffect = RenderEffect.createBlurEffect(
-                            effectiveBlur,
-                            effectiveBlur,
-                            Shader.TileMode.CLAMP
-                        ).asComposeRenderEffect()
-                    }
-
-                    cacheState.initialized = true
-                    cacheState.primaryVer = pVer
-                    cacheState.underlayVer = uVer
-                    cacheState.w = wInt
-                    cacheState.h = hInt
-                    cacheState.originX = origin.x
-                    cacheState.originY = origin.y
-                    cacheState.strength = strength
-                    cacheState.tintArgb = tintHash
-                    cacheState.isDark = isDark
-                    cacheState.blurPx = blurPx
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        this.drawBackdrop(
+            backdrop = resolvedBackdrop,
+            shape = { surfaceShape },
+            effects = {
+                if (vibrancy > 1.01f) {
+                    vibrancy()
                 }
-
-                translate(left = -overscanPx, top = -overscanPx) {
-                    drawLayer(surfaceLayer)
+                if (!isDark && adaptiveDarken > 0.01f) {
+                    colorControls(brightness = (0.14f * adaptiveDarken * clampedStrength).coerceAtMost(0.18f))
                 }
-                if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S until Build.VERSION_CODES.TIRAMISU) {
-                    drawRect(color = tintColor.copy(alpha = ((tintAlpha + adaptiveDarken * 0.35f) * 1.15f * strength).coerceIn(0f, 0.82f)))
+                val blurPx = blurRadius.toPx() * clampedStrength
+                if (blurPx > 0.5f) {
+                    blur(blurPx)
                 }
-            }
-            drawContent()
-        }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun applySurfaceLiquidGlassEffect(
-    layer: GraphicsLayer,
-    shader: RuntimeShader,
-    width: Float,
-    height: Float,
-    overscanPx: Float,
-    cornerRadiusPx: Float,
-    bezelWidthPx: Float,
-    refractionPx: Float,
-    dispersionPx: Float,
-    blurRadiusPx: Float,
-    isDark: Boolean,
-    tintColor: Color,
-    tintAlpha: Float,
-    adaptiveDarken: Float,
-    vibrancy: Float,
-    strength: Float
-) {
-    shader.setFloatUniform("size", width, height)
-    shader.setFloatUniform("overscan", overscanPx)
-    shader.setFloatUniform("cornerRadius", cornerRadiusPx)
-    shader.setFloatUniform("bezelWidth", bezelWidthPx)
-    shader.setFloatUniform("refractionPx", refractionPx)
-    shader.setFloatUniform("dispersionPx", dispersionPx)
-    shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-    shader.setFloatUniform("tintColor", tintColor.red, tintColor.green, tintColor.blue)
-    shader.setFloatUniform("tintAlpha", tintAlpha)
-    shader.setFloatUniform("adaptiveDarken", adaptiveDarken)
-    shader.setFloatUniform("vibrancy", vibrancy)
-    shader.setFloatUniform("strength", strength)
-
-    val shaderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-    val finalEffect = if (blurRadiusPx > 0.5f) {
-        val blurEffect = RenderEffect.createBlurEffect(
-            blurRadiusPx,
-            blurRadiusPx,
-            Shader.TileMode.CLAMP
-        )
-        // Chain order: blurEffect runs FIRST (inner), shaderEffect runs SECOND (outer)
-        // so refraction & razor-thin specular rim highlights stay razor-sharp!
-        RenderEffect.createChainEffect(shaderEffect, blurEffect)
-    } else {
-        shaderEffect
-    }
-    layer.renderEffect = finalEffect.asComposeRenderEffect()
-}
-
-/**
- * Interactive magnifying & refracting Liquid Glass lens droplet modifier.
- * Samples [sourceLayer] (for example, the bottom navigation bar's icon & label layer) with
- * overscan padding around `(offsetInSourceX, offsetInSourceY)` so curved-bezel refraction
- * smoothly bends surrounding navigation icons and background colors during drags/glides.
- */
-fun Modifier.liquidGlassLensDroplet(
-    sourceLayer: GraphicsLayer,
-    offsetInSourceX: Float,
-    offsetInSourceY: Float,
-    isDark: Boolean,
-    interactionBoost: Float = 0f,
-    bezelWidth: Dp = 9.dp,
-    refractionAmount: Dp = 11.dp,
-    dispersionAmount: Dp = 2.0.dp,
-    magnification: Float = 1.065f
-): Modifier = composed {
-    val density = LocalDensity.current
-    val lensLayer = rememberGraphicsLayer()
-    val runtimeShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_LENS_DROPLET_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
-    val bezelPx = with(density) { bezelWidth.toPx() }
-    val refractionPx = with(density) { refractionAmount.toPx() }
-    val dispersionPx = with(density) { dispersionAmount.toPx() }
-    val overscanPx = ceil(refractionPx + 6f).coerceIn(8f, 32f)
-    val overscanInt = overscanPx.roundToInt()
-
-    this.drawWithContent {
-        val w = size.width
-        val h = size.height
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null && w >= 2f && h >= 2f) {
-            lensLayer.record(
-                size = IntSize(
-                    (w.roundToInt() + overscanInt * 2).coerceAtLeast(1),
-                    (h.roundToInt() + overscanInt * 2).coerceAtLeast(1)
+                val refractH = bezelWidth.toPx() * clampedStrength
+                val refractAmt = refractionAmount.toPx() * clampedStrength
+                if (refractH > 0.5f && refractAmt > 0.5f) {
+                    lens(
+                        refractionHeight = refractH,
+                        refractionAmount = refractAmt,
+                        depthEffect = true,
+                        chromaticAberration = useDispersion
+                    )
+                }
+            },
+            highlight = {
+                if (isDark) {
+                    Highlight.Default.copy(alpha = (0.76f * clampedStrength).coerceIn(0f, 1f))
+                } else {
+                    Highlight.Ambient.copy(alpha = (0.68f * clampedStrength).coerceIn(0f, 1f))
+                }
+            },
+            shadow = null,
+            innerShadow = {
+                InnerShadow(
+                    radius = 8.dp * clampedStrength,
+                    color = Color.Black.copy(alpha = if (isDark) 0.14f else 0.06f),
+                    alpha = clampedStrength
                 )
-            ) {
-                translate(left = overscanPx - offsetInSourceX, top = overscanPx - offsetInSourceY) {
-                    drawLayer(sourceLayer)
+            },
+            onDrawBackdrop = { drawBackdrop ->
+                drawRect(fallbackBg)
+                drawBackdrop()
+            },
+            onDrawSurface = {
+                val effectiveAlpha = (tintAlpha * clampedStrength).coerceIn(0f, 0.90f)
+                if (effectiveAlpha > 0.005f) {
+                    drawRect(tintColor.copy(alpha = effectiveAlpha))
                 }
             }
-            applyLensDropletEffect(
-                layer = lensLayer,
-                shader = runtimeShader,
-                width = w,
-                height = h,
-                overscanPx = overscanPx,
-                cornerRadiusPx = h * 0.5f,
-                bezelWidthPx = bezelPx,
-                refractionPx = refractionPx,
-                dispersionPx = dispersionPx,
-                magnification = magnification,
-                isDark = isDark,
-                interactionBoost = interactionBoost.coerceIn(0f, 1f)
-            )
-            translate(left = -overscanPx, top = -overscanPx) {
-                drawLayer(lensLayer)
-            }
-        }
-        drawContent()
+        )
+    } else {
+        this.background(
+            color = tintColor.copy(alpha = (tintAlpha * 1.2f * clampedStrength).coerceIn(0f, 0.85f)),
+            shape = surfaceShape
+        )
     }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun applyLensDropletEffect(
-    layer: GraphicsLayer,
-    shader: RuntimeShader,
-    width: Float,
-    height: Float,
-    overscanPx: Float,
-    cornerRadiusPx: Float,
-    bezelWidthPx: Float,
-    refractionPx: Float,
-    dispersionPx: Float,
-    magnification: Float,
-    isDark: Boolean,
-    interactionBoost: Float
-) {
-    shader.setFloatUniform("size", width, height)
-    shader.setFloatUniform("overscan", overscanPx)
-    shader.setFloatUniform("cornerRadius", cornerRadiusPx)
-    shader.setFloatUniform("bezelWidth", bezelWidthPx)
-    shader.setFloatUniform("refractionPx", refractionPx)
-    shader.setFloatUniform("dispersionPx", dispersionPx)
-    shader.setFloatUniform("magnification", magnification)
-    shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-    shader.setFloatUniform("interactionBoost", interactionBoost)
-    layer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-        .asComposeRenderEffect()
 }
 
 /**
@@ -1126,9 +613,9 @@ fun Modifier.liquidGlassSheen(
 }
 
 /**
- * Full Apple Music Liquid Glass modifier for pill controls, buttons, search bars, and floating containers.
- * When [backdrop] or [underlayBackdrop] is provided on API 31+, uses live GPU overscan optical refraction
- * calibrated by [tier]; otherwise applies clean translucent glass fill + specular sheen + directional rim border.
+ * Kyant0 `Backdrop` Liquid Glass modifier for pill controls, buttons, search bars, menus, dialogs,
+ * bottom sheets, and floating containers. Uses Kyant0's real `drawBackdrop` optical engine on
+ * Android 12+ when [backdrop] or [underlayBackdrop] is supplied, with clean glass fallback otherwise.
  */
 @Composable
 fun Modifier.liquidGlassPill(
@@ -1140,69 +627,114 @@ fun Modifier.liquidGlassPill(
     backdrop: LiquidGlassBackdropState? = null,
     underlayBackdrop: LiquidGlassBackdropState? = null,
     tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
-    cornerRadius: Dp = 24.dp,
+    @Suppress("UNUSED_PARAMETER") cornerRadius: Dp = 24.dp,
     tintColor: Color = fillColor.copy(alpha = 1f),
-    explicitOriginInWindow: Offset? = null
+    @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null
 ): Modifier {
     val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (useOptical) {
-        val blur = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.5.dp else 4.5.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.8.dp else 2.6.dp
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 9.5.dp else 10.5.dp
+        val fallbackBg = MaterialTheme.colorScheme.background
+        val resolvedBackdrop: Backdrop = when {
+            backdrop != null && underlayBackdrop != null ->
+                rememberCombinedBackdrop(underlayBackdrop.backdrop, backdrop.backdrop)
+            backdrop != null -> backdrop.backdrop
+            underlayBackdrop != null -> underlayBackdrop.backdrop
+            else -> emptyBackdrop()
         }
-        val bezel = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 14.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 15.dp
+        val opticalStrength = strength.coerceIn(0f, 1f)
+
+        val blurDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 2.dp else 4.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 2.5.dp else 3.dp
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 10.dp else 16.dp
+        }
+        val refractHeightDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 12.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 14.dp
             LiquidGlassTier.ELEVATED_READABLE -> 20.dp
         }
-        val refract = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 20.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 19.dp
-            LiquidGlassTier.ELEVATED_READABLE -> 15.dp
+        val refractAmountDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 24.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 24.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 36.dp
         }
-        val dispersion = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 2.6.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 2.6.dp
-            LiquidGlassTier.ELEVATED_READABLE -> 2.0.dp
+        val surfaceTintAlpha = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.16f else 0.56f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.24f else 0.74f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.58f else 0.72f
         }
-        val tAlpha = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.10f else 0.56f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.22f else 0.72f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.48f else 0.78f
-        }
-        val adaptiveDark = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.24f else 0.36f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.26f else 0.18f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.26f else 0.42f
-        }
-        val vib = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.30f else 1.10f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.26f else 1.10f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 1.18f else 1.06f
+        val lightBrightnessBoost = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 0.08f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 0.0f
+            LiquidGlassTier.ELEVATED_READABLE -> 0.18f
         }
         val rimStrength = when (tier) {
             LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.32f else 1.15f
             else -> strength
         }
+
         this
-            .clip(shape)
-            .liquidGlassBackdropSurface(
-                backdrop = backdrop,
-                underlayBackdrop = underlayBackdrop,
-                isDark = isDark,
-                tintColor = tintColor,
-                cornerRadius = cornerRadius,
-                enabled = true,
-                strength = strength,
-                blurRadius = blur,
-                bezelWidth = bezel,
-                refractionAmount = refract,
-                dispersionAmount = dispersion,
-                tintAlpha = tAlpha,
-                adaptiveDarken = adaptiveDark,
-                vibrancy = vib,
-                explicitOriginInWindow = explicitOriginInWindow
+            .drawBackdrop(
+                backdrop = resolvedBackdrop,
+                shape = { shape },
+                effects = {
+                    if (isDark || tier != LiquidGlassTier.ELEVATED_READABLE) {
+                        vibrancy()
+                    }
+                    if (!isDark && lightBrightnessBoost > 0f) {
+                        colorControls(brightness = lightBrightnessBoost * opticalStrength)
+                    }
+                    val blurPx = blurDp.toPx() * opticalStrength
+                    if (blurPx > 0.5f) {
+                        blur(blurPx)
+                    }
+                    lens(
+                        refractionHeight = refractHeightDp.toPx() * opticalStrength,
+                        refractionAmount = refractAmountDp.toPx() * opticalStrength,
+                        depthEffect = true,
+                        chromaticAberration = true
+                    )
+                },
+                highlight = {
+                    when {
+                        tier == LiquidGlassTier.ELEVATED_READABLE && !isDark ->
+                            Highlight.Plain.copy(alpha = 0.65f * opticalStrength)
+                        isDark ->
+                            Highlight.Default.copy(
+                                alpha = (if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) 0.90f else 0.76f) * opticalStrength
+                            )
+                        else ->
+                            Highlight.Ambient.copy(alpha = 0.72f * opticalStrength)
+                    }
+                },
+                shadow = {
+                    if (tier == LiquidGlassTier.CLEAR_FLOATING && !isDark) {
+                        Shadow(
+                            radius = 8.dp,
+                            color = Color.Black.copy(alpha = 0.09f)
+                        )
+                    } else {
+                        null
+                    }
+                },
+                innerShadow = {
+                    if (tier != LiquidGlassTier.ELEVATED_READABLE) {
+                        InnerShadow(
+                            radius = 6.dp * opticalStrength,
+                            color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.05f),
+                            alpha = opticalStrength
+                        )
+                    } else {
+                        null
+                    }
+                },
+                onDrawBackdrop = { drawBackdrop ->
+                    drawRect(fallbackBg)
+                    drawBackdrop()
+                },
+                onDrawSurface = {
+                    drawRect(tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f)))
+                }
             )
             .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
     } else {
@@ -3012,12 +2544,8 @@ fun LiquidGlassInWindowOverflowMenu(
 }
 
 /**
- * iOS 26 Apple Liquid Glass toggle switch for Settings & Equalizer screens.
- * - Supports both crisp tapping and 1:1 horizontal scrubbing across the capsule track.
- * - While pressed or dragged, the thumb smoothly elongates into a crystal-clear translucent
- *   liquid glass droplet with bright dual-angle specular rim highlights so the colored track
- *   shines right through it, then snaps back elastically to a crisp convex pill on release.
- * - When Liquid Glass is off, delegates directly to standard Material 3 [Switch].
+ * Authentic Kyant0 `LiquidToggle` switch for Settings & Equalizer screens.
+ * Delegates to [KyantLiquidToggle] when Liquid Glass is enabled, or standard Material 3 Switch when off.
  */
 @Composable
 fun LiquidGlassSwitch(
@@ -3026,231 +2554,11 @@ fun LiquidGlassSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val liquidGlass = LocalLiquidGlassEnabled.current
-    if (!liquidGlass) {
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            modifier = modifier
-        )
-        return
-    }
-
-    val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val reducedMotion = LocalReducedMotion.current
-    val density = LocalDensity.current
-    val latestChecked by rememberUpdatedState(checked)
-    val latestOnChange by rememberUpdatedState(onCheckedChange)
-
-    val trackWidthDp = 54.dp
-    val trackHeightDp = 30.dp
-    val innerPadDp = 3.dp
-    val innerWidthDp = trackWidthDp - innerPadDp * 2
-    val restThumbWidthDp = 24.dp
-    val dropletThumbWidthDp = 34.dp
-    val thumbHeightDp = 24.dp
-    val innerWidthPx = with(density) { innerWidthDp.toPx() }
-    val innerPadPx = with(density) { innerPadDp.toPx() }
-
-    var isPressedOrDragging by remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
-
-    LaunchedEffect(checked) {
-        if (!isDragging) {
-            dragFraction = if (checked) 1f else 0f
-        }
-    }
-
-    val targetFraction = if (isDragging) dragFraction else if (checked) 1f else 0f
-    val animatedFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = if (isDragging || reducedMotion) {
-            tween(0)
-        } else {
-            spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        },
-        label = "lg_switch_fraction"
+    KyantLiquidToggle(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled
     )
-    val dropletProgress by animateFloatAsState(
-        targetValue = if (isPressedOrDragging && enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(0)
-        } else {
-            spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        },
-        label = "lg_switch_droplet"
-    )
-
-    val visualChecked = animatedFraction >= 0.5f
-    val trackColor by animateColorAsState(
-        targetValue = when {
-            visualChecked && isDark -> lerp(cs.primary, Color.White, 0.14f).copy(alpha = 0.78f)
-            visualChecked -> cs.primary.copy(alpha = 0.84f)
-            isDark -> Color.White.copy(alpha = 0.16f)
-            else -> Color.Black.copy(alpha = 0.12f)
-        },
-        animationSpec = tween(durationMillis = 180),
-        label = "lg_switch_track"
-    )
-
-    val thumbWidthDp = restThumbWidthDp + (dropletThumbWidthDp - restThumbWidthDp) * dropletProgress
-    val maxTravelDp = (innerWidthDp - thumbWidthDp).coerceAtLeast(0.dp)
-    val thumbOffsetX = maxTravelDp * animatedFraction.coerceIn(0f, 1f)
-    val dropletScaleY = 1f + 0.10f * dropletProgress
-
-    val gestureModifier = if (enabled) {
-        Modifier.pointerInput(innerWidthPx, innerPadPx) {
-            val slop = viewConfiguration.touchSlop
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val startX = down.position.x
-                isPressedOrDragging = true
-                var dragging = false
-                var currentFrac = if (latestChecked) 1f else 0f
-                dragFraction = currentFrac
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
-                        if (!change.pressed) {
-                            val nextChecked = if (dragging) {
-                                currentFrac >= 0.5f
-                            } else {
-                                !latestChecked
-                            }
-                            if (nextChecked != latestChecked) {
-                                latestOnChange(nextChecked)
-                            }
-                            break
-                        }
-                        val dx = change.position.x - startX
-                        if (!dragging && abs(dx) > slop * 0.55f) {
-                            dragging = true
-                            isDragging = true
-                        }
-                        if (dragging) {
-                            change.consume()
-                            val usablePx = (innerWidthPx - with(density) { dropletThumbWidthDp.toPx() }).coerceAtLeast(1f)
-                            val rel = (change.position.x - innerPadPx - with(density) { (dropletThumbWidthDp * 0.5f).toPx() }) / usablePx
-                            currentFrac = rel.coerceIn(0f, 1f)
-                            dragFraction = currentFrac
-                        }
-                    }
-                } finally {
-                    isPressedOrDragging = false
-                    isDragging = false
-                }
-            }
-        }
-    } else {
-        Modifier
-    }
-
-    Box(
-        modifier = modifier
-            .width(trackWidthDp)
-            .height(trackHeightDp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .then(gestureModifier),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Capsule glass track
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(trackColor)
-                .liquidGlassSheen(isDark = isDark, strength = if (visualChecked) 1.05f else 0.72f)
-                .border(
-                    border = LiquidGlassStyle.rimBorder(
-                        isDark = isDark,
-                        width = 0.9.dp,
-                        strength = if (visualChecked) 1.15f else 0.85f
-                    ),
-                    shape = CircleShape
-                )
-        )
-
-        // Thumb: crisp convex white pill at rest -> crystal-clear elongated Liquid Glass droplet on touch/drag
-        val opaqueAlpha = (1f - dropletProgress * 0.80f).coerceIn(0.18f, 1f)
-        Box(
-            modifier = Modifier
-                .padding(horizontal = innerPadDp)
-                .offset(x = thumbOffsetX)
-                .width(thumbWidthDp)
-                .height(thumbHeightDp)
-                .graphicsLayer {
-                    scaleY = dropletScaleY
-                }
-                .shadow(
-                    elevation = 4.dp + 4.dp * dropletProgress,
-                    shape = CircleShape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.35f),
-                    spotColor = Color.Black.copy(alpha = 0.45f)
-                )
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = opaqueAlpha),
-                        0.55f to (if (isDark) Color(0xFFE6ECF6) else Color(0xFFF6F8FC)).copy(alpha = opaqueAlpha * 0.92f),
-                        1.0f to (if (isDark) Color(0xFFCCD6E8) else Color(0xFFE4EAF4)).copy(alpha = opaqueAlpha * 0.88f)
-                    )
-                )
-                .then(
-                    if (dropletProgress > 0.02f) {
-                        Modifier.drawWithContent {
-                            drawContent()
-                            // Crystal liquid dome specular highlights + subtle prismatic lens sheen inside droplet
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.42f * dropletProgress),
-                                        Color(0xFFC8E4FF).copy(alpha = 0.14f * dropletProgress),
-                                        Color.Transparent
-                                    ),
-                                    center = Offset(size.width * 0.34f, size.height * 0.24f),
-                                    radius = size.width * 0.75f
-                                )
-                            )
-                            drawLine(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.22f to Color.White.copy(alpha = 0.88f * dropletProgress),
-                                    0.78f to Color.White.copy(alpha = 0.88f * dropletProgress),
-                                    1.0f to Color.Transparent
-                                ),
-                                start = Offset(0f, 1.5f),
-                                end = Offset(size.width, 1.5f),
-                                strokeWidth = 2.2f
-                            )
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .border(
-                    width = (0.85f + 0.55f * dropletProgress).dp,
-                    brush = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = (0.95f).coerceAtMost(1f)),
-                        0.38f to Color.White.copy(alpha = 0.32f + 0.35f * dropletProgress),
-                        0.72f to Color(0xFFAAD4FF).copy(alpha = 0.16f + 0.30f * dropletProgress),
-                        1.0f to Color.White.copy(alpha = 0.55f + 0.35f * dropletProgress)
-                    ),
-                    shape = CircleShape
-                )
-        )
-    }
 }
 

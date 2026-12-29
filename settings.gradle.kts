@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "TrebleWave"
 include(":app")
+include(":backdrop")

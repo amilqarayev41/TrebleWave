@@ -38,7 +38,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,6 +83,8 @@ import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
+import com.amil.treblewave.ui.theme.KyantLiquidSlider
+import com.amil.treblewave.ui.theme.KyantVerticalLiquidEqSlider
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
@@ -1438,7 +1439,7 @@ private fun PrecisionParameterRow(
                     color = cs.onSurface
                 )
             }
-            Slider(
+            KyantLiquidSlider(
                 value = sliderValue.coerceIn(sliderRange.start, sliderRange.endInclusive),
                 onValueChange = onSliderChange,
                 valueRange = sliderRange,
@@ -1569,7 +1570,7 @@ private fun PreampAndBandActionsCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Slider(
+                KyantLiquidSlider(
                     value = if (autoPreamp) (-autoReductionDb).coerceIn(
                         TenBandEqualizerAudioProcessor.MIN_PREAMP_DB,
                         TenBandEqualizerAudioProcessor.MAX_PREAMP_DB
@@ -1845,84 +1846,93 @@ private fun VerticalEqBandColumn(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(178.dp)
-                .pointerInput(freqLabel) {
-                    fun updateFromY(yPx: Float) {
-                        val pad = 12f
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val fraction = ((yPx - pad) / usable).coerceIn(0f, 1f)
-                        val rawDb = 12f - (fraction * 24f)
-                        val snapped = (rawDb * 2f).roundToInt() / 2f
-                        onGainChange(snapped.coerceIn(-12f, 12f))
-                    }
-                    detectTapGestures { offset ->
-                        updateFromY(offset.y)
-                    }
-                }
-                .pointerInput(freqLabel) {
-                    fun updateFromY(yPx: Float) {
-                        val pad = 12f
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val fraction = ((yPx - pad) / usable).coerceIn(0f, 1f)
-                        val rawDb = 12f - (fraction * 24f)
-                        val snapped = (rawDb * 2f).roundToInt() / 2f
-                        onGainChange(snapped.coerceIn(-12f, 12f))
-                    }
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            updateFromY(change.position.y)
+        if (LocalLiquidGlassEnabled.current) {
+            KyantVerticalLiquidEqSlider(
+                gainDb = gainDb,
+                enabled = enabled,
+                onGainChange = onGainChange,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(178.dp)
+                    .pointerInput(freqLabel) {
+                        fun updateFromY(yPx: Float) {
+                            val pad = 12f
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val fraction = ((yPx - pad) / usable).coerceIn(0f, 1f)
+                            val rawDb = 12f - (fraction * 24f)
+                            val snapped = (rawDb * 2f).roundToInt() / 2f
+                            onGainChange(snapped.coerceIn(-12f, 12f))
                         }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackWidth = 4.5.dp.toPx()
-                val centerX = size.width / 2f
-                val padY = 12f
-                val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
-                val midY = padY + usableH / 2f
+                        detectTapGestures { offset ->
+                            updateFromY(offset.y)
+                        }
+                    }
+                    .pointerInput(freqLabel) {
+                        fun updateFromY(yPx: Float) {
+                            val pad = 12f
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val fraction = ((yPx - pad) / usable).coerceIn(0f, 1f)
+                            val rawDb = 12f - (fraction * 24f)
+                            val snapped = (rawDb * 2f).roundToInt() / 2f
+                            onGainChange(snapped.coerceIn(-12f, 12f))
+                        }
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, _ ->
+                                change.consume()
+                                updateFromY(change.position.y)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val trackWidth = 4.5.dp.toPx()
+                    val centerX = size.width / 2f
+                    val padY = 12f
+                    val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+                    val midY = padY + usableH / 2f
 
-                // Background rail
-                drawRoundRect(
-                    color = trackColor,
-                    topLeft = Offset(centerX - trackWidth / 2f, padY),
-                    size = Size(trackWidth, usableH),
-                    cornerRadius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
-                )
-
-                // Subtle 0 dB center notch
-                drawLine(
-                    color = notchColor,
-                    start = Offset(centerX - 6.dp.toPx(), midY),
-                    end = Offset(centerX + 6.dp.toPx(), midY),
-                    strokeWidth = 1.5f
-                )
-
-                // Active fill between 0 dB center line and thumb
-                val norm = (12f - gainDb.coerceIn(-12f, 12f)) / 24f
-                val thumbY = padY + norm * usableH
-                val topY = minOf(midY, thumbY)
-                val fillH = abs(thumbY - midY)
-                if (fillH > 0.5f) {
+                    // Background rail
                     drawRoundRect(
-                        color = activeColor,
-                        topLeft = Offset(centerX - trackWidth / 2f, topY),
-                        size = Size(trackWidth, fillH),
+                        color = trackColor,
+                        topLeft = Offset(centerX - trackWidth / 2f, padY),
+                        size = Size(trackWidth, usableH),
                         cornerRadius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
                     )
-                }
 
-                // M3 Thumb dot
-                drawCircle(
-                    color = activeColor,
-                    radius = 7.dp.toPx(),
-                    center = Offset(centerX, thumbY)
-                )
+                    // Subtle 0 dB center notch
+                    drawLine(
+                        color = notchColor,
+                        start = Offset(centerX - 6.dp.toPx(), midY),
+                        end = Offset(centerX + 6.dp.toPx(), midY),
+                        strokeWidth = 1.5f
+                    )
+
+                    // Active fill between 0 dB center line and thumb
+                    val norm = (12f - gainDb.coerceIn(-12f, 12f)) / 24f
+                    val thumbY = padY + norm * usableH
+                    val topY = minOf(midY, thumbY)
+                    val fillH = abs(thumbY - midY)
+                    if (fillH > 0.5f) {
+                        drawRoundRect(
+                            color = activeColor,
+                            topLeft = Offset(centerX - trackWidth / 2f, topY),
+                            size = Size(trackWidth, fillH),
+                            cornerRadius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
+                        )
+                    }
+
+                    // M3 Thumb dot
+                    drawCircle(
+                        color = activeColor,
+                        radius = 7.dp.toPx(),
+                        center = Offset(centerX, thumbY)
+                    )
+                }
             }
         }
 

@@ -990,17 +990,17 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         .liquidGlassBackdropSurface(
                             backdrop = liquidGlassBackdrop,
                             isDark = isDarkTheme,
-                            tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme),
+                            tintColor = if (isDarkTheme) Color(0xFF121212) else Color(0xFFFAFAFA),
                             cornerRadius = containerCornerDp,
                             enabled = true,
                             strength = collapsedGlassStrength,
-                            blurRadius = if (isDarkTheme) 3.2.dp else 7.5.dp,
-                            bezelWidth = 18.dp,
-                            refractionAmount = 19.dp,
+                            blurRadius = if (isDarkTheme) 6.dp else 8.dp,
+                            bezelWidth = 22.dp,
+                            refractionAmount = 24.dp,
                             dispersionAmount = 2.8.dp,
-                            tintAlpha = if (isDarkTheme) 0.22f else 0.64f,
-                            adaptiveDarken = if (isDarkTheme) 0.36f else 0.48f,
-                            vibrancy = if (isDarkTheme) 1.24f else 1.08f
+                            tintAlpha = if (isDarkTheme) 0.36f else 0.62f,
+                            adaptiveDarken = if (isDarkTheme) 0.36f else 0.90f,
+                            vibrancy = 1.5f
                         )
                         // Smoothly crossfade to opaque base in sync with backdrop so no empty dark void hangs mid-drag
                         .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
