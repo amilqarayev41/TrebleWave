@@ -699,10 +699,14 @@ fun ProfileSettingsScreen(
                 )
             },
             actions = {
-                TextButton(onClick = { clearCacheTarget = null }) {
-                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
+                LiquidGlassActionPillButton(
+                    onClick = { clearCacheTarget = null },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
                 }
-                TextButton(
+                LiquidGlassActionPillButton(
                     onClick = {
                         clearCacheTarget = null
                         if (isAudio) {
@@ -718,11 +722,14 @@ fun ProfileSettingsScreen(
                                 }
                             }
                         }
-                    }
+                    },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = cs.error
                 ) {
                     Text(
                         text = strings.actionClear,
-                        color = cs.error,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -2443,14 +2450,14 @@ private fun AccountSummaryCard(
 
                     LiquidGlassActionPillButton(
                         onClick = onSignInClick,
-                        selected = true,
+                        primary = true,
                         height = 44.dp,
-                        contentColor = cs.primary,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = if (savedAccounts.isNotEmpty()) strings.addAnotherAccount else strings.actionSignInWithGoogle,
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -3314,8 +3321,12 @@ private fun <T> OptionPickerModal(
             }
         },
         actions = {
-            TextButton(onClick = onDismiss) {
-                Text(closeLabel, color = cs.primary)
+            LiquidGlassActionPillButton(
+                onClick = onDismiss,
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
+            ) {
+                Text(closeLabel, style = MaterialTheme.typography.labelLarge)
             }
         }
     )

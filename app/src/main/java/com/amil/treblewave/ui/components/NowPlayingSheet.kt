@@ -172,8 +172,10 @@ import com.amil.treblewave.media.PlayerUiState
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
+import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LiquidGlassTier
@@ -2949,15 +2951,18 @@ private fun LyricsOffsetBottomSheet(
                     )
                 }
 
-                TextButton(
+                LiquidGlassActionPillButton(
                     onClick = { onOffsetChange(0L) },
-                    enabled = clampedOffsetMs != 0L
+                    enabled = clampedOffsetMs != 0L,
+                    forceDarkGlass = true,
+                    height = 34.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    contentColor = Color.White
                 ) {
                     Text(
                         text = strings.lyricsOffsetReset,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (clampedOffsetMs != 0L) Color.White else Color.White.copy(alpha = 0.35f)
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -2978,22 +2983,18 @@ private fun LyricsOffsetBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
+                LiquidGlassCircleButton(
                     onClick = { onOffsetChange((clampedOffsetMs - 100L).coerceIn(-maxMs, maxMs)) },
                     enabled = clampedOffsetMs > -maxMs,
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = if (clampedOffsetMs > -maxMs) 0.14f else 0.06f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.size(38.dp)
+                    size = 38.dp,
+                    forceDarkGlass = true,
+                    contentColor = Color.White
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Minus,
-                            contentDescription = "-0.1s",
-                            tint = Color.White.copy(alpha = if (clampedOffsetMs > -maxMs) 1f else 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.Minus,
+                        contentDescription = "-0.1s",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 Slider(
@@ -3013,22 +3014,18 @@ private fun LyricsOffsetBottomSheet(
                     modifier = Modifier.weight(1f)
                 )
 
-                Surface(
+                LiquidGlassCircleButton(
                     onClick = { onOffsetChange((clampedOffsetMs + 100L).coerceIn(-maxMs, maxMs)) },
                     enabled = clampedOffsetMs < maxMs,
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = if (clampedOffsetMs < maxMs) 0.14f else 0.06f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.size(38.dp)
+                    size = 38.dp,
+                    forceDarkGlass = true,
+                    contentColor = Color.White
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Add,
-                            contentDescription = "+0.1s",
-                            tint = Color.White.copy(alpha = if (clampedOffsetMs < maxMs) 1f else 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.Add,
+                        contentDescription = "+0.1s",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -3324,10 +3321,14 @@ internal fun SleepTimerBottomSheet(
                 }
             },
             actions = {
-                TextButton(onClick = { showCustomDialog = false }) {
-                    Text(strings.actionCancel)
+                LiquidGlassActionPillButton(
+                    onClick = { showCustomDialog = false },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
                 }
-                Button(
+                LiquidGlassActionPillButton(
                     onClick = {
                         if (totalMs > 0L) {
                             showCustomDialog = false
@@ -3335,12 +3336,15 @@ internal fun SleepTimerBottomSheet(
                         }
                     },
                     enabled = totalMs > 0L,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    )
+                    primary = true,
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
                 ) {
-                    Text(strings.sleepTimerStart)
+                    Text(
+                        text = strings.sleepTimerStart,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         )

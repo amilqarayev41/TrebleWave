@@ -3,6 +3,7 @@ package com.amil.treblewave.ui.screens.downloads
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,17 +13,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.domain.model.DownloadState
@@ -81,7 +81,11 @@ fun DownloadsScreen(
 
             if (tracks.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = viewModel::clearAllDownloads) {
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                        onClick = viewModel::clearAllDownloads,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                    ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Delete,
                             contentDescription = "Clear all downloads",
@@ -90,14 +94,18 @@ fun DownloadsScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Clear",
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
 
-                    Button(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = viewModel::playAllOffline,
-                        enabled = downloadedCount > 0
+                        enabled = downloadedCount > 0,
+                        primary = true,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.PlayArrow,
@@ -107,6 +115,8 @@ fun DownloadsScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Play All",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
                         )

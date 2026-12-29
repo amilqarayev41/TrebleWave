@@ -487,23 +487,40 @@ fun ListeningStatsSharePreviewOverlay(
             ) {
                 items(StatsShareCardType.entries, key = { it.name }) { type ->
                     val isSelected = selectedCardType == type
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.10f),
-                        border = BorderStroke(
-                            0.85.dp,
-                            if (isSelected) Color.White else Color.White.copy(alpha = 0.18f)
-                        ),
+                    Box(
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .then(
+                                if (liquidGlass) {
+                                    Modifier.liquidGlassPill(
+                                        shape = CircleShape,
+                                        fillColor = if (isSelected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+                                        isDark = true,
+                                        borderWidth = if (isSelected) 1.05.dp else 0.85.dp,
+                                        strength = if (isSelected) 1.18f else 0.96f,
+                                        backdrop = shareBackdrop,
+                                        tier = if (isSelected) LiquidGlassTier.PRIMARY_LUMINOUS else LiquidGlassTier.CLEAR_FLOATING,
+                                        cornerRadius = 18.dp,
+                                        tintColor = if (isSelected) Color.White else Color(0xFF141822)
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White else Color.White.copy(alpha = 0.10f), CircleShape)
+                                        .border(
+                                            BorderStroke(0.85.dp, if (isSelected) Color.White else Color.White.copy(alpha = 0.18f)),
+                                            CircleShape
+                                        )
+                                }
+                            )
                             .clickable { selectedCardType = type }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = type.localizedPillLabel(strings),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color(0xFF101010) else Color.White.copy(alpha = 0.88f),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            color = if (!liquidGlass && isSelected) Color(0xFF101010) else Color.White.copy(alpha = if (isSelected) 1f else 0.88f)
                         )
                     }
                 }
@@ -614,7 +631,7 @@ private fun StatsShareActionPill(
     )
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor = if (isPrimary) Color.White else Color.White.copy(alpha = 0.12f)
-    val contentColor = if (isPrimary) Color(0xFF101010) else Color.White
+    val contentColor = if (isPrimary && !liquidGlass) Color(0xFF101010) else Color.White
     Row(
         modifier = modifier
             .height(48.dp)
@@ -622,12 +639,20 @@ private fun StatsShareActionPill(
                 scaleX = pressScaleX
                 scaleY = pressScaleY
             }
-            .liquidGlassTouchObserver(touchState, enabled = enabled && !isPrimary && liquidGlass)
+            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
             .then(
                 when {
-                    isPrimary -> Modifier
-                        .clip(CircleShape)
-                        .background(bgColor, CircleShape)
+                    liquidGlass && isPrimary -> Modifier.liquidGlassPill(
+                        shape = CircleShape,
+                        fillColor = Color.White.copy(alpha = 0.24f),
+                        isDark = true,
+                        borderWidth = 1.1.dp,
+                        strength = 1.18f,
+                        backdrop = backdrop,
+                        tier = LiquidGlassTier.PRIMARY_LUMINOUS,
+                        cornerRadius = 24.dp,
+                        tintColor = Color.White
+                    )
                     liquidGlass -> Modifier.liquidGlassPill(
                         shape = CircleShape,
                         fillColor = Color(0xFF181C26).copy(alpha = 0.62f),
@@ -638,6 +663,9 @@ private fun StatsShareActionPill(
                         cornerRadius = 24.dp,
                         tintColor = Color(0xFF141822)
                     )
+                    isPrimary -> Modifier
+                        .clip(CircleShape)
+                        .background(bgColor, CircleShape)
                     else -> Modifier
                         .clip(CircleShape)
                         .background(bgColor, CircleShape)

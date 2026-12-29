@@ -138,7 +138,7 @@ fun AuthScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = {
                             isSyncing = true
                             statusFeedback = "Refreshing account & library..."
@@ -158,7 +158,10 @@ fun AuthScreen(
                                 )
                             }
                         },
-                        enabled = !isSyncing
+                        enabled = !isSyncing,
+                        primary = true,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
                     ) {
                         if (isSyncing) {
                             CircularProgressIndicator(
@@ -167,17 +170,19 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text("Sync Library Now")
+                        Text("Sync Library Now", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    OutlinedButton(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = {
                             authManager.signOut()
                             statusFeedback = "Signed out."
                         },
-                        enabled = !isSyncing
+                        enabled = !isSyncing,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
                     ) {
-                        Text("Sign Out")
+                        Text("Sign Out", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -193,14 +198,16 @@ fun AuthScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Button(
+                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                     onClick = {
                         statusFeedback = null
                         showWebViewLogin = true
                     },
+                    primary = true,
+                    height = 44.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Sign in with Google (WebView)")
+                    Text("Sign in with Google (WebView)", style = MaterialTheme.typography.labelLarge)
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -229,11 +236,13 @@ fun AuthScreen(
                         maxLines = 4
                     )
 
-                    OutlinedButton(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = { onLoginCookieCaptured(cookieInput.trim()) },
-                        enabled = cookieInput.isNotBlank() && !isSyncing
+                        enabled = cookieInput.isNotBlank() && !isSyncing,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
                     ) {
-                        Text("Save Session Cookie")
+                        Text("Save Session Cookie", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -280,9 +289,10 @@ internal fun WebViewLoginView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilledTonalButton(
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                 onClick = onDismiss,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
             ) {
                 Text(
                     text = strings.actionCancel,
@@ -302,7 +312,7 @@ internal fun WebViewLoginView(
                 modifier = Modifier.weight(1f)
             )
 
-            Button(
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                 onClick = {
                     val cookie = CookieManager.getInstance()
                         .getCookie(AuthManager.YTM_ORIGIN)
@@ -310,7 +320,9 @@ internal fun WebViewLoginView(
                     CookieManager.getInstance().flush()
                     onCookieCaptured(cookie)
                 },
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                primary = true,
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
             ) {
                 Text(
                     text = strings.actionDone,

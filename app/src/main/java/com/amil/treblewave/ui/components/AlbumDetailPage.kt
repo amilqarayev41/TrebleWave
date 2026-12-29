@@ -106,6 +106,7 @@ import com.amil.treblewave.data.remote.AnimatedCoverResult
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
@@ -116,6 +117,7 @@ import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
+import com.amil.treblewave.ui.theme.rememberVideoBackdropRefreshTick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -425,16 +427,23 @@ fun AlbumDetailPage(
                 )
             },
             actions = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
+                LiquidGlassActionPillButton(
+                    onClick = { showDeleteConfirmDialog = false },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
                 }
-                TextButton(
+                LiquidGlassActionPillButton(
                     onClick = {
                         showDeleteConfirmDialog = false
                         onDeletePlaylist()
-                    }
+                    },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = cs.error
                 ) {
-                    Text(strings.actionDelete, color = cs.error, fontWeight = FontWeight.SemiBold)
+                    Text(strings.actionDelete, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -457,16 +466,23 @@ fun AlbumDetailPage(
                 )
             },
             actions = {
-                TextButton(onClick = { showDeleteDownloadsConfirmDialog = false }) {
-                    Text(strings.actionCancel, color = cs.onSurfaceVariant)
+                LiquidGlassActionPillButton(
+                    onClick = { showDeleteDownloadsConfirmDialog = false },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
                 }
-                TextButton(
+                LiquidGlassActionPillButton(
                     onClick = {
                         showDeleteDownloadsConfirmDialog = false
                         onDeleteDownloadedCollection(collectionTracks)
-                    }
+                    },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = cs.error
                 ) {
-                    Text(strings.actionDelete, color = cs.error, fontWeight = FontWeight.SemiBold)
+                    Text(strings.actionDelete, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -745,8 +761,17 @@ fun AlbumDetailPage(
                                 style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center
                             )
-                            FilledTonalButton(onClick = onRetry) {
-                                Text(strings.actionRetry)
+                            LiquidGlassActionPillButton(
+                                onClick = onRetry,
+                                primary = true,
+                                height = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = strings.actionRetry,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -865,11 +890,21 @@ fun AlbumDetailPage(
                             )
                     )
                 }
+                val isAlbumVideoPlaying = !isPlaylist && animatedCoverArtEnabled && animatedCoverResult != null && !isNowPlayingExpanded
+                val albumVideoRefreshTick = rememberVideoBackdropRefreshTick(
+                    isVideoActivelyPlaying = isAlbumVideoPlaying && liquidGlass,
+                    fps = 30
+                )
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                        .captureLiquidGlassBackdrop(
+                            state = pageBackdrop,
+                            enabled = liquidGlass || progressiveBlurTopBar,
+                            drawLiveContent = isAlbumVideoPlaying,
+                            refreshTick = albumVideoRefreshTick
+                        )
                         .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
@@ -1099,6 +1134,7 @@ fun AlbumDetailPage(
                                                 }
                                             },
                                             size = 48.dp,
+                                            forceDarkGlass = true,
                                             backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
@@ -1109,23 +1145,18 @@ fun AlbumDetailPage(
                                             )
                                         }
 
-                                        val playInteraction = remember { MutableInteractionSource() }
-                                        Button(
+                                        LiquidGlassActionPillButton(
                                             onClick = {
                                                 dismissSearchKeyboardAndFocus()
                                                 onPlayAll(activeQueue)
                                             },
-                                            interactionSource = playInteraction,
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color.White,
-                                                contentColor = Color(0xFF0E0E10)
-                                            ),
+                                            primary = true,
+                                            forceDarkGlass = true,
+                                            backdrop = actionAmbientBackdrop,
+                                            height = 48.dp,
                                             contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .widthIn(min = 148.dp)
-                                                .pressScale(playInteraction)
+                                            contentColor = if (liquidGlass) Color.White else Color(0xFF0E0E10),
+                                            modifier = Modifier.widthIn(min = 148.dp)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
@@ -1158,6 +1189,7 @@ fun AlbumDetailPage(
                                                 },
                                                 size = 48.dp,
                                                 selected = isAllDownloaded || isPartiallyDownloaded,
+                                                forceDarkGlass = true,
                                                 backdrop = actionAmbientBackdrop,
                                                 contentColor = Color.White
                                             ) {
@@ -1216,6 +1248,7 @@ fun AlbumDetailPage(
                                             },
                                             size = 48.dp,
                                             selected = isSaved,
+                                            forceDarkGlass = true,
                                             backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
@@ -1511,20 +1544,35 @@ fun AlbumDetailPage(
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                                    modifier = Modifier.size(52.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .then(
+                                            if (liquidGlass) {
+                                                Modifier.liquidGlassPill(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    fillColor = Color.White.copy(alpha = 0.14f),
+                                                    isDark = true,
+                                                    borderWidth = 0.9.dp,
+                                                    backdrop = actionAmbientBackdrop,
+                                                    cornerRadius = 12.dp,
+                                                    tintColor = Color(0xFF141822)
+                                                )
+                                            } else {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), RoundedCornerShape(12.dp))
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = MaterialSymbolsRounded.Add,
-                                            contentDescription = strings.actionAddSong,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Add,
+                                        contentDescription = strings.actionAddSong,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp)
+                                    )
                                 }
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Text(
@@ -1667,13 +1715,13 @@ fun AlbumDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (isDarkTheme) {
-            if (liquidGlass) Color.White else lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        val buttonIconTint = if (liquidGlass) {
+            Color.White
+        } else if (isDarkTheme) {
+            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         } else {
-            // Light mode: crisp high-contrast dark icon over light frosted glass pill
             Color(0xFF111111)
         }
-        val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
@@ -1714,11 +1762,11 @@ fun AlbumDetailPage(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
                                     shape = CircleShape,
-                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                    isDark = isDarkTheme,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark = true),
+                                    isDark = true,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = Color(0xFF141822)
                                 )
                             } else {
                                 Modifier
@@ -1770,11 +1818,11 @@ fun AlbumDetailPage(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
                                     shape = CircleShape,
-                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                    isDark = isDarkTheme,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark = true),
+                                    isDark = true,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = Color(0xFF141822)
                                 )
                             } else {
                                 Modifier

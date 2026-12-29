@@ -109,6 +109,7 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
@@ -122,6 +123,7 @@ import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
+import com.amil.treblewave.ui.theme.rememberVideoBackdropRefreshTick
 
 /**
  * Fetches the full discography (all Albums or all Singles & EPs) for an artist when tapping
@@ -468,8 +470,17 @@ fun ArtistDetailPage(
                                 style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center
                             )
-                            FilledTonalButton(onClick = onRetry) {
-                                Text(strings.actionRetry)
+                            LiquidGlassActionPillButton(
+                                onClick = onRetry,
+                                primary = true,
+                                height = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = strings.actionRetry,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -512,11 +523,22 @@ fun ArtistDetailPage(
                             )
                     )
                 }
+                val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
+                val isArtistVideoPlaying = !loopingVideoUrl.isNullOrBlank() && !isNowPlayingExpanded
+                val artistVideoRefreshTick = rememberVideoBackdropRefreshTick(
+                    isVideoActivelyPlaying = isArtistVideoPlaying && liquidGlass,
+                    fps = 30
+                )
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                        .captureLiquidGlassBackdrop(
+                            state = pageBackdrop,
+                            enabled = liquidGlass || progressiveBlurTopBar,
+                            drawLiveContent = isArtistVideoPlaying,
+                            refreshTick = artistVideoRefreshTick
+                        )
                         .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
@@ -585,7 +607,7 @@ fun ArtistDetailPage(
                                 if (!loopingVideoUrl.isNullOrBlank()) {
                                     AnimatedCoverVideo(
                                         hlsUrl = loopingVideoUrl,
-                                        isPlaying = true,
+                                        isPlaying = !isNowPlayingExpanded,
                                         trackKey = "artist_vid_${artistIdKey}_$loopingVideoUrl",
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -703,6 +725,7 @@ fun ArtistDetailPage(
                                                 }
                                             },
                                             size = 48.dp,
+                                            forceDarkGlass = true,
                                             backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White.copy(alpha = if (hasPlayableSongs) 1f else 0.45f)
                                         ) {
@@ -713,25 +736,18 @@ fun ArtistDetailPage(
                                             )
                                         }
 
-                                        val playInteraction = remember { MutableInteractionSource() }
-                                        Button(
+                                        LiquidGlassActionPillButton(
                                             onClick = {
                                                 if (hasPlayableSongs) onPlayTopSongs(topSongs)
                                             },
                                             enabled = hasPlayableSongs,
-                                            interactionSource = playInteraction,
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color.White,
-                                                contentColor = Color(0xFF0E0E10),
-                                                disabledContainerColor = Color.White.copy(alpha = 0.55f),
-                                                disabledContentColor = Color(0xFF0E0E10).copy(alpha = 0.55f)
-                                            ),
+                                            primary = true,
+                                            forceDarkGlass = true,
+                                            backdrop = actionAmbientBackdrop,
+                                            height = 48.dp,
                                             contentPadding = PaddingValues(horizontal = 30.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .widthIn(min = 148.dp)
-                                                .pressScale(playInteraction)
+                                            contentColor = if (liquidGlass) Color.White else Color(0xFF0E0E10),
+                                            modifier = Modifier.widthIn(min = 148.dp)
                                         ) {
                                             Icon(
                                                 imageVector = MaterialSymbolsRounded.PlayArrow,
@@ -755,6 +771,7 @@ fun ArtistDetailPage(
                                             onClick = onToggleSubscribe,
                                             size = 48.dp,
                                             selected = isSubscribed,
+                                            forceDarkGlass = true,
                                             backdrop = actionAmbientBackdrop,
                                             contentColor = Color.White
                                         ) {
@@ -977,12 +994,13 @@ fun ArtistDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (isDarkTheme) {
-            if (liquidGlass) Color.White else lerp(Color.White, cs.onSurface, collapsedBarAlpha)
+        val buttonIconTint = if (liquidGlass) {
+            Color.White
+        } else if (isDarkTheme) {
+            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
         } else {
             Color(0xFF111111)
         }
-        val cornerBtnTint = LiquidGlassStyle.floatingOpticalTint(cs, isDarkTheme)
         ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
@@ -1023,11 +1041,11 @@ fun ArtistDetailPage(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
                                     shape = CircleShape,
-                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                    isDark = isDarkTheme,
+                                    fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark = true),
+                                    isDark = true,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint
+                                    tintColor = Color(0xFF141822)
                                 )
                             } else {
                                 Modifier
@@ -1078,11 +1096,11 @@ fun ArtistDetailPage(
                                 if (liquidGlass) {
                                     Modifier.liquidGlassPill(
                                         shape = CircleShape,
-                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkTheme),
-                                        isDark = isDarkTheme,
+                                        fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDark = true),
+                                        isDark = true,
                                         backdrop = pageBackdrop,
                                         cornerRadius = 21.dp,
-                                        tintColor = cornerBtnTint
+                                        tintColor = Color(0xFF141822)
                                     )
                                 } else {
                                     Modifier

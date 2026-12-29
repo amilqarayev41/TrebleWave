@@ -74,7 +74,9 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.theme.InterFontFamily
+import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
@@ -729,12 +731,14 @@ internal fun SongSharePreviewOverlay(
                         label = shareActStrings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.InstagramLogo,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -767,12 +771,14 @@ internal fun SongSharePreviewOverlay(
                         label = shareActStrings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Share,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -905,30 +911,32 @@ internal fun LyricsSelectionActionBar(
             )
 
             // Primary Next CTA with forward arrow (reserving share icon for preview Share action)
-            Surface(
+            LiquidGlassActionPillButton(
                 onClick = { if (canProceed) onContinue() },
                 enabled = canProceed,
-                shape = RoundedCornerShape(50),
-                color = if (canProceed) Color.White else Color.White.copy(alpha = 0.14f),
-                contentColor = if (canProceed) Color(0xFF101014) else Color.White.copy(alpha = 0.42f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = selStrings.actionNext,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = MaterialSymbolsRounded.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                primary = canProceed,
+                forceDarkGlass = true,
+                backdrop = nowPlayingBackdrop,
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                contentColor = when {
+                    !canProceed -> Color.White.copy(alpha = 0.42f)
+                    liquidGlass -> Color.White
+                    else -> Color(0xFF101014)
                 }
+            ) {
+                Text(
+                    text = selStrings.actionNext,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = MaterialSymbolsRounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -1167,12 +1175,14 @@ internal fun LyricsSharePreviewOverlay(
                         label = shareActStrings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.InstagramLogo,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -1205,12 +1215,14 @@ internal fun LyricsSharePreviewOverlay(
                         label = shareActStrings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Share,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -1334,43 +1346,82 @@ private fun SharePrimaryPillButton(
     label: String,
     isBusy: Boolean,
     enabled: Boolean,
+    liquidGlass: Boolean = LocalLiquidGlassEnabled.current,
+    backdrop: LiquidGlassBackdropState? = null,
     onClick: () -> Unit,
     leadingIcon: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(50),
-        color = Color.White,
-        contentColor = Color(0xFF101014),
-        modifier = modifier.height(50.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    color = Color(0xFF101014),
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp)
-                )
-            } else {
-                leadingIcon()
-                Spacer(modifier = Modifier.width(7.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+    val reducedMotion = LocalReducedMotion.current
+    val touchState = rememberLiquidGlassTouchState()
+    val pressScaleX by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "share_primary_scale_x"
+    )
+    val pressScaleY by animateFloatAsState(
+        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.945f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "share_primary_scale_y"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(50)
+    val contentColor = if (liquidGlass) Color.White else Color(0xFF101014)
+    Row(
+        modifier = modifier
+            .height(50.dp)
+            .graphicsLayer {
+                scaleX = pressScaleX
+                scaleY = pressScaleY
             }
+            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlassPill(
+                        shape = pillShape,
+                        fillColor = LiquidGlassStyle.primaryButtonFill(isDark = true),
+                        isDark = true,
+                        borderWidth = 1.1.dp,
+                        strength = 1.18f,
+                        backdrop = backdrop,
+                        tier = LiquidGlassTier.PRIMARY_LUMINOUS,
+                        cornerRadius = 25.dp,
+                        tintColor = Color.White
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(Color.White, pillShape)
+                }
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(
+                color = contentColor,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            leadingIcon()
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1860,12 +1911,14 @@ internal fun AlbumSharePreviewOverlay(
                         label = strings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.InstagramLogo,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -1896,12 +1949,14 @@ internal fun AlbumSharePreviewOverlay(
                         label = strings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Share,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -2350,12 +2405,14 @@ internal fun ArtistSharePreviewOverlay(
                         label = strings.shareStoriesAction,
                         isBusy = activeAction == ShareExportAction.INSTAGRAM,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.INSTAGRAM) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.InstagramLogo,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -2386,12 +2443,14 @@ internal fun ArtistSharePreviewOverlay(
                         label = strings.menuShare,
                         isBusy = activeAction == ShareExportAction.SYSTEM_SHARE,
                         enabled = activeAction == null,
+                        liquidGlass = liquidGlass,
+                        backdrop = shareBackdrop,
                         onClick = { performExport(ShareExportAction.SYSTEM_SHARE) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbolsRounded.Share,
                                 contentDescription = null,
-                                tint = Color(0xFF101014),
+                                tint = if (liquidGlass) Color.White else Color(0xFF101014),
                                 modifier = Modifier.size(18.dp)
                             )
                         },

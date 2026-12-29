@@ -1875,14 +1875,16 @@ private fun LibraryMainContent(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = onNavigateToAccount,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        primary = true,
+                        height = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                     ) {
                         Text(
                             text = strings.actionSignInWithGoogle,
                             style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -2111,9 +2113,11 @@ private fun LibraryContentView(
                 )
                 if (isLocalPlaylistsEmpty && onCreateLocalPlaylist != null) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = onCreateLocalPlaylist,
-                        shape = CircleShape
+                        primary = true,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Add,
@@ -3011,14 +3015,25 @@ fun CreatePlaylistDialog(
             }
         },
         actions = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.actionCancel, color = cs.onSurfaceVariant)
-            }
-            TextButton(
-                enabled = title.trim().isNotEmpty(),
-                onClick = { onCreate(title.trim(), description.trim()) }
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                onClick = onDismiss,
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
             ) {
-                Text(strings.actionCreate, color = cs.primary, fontWeight = FontWeight.SemiBold)
+                Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
+            }
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                enabled = title.trim().isNotEmpty(),
+                primary = true,
+                onClick = { onCreate(title.trim(), description.trim()) },
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    strings.actionCreate,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     )
@@ -3118,10 +3133,16 @@ private fun LocalFilesSection(
                         color = cs.onSurface,
                         textAlign = TextAlign.Center
                     )
-                    Button(onClick = { permissionLauncher.launch(audioPermission) }) {
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                        onClick = { permissionLauncher.launch(audioPermission) },
+                        primary = true,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                    ) {
                         Text(
                             text = strings.actionAllowAudioAccess,
                             style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
                         )

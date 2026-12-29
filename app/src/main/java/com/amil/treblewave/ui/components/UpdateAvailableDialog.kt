@@ -296,18 +296,20 @@ fun UpdateAvailableDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         onClick = {
                             if (state.isDownloading) {
                                 onCancelDownload()
                             } else {
                                 onDismiss()
                             }
-                        }
+                        },
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                     ) {
                         Text(
                             text = if (state.isDownloading) strings.actionCancel else strings.updateActionLater,
-                            color = cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -315,8 +317,9 @@ fun UpdateAvailableDialog(
                     Spacer(modifier = Modifier.width(10.dp))
 
                     val readyApk = state.downloadedApkFile
-                    Button(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         enabled = !state.isDownloading,
+                        primary = true,
                         onClick = {
                             if (readyApk != null && readyApk.exists()) {
                                 onInstallClick(readyApk)
@@ -324,12 +327,8 @@ fun UpdateAvailableDialog(
                                 onDownloadClick()
                             }
                         },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = cs.primary,
-                            contentColor = cs.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                     ) {
                         if (state.isDownloading) {
                             CircularProgressIndicator(
@@ -340,6 +339,7 @@ fun UpdateAvailableDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = strings.labelDownloading,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
                         } else if (readyApk != null && readyApk.exists()) {
@@ -351,6 +351,7 @@ fun UpdateAvailableDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = strings.updateActionInstall,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
                         } else {

@@ -913,8 +913,12 @@ fun YtmNavHost(
                         }
                     },
                     actions = {
-                        TextButton(onClick = { artistPickerTarget = null }) {
-                            Text(appStrings.actionCancel, color = cs.onSurfaceVariant)
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = { artistPickerTarget = null },
+                            height = 38.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                        ) {
+                            Text(appStrings.actionCancel, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 )
@@ -1185,20 +1189,27 @@ fun YtmNavHost(
                         )
                     },
                     actions = {
-                        TextButton(onClick = { deleteCollectionTarget = null }) {
-                            Text(appStrings.actionCancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = { deleteCollectionTarget = null },
+                            height = 38.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                        ) {
+                            Text(appStrings.actionCancel, style = MaterialTheme.typography.labelLarge)
                         }
-                        TextButton(
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                             onClick = {
                                 deleteCollectionTarget = null
                                 scope.launch {
                                     appContainer.musicRepository.deletePlaylist(target)
                                 }
-                            }
+                            },
+                            height = 38.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            contentColor = MaterialTheme.colorScheme.error
                         ) {
                             Text(
                                 appStrings.actionDelete,
-                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -2644,23 +2655,15 @@ private fun AddToPlaylistBottomSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (hasChanges) cs.primary else cs.surfaceContainerHighest.copy(alpha = 0.72f),
-                            CircleShape
-                        )
-                        .clickable {
-                            onConfirmSelection(selectedIds)
-                        },
-                    contentAlignment = Alignment.Center
+                com.amil.treblewave.ui.theme.LiquidGlassCircleButton(
+                    onClick = { onConfirmSelection(selectedIds) },
+                    size = 38.dp,
+                    selected = hasChanges,
+                    contentColor = if (hasChanges) cs.primary else cs.onSurfaceVariant
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.Check,
                         contentDescription = strings.actionDone,
-                        tint = if (hasChanges) cs.onPrimary else cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }

@@ -240,11 +240,15 @@ internal fun SongInfoDialog(
             }
         },
         actions = {
-            TextButton(onClick = onDismiss) {
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                onClick = onDismiss,
+                height = 38.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 0.dp)
+            ) {
                 Text(
                     text = strings.actionClose,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

@@ -689,21 +689,28 @@ fun EditPlaylistDetailsDialog(
             }
         },
         actions = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.actionCancel, color = cs.onSurfaceVariant)
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                onClick = onDismiss,
+                height = 38.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+            ) {
+                Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
             }
-            TextButton(
+            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                 enabled = titleText.trim().isNotEmpty(),
+                primary = true,
                 onClick = {
                     val trimmedTitle = titleText.trim()
                     if (trimmedTitle.isNotEmpty()) {
                         onSave(trimmedTitle, descriptionText.trim(), pickedCoverUri)
                     }
-                }
+                },
+                height = 38.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 0.dp)
             ) {
                 Text(
                     strings.actionSave,
-                    color = cs.primary,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
             }

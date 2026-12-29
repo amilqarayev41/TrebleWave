@@ -606,8 +606,17 @@ fun SearchScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(16.dp))
-                    FilledTonalButton(onClick = { viewModel.retrySearch() }) {
-                        Text(strings.actionRetry)
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                        onClick = { viewModel.retrySearch() },
+                        primary = true,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = strings.actionRetry,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

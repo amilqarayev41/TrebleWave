@@ -114,6 +114,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.amil.treblewave.ui.motion.LocalReducedMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -175,12 +176,14 @@ class LiquidGlassBackdropState(
     var version: Long by mutableLongStateOf(0L)
         internal set
     internal var lastSnapshotKey: Any? = null
+    internal var lastRefreshTick: Long = -1L
     internal var lastRecordedSize: IntSize = IntSize.Zero
 
     /** Forces the next draw pass to capture a fresh GPU snapshot (e.g. when a new menu opens). */
     fun invalidate() {
         hasRecordedContent = false
         lastSnapshotKey = null
+        lastRefreshTick = -1L
         lastRecordedSize = IntSize.Zero
     }
 }
@@ -188,21 +191,59 @@ class LiquidGlassBackdropState(
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
 
 /**
- * Dedicated live GPU backdrop captured from the expanded Now Playing artwork/gradient canvas
+ * Dedicated live GPU backdrop captured from the expanded Now Playing gradient/blurred canvas
  * so Now Playing & Lyrics controls refract live album artwork and scrolling lyrics cleanly.
  */
 val LocalNowPlayingLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
 
 /**
+ * Dedicated live GPU backdrop capturing the Now Playing full-screen/4:3 cover artwork & animated
+ * looping video layer on top of [LocalNowPlayingLiquidGlassBackdrop], so glass buttons like ♡ and ⋮
+ * refract actual artwork flames, textures, and live video motion right behind them.
+ */
+val LocalNowPlayingArtworkBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
+
+/**
+ * Safe non-recursive backdrop provided inside floating overlays (dialogs & bottom sheets) so
+ * glass buttons inside overlays refract the frozen screen behind the overlay automatically.
+ */
+val LocalLiquidGlassOverlayBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
+
+/**
  * Optical clarity tiers calibrated to Apple Music iOS 26 Liquid Glass:
- * - [CLEAR_FLOATING]: crystal-clear low diffusion (`~3dp`) + light tint + strong convex rim refraction
- *   and adaptive luminance protection for bars, pills, toast, and floating/player controls.
+ * - [CLEAR_FLOATING]: crystal-clear low diffusion (`~1.5dp`) + ultra-light tint + strong convex rim
+ *   refraction + subtle adaptive bright-area protection so flames/artwork show crisply through buttons.
+ * - [PRIMARY_LUMINOUS]: luminous prominent glass for primary CTA pills (Play, Stories, confirm actions)
+ *   with a brighter translucent lens and crisp specular rim while remaining see-through.
  * - [ELEVATED_READABLE]: higher optical diffusion (`~9.5dp`) + balanced readability tint for dense text
  *   overlays such as dropdown menus, bottom sheets, search suggestions, and modal dialogs.
  */
 enum class LiquidGlassTier {
     CLEAR_FLOATING,
+    PRIMARY_LUMINOUS,
     ELEVATED_READABLE
+}
+
+/**
+ * Lightweight throttled refresh ticker (~30fps by default) for refracting live animated cover videos
+ * (`TextureView`) inside Liquid Glass buttons. Stays completely idle (0 ticks / 0 GPU captures) when
+ * [isVideoActivelyPlaying] is false (paused or static artwork).
+ */
+@Composable
+fun rememberVideoBackdropRefreshTick(
+    isVideoActivelyPlaying: Boolean,
+    fps: Int = 30
+): Long {
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isVideoActivelyPlaying, fps) {
+        if (!isVideoActivelyPlaying) return@LaunchedEffect
+        val frameDelayMs = (1000L / fps.coerceIn(10, 60)).coerceAtLeast(16L)
+        while (true) {
+            delay(frameDelayMs)
+            tick++
+        }
+    }
+    return tick
 }
 
 /**
@@ -274,7 +315,9 @@ fun Modifier.captureLiquidGlassBackdrop(
     state: LiquidGlassBackdropState,
     enabled: Boolean,
     snapshotKey: Any? = null,
-    freeze: Boolean = false
+    freeze: Boolean = false,
+    drawLiveContent: Boolean = false,
+    refreshTick: Long = 0L
 ): Modifier {
     if (!enabled) return this
     return this
@@ -282,6 +325,8 @@ fun Modifier.captureLiquidGlassBackdrop(
             state.originInWindow = coords.positionInWindow()
         }
         .drawWithContent {
+            // Read refreshTick inside draw scope so throttled ~30fps video ticks re-capture TextureView frames
+            val tick = refreshTick
             val w = size.width.roundToInt()
             val h = size.height.roundToInt()
             if (w >= 1 && h >= 1) {
@@ -299,6 +344,7 @@ fun Modifier.captureLiquidGlassBackdrop(
                                 state.isRecording = false
                             }
                             state.lastRecordedSize = curSize
+                            state.lastRefreshTick = tick
                             state.hasRecordedContent = true
                             state.version++
                             drawLayer(state.layer)
@@ -309,7 +355,7 @@ fun Modifier.captureLiquidGlassBackdrop(
                         }
                     }
                     snapshotKey != null -> {
-                        if (!state.hasRecordedContent || sizeChanged || state.lastSnapshotKey != snapshotKey) {
+                        if (!state.hasRecordedContent || sizeChanged || state.lastSnapshotKey != snapshotKey || state.lastRefreshTick != tick) {
                             state.isRecording = true
                             try {
                                 state.layer.record(size = curSize) {
@@ -319,11 +365,16 @@ fun Modifier.captureLiquidGlassBackdrop(
                                 state.isRecording = false
                             }
                             state.lastSnapshotKey = snapshotKey
+                            state.lastRefreshTick = tick
                             state.lastRecordedSize = curSize
                             state.hasRecordedContent = true
                             state.version++
                         }
-                        drawLayer(state.layer)
+                        if (drawLiveContent) {
+                            drawContent()
+                        } else {
+                            drawLayer(state.layer)
+                        }
                     }
                     else -> {
                         state.isRecording = true
@@ -334,10 +385,15 @@ fun Modifier.captureLiquidGlassBackdrop(
                         } finally {
                             state.isRecording = false
                         }
+                        state.lastRefreshTick = tick
                         state.lastRecordedSize = curSize
                         state.hasRecordedContent = true
                         state.version++
-                        drawLayer(state.layer)
+                        if (drawLiveContent) {
+                            drawContent()
+                        } else {
+                            drawLayer(state.layer)
+                        }
                     }
                 }
             } else {
@@ -429,15 +485,17 @@ half4 main(float2 fragCoord) {
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 vivid = clamp(mix(float3(luma), rgb, mix(1.0, vibrancy, strength)), 0.0, 1.0);
 
-    // Per-pixel adaptive luminance protection: clear over dark regions, softly dims bright highlights
-    // right behind white text/icons so legibility stays crisp even over pure-white album art
-    float brightProtect = smoothstep(0.28, 0.88, luma) * adaptiveDarken * isDark;
-    float bodyTint = clamp((tintAlpha + brightProtect) * strength, 0.0, 0.84);
-    float3 body = mix(vivid, tintColor, bodyTint);
+    // Per-pixel adaptive luminance protection: lets dark/vivid artwork (like flames) stay crystal clear
+    // and only adds gentle neutral contrast darkening over very bright highlights (e.g. white sky/covers)
+    // so white icons and labels stay effortlessly readable without clouding vibrant details.
+    float baseTint = clamp(tintAlpha * strength, 0.0, 0.84);
+    float3 body = mix(vivid, tintColor, baseTint);
+    float brightProtect = smoothstep(0.46, 0.94, luma) * adaptiveDarken * isDark * strength;
+    body = mix(body, float3(0.05, 0.07, 0.11), clamp(brightProtect, 0.0, 0.42));
 
     // Subtle glass-thickness depth trough just inside the outer bevel
     float edgeTrough = smoothstep(bw * 0.85, 0.0, edgeDist) * (1.0 - smoothstep(bw * 0.24, 0.0, edgeDist));
-    float troughFactor = mix(0.006, 0.095, isDark) * edgeTrough * strength;
+    float troughFactor = mix(0.006, 0.068, isDark) * edgeTrough * strength;
     body = clamp(body - float3(troughFactor), 0.0, 1.0);
 
     // Razor-thin dual-angle studio specular rim + grazing Fresnel illumination
@@ -577,10 +635,22 @@ object LiquidGlassStyle {
 
     fun floatingCornerButtonFill(cs: ColorScheme, isDark: Boolean): Color {
         return if (isDark) {
-            Color(0xFF141822).copy(alpha = 0.56f)
+            Color.White.copy(alpha = 0.12f)
         } else {
-            Color.White.copy(alpha = 0.80f)
+            Color.White.copy(alpha = 0.72f)
         }
+    }
+
+    fun primaryButtonFill(isDark: Boolean): Color {
+        return if (isDark) {
+            Color.White.copy(alpha = 0.24f)
+        } else {
+            Color(0xFF141822).copy(alpha = 0.78f)
+        }
+    }
+
+    fun primaryOpticalTint(isDark: Boolean): Color {
+        return if (isDark) Color.White else Color(0xFF141822)
     }
 
     fun menuFill(cs: ColorScheme, isDark: Boolean): Color {
@@ -1072,32 +1142,43 @@ fun Modifier.liquidGlassPill(
     val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (useOptical) {
         val blur = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 3.0.dp else 3.4.dp
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.5.dp else 1.8.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.8.dp else 2.0.dp
             LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 9.5.dp else 9.0.dp
         }
         val bezel = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 15.dp
+            LiquidGlassTier.CLEAR_FLOATING -> 14.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 15.dp
             LiquidGlassTier.ELEVATED_READABLE -> 20.dp
         }
         val refract = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 16.dp
+            LiquidGlassTier.CLEAR_FLOATING -> 20.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 19.dp
             LiquidGlassTier.ELEVATED_READABLE -> 15.dp
         }
         val dispersion = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 2.4.dp
+            LiquidGlassTier.CLEAR_FLOATING -> 2.6.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 2.6.dp
             LiquidGlassTier.ELEVATED_READABLE -> 2.0.dp
         }
         val tAlpha = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.22f else 0.44f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.10f else 0.34f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.22f else 0.68f
             LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.48f else 0.62f
         }
         val adaptiveDark = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.34f else 0.0f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.24f else 0.0f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.26f else 0.0f
             LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.26f else 0.0f
         }
         val vib = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.24f else 1.15f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.30f else 1.16f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.26f else 1.15f
             LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 1.18f else 1.12f
+        }
+        val rimStrength = when (tier) {
+            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.32f else 1.15f
+            else -> strength
         }
         this
             .clip(shape)
@@ -1118,16 +1199,20 @@ fun Modifier.liquidGlassPill(
                 vibrancy = vib,
                 explicitOriginInWindow = explicitOriginInWindow
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
     } else {
+        val rimStrength = when (tier) {
+            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.30f else 1.12f
+            else -> strength
+        }
         this
             .clip(shape)
             .background(fillColor, shape)
             .liquidGlassSheen(
                 isDark = isDark,
-                strength = strength
+                strength = if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) strength * 1.15f else strength
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
     }
 }
 
@@ -1717,7 +1802,10 @@ fun LiquidGlassDialogHostOverlay(
                             onClick = { /* consume taps inside modal card */ }
                         )
                 ) {
-                    CompositionLocalProvider(LocalContentColor provides cs.onSurface) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides cs.onSurface,
+                        LocalLiquidGlassOverlayBackdrop provides backdrop
+                    ) {
                         entry.content(this)
                     }
                 }
@@ -1950,7 +2038,9 @@ fun LiquidGlassMenuHostOverlay(
                                 )
                         )
                     }
-                    entry.content(this)
+                    CompositionLocalProvider(LocalLiquidGlassOverlayBackdrop provides backdrop) {
+                        entry.content(this)
+                    }
                 }
             }
             return@BoxWithConstraints
@@ -2588,7 +2678,10 @@ fun LiquidGlassDropdownMenuCard(
 /**
  * Reusable Liquid Glass pill action button matching Apple Music iOS 26 optical glass with
  * subtle elastic spring press/release.
- * Solid white Play buttons intentionally stay opaque for primary CTA emphasis.
+ *
+ * When [primary] is true, renders the brighter luminous clear-glass CTA variant (with crisp specular
+ * rim and bold white text/icon) so primary actions like Play, Stories, and dialog confirmations stand
+ * out cleanly while staying see-through.
  */
 @Composable
 fun LiquidGlassActionPillButton(
@@ -2596,18 +2689,25 @@ fun LiquidGlassActionPillButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
+    primary: Boolean = false,
+    forceDarkGlass: Boolean = false,
     backdrop: LiquidGlassBackdropState? = null,
     underlayBackdrop: LiquidGlassBackdropState? = null,
-    tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
+    tier: LiquidGlassTier = if (primary) LiquidGlassTier.PRIMARY_LUMINOUS else LiquidGlassTier.CLEAR_FLOATING,
     height: Dp = 44.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-    contentColor: Color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+    contentColor: Color = when {
+        primary -> if (LocalLiquidGlassEnabled.current) Color.White else MaterialTheme.colorScheme.onPrimary
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    },
     content: @Composable RowScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
+    val isDark = LocalIsDarkTheme.current || forceDarkGlass
     val liquidGlass = LocalLiquidGlassEnabled.current
     val reducedMotion = LocalReducedMotion.current
+    val effectiveBackdrop = backdrop ?: LocalLiquidGlassOverlayBackdrop.current
     val interactionSource = remember { MutableInteractionSource() }
     val touchState = rememberLiquidGlassTouchState()
     val elasticScaleX by animateFloatAsState(
@@ -2624,12 +2724,18 @@ fun LiquidGlassActionPillButton(
     val cornerRad = height * 0.5f
 
     val fill = when {
+        liquidGlass && primary -> LiquidGlassStyle.primaryButtonFill(isDark)
         liquidGlass && selected -> LiquidGlassStyle.chipFill(cs, isDark, selected = true)
         liquidGlass -> LiquidGlassStyle.floatingCornerButtonFill(cs, isDark)
+        primary -> cs.primary
         selected -> cs.secondaryContainer
         else -> cs.surfaceContainerHigh
     }
-    val tint = if (selected) lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f) else LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+    val tint = when {
+        primary -> LiquidGlassStyle.primaryOpticalTint(isDark)
+        selected -> lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f)
+        else -> LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+    }
 
     Row(
         modifier = modifier
@@ -2645,9 +2751,13 @@ fun LiquidGlassActionPillButton(
                         shape = pillShape,
                         fillColor = fill,
                         isDark = isDark,
-                        borderWidth = 0.9.dp,
-                        strength = if (selected) 1.15f else 1.0f,
-                        backdrop = backdrop,
+                        borderWidth = if (primary) 1.1.dp else 0.9.dp,
+                        strength = when {
+                            primary -> 1.18f
+                            selected -> 1.15f
+                            else -> 1.0f
+                        },
+                        backdrop = effectiveBackdrop,
                         underlayBackdrop = underlayBackdrop,
                         tier = tier,
                         cornerRadius = cornerRad,
@@ -2686,6 +2796,7 @@ fun LiquidGlassCircleButton(
     size: Dp = 46.dp,
     enabled: Boolean = true,
     selected: Boolean = false,
+    forceDarkGlass: Boolean = false,
     backdrop: LiquidGlassBackdropState? = null,
     underlayBackdrop: LiquidGlassBackdropState? = null,
     tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
@@ -2693,9 +2804,10 @@ fun LiquidGlassCircleButton(
     content: @Composable BoxScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
+    val isDark = LocalIsDarkTheme.current || forceDarkGlass
     val liquidGlass = LocalLiquidGlassEnabled.current
     val reducedMotion = LocalReducedMotion.current
+    val effectiveBackdrop = backdrop ?: LocalLiquidGlassOverlayBackdrop.current
     val interactionSource = remember { MutableInteractionSource() }
     val touchState = rememberLiquidGlassTouchState()
     val elasticScale by animateFloatAsState(
@@ -2727,7 +2839,7 @@ fun LiquidGlassCircleButton(
                         isDark = isDark,
                         borderWidth = 0.9.dp,
                         strength = if (selected) 1.15f else 1.0f,
-                        backdrop = backdrop,
+                        backdrop = effectiveBackdrop,
                         underlayBackdrop = underlayBackdrop,
                         tier = tier,
                         cornerRadius = size * 0.5f,

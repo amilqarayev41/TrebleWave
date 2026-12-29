@@ -334,14 +334,14 @@ fun SpotifyTransferScreen(
                         transferState is SpotifyTransferState.MatchingTracks ||
                         transferState is SpotifyTransferState.SavingPlaylist
 
-                    Button(
+                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                         enabled = playlistUrlInput.isNotBlank() && !isTransferBusy,
+                        primary = true,
                         onClick = {
                             spotifyTransferManager.transferFromPublicUrl(playlistUrlInput)
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                        height = 44.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = MaterialSymbolsRounded.Sync,
@@ -349,7 +349,7 @@ fun SpotifyTransferScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Import Playlist")
+                        Text("Import Playlist", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -496,12 +496,12 @@ fun SpotifyTransferScreen(
                                     transferState is SpotifyTransferState.MatchingTracks ||
                                     transferState is SpotifyTransferState.SavingPlaylist
 
-                                Button(
+                                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                     enabled = !isTransferBusy,
+                                    primary = true,
                                     onClick = { spotifyTransferManager.transferAllUserPlaylists(userPlaylists) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
+                                    height = 44.dp,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(
                                         imageVector = MaterialSymbolsRounded.Sync,
@@ -509,7 +509,7 @@ fun SpotifyTransferScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Transfer all (${userPlaylists.size})")
+                                    Text("Transfer all (${userPlaylists.size})", style = MaterialTheme.typography.labelLarge)
                                 }
 
                                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
@@ -552,10 +552,11 @@ fun SpotifyTransferScreen(
                                                     )
                                                 }
                                             }
-                                            FilledTonalButton(
+                                            com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                                                 enabled = !isTransferBusy,
                                                 onClick = { spotifyTransferManager.transferUserPlaylist(playlist) },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                height = 36.dp,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                                             ) {
                                                 Text("Transfer", style = MaterialTheme.typography.labelMedium)
                                             }
@@ -655,7 +656,13 @@ private fun TransferStatusCard(
                     )
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onCancel) { Text("Cancel") }
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = onCancel,
+                            height = 36.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                        ) {
+                            Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 
@@ -686,7 +693,13 @@ private fun TransferStatusCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSecondaryContainer
                         )
-                        TextButton(onClick = onCancel) { Text("Cancel") }
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = onCancel,
+                            height = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                        ) {
+                            Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
@@ -754,7 +767,14 @@ private fun TransferStatusCard(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onDismiss) { Text("Done") }
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = onDismiss,
+                            primary = true,
+                            height = 36.dp,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
+                        ) {
+                            Text("Done", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 
@@ -808,7 +828,14 @@ private fun TransferStatusCard(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onDismiss) { Text("Done") }
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = onDismiss,
+                            primary = true,
+                            height = 36.dp,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
+                        ) {
+                            Text("Done", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 
@@ -831,7 +858,13 @@ private fun TransferStatusCard(
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onDismiss) { Text("Dismiss") }
+                        com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                            onClick = onDismiss,
+                            height = 36.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                        ) {
+                            Text("Dismiss", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 

@@ -157,6 +157,7 @@ import com.amil.treblewave.ui.theme.LiquidGlassTier
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
+import com.amil.treblewave.ui.theme.LocalNowPlayingArtworkBackdrop
 import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.TrebleWaveColors
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
@@ -166,6 +167,7 @@ import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
+import com.amil.treblewave.ui.theme.rememberVideoBackdropRefreshTick
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -953,6 +955,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val isContinuousPlayerMorphing = effectiveProgress > 0.002f && effectiveProgress < 0.998f
     val showUnifiedMiniAndMorph = effectiveProgress < 0.998f
     val nowPlayingBackdrop = rememberLiquidGlassBackdropState()
+    val nowPlayingArtworkBackdrop = rememberLiquidGlassBackdropState()
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -1099,10 +1102,67 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val squareAnimatedUrl = animatedCover?.takeUnless { it.isTall }?.url
         val tallEditorialCover = animatedCover?.takeIf { isTallEditorialCandidate }
 
+        // Refract live animated artwork (~30fps while playing) and automatically settle static Coil covers
+        // into nowPlayingArtworkBackdrop so ♡, ⋮, and A-B Loop glass buttons refract actual flames/cover art!
+        val isNpArtworkCaptureActive = useHardwareLiquidGlass && effectiveProgress > 0.55f && compactSubTabProgress < 0.05f
+        val isAnyNpAnimatedVideoPlaying = isNpArtworkCaptureActive &&
+            playerState.isPlaying &&
+            config.animatedCoverArtEnabled &&
+            ((tallEditorialCover != null && tallEditorialVisualAlpha > 0.02f) || !squareAnimatedUrl.isNullOrBlank())
+        val npVideoRefreshTick = rememberVideoBackdropRefreshTick(
+            isVideoActivelyPlaying = isAnyNpAnimatedVideoPlaying,
+            fps = 30
+        )
+        var artworkSettleTick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(
+            track.videoId,
+            track.thumbnailUrl,
+            blurredBgBitmap,
+            config.edgeToEdgeArtwork,
+            useDirectTallStaticCover,
+            tallEditorialVisualAlpha > 0.02f,
+            isNpArtworkCaptureActive
+        ) {
+            if (!isNpArtworkCaptureActive) return@LaunchedEffect
+            artworkSettleTick++
+            delay(180L)
+            artworkSettleTick++
+            delay(450L)
+            artworkSettleTick++
+        }
+        val artworkBackdropKey = remember(
+            track.videoId,
+            blurredBgBitmap,
+            artworkSettleTick,
+            config.edgeToEdgeArtwork,
+            useDirectTallStaticCover,
+            (effectiveProgress * 40f).roundToInt(),
+            (tallEditorialVisualAlpha * 24f).roundToInt(),
+            (currentSwipePx * 0.5f).roundToInt()
+        ) {
+            listOf<Any?>(
+                track.videoId,
+                blurredBgBitmap,
+                artworkSettleTick,
+                config.edgeToEdgeArtwork,
+                useDirectTallStaticCover,
+                (effectiveProgress * 40f).roundToInt(),
+                (tallEditorialVisualAlpha * 24f).roundToInt(),
+                (currentSwipePx * 0.5f).roundToInt()
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(if (compactSubTabProgress > 0.01f && effectiveProgress > 0.85f) 2f else 0f)
+                .captureLiquidGlassBackdrop(
+                    state = nowPlayingArtworkBackdrop,
+                    enabled = isNpArtworkCaptureActive,
+                    snapshotKey = artworkBackdropKey,
+                    drawLiveContent = true,
+                    refreshTick = npVideoRefreshTick
+                )
         ) {
             SharedMorphingArtworkLayer(
                 track = track,
@@ -1121,25 +1181,25 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 currentCoverAlpha = (1f - tallEditorialVisualAlpha).coerceIn(0f, 1f),
                 isPlaying = playerState.isPlaying
             )
-        }
 
-        // Optional tall 3:4 animated video cover (fades in/out cleanly ONLY when animated cover art exists)
-        if (tallEditorialCover != null && effectiveProgress > 0.35f) {
-            PlayerTallEditorialCoversHost(
-                track = track,
-                tallEditorialCover = tallEditorialCover,
-                isPlaying = playerState.isPlaying && compactSubTabProgress < 0.55f,
-                useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx,
-                currentContainerLeftPx = currentContainerLeftPx,
-                currentContainerTopPx = currentContainerTopPx,
-                controlsTopPx = unifiedControlsTopPx,
-                currentSwipePx = currentSwipePx,
-                fallbackAmbientColor = rawAmbientColor,
-                tallEditorialVisualAlpha = tallEditorialVisualAlpha,
-                onTallVideoReadyChanged = { ready -> isTallEditorialVideoReady = ready }
-            )
+            // Optional tall 3:4 animated video cover (fades in/out cleanly ONLY when animated cover art exists)
+            if (tallEditorialCover != null && effectiveProgress > 0.35f) {
+                PlayerTallEditorialCoversHost(
+                    track = track,
+                    tallEditorialCover = tallEditorialCover,
+                    isPlaying = playerState.isPlaying && compactSubTabProgress < 0.55f,
+                    useSolidBlackBackdrop = config.backgroundStyle == NowPlayingBackgroundStyle.SIMPLE && !config.dynamicColorsEnabled,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    currentContainerLeftPx = currentContainerLeftPx,
+                    currentContainerTopPx = currentContainerTopPx,
+                    controlsTopPx = unifiedControlsTopPx,
+                    currentSwipePx = currentSwipePx,
+                    fallbackAmbientColor = rawAmbientColor,
+                    tallEditorialVisualAlpha = tallEditorialVisualAlpha,
+                    onTallVideoReadyChanged = { ready -> isTallEditorialVideoReady = ready }
+                )
+            }
         }
 
         // --- Layer 2: Fixed Full-Screen Now Playing Controls anchored strictly to screen-space (0, 0) ---
@@ -1170,7 +1230,8 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 }
             ) {
                 CompositionLocalProvider(
-                    LocalNowPlayingLiquidGlassBackdrop provides nowPlayingBackdrop
+                    LocalNowPlayingLiquidGlassBackdrop provides nowPlayingBackdrop,
+                    LocalNowPlayingArtworkBackdrop provides if (isNpArtworkCaptureActive) nowPlayingArtworkBackdrop else null
                 ) {
                     ExpandedNowPlayingLayer(
                     state = ExpandedNowPlayingState(
@@ -3217,6 +3278,7 @@ private fun PersistentPlaybackChrome(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val abBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+                    val abArtBackdrop = LocalNowPlayingArtworkBackdrop.current
                     val abTouchState = rememberLiquidGlassTouchState()
                     val abScale by animateFloatAsState(
                         targetValue = if (!reducedMotion && abTouchState.isPressed && interactive) 0.94f else 1f,
@@ -3243,7 +3305,8 @@ private fun PersistentPlaybackChrome(
                                         isDark = palette.isDarkBackdrop,
                                         borderWidth = 0.85.dp,
                                         strength = if (isFullLoop) 1.12f else 0.96f,
-                                        backdrop = abBackdrop,
+                                        backdrop = abArtBackdrop ?: abBackdrop,
+                                        underlayBackdrop = if (abArtBackdrop != null) abBackdrop else null,
                                         tier = LiquidGlassTier.CLEAR_FLOATING,
                                         cornerRadius = 14.dp,
                                         tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = isFullLoop)
@@ -4736,9 +4799,10 @@ private fun UnifiedPlayerMetadataHeader(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Circular true-optical Liquid Glass Heart button
+            // Circular true-optical Liquid Glass Heart button (refracts live 4:3/animated artwork + backdrop!)
             val liquidGlass = LocalLiquidGlassEnabled.current
             val npGlassBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
+            val npArtBackdrop = LocalNowPlayingArtworkBackdrop.current
             val likeInteractionSource = remember { MutableInteractionSource() }
             val likeTouchState = rememberLiquidGlassTouchState()
             val likePressScale by animateFloatAsState(
@@ -4764,7 +4828,8 @@ private fun UnifiedPlayerMetadataHeader(
                                 isDark = palette.isDarkBackdrop,
                                 borderWidth = 0.9.dp,
                                 strength = 1.0f,
-                                backdrop = npGlassBackdrop,
+                                backdrop = npArtBackdrop ?: npGlassBackdrop,
+                                underlayBackdrop = if (npArtBackdrop != null) npGlassBackdrop else null,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 19.dp,
                                 tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
@@ -4836,7 +4901,8 @@ private fun UnifiedPlayerMetadataHeader(
                                 isDark = palette.isDarkBackdrop,
                                 borderWidth = 0.9.dp,
                                 strength = 1.0f,
-                                backdrop = npGlassBackdrop,
+                                backdrop = npArtBackdrop ?: npGlassBackdrop,
+                                underlayBackdrop = if (npArtBackdrop != null) npGlassBackdrop else null,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 19.dp,
                                 tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
