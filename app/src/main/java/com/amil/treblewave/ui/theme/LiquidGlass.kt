@@ -206,12 +206,10 @@ enum class LiquidGlassTier {
 }
 
 /**
- * Tracks localized pointer touch coordinates & press state for Apple Music iOS 26 specular
- * touch-bloom illumination and subtle elastic spring feedback on Liquid Glass surfaces.
+ * Tracks pointer press state for subtle elastic spring feedback on Liquid Glass controls.
  */
 @Stable
 class LiquidGlassTouchState {
-    var touchPosition: Offset by mutableStateOf(Offset.Zero)
     var isPressed: Boolean by mutableStateOf(false)
 }
 
@@ -219,9 +217,9 @@ class LiquidGlassTouchState {
 fun rememberLiquidGlassTouchState(): LiquidGlassTouchState = remember { LiquidGlassTouchState() }
 
 /**
- * Non-consuming touch observer (`PointerEventPass.Initial`) that feeds live finger coordinates
- * into [LiquidGlassTouchState] so Liquid Glass pills and buttons emit a radial specular glow
- * from the exact touch point without interfering with clicks, drags, or parent scrollables.
+ * Non-consuming touch observer (`PointerEventPass.Initial`) that feeds press state
+ * into [LiquidGlassTouchState] for subtle press-scale feedback without interfering with clicks,
+ * drags, or parent scrollables.
  */
 fun Modifier.liquidGlassTouchObserver(
     touchState: LiquidGlassTouchState,
@@ -233,7 +231,6 @@ fun Modifier.liquidGlassTouchObserver(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val startPos = down.position
-            touchState.touchPosition = startPos
             touchState.isPressed = true
             try {
                 while (true) {
@@ -242,7 +239,6 @@ fun Modifier.liquidGlassTouchObserver(
                         ?: event.changes.firstOrNull()
                         ?: break
                     if (!change.pressed) break
-                    touchState.touchPosition = change.position
                     val dx = change.position.x - startPos.x
                     val dy = change.position.y - startPos.y
                     if (dx * dx + dy * dy > slop * slop * 4f) {
@@ -361,7 +357,6 @@ fun Modifier.captureLiquidGlassBackdrop(
  * - Adaptive per-pixel luminance protection so white text/icons stay legible over bright artwork
  *   while keeping glass airy and transparent over dark regions
  * - Razor-thin dual-angle studio specular rim highlights + grazing Fresnel bounce
- * - Interactive touch-point specular light bloom radiating from the pressed finger coordinate
  */
 private const val LIQUID_GLASS_SURFACE_AGSL = """
 uniform shader content;
@@ -377,8 +372,6 @@ uniform float tintAlpha;
 uniform float adaptiveDarken;
 uniform float vibrancy;
 uniform float strength;
-uniform float2 touchPos;
-uniform float touchIntensity;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
@@ -463,17 +456,7 @@ half4 main(float2 fragCoord) {
     float causticPower = pow(u, 3.2) * (topLeftLight + bottomRightBounce * 0.85) * 0.13 * strength;
     float3 causticTint = float3(causticPower * 1.12, causticPower * 0.98, causticPower * 1.18);
 
-    // Interactive touch-point specular light bloom radiating from finger coordinate
-    float3 touchLight = float3(0.0);
-    if (touchIntensity > 0.005) {
-        float radiusRef = max(min(safeSize.x, safeSize.y) * 0.95, 36.0);
-        float dTouch = length(localCoord - touchPos) / radiusRef;
-        float bodyBloom = exp(-dTouch * dTouch * 1.65) * mix(0.22, 0.18, isDark) * touchIntensity;
-        float rimBloom = exp(-dTouch * dTouch * 1.10) * razorRimMask * 0.36 * touchIntensity;
-        touchLight = float3(bodyBloom + rimBloom);
-    }
-
-    float3 outRgb = clamp(body + float3(rimLight + innerBevel + grazingSheen) + causticTint + touchLight, 0.0, 1.0);
+    float3 outRgb = clamp(body + float3(rimLight + innerBevel + grazingSheen) + causticTint, 0.0, 1.0);
     return half4(outRgb, 1.0);
 }
 """
@@ -744,9 +727,7 @@ fun Modifier.liquidGlassBackdropSurface(
     adaptiveDarken: Float = if (isDark) 0.34f else 0.0f,
     vibrancy: Float = if (isDark) 1.24f else 1.15f,
     explicitOriginInWindow: Offset? = null,
-    underlayBackdrop: LiquidGlassBackdropState? = null,
-    touchPosition: Offset = Offset.Zero,
-    touchIntensity: Float = 0f
+    underlayBackdrop: LiquidGlassBackdropState? = null
 ): Modifier = composed {
     val hasPrimary = backdrop != null
     val hasUnderlay = underlayBackdrop != null
@@ -775,7 +756,7 @@ fun Modifier.liquidGlassBackdropSurface(
     val overscanInt = overscanPx.roundToInt()
 
     // Texture cache signature: skips redundant surfaceLayer.record + RenderEffect churn when
-    // neither the captured backdrop version nor this pill's geometry/touch state changed.
+    // neither the captured backdrop version nor this pill's geometry changed.
     val cacheState = remember {
         object {
             var initialized = false
@@ -786,9 +767,6 @@ fun Modifier.liquidGlassBackdropSurface(
             var originX = Float.NaN
             var originY = Float.NaN
             var strength = Float.NaN
-            var touchX = Float.NaN
-            var touchY = Float.NaN
-            var touchIntensity = Float.NaN
             var tintArgb = 0
             var isDark = false
             var blurPx = Float.NaN
@@ -813,7 +791,6 @@ fun Modifier.liquidGlassBackdropSurface(
                 val pVer = if (canDrawPrimary) backdrop.version else -1L
                 val uVer = if (canDrawUnderlay) underlayBackdrop.version else -1L
                 val tintHash = tintColor.hashCode()
-                val clampedTouch = touchIntensity.coerceIn(0f, 1f)
 
                 val needsRedraw = !cacheState.initialized ||
                     cacheState.primaryVer != pVer ||
@@ -823,8 +800,6 @@ fun Modifier.liquidGlassBackdropSurface(
                     abs(cacheState.originX - origin.x) > 0.5f ||
                     abs(cacheState.originY - origin.y) > 0.5f ||
                     abs(cacheState.strength - strength) > 0.005f ||
-                    abs(cacheState.touchIntensity - clampedTouch) > 0.005f ||
-                    (clampedTouch > 0.005f && (abs(cacheState.touchX - touchPosition.x) > 1f || abs(cacheState.touchY - touchPosition.y) > 1f)) ||
                     cacheState.tintArgb != tintHash ||
                     cacheState.isDark != isDark ||
                     abs(cacheState.blurPx - blurPx) > 0.25f
@@ -871,10 +846,7 @@ fun Modifier.liquidGlassBackdropSurface(
                             tintAlpha = tintAlpha,
                             adaptiveDarken = adaptiveDarken,
                             vibrancy = vibrancy,
-                            strength = strength,
-                            touchPosX = touchPosition.x,
-                            touchPosY = touchPosition.y,
-                            touchIntensity = clampedTouch
+                            strength = strength
                         )
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         val effectiveBlur = (blurPx * 1.5f * strength).coerceAtLeast(0.5f)
@@ -893,9 +865,6 @@ fun Modifier.liquidGlassBackdropSurface(
                     cacheState.originX = origin.x
                     cacheState.originY = origin.y
                     cacheState.strength = strength
-                    cacheState.touchX = touchPosition.x
-                    cacheState.touchY = touchPosition.y
-                    cacheState.touchIntensity = clampedTouch
                     cacheState.tintArgb = tintHash
                     cacheState.isDark = isDark
                     cacheState.blurPx = blurPx
@@ -929,10 +898,7 @@ private fun applySurfaceLiquidGlassEffect(
     tintAlpha: Float,
     adaptiveDarken: Float,
     vibrancy: Float,
-    strength: Float,
-    touchPosX: Float,
-    touchPosY: Float,
-    touchIntensity: Float
+    strength: Float
 ) {
     shader.setFloatUniform("size", width, height)
     shader.setFloatUniform("overscan", overscanPx)
@@ -946,8 +912,6 @@ private fun applySurfaceLiquidGlassEffect(
     shader.setFloatUniform("adaptiveDarken", adaptiveDarken)
     shader.setFloatUniform("vibrancy", vibrancy)
     shader.setFloatUniform("strength", strength)
-    shader.setFloatUniform("touchPos", touchPosX, touchPosY)
-    shader.setFloatUniform("touchIntensity", touchIntensity)
 
     val shaderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
     val finalEffect = if (blurRadiusPx > 0.5f) {
@@ -1062,13 +1026,11 @@ private fun applyLensDropletEffect(
 }
 
 /**
- * Adds a lightweight GPU specular glass sheen overlay (and optional radial touch bloom) over a clipped surface.
+ * Adds a lightweight GPU specular glass sheen overlay over a clipped surface.
  */
 fun Modifier.liquidGlassSheen(
     isDark: Boolean,
-    strength: Float = 1f,
-    touchPosition: Offset = Offset.Zero,
-    touchIntensity: Float = 0f
+    strength: Float = 1f
 ): Modifier = this.drawWithContent {
     drawContent()
     if (strength > 0.01f) {
@@ -1084,19 +1046,6 @@ fun Modifier.liquidGlassSheen(
             start = Offset(0f, 0.75f),
             end = Offset(size.width, 0.75f),
             strokeWidth = 1.5f
-        )
-    }
-    if (touchIntensity > 0.01f && size.width > 2f && size.height > 2f) {
-        val radius = max(size.width, size.height).coerceAtLeast(36f) * 0.85f
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = (if (isDark) 0.22f else 0.30f) * touchIntensity),
-                    Color.Transparent
-                ),
-                center = touchPosition,
-                radius = radius
-            )
         )
     }
 }
@@ -1118,12 +1067,9 @@ fun Modifier.liquidGlassPill(
     tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
     cornerRadius: Dp = 24.dp,
     tintColor: Color = fillColor.copy(alpha = 1f),
-    explicitOriginInWindow: Offset? = null,
-    touchPosition: Offset = Offset.Zero,
-    touchIntensity: Float = 0f
+    explicitOriginInWindow: Offset? = null
 ): Modifier {
     val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val effectiveRimStrength = strength * (1f + touchIntensity * 0.30f)
     return if (useOptical) {
         val blur = when (tier) {
             LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 3.0.dp else 3.4.dp
@@ -1170,22 +1116,18 @@ fun Modifier.liquidGlassPill(
                 tintAlpha = tAlpha,
                 adaptiveDarken = adaptiveDark,
                 vibrancy = vib,
-                explicitOriginInWindow = explicitOriginInWindow,
-                touchPosition = touchPosition,
-                touchIntensity = touchIntensity
+                explicitOriginInWindow = explicitOriginInWindow
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = effectiveRimStrength), shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
     } else {
         this
             .clip(shape)
             .background(fillColor, shape)
             .liquidGlassSheen(
                 isDark = isDark,
-                strength = strength,
-                touchPosition = touchPosition,
-                touchIntensity = touchIntensity
+                strength = strength
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = effectiveRimStrength), shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = strength), shape)
     }
 }
 
@@ -2645,7 +2587,7 @@ fun LiquidGlassDropdownMenuCard(
 
 /**
  * Reusable Liquid Glass pill action button matching Apple Music iOS 26 optical glass with
- * touch-point specular light bloom and elastic spring press/release.
+ * subtle elastic spring press/release.
  * Solid white Play buttons intentionally stay opaque for primary CTA emphasis.
  */
 @Composable
@@ -2668,17 +2610,6 @@ fun LiquidGlassActionPillButton(
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val touchState = rememberLiquidGlassTouchState()
-    val touchIntensity by animateFloatAsState(
-        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(0)
-        } else if (touchState.isPressed) {
-            tween(durationMillis = 90)
-        } else {
-            tween(durationMillis = 260, easing = FastOutSlowInEasing)
-        },
-        label = "lg_pill_touch_glow"
-    )
     val elasticScaleX by animateFloatAsState(
         targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2720,9 +2651,7 @@ fun LiquidGlassActionPillButton(
                         underlayBackdrop = underlayBackdrop,
                         tier = tier,
                         cornerRadius = cornerRad,
-                        tintColor = tint,
-                        touchPosition = touchState.touchPosition,
-                        touchIntensity = touchIntensity
+                        tintColor = tint
                     )
                 } else {
                     Modifier
@@ -2748,7 +2677,7 @@ fun LiquidGlassActionPillButton(
 
 /**
  * Reusable circular Liquid Glass icon button matching Apple Music iOS 26 optical glass with
- * touch-point specular light bloom and elastic spring press/release.
+ * subtle elastic spring press/release.
  */
 @Composable
 fun LiquidGlassCircleButton(
@@ -2769,17 +2698,6 @@ fun LiquidGlassCircleButton(
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val touchState = rememberLiquidGlassTouchState()
-    val touchIntensity by animateFloatAsState(
-        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(0)
-        } else if (touchState.isPressed) {
-            tween(durationMillis = 85)
-        } else {
-            tween(durationMillis = 250, easing = FastOutSlowInEasing)
-        },
-        label = "lg_circle_touch_glow"
-    )
     val elasticScale by animateFloatAsState(
         targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.91f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2813,9 +2731,7 @@ fun LiquidGlassCircleButton(
                         underlayBackdrop = underlayBackdrop,
                         tier = tier,
                         cornerRadius = size * 0.5f,
-                        tintColor = tint,
-                        touchPosition = touchState.touchPosition,
-                        touchIntensity = touchIntensity
+                        tintColor = tint
                     )
                 } else {
                     Modifier

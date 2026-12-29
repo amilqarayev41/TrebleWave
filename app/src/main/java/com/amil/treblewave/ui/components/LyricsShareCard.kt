@@ -1280,11 +1280,6 @@ private fun ShareOverlayCircleIconButton(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val touchState = rememberLiquidGlassTouchState()
-    val touchGlow by animateFloatAsState(
-        targetValue = if (touchState.isPressed) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
-        label = "share_circle_touch_glow"
-    )
     val pressScale by animateFloatAsState(
         targetValue = if (!reducedMotion && touchState.isPressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -1309,9 +1304,7 @@ private fun ShareOverlayCircleIconButton(
                         backdrop = backdrop,
                         tier = LiquidGlassTier.CLEAR_FLOATING,
                         cornerRadius = 20.dp,
-                        tintColor = Color(0xFF141822),
-                        touchPosition = touchState.touchPosition,
-                        touchIntensity = touchGlow
+                        tintColor = Color(0xFF141822)
                     )
                 } else {
                     Modifier
@@ -1395,11 +1388,6 @@ private fun ShareGlassPillButton(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val touchState = rememberLiquidGlassTouchState()
-    val touchGlow by animateFloatAsState(
-        targetValue = if (touchState.isPressed && enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
-        label = "share_pill_touch_glow"
-    )
     val pressScaleX by animateFloatAsState(
         targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -1430,9 +1418,7 @@ private fun ShareGlassPillButton(
                         backdrop = backdrop,
                         tier = LiquidGlassTier.CLEAR_FLOATING,
                         cornerRadius = 25.dp,
-                        tintColor = Color(0xFF141822),
-                        touchPosition = touchState.touchPosition,
-                        touchIntensity = touchGlow
+                        tintColor = Color(0xFF141822)
                     )
                 } else {
                     Modifier

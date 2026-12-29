@@ -392,11 +392,6 @@ fun ListeningStatsSharePreviewOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val backTouch = rememberLiquidGlassTouchState()
-                val backGlow by animateFloatAsState(
-                    targetValue = if (backTouch.isPressed) 1f else 0f,
-                    animationSpec = if (reducedMotion) tween(0) else if (backTouch.isPressed) tween(80) else tween(230),
-                    label = "stats_share_back_glow"
-                )
                 val backScale by animateFloatAsState(
                     targetValue = if (!reducedMotion && backTouch.isPressed) 0.90f else 1f,
                     animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -421,9 +416,7 @@ fun ListeningStatsSharePreviewOverlay(
                                     backdrop = shareBackdrop,
                                     tier = LiquidGlassTier.CLEAR_FLOATING,
                                     cornerRadius = 20.dp,
-                                    tintColor = Color(0xFF141822),
-                                    touchPosition = backTouch.touchPosition,
-                                    touchIntensity = backGlow
+                                    tintColor = Color(0xFF141822)
                                 )
                             } else {
                                 Modifier
@@ -609,11 +602,6 @@ private fun StatsShareActionPill(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val touchState = rememberLiquidGlassTouchState()
-    val touchGlow by animateFloatAsState(
-        targetValue = if (touchState.isPressed && enabled && !isPrimary) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(0) else if (touchState.isPressed) tween(80) else tween(230),
-        label = "stats_pill_touch_glow"
-    )
     val pressScaleX by animateFloatAsState(
         targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.965f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -648,9 +636,7 @@ private fun StatsShareActionPill(
                         backdrop = backdrop,
                         tier = LiquidGlassTier.CLEAR_FLOATING,
                         cornerRadius = 24.dp,
-                        tintColor = Color(0xFF141822),
-                        touchPosition = touchState.touchPosition,
-                        touchIntensity = touchGlow
+                        tintColor = Color(0xFF141822)
                     )
                     else -> Modifier
                         .clip(CircleShape)

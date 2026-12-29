@@ -1002,11 +1002,6 @@ fun ArtistDetailPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val backTouch = rememberLiquidGlassTouchState()
-                val backGlow by animateFloatAsState(
-                    targetValue = if (backTouch.isPressed) 1f else 0f,
-                    animationSpec = if (reducedMotion) tween(0) else if (backTouch.isPressed) tween(80) else tween(230),
-                    label = "artist_back_glow"
-                )
                 val backScale by animateFloatAsState(
                     targetValue = if (!reducedMotion && backTouch.isPressed) 0.90f else 1f,
                     animationSpec = androidx.compose.animation.core.spring(
@@ -1032,9 +1027,7 @@ fun ArtistDetailPage(
                                     isDark = isDarkTheme,
                                     backdrop = pageBackdrop,
                                     cornerRadius = 21.dp,
-                                    tintColor = cornerBtnTint,
-                                    touchPosition = backTouch.touchPosition,
-                                    touchIntensity = backGlow
+                                    tintColor = cornerBtnTint
                                 )
                             } else {
                                 Modifier
@@ -1063,11 +1056,6 @@ fun ArtistDetailPage(
 
                 if (artistPage != null) {
                     val moreTouch = rememberLiquidGlassTouchState()
-                    val moreGlow by animateFloatAsState(
-                        targetValue = if (moreTouch.isPressed) 1f else 0f,
-                        animationSpec = if (reducedMotion) tween(0) else if (moreTouch.isPressed) tween(80) else tween(230),
-                        label = "artist_more_glow"
-                    )
                     val moreScale by animateFloatAsState(
                         targetValue = if (!reducedMotion && moreTouch.isPressed) 0.90f else 1f,
                         animationSpec = androidx.compose.animation.core.spring(
@@ -1094,9 +1082,7 @@ fun ArtistDetailPage(
                                         isDark = isDarkTheme,
                                         backdrop = pageBackdrop,
                                         cornerRadius = 21.dp,
-                                        tintColor = cornerBtnTint,
-                                        touchPosition = moreTouch.touchPosition,
-                                        touchIntensity = moreGlow
+                                        tintColor = cornerBtnTint
                                     )
                                 } else {
                                     Modifier

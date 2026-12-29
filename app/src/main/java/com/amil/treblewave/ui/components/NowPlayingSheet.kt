@@ -752,16 +752,9 @@ internal fun NowPlayingBottomActionBar(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val npBottomBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
-            val lyricsTabTouch = rememberLiquidGlassTouchState()
-            val lyricsTabGlow by animateFloatAsState(
-                targetValue = if (lyricsTabTouch.isPressed && isLyricsActive) 1f else 0f,
-                animationSpec = if (lyricsTabTouch.isPressed) tween(80) else tween(220),
-                label = "np_lyrics_tab_glow"
-            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .liquidGlassTouchObserver(lyricsTabTouch, enabled = enabled && isLyricsActive && liquidGlass)
                     .then(
                         if (isLyricsActive && liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -773,9 +766,7 @@ internal fun NowPlayingBottomActionBar(
                                 backdrop = npBottomBackdrop,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 17.dp,
-                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
-                                touchPosition = lyricsTabTouch.touchPosition,
-                                touchIntensity = lyricsTabGlow
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true)
                             )
                         } else {
                             Modifier
@@ -845,16 +836,9 @@ internal fun NowPlayingBottomActionBar(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val npQueueBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
-            val queueTabTouch = rememberLiquidGlassTouchState()
-            val queueTabGlow by animateFloatAsState(
-                targetValue = if (queueTabTouch.isPressed && isQueueActive) 1f else 0f,
-                animationSpec = if (queueTabTouch.isPressed) tween(80) else tween(220),
-                label = "np_queue_tab_glow"
-            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .liquidGlassTouchObserver(queueTabTouch, enabled = enabled && isQueueActive && liquidGlass)
                     .then(
                         if (isQueueActive && liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -866,9 +850,7 @@ internal fun NowPlayingBottomActionBar(
                                 backdrop = npQueueBackdrop,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 17.dp,
-                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
-                                touchPosition = queueTabTouch.touchPosition,
-                                touchIntensity = queueTabGlow
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true)
                             )
                         } else {
                             Modifier
@@ -2112,11 +2094,6 @@ private fun LyricsProviderChipDropdown(
         if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
     val chipTouchState = rememberLiquidGlassTouchState()
-    val chipTouchGlow by animateFloatAsState(
-        targetValue = if (chipTouchState.isPressed) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(0) else if (chipTouchState.isPressed) tween(80) else tween(230),
-        label = "lyrics_provider_touch_glow"
-    )
     val chipScale by animateFloatAsState(
         targetValue = if (!reducedMotion && chipTouchState.isPressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2148,9 +2125,7 @@ private fun LyricsProviderChipDropdown(
                                 underlayBackdrop = underlayBackdrop,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 18.dp,
-                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
-                                touchPosition = chipTouchState.touchPosition,
-                                touchIntensity = chipTouchGlow
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
                             )
                         } else {
                             Modifier
@@ -2698,11 +2673,6 @@ internal fun LyricsPanel(
                         ) {
                             val pillShape = RoundedCornerShape(50)
                             val syncTouch = rememberLiquidGlassTouchState()
-                            val syncGlow by animateFloatAsState(
-                                targetValue = if (syncTouch.isPressed) 1f else 0f,
-                                animationSpec = if (reducedMotion) tween(0) else if (syncTouch.isPressed) tween(80) else tween(230),
-                                label = "lyrics_sync_glow"
-                            )
                             val syncScale by animateFloatAsState(
                                 targetValue = if (!reducedMotion && syncTouch.isPressed) 0.94f else 1f,
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2731,9 +2701,7 @@ internal fun LyricsPanel(
                                                 backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
-                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
-                                                touchPosition = syncTouch.touchPosition,
-                                                touchIntensity = syncGlow
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true)
                                             )
                                         } else {
                                             Modifier
@@ -2778,11 +2746,6 @@ internal fun LyricsPanel(
                             val hasCustomOffset = lyricsOffsetMs != 0L
                             val offsetPillShape = if (hasCustomOffset) RoundedCornerShape(50) else CircleShape
                             val offsetTouch = rememberLiquidGlassTouchState()
-                            val offsetGlow by animateFloatAsState(
-                                targetValue = if (offsetTouch.isPressed) 1f else 0f,
-                                animationSpec = if (reducedMotion) tween(0) else if (offsetTouch.isPressed) tween(80) else tween(230),
-                                label = "lyrics_offset_glow"
-                            )
                             val offsetScale by animateFloatAsState(
                                 targetValue = if (!reducedMotion && offsetTouch.isPressed) 0.92f else 1f,
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2818,9 +2781,7 @@ internal fun LyricsPanel(
                                                 backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
-                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = hasCustomOffset),
-                                                touchPosition = offsetTouch.touchPosition,
-                                                touchIntensity = offsetGlow
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = hasCustomOffset)
                                             )
                                         } else {
                                             Modifier
@@ -2872,11 +2833,6 @@ internal fun LyricsPanel(
 
                         if (hasShareableLyrics) {
                             val shareTouch = rememberLiquidGlassTouchState()
-                            val shareGlow by animateFloatAsState(
-                                targetValue = if (shareTouch.isPressed) 1f else 0f,
-                                animationSpec = if (reducedMotion) tween(0) else if (shareTouch.isPressed) tween(80) else tween(230),
-                                label = "lyrics_share_glow"
-                            )
                             val shareScale by animateFloatAsState(
                                 targetValue = if (!reducedMotion && shareTouch.isPressed) 0.90f else 1f,
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -2903,9 +2859,7 @@ internal fun LyricsPanel(
                                                 backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
-                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
-                                                touchPosition = shareTouch.touchPosition,
-                                                touchIntensity = shareGlow
+                                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
                                             )
                                         } else {
                                             Modifier

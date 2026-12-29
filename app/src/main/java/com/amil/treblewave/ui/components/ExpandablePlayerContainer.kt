@@ -953,18 +953,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
     val isContinuousPlayerMorphing = effectiveProgress > 0.002f && effectiveProgress < 0.998f
     val showUnifiedMiniAndMorph = effectiveProgress < 0.998f
     val nowPlayingBackdrop = rememberLiquidGlassBackdropState()
-    val miniTouchState = rememberLiquidGlassTouchState()
-    val miniTouchGlow by animateFloatAsState(
-        targetValue = if (miniTouchState.isPressed && collapsedGlassStrength > 0.2f) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(0)
-        } else if (miniTouchState.isPressed) {
-            tween(durationMillis = 85)
-        } else {
-            tween(durationMillis = 260, easing = FastOutSlowInEasing)
-        },
-        label = "mini_player_touch_glow"
-    )
 
     // Single unified morphing container sized & positioned with exact tight bounds (never blocks underlying UI when collapsed)
     Box(
@@ -993,10 +981,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             // collapsedGlassStrength / clickable thresholds NEVER tears down the active gesture coroutine
             // mid-drag — the mini-player stays locked 1:1 to your thumb until release.
             .then(unifiedGestureModifier)
-            .liquidGlassTouchObserver(
-                touchState = miniTouchState,
-                enabled = liquidGlass
-            )
             .then(
                 if (useHardwareLiquidGlass && collapsedGlassStrength > 0.01f) {
                     Modifier
@@ -1013,9 +997,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             dispersionAmount = 2.8.dp,
                             tintAlpha = if (isDarkTheme) 0.22f else 0.42f,
                             adaptiveDarken = if (isDarkTheme) 0.36f else 0f,
-                            vibrancy = if (isDarkTheme) 1.24f else 1.15f,
-                            touchPosition = miniTouchState.touchPosition,
-                            touchIntensity = miniTouchGlow * collapsedGlassStrength
+                            vibrancy = if (isDarkTheme) 1.24f else 1.15f
                         )
                         // Smoothly crossfade to opaque base in sync with backdrop so no empty dark void hangs mid-drag
                         .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
@@ -1023,7 +1005,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             border = LiquidGlassStyle.rimBorder(
                                 isDark = isDarkTheme,
                                 width = 0.9.dp,
-                                strength = collapsedGlassStrength * (1f + miniTouchGlow * 0.24f)
+                                strength = collapsedGlassStrength
                             ),
                             shape = containerShape
                         )
@@ -1035,15 +1017,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                                 Modifier
                                     .liquidGlassSheen(
                                         isDark = isDarkTheme,
-                                        strength = collapsedGlassStrength,
-                                        touchPosition = miniTouchState.touchPosition,
-                                        touchIntensity = miniTouchGlow * collapsedGlassStrength
+                                        strength = collapsedGlassStrength
                                     )
                                     .border(
                                         border = LiquidGlassStyle.rimBorder(
                                             isDark = isDarkTheme,
                                             width = 0.9.dp,
-                                            strength = collapsedGlassStrength * (1f + miniTouchGlow * 0.24f)
+                                            strength = collapsedGlassStrength
                                         ),
                                         shape = containerShape
                                     )
@@ -3238,11 +3218,6 @@ private fun PersistentPlaybackChrome(
                 ) {
                     val abBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
                     val abTouchState = rememberLiquidGlassTouchState()
-                    val abTouchGlow by animateFloatAsState(
-                        targetValue = if (abTouchState.isPressed && interactive) 1f else 0f,
-                        animationSpec = if (reducedMotion) tween(0) else if (abTouchState.isPressed) tween(85) else tween(240),
-                        label = "ab_loop_touch_glow"
-                    )
                     val abScale by animateFloatAsState(
                         targetValue = if (!reducedMotion && abTouchState.isPressed && interactive) 0.94f else 1f,
                         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -3271,9 +3246,7 @@ private fun PersistentPlaybackChrome(
                                         backdrop = abBackdrop,
                                         tier = LiquidGlassTier.CLEAR_FLOATING,
                                         cornerRadius = 14.dp,
-                                        tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = isFullLoop),
-                                        touchPosition = abTouchState.touchPosition,
-                                        touchIntensity = abTouchGlow
+                                        tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = isFullLoop)
                                     )
                                 } else {
                                     Modifier
@@ -4768,11 +4741,6 @@ private fun UnifiedPlayerMetadataHeader(
             val npGlassBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
             val likeInteractionSource = remember { MutableInteractionSource() }
             val likeTouchState = rememberLiquidGlassTouchState()
-            val likeTouchGlow by animateFloatAsState(
-                targetValue = if (likeTouchState.isPressed && interactive) 1f else 0f,
-                animationSpec = if (reducedMotion) tween(0) else if (likeTouchState.isPressed) tween(80) else tween(240),
-                label = "np_like_touch_glow"
-            )
             val likePressScale by animateFloatAsState(
                 targetValue = if (!reducedMotion && likeTouchState.isPressed && interactive) 0.88f else 1f,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -4799,9 +4767,7 @@ private fun UnifiedPlayerMetadataHeader(
                                 backdrop = npGlassBackdrop,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 19.dp,
-                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
-                                touchPosition = likeTouchState.touchPosition,
-                                touchIntensity = likeTouchGlow
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
                             )
                         } else {
                             Modifier
@@ -4846,11 +4812,6 @@ private fun UnifiedPlayerMetadataHeader(
             // Circular true-optical Liquid Glass Overflow button (reports exact window anchor bounds so dropdown blooms from it)
             val menuInteractionSource = remember { MutableInteractionSource() }
             val menuTouchState = rememberLiquidGlassTouchState()
-            val menuTouchGlow by animateFloatAsState(
-                targetValue = if (menuTouchState.isPressed && interactive) 1f else 0f,
-                animationSpec = if (reducedMotion) tween(0) else if (menuTouchState.isPressed) tween(80) else tween(240),
-                label = "np_menu_touch_glow"
-            )
             val menuPressScale by animateFloatAsState(
                 targetValue = if (!reducedMotion && menuTouchState.isPressed && interactive) 0.90f else 1f,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -4878,9 +4839,7 @@ private fun UnifiedPlayerMetadataHeader(
                                 backdrop = npGlassBackdrop,
                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                 cornerRadius = 19.dp,
-                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),
-                                touchPosition = menuTouchState.touchPosition,
-                                touchIntensity = menuTouchGlow
+                                tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop)
                             )
                         } else {
                             Modifier

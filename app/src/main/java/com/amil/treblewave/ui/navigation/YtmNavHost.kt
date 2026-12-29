@@ -183,7 +183,6 @@ import com.amil.treblewave.ui.screens.stats.StatsShareCardType
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.amil.treblewave.ui.theme.ApplyLiquidGlassWindowBlur
 import com.amil.treblewave.ui.theme.InterFontFamily
@@ -2241,7 +2240,6 @@ private fun LiquidGlassFloatingNavBar(
     var isPressingBar by remember { mutableStateOf(false) }
     var dragLensOffsetPx by remember { mutableFloatStateOf(0f) }
     var dragVelocityStretch by remember { mutableFloatStateOf(0f) }
-    var barTouchPosition by remember { mutableStateOf(Offset.Zero) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -2282,17 +2280,6 @@ private fun LiquidGlassFloatingNavBar(
                 stiffness = Spring.StiffnessMedium
             ),
             label = "lg_nav_lens_boost"
-        )
-        val barTouchGlow by animateFloatAsState(
-            targetValue = if (isPressingBar || isDraggingLens) 1f else 0f,
-            animationSpec = if (reducedMotion) {
-                tween(0)
-            } else if (isPressingBar || isDraggingLens) {
-                tween(durationMillis = 90)
-            } else {
-                tween(durationMillis = 280, easing = FastOutSlowInEasing)
-            },
-            label = "lg_nav_touch_glow"
         )
         val smoothedVelocityStretch by animateFloatAsState(
             targetValue = if (isDraggingLens) dragVelocityStretch else 0f,
@@ -2337,13 +2324,12 @@ private fun LiquidGlassFloatingNavBar(
 
         val latestOnNavigate by androidx.compose.runtime.rememberUpdatedState(onNavigateToTab)
 
-        // Gesture layer: supports crisp taps, live specular touch bloom, AND 1:1 horizontal liquid-lens scrubbing
+        // Gesture layer: supports crisp taps AND 1:1 horizontal liquid-lens scrubbing
         val barGestureModifier = Modifier.pointerInput(tabCount, tabWidthPx, barWidthPx) {
             val touchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val startX = down.position.x
-                barTouchPosition = down.position
                 isPressingBar = true
                 dragVelocityStretch = 0f
                 var dragging = false
@@ -2368,7 +2354,6 @@ private fun LiquidGlassFloatingNavBar(
                         val nextX = change.position.x
                         val stepDx = abs(nextX - lastX)
                         lastX = nextX
-                        barTouchPosition = change.position
                         if (!dragging && abs(lastX - startX) > touchSlop) {
                             dragging = true
                             isDraggingLens = true
@@ -2425,25 +2410,19 @@ private fun LiquidGlassFloatingNavBar(
                             dispersionAmount = 2.8.dp,
                             tintAlpha = if (isDark) 0.24f else 0.44f,
                             adaptiveDarken = if (isDark) 0.36f else 0f,
-                            vibrancy = if (isDark) 1.24f else 1.15f,
-                            touchPosition = barTouchPosition,
-                            touchIntensity = barTouchGlow * 0.85f
+                            vibrancy = if (isDark) 1.24f else 1.15f
                         )
                     } else {
                         Modifier
                             .background(LiquidGlassStyle.floatingBarFill(cs, isDark))
-                            .liquidGlassSheen(
-                                isDark = isDark,
-                                touchPosition = barTouchPosition,
-                                touchIntensity = barTouchGlow * 0.85f
-                            )
+                            .liquidGlassSheen(isDark = isDark)
                     }
                 )
                 .border(
                     border = LiquidGlassStyle.rimBorder(
                         isDark = isDark,
                         width = 0.9.dp,
-                        strength = 1.05f + barTouchGlow * 0.20f
+                        strength = 1.05f
                     ),
                     shape = barShape
                 )
