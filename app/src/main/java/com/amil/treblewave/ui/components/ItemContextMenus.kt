@@ -444,7 +444,7 @@ fun ArtistOptionsBottomSheet(
                 onClick = onOpen
             )
             ContextMenuActionRow(
-                icon = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
+                icon = if (isSubscribed) MaterialSymbolsRounded.PersonAddFilled else MaterialSymbolsRounded.PersonAdd,
                 label = if (isSubscribed) strings.actionUnsubscribe else strings.actionSubscribe,
                 tint = dropdownItemColor,
                 onClick = onToggleSubscribe

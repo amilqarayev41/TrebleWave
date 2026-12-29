@@ -16,8 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -26,16 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amil.treblewave.R
 import com.amil.treblewave.data.preferences.AppAppearanceMode
-import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.ThemeMode
 
 val LocalIsDarkTheme = compositionLocalOf { true }
-
-/** Official Apple Music signature rose-crimson pink accent (#FA2D48). */
-val AppleMusicPink = Color(0xFFFA2D48)
-
-/** Active app accent color (defaults to [AppleMusicPink], customizable via Settings color wheel). */
-val LocalAppAccentColor = compositionLocalOf { AppleMusicPink }
 
 data class ThemePalettePreview(
     val background: Color,
@@ -838,18 +829,10 @@ val TrebleWaveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-fun resolveAccentColor(accentColorArgb: Int, darkTheme: Boolean): Color {
-    return if (accentColorArgb == AppPreferences.MONOCHROME_ACCENT_ARGB) {
-        if (darkTheme) Color.White else Color.Black
-    } else {
-        Color((0xFF000000L or (accentColorArgb.toLong() and 0x00FFFFFFL)).toInt())
-    }
-}
-
-private fun appleMusicDarkAmoledColorScheme(accent: Color, onAccent: Color): ColorScheme = darkColorScheme(
-    primary = accent,
-    onPrimary = onAccent,
-    primaryContainer = lerp(Color(0xFF1C1C1E), accent, 0.24f),
+private val AppleMusicDarkAmoledColorScheme = darkColorScheme(
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF2C2C2E),
     onPrimaryContainer = Color(0xFFFFFFFF),
     secondary = Color(0xFFD1D1D6),
     onSecondary = Color(0xFF111111),
@@ -876,55 +859,18 @@ private fun appleMusicDarkAmoledColorScheme(accent: Color, onAccent: Color): Col
     outlineVariant = Color(0xFF2C2C2E),
     inverseSurface = Color(0xFFF2F2F7),
     inverseOnSurface = Color(0xFF121214),
-    inversePrimary = lerp(Color(0xFF2C2C2E), accent, 0.45f),
+    inversePrimary = Color(0xFF2C2C2E),
     error = Color(0xFFFF453A),
     onError = Color(0xFF000000),
     errorContainer = Color(0xFF5C1513),
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
-private fun appleMusicDarkColorScheme(accent: Color, onAccent: Color): ColorScheme = darkColorScheme(
-    primary = accent,
-    onPrimary = onAccent,
-    primaryContainer = lerp(Color(0xFF242426), accent, 0.24f),
-    onPrimaryContainer = Color(0xFFFFFFFF),
-    secondary = Color(0xFFD1D1D6),
-    onSecondary = Color(0xFF121214),
-    secondaryContainer = Color(0xFF2C2C2E),
-    onSecondaryContainer = Color(0xFFFFFFFF),
-    tertiary = Color(0xFFAEAEB2),
-    onTertiary = Color(0xFF1C1C1E),
-    tertiaryContainer = Color(0xFF2C2C2E),
-    onTertiaryContainer = Color(0xFFE5E5EA),
-    background = Color(0xFF121214),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF121214),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF2C2C2E),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    surfaceDim = Color(0xFF0E0E10),
-    surfaceBright = Color(0xFF3A3A3C),
-    surfaceContainerLowest = Color(0xFF0E0E10),
-    surfaceContainerLow = Color(0xFF18181A),
-    surfaceContainer = Color(0xFF1C1C1E),
-    surfaceContainerHigh = Color(0xFF242426),
-    surfaceContainerHighest = Color(0xFF2C2C2E),
-    outline = Color(0xFF636366),
-    outlineVariant = Color(0xFF38383A),
-    inverseSurface = Color(0xFFF2F2F7),
-    inverseOnSurface = Color(0xFF1C1C1E),
-    inversePrimary = lerp(Color(0xFF3A3A3C), accent, 0.45f),
-    error = Color(0xFFFF453A),
-    onError = Color(0xFF000000),
-    errorContainer = Color(0xFF5C1513),
-    onErrorContainer = Color(0xFFFFDAD6)
-)
-
-private fun appleMusicLightColorScheme(accent: Color, onAccent: Color): ColorScheme = lightColorScheme(
-    primary = accent,
-    onPrimary = onAccent,
-    primaryContainer = lerp(Color(0xFFF2F2F7), accent, 0.16f),
-    onPrimaryContainer = if (accent.luminance() > 0.72f) Color(0xFF1C1C1E) else accent,
+private val AppleMusicLightColorScheme = lightColorScheme(
+    primary = Color(0xFF000000),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE5E5EA),
+    onPrimaryContainer = Color(0xFF000000),
     secondary = Color(0xFF3A3A3C),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE5E5EA),
@@ -950,7 +896,7 @@ private fun appleMusicLightColorScheme(accent: Color, onAccent: Color): ColorSch
     outlineVariant = Color(0xFFE5E5EA),
     inverseSurface = Color(0xFF1C1C1E),
     inverseOnSurface = Color(0xFFFFFFFF),
-    inversePrimary = lerp(Color(0xFFFFFFFF), accent, 0.35f),
+    inversePrimary = Color(0xFFFFFFFF),
     error = Color(0xFFFF3B30),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
@@ -961,8 +907,6 @@ private fun appleMusicLightColorScheme(accent: Color, onAccent: Color): ColorSch
 fun YtmClientTheme(
     appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
     @Suppress("UNUSED_PARAMETER") themeMode: ThemeMode = ThemeMode.PURE_BLACK,
-    amoledBlackEnabled: Boolean = true,
-    accentColorArgb: Int = AppPreferences.DEFAULT_ACCENT_COLOR_ARGB,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -971,19 +915,10 @@ fun YtmClientTheme(
         AppAppearanceMode.DARK -> true
         AppAppearanceMode.LIGHT -> false
     }
-    val accentColor = resolveAccentColor(accentColorArgb = accentColorArgb, darkTheme = darkTheme)
-    val onAccentColor = if (accentColor.luminance() > 0.54f) Color.Black else Color.White
-    val colorScheme = when {
-        !darkTheme -> appleMusicLightColorScheme(accentColor, onAccentColor)
-        amoledBlackEnabled -> appleMusicDarkAmoledColorScheme(accentColor, onAccentColor)
-        else -> appleMusicDarkColorScheme(accentColor, onAccentColor)
-    }
+    val colorScheme = if (darkTheme) AppleMusicDarkAmoledColorScheme else AppleMusicLightColorScheme
     TrebleWaveColors.syncFromColorScheme(colorScheme)
 
-    CompositionLocalProvider(
-        LocalIsDarkTheme provides darkTheme,
-        LocalAppAccentColor provides accentColor
-    ) {
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = TrebleWaveTypography,

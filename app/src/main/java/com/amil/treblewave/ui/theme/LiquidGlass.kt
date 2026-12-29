@@ -687,8 +687,8 @@ object LiquidGlassStyle {
 
     fun chipFill(cs: ColorScheme, isDark: Boolean, selected: Boolean): Color {
         return when {
-            selected && isDark -> lerp(cs.secondaryContainer, cs.primary, 0.36f).copy(alpha = 0.72f)
-            selected -> lerp(cs.secondaryContainer, cs.primary, 0.22f).copy(alpha = 0.88f)
+            selected && isDark -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.62f)
+            selected -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.84f)
             isDark -> Color(0xFF181C26).copy(alpha = 0.56f)
             else -> Color.White.copy(alpha = 0.82f)
         }
@@ -3084,8 +3084,8 @@ fun LiquidGlassSwitch(
     val visualChecked = animatedFraction >= 0.5f
     val trackColor by animateColorAsState(
         targetValue = when {
-            visualChecked && isDark -> lerp(cs.primary, Color.White, 0.06f).copy(alpha = 0.88f)
-            visualChecked -> cs.primary.copy(alpha = 0.92f)
+            visualChecked && isDark -> lerp(cs.primary, Color.White, 0.14f).copy(alpha = 0.78f)
+            visualChecked -> cs.primary.copy(alpha = 0.84f)
             isDark -> Color.White.copy(alpha = 0.16f)
             else -> Color.Black.copy(alpha = 0.12f)
         },

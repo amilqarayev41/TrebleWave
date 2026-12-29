@@ -2075,7 +2075,6 @@ private fun FloatingPillNavigationBar(
     val density = LocalDensity.current
     val strings = LocalAppStrings.current
     val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
     fun localizedTabLabel(screen: Screen): String = when (screen) {
@@ -2135,9 +2134,8 @@ private fun FloatingPillNavigationBar(
                     val isSelected = currentRoute == screen.route
                     val tabLabel = localizedTabLabel(screen)
                     val interactionSource = remember { MutableInteractionSource() }
-                    val inactiveTabColor = if (isDark) Color.White else Color.Black
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) cs.primary else inactiveTabColor,
+                        targetValue = if (isSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
                         label = "nav_pill_content_${screen.route}"
                     )
@@ -2464,8 +2462,12 @@ private fun LiquidGlassFloatingNavBar(
                 Screen.entries.forEachIndexed { index, screen ->
                     val isActive = index == activeDisplayIndex
                     val tabLabel = localizedTabLabel(screen)
-                    val inactiveColor = if (isDark) Color.White else Color.Black
-                    val activeColor = cs.primary
+                    val inactiveColor = if (isDark) {
+                        Color.White.copy(alpha = 0.52f)
+                    } else {
+                        Color(0xFF2B2C32).copy(alpha = 0.52f)
+                    }
+                    val activeColor = if (isDark) Color.White else Color.Black
                     val contentColor by animateColorAsState(
                         targetValue = if (isActive) activeColor else inactiveColor,
                         animationSpec = TrebleMotion.effectFast(reducedMotion),

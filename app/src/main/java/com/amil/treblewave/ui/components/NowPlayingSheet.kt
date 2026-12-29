@@ -864,7 +864,7 @@ internal fun NowPlayingBottomActionBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isQueueActive) MaterialSymbolsRounded.QueueMusicFilled else MaterialSymbolsRounded.QueueMusic,
+                    imageVector = MaterialSymbolsRounded.QueueMusic,
                     contentDescription = "Up Next queue",
                     tint = if (isQueueActive) palette.onBackdrop else bottomIconDefaultTint,
                     modifier = Modifier.size(23.dp)
@@ -2153,7 +2153,7 @@ private fun LyricsProviderChipDropdown(
                     )
                 } else {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.Lyrics,
+                        imageVector = MaterialSymbolsRounded.LyricsFilled,
                         contentDescription = null,
                         tint = palette.onBackdrop,
                         modifier = Modifier.size(16.dp)
@@ -2405,7 +2405,7 @@ internal fun LyricsPanel(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = MaterialSymbolsRounded.Lyrics,
+                        imageVector = MaterialSymbolsRounded.LyricsFilled,
                         contentDescription = null,
                         tint = palette.onBackdropVariant,
                         modifier = Modifier.size(44.dp)
@@ -2728,7 +2728,7 @@ internal fun LyricsPanel(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = MaterialSymbolsRounded.Lyrics,
+                                    imageVector = MaterialSymbolsRounded.LyricsFilled,
                                     contentDescription = strings.actionSyncLyrics,
                                     tint = palette.onBackdrop,
                                     modifier = Modifier.size(16.dp)

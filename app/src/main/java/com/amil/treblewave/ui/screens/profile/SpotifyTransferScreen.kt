@@ -427,7 +427,7 @@ fun SpotifyTransferScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
-                                    imageVector = MaterialSymbolsRounded.AccountCircle,
+                                    imageVector = MaterialSymbolsRounded.AccountCircleFilled,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )

@@ -359,8 +359,6 @@ data class UserSettings(
     val audioCacheLimitMb: Int = 870,
     val imageCacheLimitMb: Int = 154,
     val appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
-    val amoledBlackEnabled: Boolean = true,
-    val accentColorArgb: Int = AppPreferences.DEFAULT_ACCENT_COLOR_ARGB,
     val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
@@ -994,8 +992,6 @@ class AppPreferences(context: Context) {
                 prefs.getString(KEY_APPEARANCE_MODE, null),
                 AppAppearanceMode.DARK
             ),
-            amoledBlackEnabled = prefs.getBoolean(KEY_AMOLED_BLACK_ENABLED, true),
-            accentColorArgb = prefs.getInt(KEY_ACCENT_COLOR_ARGB, DEFAULT_ACCENT_COLOR_ARGB),
             themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 prefs.getString(KEY_NOW_PLAYING_BG_STYLE, null),
@@ -1099,8 +1095,6 @@ class AppPreferences(context: Context) {
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
             .putString(KEY_APPEARANCE_MODE, enforced.appearanceMode.name)
-            .putBoolean(KEY_AMOLED_BLACK_ENABLED, enforced.amoledBlackEnabled)
-            .putInt(KEY_ACCENT_COLOR_ARGB, enforced.accentColorArgb)
             .putString(KEY_THEME_MODE, enforced.themeMode.name)
             .putString(KEY_NOW_PLAYING_BG_STYLE, enforced.nowPlayingBackgroundStyle.name)
             .putString(KEY_LYRICS_PROVIDER, enforced.lyricsProvider.name)
@@ -1169,10 +1163,6 @@ class AppPreferences(context: Context) {
     fun setImageCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
     fun setAppearanceMode(mode: AppAppearanceMode) =
         updateSettings { it.copy(appearanceMode = mode) }
-    fun setAmoledBlackEnabled(enabled: Boolean) =
-        updateSettings { it.copy(amoledBlackEnabled = enabled) }
-    fun setAccentColorArgb(argb: Int) =
-        updateSettings { it.copy(accentColorArgb = argb) }
     fun setThemeMode(@Suppress("UNUSED_PARAMETER") mode: ThemeMode) =
         updateSettings { it.copy(themeMode = ThemeMode.PURE_BLACK) }
     fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
@@ -1519,8 +1509,6 @@ class AppPreferences(context: Context) {
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
                 put("appearanceMode", s.appearanceMode.name)
-                put("amoledBlackEnabled", s.amoledBlackEnabled)
-                put("accentColorArgb", s.accentColorArgb)
                 put("themeMode", s.themeMode.name)
                 put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
                 put("lyricsProvider", s.lyricsProvider.name)
@@ -1693,10 +1681,6 @@ class AppPreferences(context: Context) {
                 settingsObj["appearanceMode"]?.jsonPrimitive?.contentOrNull,
                 current.appearanceMode
             ),
-            amoledBlackEnabled = settingsObj["amoledBlackEnabled"]?.jsonPrimitive?.booleanOrNull
-                ?: current.amoledBlackEnabled,
-            accentColorArgb = settingsObj["accentColorArgb"]?.jsonPrimitive?.intOrNull
-                ?: current.accentColorArgb,
             themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 settingsObj["nowPlayingBackgroundStyle"]?.jsonPrimitive?.contentOrNull,
@@ -1800,15 +1784,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
-        private const val KEY_AMOLED_BLACK_ENABLED = "amoled_black_enabled"
-        private const val KEY_ACCENT_COLOR_ARGB = "accent_color_argb"
         private const val KEY_THEME_MODE = "theme_mode"
-
-        /** Official Apple Music signature rose-crimson pink accent (#FA2D48). */
-        const val DEFAULT_ACCENT_COLOR_ARGB: Int = 0xFFFA2D48.toInt()
-
-        /** Sentinel value for adaptive Monochrome accent (White in Dark mode, Black in Light mode). */
-        const val MONOCHROME_ACCENT_ARGB: Int = 0
         private const val KEY_NOW_PLAYING_BG_STYLE = "now_playing_bg_style"
         private const val KEY_LYRICS_PROVIDER = "lyrics_provider"
         private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"

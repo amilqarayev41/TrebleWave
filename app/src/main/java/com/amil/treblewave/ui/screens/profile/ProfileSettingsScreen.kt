@@ -265,7 +265,6 @@ fun ProfileSettingsScreen(
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
     var showAvatarSheet by remember { mutableStateOf(false) }
-    var showAccentColorSheet by remember { mutableStateOf(false) }
     var pendingCameraCaptureFile by remember { mutableStateOf<File?>(null) }
     val avatarVersion by appPreferences.avatarVersion.collectAsStateWithLifecycle()
     val activeAccountKey = remember(authState, savedAccounts) {
@@ -491,14 +490,6 @@ fun ProfileSettingsScreen(
     fun localizedBgStyleSubtitle(style: NowPlayingBackgroundStyle): String = when (style) {
         NowPlayingBackgroundStyle.DEFAULT -> strings.nowPlayingBgDefaultSub
         NowPlayingBackgroundStyle.SIMPLE -> strings.nowPlayingBgSimpleSub
-    }
-
-    if (showAccentColorSheet) {
-        AccentColorPickerSheet(
-            currentAccentArgb = settings.accentColorArgb,
-            onAccentChange = appPreferences::setAccentColorArgb,
-            onDismiss = { showAccentColorSheet = false }
-        )
     }
 
     // --- Picker Dialogs ---
@@ -896,38 +887,6 @@ fun ProfileSettingsScreen(
                                     onClick = { activePickerDialog = SettingsPickerDialog.APPEARANCE_MODE }
                                 )
                             )
-                            if (isDarkProfile) {
-                                add(
-                                    SearchableSettingEntry(
-                                        id = "amoled_black",
-                                        icon = MaterialSymbolsRounded.Moon,
-                                        title = strings.amoledBlackTitle,
-                                        subtitle = strings.amoledBlackSubtitle,
-                                        category = strings.sectionAppearance,
-                                        keywords = "amoled oled pure black dark theme 000000",
-                                        toggleChecked = settings.amoledBlackEnabled,
-                                        onToggle = appPreferences::setAmoledBlackEnabled,
-                                        onClick = { appPreferences.setAmoledBlackEnabled(!settings.amoledBlackEnabled) }
-                                    )
-                                )
-                            }
-                            val accentSummaryLabel = when (settings.accentColorArgb) {
-                                AppPreferences.DEFAULT_ACCENT_COLOR_ARGB -> strings.accentColorApplePink
-                                AppPreferences.MONOCHROME_ACCENT_ARGB -> strings.accentColorMonochrome
-                                else -> String.format(Locale.US, "#%06X", settings.accentColorArgb and 0x00FFFFFF)
-                            }
-                            add(
-                                SearchableSettingEntry(
-                                    id = "accent_color",
-                                    icon = MaterialSymbolsRounded.Palette,
-                                    title = strings.accentColorTitle,
-                                    subtitle = strings.accentColorSubtitle,
-                                    category = strings.sectionAppearance,
-                                    keywords = "accent color pink wheel palette tint apple music fa2d48 custom theme",
-                                    valueLabel = accentSummaryLabel,
-                                    onClick = { showAccentColorSheet = true }
-                                )
-                            )
                             add(
                                 SearchableSettingEntry(
                                     id = "language",
@@ -1061,7 +1020,7 @@ fun ProfileSettingsScreen(
                             add(
                                 SearchableSettingEntry(
                                     id = "lyrics_preview",
-                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    icon = MaterialSymbolsRounded.LyricsFilled,
                                     title = strings.lyricsPreview,
                                     subtitle = strings.lyricsPreviewToggleSubtitle,
                                     category = strings.sectionAppearance,
@@ -1074,7 +1033,7 @@ fun ProfileSettingsScreen(
                             add(
                                 SearchableSettingEntry(
                                     id = "home_sections",
-                                    icon = MaterialSymbolsRounded.Home,
+                                    icon = MaterialSymbolsRounded.HomeFilled,
                                     title = strings.homeSectionsTitle,
                                     subtitle = strings.sectionAppearance,
                                     category = strings.sectionAppearance,
@@ -1096,7 +1055,7 @@ fun ProfileSettingsScreen(
                             add(
                                 SearchableSettingEntry(
                                     id = "lyrics_sources",
-                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    icon = MaterialSymbolsRounded.LyricsFilled,
                                     title = strings.lyricsSourcesTitle,
                                     subtitle = strings.sectionAppearance,
                                     category = strings.sectionAppearance,
@@ -1565,81 +1524,6 @@ fun ProfileSettingsScreen(
                                     valueLabel = appearanceLabel,
                                     onClick = { activePickerDialog = SettingsPickerDialog.APPEARANCE_MODE }
                                 )
-                                AnimatedVisibility(
-                                    visible = isDarkProfile,
-                                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        SettingsRowDivider()
-                                        SettingsToggleRow(
-                                            icon = MaterialSymbolsRounded.Moon,
-                                            title = strings.amoledBlackTitle,
-                                            subtitle = strings.amoledBlackSubtitle,
-                                            checked = settings.amoledBlackEnabled,
-                                            onCheckedChange = appPreferences::setAmoledBlackEnabled,
-                                            isSubToggle = true
-                                        )
-                                    }
-                                }
-                                SettingsRowDivider()
-                                val currentAccentPreview = com.amil.treblewave.ui.theme.resolveAccentColor(
-                                    accentColorArgb = settings.accentColorArgb,
-                                    darkTheme = isDarkProfile
-                                )
-                                val currentAccentLabel = when (settings.accentColorArgb) {
-                                    AppPreferences.DEFAULT_ACCENT_COLOR_ARGB -> strings.accentColorApplePink
-                                    AppPreferences.MONOCHROME_ACCENT_ARGB -> strings.accentColorMonochrome
-                                    else -> String.format(Locale.US, "#%06X", settings.accentColorArgb and 0x00FFFFFF)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showAccentColorSheet = true }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.Palette,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = strings.accentColorTitle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = cs.onSurface
-                                        )
-                                        Text(
-                                            text = currentAccentLabel,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = cs.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(currentAccentPreview, CircleShape)
-                                            .border(
-                                                width = 1.25.dp,
-                                                color = cs.outlineVariant.copy(alpha = 0.7f),
-                                                shape = CircleShape
-                                            )
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = MaterialSymbolsRounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
                             }
 
                             SettingsSectionCard(title = strings.sectionLanguage) {
@@ -1740,7 +1624,7 @@ fun ProfileSettingsScreen(
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(
-                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    icon = MaterialSymbolsRounded.LyricsFilled,
                                     title = strings.lyricsPreview,
                                     subtitle = strings.lyricsPreviewToggleSubtitle,
                                     checked = settings.showLyricsPreview,
@@ -1751,7 +1635,7 @@ fun ProfileSettingsScreen(
                             SettingsSectionCard(title = strings.sectionLibraryAndLyrics) {
                                 val visibleHomeCount = HomeSection.DEFAULT_ORDER.count { it !in settings.hiddenHomeSections }
                                 SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.Home,
+                                    icon = MaterialSymbolsRounded.HomeFilled,
                                     title = strings.homeSectionsTitle,
                                     subtitle = if (settings.hiddenHomeSections.isEmpty()) {
                                         strings.homeSectionsAllVisible
@@ -1777,7 +1661,7 @@ fun ProfileSettingsScreen(
                                 SettingsRowDivider()
                                 val enabledSources = settings.enabledLyricsProvidersInOrder
                                 SettingsChoiceRow(
-                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    icon = MaterialSymbolsRounded.LyricsFilled,
                                     title = strings.lyricsSourcesTitle,
                                     subtitle = "${strings.lyricsSourcesSubtitlePrefix} (${enabledSources.first().label})",
                                     valueLabel = "${enabledSources.size}/${LyricsProvider.DEFAULT_SOURCE_ORDER.size}",
@@ -2472,7 +2356,7 @@ private fun AccountSummaryCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = MaterialSymbolsRounded.AccountCircle,
+                                imageVector = MaterialSymbolsRounded.AccountCircleFilled,
                                 contentDescription = strings.guestMode,
                                 tint = cs.onPrimaryContainer,
                                 modifier = Modifier.size(30.dp)

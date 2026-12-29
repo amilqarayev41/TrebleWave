@@ -787,7 +787,7 @@ fun ArtistDetailPage(
                                         ) {
                                             Icon(
                                                 imageVector = if (isSubscribed) {
-                                                    MaterialSymbolsRounded.Check
+                                                    MaterialSymbolsRounded.PersonAddFilled
                                                 } else {
                                                     MaterialSymbolsRounded.PersonAdd
                                                 },
@@ -1180,7 +1180,7 @@ fun ArtistDetailPage(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (isSubscribed) MaterialSymbolsRounded.Check else MaterialSymbolsRounded.PersonAdd,
+                                            imageVector = if (isSubscribed) MaterialSymbolsRounded.PersonAddFilled else MaterialSymbolsRounded.PersonAdd,
                                             contentDescription = null,
                                             tint = menuItemColor,
                                             modifier = Modifier.size(20.dp)
