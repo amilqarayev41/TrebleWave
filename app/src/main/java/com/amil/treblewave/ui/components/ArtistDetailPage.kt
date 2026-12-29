@@ -356,7 +356,7 @@ fun ArtistDetailPage(
     }
     DisposableEffect(bottomScrimController) {
         onDispose {
-            bottomScrimController?.color = Color.Black
+            bottomScrimController?.color = null
         }
     }
     val readablePageColorScheme = remember(cs, pageTopColor) {
@@ -499,7 +499,7 @@ fun ArtistDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true)
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -516,7 +516,8 @@ fun ArtistDetailPage(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar),
+                        .captureLiquidGlassBackdrop(pageBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                        .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     item(key = "artist_banner_header", contentType = "header") {
@@ -608,20 +609,23 @@ fun ArtistDetailPage(
                                         )
                                 )
 
-                                // Smooth multi-stop ease-out bottom dissolve seamlessly into pageTopColor (zero seam)
+                                // Smooth multi-stop ease-out bottom dissolve seamlessly into pageTopColor
+                                // (extends cleanly over both static photos and looping videos with zero seam)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
                                                 colorStops = arrayOf(
-                                                    0.0f to Color.Transparent,
-                                                    0.42f to Color.Transparent,
-                                                    0.58f to pageTopColor.copy(alpha = 0.20f),
-                                                    0.72f to pageTopColor.copy(alpha = 0.52f),
-                                                    0.84f to pageTopColor.copy(alpha = 0.84f),
-                                                    0.94f to pageTopColor.copy(alpha = 0.97f),
-                                                    1.0f to pageTopColor
+                                                    0.00f to Color.Transparent,
+                                                    0.36f to Color.Transparent,
+                                                    0.50f to pageTopColor.copy(alpha = 0.14f),
+                                                    0.62f to pageTopColor.copy(alpha = 0.36f),
+                                                    0.74f to pageTopColor.copy(alpha = 0.64f),
+                                                    0.84f to pageTopColor.copy(alpha = 0.86f),
+                                                    0.92f to pageTopColor.copy(alpha = 0.96f),
+                                                    0.97f to pageTopColor,
+                                                    1.00f to pageTopColor
                                                 )
                                             )
                                         )

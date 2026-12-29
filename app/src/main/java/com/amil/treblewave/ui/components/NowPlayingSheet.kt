@@ -181,10 +181,8 @@ import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalNowPlayingLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.TrebleWaveColors
-import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
-import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -2406,17 +2404,10 @@ internal fun LyricsPanel(
         }
     }
 
-    // Unified Box: lyrics viewport spans full height and captures into [lyricsListBackdrop] so
-    // the floating Auto/Sync/Offset/Share pills optically refract BOTH the Now Playing artwork backdrop
-    // AND live scrolling lyric lines passing behind them.
+    // Unified Box: lyrics viewport spans full height while top pills sample the cached
+    // [nowPlayingGlassBackdrop] directly (zero 120Hz full-screen LazyColumn re-recording!).
     val nowPlayingGlassBackdrop = LocalNowPlayingLiquidGlassBackdrop.current
-    val lyricsListBackdrop = rememberLiquidGlassBackdropState()
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .captureLiquidGlassBackdrop(lyricsListBackdrop, enabled = liquidGlass)
-        ) {
         when {
             isLoading && (lyrics == null || lyrics.isEmpty) -> {
                 Box(
@@ -2634,7 +2625,6 @@ internal fun LyricsPanel(
                 }
             }
         }
-        }
 
         // Floating Lyrics top bar: Provider switcher (Auto), Sync pill, Offset, and Share button
         // All live in the exact same Row with identical 36.dp height and true optical Liquid Glass refraction.
@@ -2658,8 +2648,7 @@ internal fun LyricsPanel(
                                     fillColor = Color(0xFF1A1A1A).copy(alpha = 0.86f),
                                     isDark = true,
                                     borderWidth = 0.9.dp,
-                                    backdrop = lyricsListBackdrop,
-                                    underlayBackdrop = nowPlayingGlassBackdrop,
+                                    backdrop = nowPlayingGlassBackdrop,
                                     tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = 18.dp,
                                     tintColor = Color(0xFF121620)
@@ -2693,8 +2682,7 @@ internal fun LyricsPanel(
                         chromeInteractionNonce++
                         onSelectProvider(chosen)
                     },
-                    backdrop = lyricsListBackdrop,
-                    underlayBackdrop = nowPlayingGlassBackdrop,
+                    backdrop = nowPlayingGlassBackdrop,
                     modifier = Modifier.graphicsLayer { alpha = providerBarAlpha }
                 )
 
@@ -2740,8 +2728,7 @@ internal fun LyricsPanel(
                                                 isDark = palette.isDarkBackdrop,
                                                 borderWidth = 0.9.dp,
                                                 strength = 1.12f,
-                                                backdrop = lyricsListBackdrop,
-                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
                                                 tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = true),
@@ -2828,8 +2815,7 @@ internal fun LyricsPanel(
                                                 isDark = palette.isDarkBackdrop,
                                                 borderWidth = 0.9.dp,
                                                 strength = if (hasCustomOffset) 1.12f else 1.0f,
-                                                backdrop = lyricsListBackdrop,
-                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
                                                 tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop, selected = hasCustomOffset),
@@ -2914,8 +2900,7 @@ internal fun LyricsPanel(
                                                 isDark = palette.isDarkBackdrop,
                                                 borderWidth = 0.9.dp,
                                                 strength = 1.0f,
-                                                backdrop = lyricsListBackdrop,
-                                                underlayBackdrop = nowPlayingGlassBackdrop,
+                                                backdrop = nowPlayingGlassBackdrop,
                                                 tier = LiquidGlassTier.CLEAR_FLOATING,
                                                 cornerRadius = 18.dp,
                                                 tintColor = LiquidGlassStyle.playerOpticalTint(palette.isDarkBackdrop),

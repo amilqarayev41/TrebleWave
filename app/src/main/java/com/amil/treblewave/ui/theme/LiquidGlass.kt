@@ -72,6 +72,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -171,6 +172,17 @@ class LiquidGlassBackdropState(
     var originInWindow: Offset by mutableStateOf(Offset.Zero)
     var hasRecordedContent: Boolean by mutableStateOf(false)
     var isRecording: Boolean = false
+    var version: Long by mutableLongStateOf(0L)
+        internal set
+    internal var lastSnapshotKey: Any? = null
+    internal var lastRecordedSize: IntSize = IntSize.Zero
+
+    /** Forces the next draw pass to capture a fresh GPU snapshot (e.g. when a new menu opens). */
+    fun invalidate() {
+        hasRecordedContent = false
+        lastSnapshotKey = null
+        lastRecordedSize = IntSize.Zero
+    }
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
@@ -254,10 +266,19 @@ fun rememberLiquidGlassBackdropState(): LiquidGlassBackdropState {
 /**
  * Records the decorated content (typically the root navigation viewport) into [state] when
  * [enabled] is true so floating Liquid Glass pills above it can optically refract the live scene.
+ *
+ * - When [snapshotKey] is non-null (static/slow-changing backdrops like Now Playing blurred artwork
+ *   or detail page gradients), the layer is recorded ONLY when [snapshotKey] or layout size changes,
+ *   eliminating redundant 60/120Hz full-screen GPU recordings.
+ * - When [freeze] is true (e.g. root backdrop captured for an open dropdown menu, bottom sheet, or
+ *   modal dialog), captures ONE fresh GPU snapshot on the first frame after activation/invalidation
+ *   and reuses it while letting live underlying content continue drawing smoothly at 120fps.
  */
 fun Modifier.captureLiquidGlassBackdrop(
     state: LiquidGlassBackdropState,
-    enabled: Boolean
+    enabled: Boolean,
+    snapshotKey: Any? = null,
+    freeze: Boolean = false
 ): Modifier {
     if (!enabled) return this
     return this
@@ -265,17 +286,64 @@ fun Modifier.captureLiquidGlassBackdrop(
             state.originInWindow = coords.positionInWindow()
         }
         .drawWithContent {
-            if (size.width >= 1f && size.height >= 1f) {
-                state.isRecording = true
-                try {
-                    state.layer.record {
-                        this@drawWithContent.drawContent()
+            val w = size.width.roundToInt()
+            val h = size.height.roundToInt()
+            if (w >= 1 && h >= 1) {
+                val curSize = IntSize(w, h)
+                val sizeChanged = curSize != state.lastRecordedSize
+                when {
+                    freeze -> {
+                        if (!state.hasRecordedContent || sizeChanged) {
+                            state.isRecording = true
+                            try {
+                                state.layer.record(size = curSize) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } finally {
+                                state.isRecording = false
+                            }
+                            state.lastRecordedSize = curSize
+                            state.hasRecordedContent = true
+                            state.version++
+                            drawLayer(state.layer)
+                        } else {
+                            // Keep live underlying scene (e.g. synced lyrics) animating at 120fps
+                            // while overlays sample the crisp frozen GPU backdrop snapshot!
+                            drawContent()
+                        }
                     }
-                } finally {
-                    state.isRecording = false
+                    snapshotKey != null -> {
+                        if (!state.hasRecordedContent || sizeChanged || state.lastSnapshotKey != snapshotKey) {
+                            state.isRecording = true
+                            try {
+                                state.layer.record(size = curSize) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } finally {
+                                state.isRecording = false
+                            }
+                            state.lastSnapshotKey = snapshotKey
+                            state.lastRecordedSize = curSize
+                            state.hasRecordedContent = true
+                            state.version++
+                        }
+                        drawLayer(state.layer)
+                    }
+                    else -> {
+                        state.isRecording = true
+                        try {
+                            state.layer.record(size = curSize) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } finally {
+                            state.isRecording = false
+                        }
+                        state.lastRecordedSize = curSize
+                        state.hasRecordedContent = true
+                        state.version++
+                        drawLayer(state.layer)
+                    }
                 }
-                state.hasRecordedContent = true
-                drawLayer(state.layer)
             } else {
                 drawContent()
             }
@@ -706,6 +774,27 @@ fun Modifier.liquidGlassBackdropSurface(
     val overscanPx = ceil(max(refractionPx, blurPx) + 6f).coerceIn(8f, 44f)
     val overscanInt = overscanPx.roundToInt()
 
+    // Texture cache signature: skips redundant surfaceLayer.record + RenderEffect churn when
+    // neither the captured backdrop version nor this pill's geometry/touch state changed.
+    val cacheState = remember {
+        object {
+            var initialized = false
+            var primaryVer = -1L
+            var underlayVer = -1L
+            var w = 0
+            var h = 0
+            var originX = Float.NaN
+            var originY = Float.NaN
+            var strength = Float.NaN
+            var touchX = Float.NaN
+            var touchY = Float.NaN
+            var touchIntensity = Float.NaN
+            var tintArgb = 0
+            var isDark = false
+            var blurPx = Float.NaN
+        }
+    }
+
     this
         .onGloballyPositioned { coords ->
             if (explicitOriginInWindow == null) {
@@ -719,65 +808,103 @@ fun Modifier.liquidGlassBackdropSurface(
             val canDrawUnderlay = underlayBackdrop != null && underlayBackdrop.hasRecordedContent && !underlayBackdrop.isRecording
             if ((canDrawPrimary || canDrawUnderlay) && w >= 2f && h >= 2f && strength > 0.01f) {
                 val origin = explicitOriginInWindow ?: myOriginInWindow
-                val recordW = (w.roundToInt() + overscanInt * 2).coerceAtLeast(1)
-                val recordH = (h.roundToInt() + overscanInt * 2).coerceAtLeast(1)
+                val wInt = w.roundToInt().coerceAtLeast(1)
+                val hInt = h.roundToInt().coerceAtLeast(1)
+                val pVer = if (canDrawPrimary) backdrop.version else -1L
+                val uVer = if (canDrawUnderlay) underlayBackdrop.version else -1L
+                val tintHash = tintColor.hashCode()
+                val clampedTouch = touchIntensity.coerceIn(0f, 1f)
 
-                surfaceLayer.record(
-                    size = IntSize(recordW, recordH)
-                ) {
-                    // Paint solid page canvas underneath so transparent backdrop regions never sample as black
-                    drawRect(color = fallbackBackgroundColor)
-                    if (canDrawUnderlay && underlayBackdrop != null) {
-                        val uRelX = origin.x - underlayBackdrop.originInWindow.x
-                        val uRelY = origin.y - underlayBackdrop.originInWindow.y
-                        translate(left = overscanPx - uRelX, top = overscanPx - uRelY) {
-                            drawLayer(underlayBackdrop.layer)
+                val needsRedraw = !cacheState.initialized ||
+                    cacheState.primaryVer != pVer ||
+                    cacheState.underlayVer != uVer ||
+                    cacheState.w != wInt ||
+                    cacheState.h != hInt ||
+                    abs(cacheState.originX - origin.x) > 0.5f ||
+                    abs(cacheState.originY - origin.y) > 0.5f ||
+                    abs(cacheState.strength - strength) > 0.005f ||
+                    abs(cacheState.touchIntensity - clampedTouch) > 0.005f ||
+                    (clampedTouch > 0.005f && (abs(cacheState.touchX - touchPosition.x) > 1f || abs(cacheState.touchY - touchPosition.y) > 1f)) ||
+                    cacheState.tintArgb != tintHash ||
+                    cacheState.isDark != isDark ||
+                    abs(cacheState.blurPx - blurPx) > 0.25f
+
+                if (needsRedraw) {
+                    val recordW = (wInt + overscanInt * 2).coerceAtLeast(1)
+                    val recordH = (hInt + overscanInt * 2).coerceAtLeast(1)
+
+                    surfaceLayer.record(
+                        size = IntSize(recordW, recordH)
+                    ) {
+                        // Paint solid page canvas underneath so transparent backdrop regions never sample as black
+                        drawRect(color = fallbackBackgroundColor)
+                        if (canDrawUnderlay) {
+                            val uRelX = origin.x - underlayBackdrop.originInWindow.x
+                            val uRelY = origin.y - underlayBackdrop.originInWindow.y
+                            translate(left = overscanPx - uRelX, top = overscanPx - uRelY) {
+                                drawLayer(underlayBackdrop.layer)
+                            }
+                        }
+                        if (canDrawPrimary) {
+                            val relX = origin.x - backdrop.originInWindow.x
+                            val relY = origin.y - backdrop.originInWindow.y
+                            translate(left = overscanPx - relX, top = overscanPx - relY) {
+                                drawLayer(backdrop.layer)
+                            }
                         }
                     }
-                    if (canDrawPrimary && backdrop != null) {
-                        val relX = origin.x - backdrop.originInWindow.x
-                        val relY = origin.y - backdrop.originInWindow.y
-                        translate(left = overscanPx - relX, top = overscanPx - relY) {
-                            drawLayer(backdrop.layer)
-                        }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
+                        applySurfaceLiquidGlassEffect(
+                            layer = surfaceLayer,
+                            shader = runtimeShader,
+                            width = w,
+                            height = h,
+                            overscanPx = overscanPx,
+                            cornerRadiusPx = cornerPx,
+                            bezelWidthPx = bezelPx,
+                            refractionPx = refractionPx,
+                            dispersionPx = dispersionPx,
+                            blurRadiusPx = blurPx * strength,
+                            isDark = isDark,
+                            tintColor = tintColor,
+                            tintAlpha = tintAlpha,
+                            adaptiveDarken = adaptiveDarken,
+                            vibrancy = vibrancy,
+                            strength = strength,
+                            touchPosX = touchPosition.x,
+                            touchPosY = touchPosition.y,
+                            touchIntensity = clampedTouch
+                        )
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val effectiveBlur = (blurPx * 1.5f * strength).coerceAtLeast(0.5f)
+                        surfaceLayer.renderEffect = RenderEffect.createBlurEffect(
+                            effectiveBlur,
+                            effectiveBlur,
+                            Shader.TileMode.CLAMP
+                        ).asComposeRenderEffect()
                     }
+
+                    cacheState.initialized = true
+                    cacheState.primaryVer = pVer
+                    cacheState.underlayVer = uVer
+                    cacheState.w = wInt
+                    cacheState.h = hInt
+                    cacheState.originX = origin.x
+                    cacheState.originY = origin.y
+                    cacheState.strength = strength
+                    cacheState.touchX = touchPosition.x
+                    cacheState.touchY = touchPosition.y
+                    cacheState.touchIntensity = clampedTouch
+                    cacheState.tintArgb = tintHash
+                    cacheState.isDark = isDark
+                    cacheState.blurPx = blurPx
                 }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
-                    applySurfaceLiquidGlassEffect(
-                        layer = surfaceLayer,
-                        shader = runtimeShader,
-                        width = w,
-                        height = h,
-                        overscanPx = overscanPx,
-                        cornerRadiusPx = cornerPx,
-                        bezelWidthPx = bezelPx,
-                        refractionPx = refractionPx,
-                        dispersionPx = dispersionPx,
-                        blurRadiusPx = blurPx * strength,
-                        isDark = isDark,
-                        tintColor = tintColor,
-                        tintAlpha = tintAlpha,
-                        adaptiveDarken = adaptiveDarken,
-                        vibrancy = vibrancy,
-                        strength = strength,
-                        touchPosX = touchPosition.x,
-                        touchPosY = touchPosition.y,
-                        touchIntensity = touchIntensity.coerceIn(0f, 1f)
-                    )
-                    translate(left = -overscanPx, top = -overscanPx) {
-                        drawLayer(surfaceLayer)
-                    }
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val effectiveBlur = (blurPx * 1.5f * strength).coerceAtLeast(0.5f)
-                    surfaceLayer.renderEffect = RenderEffect.createBlurEffect(
-                        effectiveBlur,
-                        effectiveBlur,
-                        Shader.TileMode.CLAMP
-                    ).asComposeRenderEffect()
-                    translate(left = -overscanPx, top = -overscanPx) {
-                        drawLayer(surfaceLayer)
-                    }
+                translate(left = -overscanPx, top = -overscanPx) {
+                    drawLayer(surfaceLayer)
+                }
+                if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S until Build.VERSION_CODES.TIRAMISU) {
                     drawRect(color = tintColor.copy(alpha = ((tintAlpha + adaptiveDarken * 0.35f) * 1.15f * strength).coerceIn(0f, 0.82f)))
                 }
             }
@@ -1225,7 +1352,7 @@ fun ProgressiveBlurTopBarOverlay(
                             val upperTail = (contentEnd + fadeFrac * 0.25f).coerceIn(contentEnd, 0.99f)
                             val heavyHold = (contentEnd * 0.88f).coerceIn(0.25f, contentEnd)
 
-                            if (canUseBackdropBlur && backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording) {
+                            if (canUseBackdropBlur && backdrop.hasRecordedContent && !backdrop.isRecording) {
                                 val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
                                 val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
                                 val layerSize = IntSize(
@@ -1356,7 +1483,7 @@ fun ProgressiveBlurBottomChromeBackdrop(
                 val w = size.width
                 val h = size.height
                 if (w >= 2f && h >= 2f) {
-                    if (canBlur && backdrop != null && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
+                    if (canBlur && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
                         val relX = originInWindow.x - backdrop.originInWindow.x
                         val relY = originInWindow.y - backdrop.originInWindow.y
                         val layerSize = IntSize(
@@ -1422,6 +1549,7 @@ internal data class LiquidGlassMenuOverlayEntry(
     val shape: Shape,
     val cornerRadius: Dp,
     val isBottomSheet: Boolean = false,
+    val peekHeader: (@Composable () -> Unit)? = null,
     val onDismissRequest: () -> Unit,
     val content: @Composable ColumnScope.() -> Unit
 )
@@ -1671,6 +1799,9 @@ fun LiquidGlassMenuHostOverlay(
     var renderedEntry by remember { mutableStateOf<LiquidGlassMenuOverlayEntry?>(null) }
     val openProgress = remember { Animatable(0f) }
 
+    // Blur the full underlying screen smoothly whenever a Hold-to-Open Peek Context Menu is active
+    RegisterLiquidGlassModalBlur(active = activeEntry?.peekHeader != null)
+
     LaunchedEffect(activeEntry?.token) {
         if (activeEntry != null) {
             val isSwitching = renderedEntry != null && renderedEntry?.token !== activeEntry.token
@@ -1879,6 +2010,178 @@ fun LiquidGlassMenuHostOverlay(
                     }
                     entry.content(this)
                 }
+            }
+            return@BoxWithConstraints
+        }
+
+        // Apple Music / BitChord–style Hold-to-Open Highlighted Peek Context Menu:
+        // Full-bleed edge-to-edge dimmed + blurred backdrop, elevated Liquid Glass preview card
+        // that smoothly shifts upward when needed so both preview & action menu fit comfortably,
+        // and blooming Liquid Glass menu directly beneath the highlighted card.
+        val peekHeaderContent = entry.peekHeader
+        if (peekHeaderContent != null) {
+            var peekCardSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
+            var peekMenuSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
+            val sideMarginPx = with(density) { 16.dp.toPx() }
+            val topSafePx = statusTopPx + with(density) { 18.dp.toPx() }
+            val bottomSafePx = screenH - navBottomPx - with(density) { 18.dp.toPx() }
+            val availableH = (bottomSafePx - topSafePx).coerceAtLeast(240f)
+            val gapPx = with(density) { 12.dp.toPx() }
+
+            val estCardH = if (peekCardSize.height > 0) peekCardSize.height.toFloat() else with(density) { 82.dp.toPx() }
+            val maxAllowedMenuH = (availableH - estCardH - gapPx).coerceAtLeast(with(density) { 180.dp.toPx() })
+            val estMenuH = if (peekMenuSize.height > 0) {
+                peekMenuSize.height.toFloat().coerceAtMost(maxAllowedMenuH)
+            } else {
+                with(density) { 360.dp.toPx() }.coerceAtMost(maxAllowedMenuH)
+            }
+            val totalBlockH = estCardH + gapPx + estMenuH
+
+            val anchorTopRel = entry.anchorBoundsInWindow?.let { it.top - hostOriginInWindow.y }
+            val startTopY = (anchorTopRel ?: (topSafePx + (availableH - totalBlockH).coerceAtLeast(0f) * 0.42f))
+                .coerceIn(topSafePx, (bottomSafePx - estCardH).coerceAtLeast(topSafePx))
+            val targetTopY = if (startTopY + totalBlockH > bottomSafePx) {
+                (bottomSafePx - totalBlockH).coerceAtLeast(topSafePx)
+            } else {
+                startTopY
+            }
+            val animatedTopY = startTopY + (targetTopY - startTopY) * pClamped
+            val menuTopY = animatedTopY + estCardH + gapPx
+            val maxMenuHDp = with(density) { maxAllowedMenuH.toDp() }
+            val cardShape = RoundedCornerShape(20.dp)
+            val menuShape = RoundedCornerShape(24.dp)
+
+            // Full-bleed edge-to-edge dim scrim (reaches y = 0 behind status bar & cutout)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
+                    .background(
+                        Color.Black.copy(
+                            alpha = (if (isDark) 0.68f else 0.40f) * pClamped
+                        )
+                    )
+                    .then(
+                        if (activeEntry != null) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = entry.onDismissRequest
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+
+            // 1. Elevated Highlighted Preview Card
+            val exactPreviewOrigin = Offset(
+                x = hostOriginInWindow.x + sideMarginPx,
+                y = hostOriginInWindow.y + animatedTopY
+            )
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(sideMarginPx.roundToInt(), animatedTopY.roundToInt()) }
+                    .width(with(density) { (screenW - sideMarginPx * 2f).coerceAtLeast(1f).toDp() })
+                    .onSizeChanged { peekCardSize = it }
+                    .graphicsLayer {
+                        val safeP = p.coerceAtLeast(0f)
+                        val scale = 0.94f + 0.06f * safeP
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (safeP / 0.35f).coerceIn(0f, 1f)
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+                    .shadow(
+                        elevation = if (liquidGlass) (if (isDark) 22.dp else 14.dp) * pClamped else 12.dp * pClamped,
+                        shape = cardShape,
+                        clip = false,
+                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.16f),
+                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.22f)
+                    )
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = cardShape,
+                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                isDark = isDark,
+                                borderWidth = 1.dp,
+                                strength = 1.18f,
+                                backdrop = backdrop,
+                                tier = LiquidGlassTier.ELEVATED_READABLE,
+                                cornerRadius = 20.dp,
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                explicitOriginInWindow = exactPreviewOrigin
+                            )
+                        } else {
+                            Modifier
+                                .clip(cardShape)
+                                .background(cs.surfaceContainerHigh)
+                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), cardShape)
+                        }
+                    )
+            ) {
+                CompositionLocalProvider(LocalContentColor provides cs.onSurface) {
+                    peekHeaderContent()
+                }
+            }
+
+            // 2. Blooming Liquid Glass Action Menu directly beneath the highlighted card
+            val exactMenuOrigin = Offset(
+                x = hostOriginInWindow.x + sideMarginPx,
+                y = hostOriginInWindow.y + menuTopY
+            )
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(sideMarginPx.roundToInt(), menuTopY.roundToInt()) }
+                    .onSizeChanged { peekMenuSize = it }
+                    .graphicsLayer {
+                        val safeP = p.coerceAtLeast(0f)
+                        scaleX = 0.48f + 0.52f * safeP
+                        scaleY = 0.34f + 0.66f * safeP
+                        alpha = (safeP / 0.48f).coerceIn(0f, 1f)
+                        translationY = (1f - pClamped) * (-with(density) { 12.dp.toPx() })
+                        transformOrigin = TransformOrigin(0.20f, 0.0f)
+                    }
+                    .widthIn(min = entry.minWidth, max = entry.maxWidth)
+                    .heightIn(max = maxMenuHDp)
+                    .shadow(
+                        elevation = if (liquidGlass) (if (isDark) 20.dp else 12.dp) * pClamped else 10.dp * pClamped,
+                        shape = menuShape,
+                        clip = false,
+                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                    )
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = menuShape,
+                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                isDark = isDark,
+                                backdrop = backdrop,
+                                tier = LiquidGlassTier.ELEVATED_READABLE,
+                                cornerRadius = 24.dp,
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                explicitOriginInWindow = exactMenuOrigin
+                            )
+                        } else {
+                            Modifier
+                                .clip(menuShape)
+                                .background(cs.surfaceContainerHigh)
+                        }
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { /* consume taps inside menu */ }
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                    content = entry.content
+                )
             }
             return@BoxWithConstraints
         }
@@ -2165,6 +2468,59 @@ fun LiquidGlassBottomSheet(
         onDismissRequest = onDismissRequest,
         alignment = Alignment.BottomCenter,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        content = content
+    )
+}
+
+/**
+ * Apple Music / BitChord–style Hold-to-Open Highlighted Peek Context Menu.
+ * Blurs & dims the full screen edge-to-edge, elevates [peekHeader] as a highlighted Liquid Glass
+ * preview card (shifting higher automatically when needed so both card and menu fit comfortably),
+ * and blooms the Liquid Glass action menu cleanly underneath.
+ */
+@Composable
+fun LiquidGlassPeekContextMenu(
+    onDismissRequest: () -> Unit,
+    anchorBoundsInWindow: Rect? = null,
+    minWidth: Dp = 252.dp,
+    maxWidth: Dp = 304.dp,
+    peekHeader: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val host = LocalLiquidGlassMenuOverlay.current
+    if (host != null) {
+        val token = remember { Any() }
+        SideEffect {
+            host.show(
+                LiquidGlassMenuOverlayEntry(
+                    token = token,
+                    anchorBoundsInWindow = anchorBoundsInWindow,
+                    minWidth = minWidth,
+                    maxWidth = maxWidth,
+                    maxHeight = 520.dp,
+                    alignment = Alignment.Center,
+                    dimBackdrop = true,
+                    shape = RoundedCornerShape(24.dp),
+                    cornerRadius = 24.dp,
+                    peekHeader = peekHeader,
+                    onDismissRequest = onDismissRequest,
+                    content = content
+                )
+            )
+        }
+        DisposableEffect(host) {
+            onDispose {
+                host.dismiss(token)
+            }
+        }
+        return
+    }
+
+    LiquidGlassDropdownMenuCard(
+        onDismissRequest = onDismissRequest,
+        anchorBoundsInWindow = anchorBoundsInWindow,
+        minWidth = minWidth,
+        maxWidth = maxWidth,
         content = content
     )
 }

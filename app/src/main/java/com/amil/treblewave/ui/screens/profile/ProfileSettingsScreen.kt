@@ -49,6 +49,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -94,8 +98,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -105,6 +112,7 @@ import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.auth.SavedAccount
 import com.amil.treblewave.data.local.LocalAudioScanner
 import com.amil.treblewave.data.local.ProfileAvatarStore
+import com.amil.treblewave.data.preferences.AppAppearanceMode
 import com.amil.treblewave.data.preferences.AppLanguage
 import com.amil.treblewave.data.preferences.AppPreferences
 import com.amil.treblewave.data.preferences.AudioQuality
@@ -160,6 +168,7 @@ private enum class SettingsGroup {
 }
 
 private enum class SettingsPickerDialog {
+    APPEARANCE_MODE,
     WIFI_QUALITY,
     MOBILE_QUALITY,
     DOWNLOAD_QUALITY,
@@ -167,6 +176,19 @@ private enum class SettingsPickerDialog {
     NOW_PLAYING_BG_STYLE,
     APP_LANGUAGE
 }
+
+private data class SearchableSettingEntry(
+    val id: String,
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val keywords: String,
+    val toggleChecked: Boolean? = null,
+    val onToggle: ((Boolean) -> Unit)? = null,
+    val valueLabel: String? = null,
+    val onClick: () -> Unit
+)
 
 private enum class ClearCacheConfirmTarget {
     AUDIO_CACHE,
@@ -297,6 +319,9 @@ fun ProfileSettingsScreen(
         }
     }
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+    val settingsFocusManager = LocalFocusManager.current
+    val settingsKeyboardController = LocalSoftwareKeyboardController.current
 
     // Forward navigation helper: always resets the destination group's scroll to 0 BEFORE
     // switching into it so entering a sub-page fresh starts cleanly at the top, while going Back
@@ -309,17 +334,23 @@ fun ProfileSettingsScreen(
     }
 
     BackHandler(
-        enabled = activeSettingsGroup != null &&
+        enabled = (activeSettingsGroup != null || settingsSearchQuery.isNotEmpty()) &&
             !showEqualizerScreen &&
             !showSpotifyScreen &&
             !showWebViewLogin &&
             !isNowPlayingExpanded
     ) {
-        activeSettingsGroupName = when (activeSettingsGroup) {
-            SettingsGroup.HOME_SECTIONS,
-            SettingsGroup.LIBRARY_FILTERS,
-            SettingsGroup.LYRICS_SOURCES -> SettingsGroup.APPEARANCE_LANGUAGE.name
-            else -> null
+        if (activeSettingsGroup != null) {
+            activeSettingsGroupName = when (activeSettingsGroup) {
+                SettingsGroup.HOME_SECTIONS,
+                SettingsGroup.LIBRARY_FILTERS,
+                SettingsGroup.LYRICS_SOURCES -> SettingsGroup.APPEARANCE_LANGUAGE.name
+                else -> null
+            }
+        } else if (settingsSearchQuery.isNotEmpty()) {
+            settingsSearchQuery = ""
+            settingsFocusManager.clearFocus()
+            settingsKeyboardController?.hide()
         }
     }
 
@@ -328,6 +359,7 @@ fun ProfileSettingsScreen(
         if (retapTrigger > lastHandledRetap) {
             lastHandledRetap = retapTrigger
             activeSettingsGroupName = null
+            settingsSearchQuery = ""
             showEqualizerScreen = false
             showWebViewLogin = false
             showSpotifyScreen = false
@@ -462,6 +494,24 @@ fun ProfileSettingsScreen(
 
     // --- Picker Dialogs ---
     when (activePickerDialog) {
+        SettingsPickerDialog.APPEARANCE_MODE -> {
+            OptionPickerModal(
+                title = strings.appearanceModeTitle,
+                options = listOf(
+                    Triple(AppAppearanceMode.SYSTEM, strings.appearanceSystem, strings.appearanceSystemSub),
+                    Triple(AppAppearanceMode.DARK, strings.appearanceDark, strings.appearanceDarkSub),
+                    Triple(AppAppearanceMode.LIGHT, strings.appearanceLight, strings.appearanceLightSub)
+                ),
+                selected = settings.appearanceMode,
+                closeLabel = strings.actionClose,
+                onSelect = { mode ->
+                    appPreferences.setAppearanceMode(mode)
+                    activePickerDialog = null
+                },
+                onDismiss = { activePickerDialog = null }
+            )
+        }
+
         SettingsPickerDialog.WIFI_QUALITY -> {
             OptionPickerModal(
                 title = strings.wifiQualityTitle,
@@ -728,6 +778,571 @@ fun ProfileSettingsScreen(
                         overflow = TextOverflow.Ellipsis
                     )
 
+                    // Always-visible Liquid Glass Settings Search Bar
+                    val searchShape = RoundedCornerShape(24.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .then(
+                                if (liquidGlassProfile) {
+                                    Modifier.liquidGlassPill(
+                                        shape = searchShape,
+                                        fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkProfile),
+                                        isDark = isDarkProfile,
+                                        borderWidth = 0.9.dp,
+                                        cornerRadius = 24.dp,
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkProfile)
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(searchShape)
+                                        .background(cs.surfaceContainerLow, searchShape)
+                                        .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), searchShape)
+                                }
+                            )
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.Search,
+                            contentDescription = strings.settingsSearchPlaceholder,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (settingsSearchQuery.isEmpty()) {
+                                Text(
+                                    text = strings.settingsSearchPlaceholder,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = settingsSearchQuery,
+                                onValueChange = { settingsSearchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                cursorBrush = SolidColor(cs.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        settingsFocusManager.clearFocus()
+                                        settingsKeyboardController?.hide()
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (settingsSearchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    settingsSearchQuery = ""
+                                    settingsFocusManager.clearFocus()
+                                    settingsKeyboardController?.hide()
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MaterialSymbolsRounded.Close,
+                                    contentDescription = strings.actionClear,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val trimmedSearch = settingsSearchQuery.trim()
+                    if (trimmedSearch.isNotEmpty()) {
+                        val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
+                        val appearanceLabel = when (settings.appearanceMode) {
+                            AppAppearanceMode.SYSTEM -> strings.appearanceSystem
+                            AppAppearanceMode.DARK -> strings.appearanceDark
+                            AppAppearanceMode.LIGHT -> strings.appearanceLight
+                        }
+                        val allSearchableSettings = buildList {
+                            add(
+                                SearchableSettingEntry(
+                                    id = "theme",
+                                    icon = MaterialSymbolsRounded.Bedtime,
+                                    title = strings.appearanceModeTitle,
+                                    subtitle = strings.sectionAppearance,
+                                    category = strings.sectionAppearance,
+                                    keywords = "theme dark light system appearance mode",
+                                    valueLabel = appearanceLabel,
+                                    onClick = { activePickerDialog = SettingsPickerDialog.APPEARANCE_MODE }
+                                )
+                            )
+                            if (isDarkProfile) {
+                                add(
+                                    SearchableSettingEntry(
+                                        id = "amoled_black",
+                                        icon = MaterialSymbolsRounded.Moon,
+                                        title = strings.amoledBlackTitle,
+                                        subtitle = strings.amoledBlackSubtitle,
+                                        category = strings.sectionAppearance,
+                                        keywords = "amoled oled pure black dark theme 000000",
+                                        toggleChecked = settings.amoledBlackEnabled,
+                                        onToggle = appPreferences::setAmoledBlackEnabled,
+                                        onClick = { appPreferences.setAmoledBlackEnabled(!settings.amoledBlackEnabled) }
+                                    )
+                                )
+                            }
+                            add(
+                                SearchableSettingEntry(
+                                    id = "language",
+                                    icon = MaterialSymbolsRounded.Language,
+                                    title = strings.appLanguageTitle,
+                                    subtitle = strings.sectionAppearance,
+                                    category = strings.sectionAppearance,
+                                    keywords = "language locale translation english turkish portuguese bengali indonesian russian vietnamese korean",
+                                    valueLabel = effectiveLanguage.nativeName,
+                                    onClick = { activePickerDialog = SettingsPickerDialog.APP_LANGUAGE }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "np_bg",
+                                    icon = MaterialSymbolsRounded.Album,
+                                    title = strings.nowPlayingBgTitle,
+                                    subtitle = localizedBgStyleSubtitle(settings.nowPlayingBackgroundStyle),
+                                    category = strings.sectionAppearance,
+                                    keywords = "now playing background blur gradient simple style",
+                                    valueLabel = localizedBgStyleLabel(settings.nowPlayingBackgroundStyle),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.NOW_PLAYING_BG_STYLE }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "edge_np_art",
+                                    icon = MaterialSymbolsRounded.Album,
+                                    title = strings.edgeToEdgeNowPlayingTitle,
+                                    subtitle = strings.edgeToEdgeNowPlayingSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "full screen album art cover edge to edge",
+                                    toggleChecked = settings.edgeToEdgeNowPlayingArt,
+                                    onToggle = appPreferences::setEdgeToEdgeNowPlayingArt,
+                                    onClick = { appPreferences.setEdgeToEdgeNowPlayingArt(!settings.edgeToEdgeNowPlayingArt) }
+                                )
+                            )
+                            if (settings.edgeToEdgeNowPlayingArt) {
+                                add(
+                                    SearchableSettingEntry(
+                                        id = "tall_cover",
+                                        icon = MaterialSymbolsRounded.FrameCorners,
+                                        title = strings.tallCoverArtTitle,
+                                        subtitle = strings.tallCoverArtSubtitle,
+                                        category = strings.sectionAppearance,
+                                        keywords = "4:3 tall cover art artwork",
+                                        toggleChecked = settings.tallCoverArtEnabled,
+                                        onToggle = appPreferences::setTallCoverArtEnabled,
+                                        onClick = { appPreferences.setTallCoverArtEnabled(!settings.tallCoverArtEnabled) }
+                                    )
+                                )
+                            }
+                            add(
+                                SearchableSettingEntry(
+                                    id = "edge_playlist",
+                                    icon = MaterialSymbolsRounded.QueueMusic,
+                                    title = strings.edgeToEdgePlaylistTitle,
+                                    subtitle = strings.edgeToEdgePlaylistSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "full screen playlist album cover edge to edge",
+                                    toggleChecked = settings.edgeToEdgePlaylistCover,
+                                    onToggle = appPreferences::setEdgeToEdgePlaylistCover,
+                                    onClick = { appPreferences.setEdgeToEdgePlaylistCover(!settings.edgeToEdgePlaylistCover) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "liquid_glass",
+                                    icon = MaterialSymbolsRounded.GridView,
+                                    title = strings.liquidGlassTitle,
+                                    subtitle = strings.liquidGlassSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "liquid glass blur refraction translucent frosted ios",
+                                    toggleChecked = settings.liquidGlassEnabled,
+                                    onToggle = appPreferences::setLiquidGlassEnabled,
+                                    onClick = { appPreferences.setLiquidGlassEnabled(!settings.liquidGlassEnabled) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "progressive_blur",
+                                    icon = MaterialSymbolsRounded.GridView,
+                                    title = strings.progressiveBlurTopBarTitle,
+                                    subtitle = strings.progressiveBlurTopBarSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "progressive blur top bar status bar header",
+                                    toggleChecked = settings.progressiveBlurTopBarEnabled,
+                                    onToggle = appPreferences::setProgressiveBlurTopBarEnabled,
+                                    onClick = { appPreferences.setProgressiveBlurTopBarEnabled(!settings.progressiveBlurTopBarEnabled) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "animated_art",
+                                    icon = MaterialSymbolsRounded.OndemandVideo,
+                                    title = strings.animatedCoverArtTitle,
+                                    subtitle = strings.animatedCoverArtSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "animated album art motion cover video apple music",
+                                    toggleChecked = settings.animatedCoverArtEnabled,
+                                    onToggle = appPreferences::setAnimatedCoverArtEnabled,
+                                    onClick = { appPreferences.setAnimatedCoverArtEnabled(!settings.animatedCoverArtEnabled) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "artist_logos",
+                                    icon = MaterialSymbolsRounded.ArtistLogo,
+                                    title = strings.artistLogosTitle,
+                                    subtitle = strings.artistLogosSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "artist logos wordmark signature header",
+                                    toggleChecked = settings.artistLogosEnabled,
+                                    onToggle = appPreferences::setArtistLogosEnabled,
+                                    onClick = { appPreferences.setArtistLogosEnabled(!settings.artistLogosEnabled) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "looping_artist_vid",
+                                    icon = MaterialSymbolsRounded.LoopingVideo,
+                                    title = strings.loopingArtistVideoTitle,
+                                    subtitle = strings.loopingArtistVideoSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "looping artist video motion banner",
+                                    toggleChecked = settings.loopingArtistVideoEnabled,
+                                    onToggle = appPreferences::setLoopingArtistVideoEnabled,
+                                    onClick = { appPreferences.setLoopingArtistVideoEnabled(!settings.loopingArtistVideoEnabled) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "lyrics_preview",
+                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    title = strings.lyricsPreview,
+                                    subtitle = strings.lyricsPreviewToggleSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "lyrics preview hide show now playing",
+                                    toggleChecked = settings.showLyricsPreview,
+                                    onToggle = appPreferences::setShowLyricsPreview,
+                                    onClick = { appPreferences.setShowLyricsPreview(!settings.showLyricsPreview) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "home_sections",
+                                    icon = MaterialSymbolsRounded.Home,
+                                    title = strings.homeSectionsTitle,
+                                    subtitle = strings.sectionAppearance,
+                                    category = strings.sectionAppearance,
+                                    keywords = "home sections reorder hide recents top picks mood chips",
+                                    onClick = { openSettingsGroup(SettingsGroup.HOME_SECTIONS) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "library_filters",
+                                    icon = MaterialSymbolsRounded.LibraryMusic,
+                                    title = strings.libraryFiltersTitle,
+                                    subtitle = strings.sectionAppearance,
+                                    category = strings.sectionAppearance,
+                                    keywords = "library filters tabs reorder hide downloads playlists songs albums artists",
+                                    onClick = { openSettingsGroup(SettingsGroup.LIBRARY_FILTERS) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "lyrics_sources",
+                                    icon = MaterialSymbolsRounded.Lyrics,
+                                    title = strings.lyricsSourcesTitle,
+                                    subtitle = strings.sectionAppearance,
+                                    category = strings.sectionAppearance,
+                                    keywords = "lyrics sources providers priority order betterlyrics lrclib paxsenix",
+                                    onClick = { openSettingsGroup(SettingsGroup.LYRICS_SOURCES) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "wifi_quality",
+                                    icon = MaterialSymbolsRounded.Wifi,
+                                    title = strings.wifiQualityTitle,
+                                    subtitle = settings.wifiQuality.subtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "wifi streaming audio quality bitrate opus high medium low",
+                                    valueLabel = localizedQualityLabel(settings.wifiQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.WIFI_QUALITY }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "mobile_quality",
+                                    icon = MaterialSymbolsRounded.Sort,
+                                    title = strings.mobileQualityTitle,
+                                    subtitle = settings.mobileQuality.subtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "mobile data cellular streaming audio quality bitrate",
+                                    valueLabel = localizedQualityLabel(settings.mobileQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.MOBILE_QUALITY }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "equalizer",
+                                    icon = MaterialSymbolsRounded.Faders,
+                                    title = strings.equalizerTitle,
+                                    subtitle = strings.sectionAudioPlayback,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "equalizer eq graphic parametric bass treble preamp biquad sound",
+                                    onClick = { showEqualizerScreen = true }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "crossfade",
+                                    icon = MaterialSymbolsRounded.Faders,
+                                    title = strings.crossfadeTitle,
+                                    subtitle = strings.sectionAudioPlayback,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "crossfade blend transition seconds audio playback",
+                                    valueLabel = if (settings.crossfadeSeconds <= 0) strings.sleepTimerOff else "${settings.crossfadeSeconds}s",
+                                    onClick = { openSettingsGroup(SettingsGroup.AUDIO_PLAYBACK) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "sleep_fade",
+                                    icon = MaterialSymbolsRounded.Moon,
+                                    title = strings.sleepTimerFadeOutTitle,
+                                    subtitle = strings.sleepTimerFadeOutSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "sleep timer fade out smooth volume",
+                                    toggleChecked = settings.sleepTimerSmoothFade,
+                                    onToggle = appPreferences::setSleepTimerSmoothFade,
+                                    onClick = { appPreferences.setSleepTimerSmoothFade(!settings.sleepTimerSmoothFade) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "mono_audio",
+                                    icon = MaterialSymbolsRounded.Headphones,
+                                    title = strings.monoAudioTitle,
+                                    subtitle = strings.monoAudioSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "mono audio stereo channels single earbud",
+                                    toggleChecked = settings.monoAudio,
+                                    onToggle = appPreferences::setMonoAudio,
+                                    onClick = { appPreferences.setMonoAudio(!settings.monoAudio) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "play_next_order",
+                                    icon = MaterialSymbolsRounded.PlaylistPlay,
+                                    title = strings.playNextOrderTitle,
+                                    subtitle = strings.sectionAudioPlayback,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "play next queue order stack fifo",
+                                    onClick = { activePickerDialog = SettingsPickerDialog.PLAY_NEXT_ORDER }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "gapless",
+                                    icon = MaterialSymbolsRounded.QueueMusic,
+                                    title = strings.gaplessTitle,
+                                    subtitle = strings.gaplessSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "gapless playback seamless transitions",
+                                    toggleChecked = settings.gaplessPlayback,
+                                    onToggle = appPreferences::setGaplessPlayback,
+                                    onClick = { appPreferences.setGaplessPlayback(!settings.gaplessPlayback) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "volume_norm",
+                                    icon = MaterialSymbolsRounded.Speaker,
+                                    title = strings.volumeNormTitle,
+                                    subtitle = strings.volumeNormSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "volume normalization loudness balance",
+                                    toggleChecked = settings.volumeNormalization,
+                                    onToggle = appPreferences::setVolumeNormalization,
+                                    onClick = { appPreferences.setVolumeNormalization(!settings.volumeNormalization) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "skip_silence",
+                                    icon = MaterialSymbolsRounded.FastForwardOutline,
+                                    title = strings.skipSilenceTitle,
+                                    subtitle = strings.skipSilenceSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "skip silence quiet passages",
+                                    toggleChecked = settings.skipSilence,
+                                    onToggle = appPreferences::setSkipSilence,
+                                    onClick = { appPreferences.setSkipSilence(!settings.skipSilence) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "auto_resume_bt",
+                                    icon = MaterialSymbolsRounded.Headphones,
+                                    title = strings.autoResumeBtTitle,
+                                    subtitle = strings.autoResumeBtSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "bluetooth headphones auto resume connect",
+                                    toggleChecked = settings.autoResumeBluetooth,
+                                    onToggle = appPreferences::setAutoResumeBluetooth,
+                                    onClick = { appPreferences.setAutoResumeBluetooth(!settings.autoResumeBluetooth) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "stop_on_close",
+                                    icon = MaterialSymbolsRounded.Close,
+                                    title = strings.stopPlaybackOnCloseTitle,
+                                    subtitle = strings.stopPlaybackOnCloseSubtitle,
+                                    category = strings.sectionAudioPlayback,
+                                    keywords = "stop playback app closed task removed swipe away",
+                                    toggleChecked = settings.stopPlaybackOnTaskRemoved,
+                                    onToggle = appPreferences::setStopPlaybackOnTaskRemoved,
+                                    onClick = { appPreferences.setStopPlaybackOnTaskRemoved(!settings.stopPlaybackOnTaskRemoved) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "download_quality",
+                                    icon = MaterialSymbolsRounded.Download,
+                                    title = strings.downloadQualityTitle,
+                                    subtitle = settings.downloadQuality.subtitle,
+                                    category = strings.sectionDownloadsStorage,
+                                    keywords = "download offline audio quality bitrate",
+                                    valueLabel = localizedQualityLabel(settings.downloadQuality),
+                                    onClick = { activePickerDialog = SettingsPickerDialog.DOWNLOAD_QUALITY }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "download_wifi_only",
+                                    icon = MaterialSymbolsRounded.Wifi,
+                                    title = strings.downloadWifiOnlyTitle,
+                                    subtitle = strings.downloadWifiOnlySubtitle,
+                                    category = strings.sectionDownloadsStorage,
+                                    keywords = "download wifi only cellular mobile data",
+                                    toggleChecked = settings.downloadOverWifiOnly,
+                                    onToggle = appPreferences::setDownloadOverWifiOnly,
+                                    onClick = { appPreferences.setDownloadOverWifiOnly(!settings.downloadOverWifiOnly) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "cache_storage",
+                                    icon = MaterialSymbolsRounded.Download,
+                                    title = strings.storageBreakdownTitle,
+                                    subtitle = strings.sectionDownloadsStorage,
+                                    category = strings.sectionDownloadsStorage,
+                                    keywords = "cache size limit clear storage audio image disk space",
+                                    onClick = { openSettingsGroup(SettingsGroup.DOWNLOADS_STORAGE) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "hide_short_local",
+                                    icon = MaterialSymbolsRounded.MusicNote,
+                                    title = strings.hideShortLocalAudioTitle,
+                                    subtitle = strings.hideShortLocalAudioSubtitle,
+                                    category = strings.tabLocalFiles,
+                                    keywords = "local files hide short audio clips ringtones",
+                                    toggleChecked = settings.hideShortLocalAudio,
+                                    onToggle = appPreferences::setHideShortLocalAudio,
+                                    onClick = { appPreferences.setHideShortLocalAudio(!settings.hideShortLocalAudio) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "local_folders",
+                                    icon = MaterialSymbolsRounded.MusicNote,
+                                    title = strings.tabLocalFiles,
+                                    subtitle = strings.settingsLocalFilesHubSub,
+                                    category = strings.tabLocalFiles,
+                                    keywords = "local audio folders directories scan mp3 flac",
+                                    onClick = { openSettingsGroup(SettingsGroup.LOCAL_FILES) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "spotify_transfer",
+                                    icon = MaterialSymbolsRounded.SpotifyLogo,
+                                    title = strings.settingsSpotifyTitle,
+                                    subtitle = strings.settingsSpotifyDisconnectedSub,
+                                    category = strings.settingsCardTitle,
+                                    keywords = "spotify transfer import playlists migration",
+                                    onClick = { showSpotifyScreen = true }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "updates_backup",
+                                    icon = MaterialSymbolsRounded.Download,
+                                    title = strings.checkForUpdatesTitle,
+                                    subtitle = strings.sectionSystemIntegration,
+                                    category = strings.sectionSystemIntegration,
+                                    keywords = "update version backup restore export import json default links",
+                                    onClick = { openSettingsGroup(SettingsGroup.SYSTEM_UPDATES) }
+                                )
+                            )
+                        }
+                        val queryTokens = trimmedSearch.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+                        val filteredSettings = allSearchableSettings.filter { entry ->
+                            val haystack = "${entry.title} ${entry.subtitle} ${entry.category} ${entry.keywords}".lowercase(Locale.ROOT)
+                            queryTokens.all { tok -> haystack.contains(tok) }
+                        }
+
+                        if (filteredSettings.isEmpty()) {
+                            SettingsSectionCard(title = strings.settingsCardTitle) {
+                                Text(
+                                    text = strings.settingsSearchNoResults,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                                )
+                            }
+                        } else {
+                            SettingsSectionCard(title = "${strings.settingsCardTitle} (${filteredSettings.size})") {
+                                filteredSettings.forEachIndexed { idx, item ->
+                                    if (idx > 0) SettingsRowDivider()
+                                    if (item.toggleChecked != null && item.onToggle != null) {
+                                        SettingsToggleRow(
+                                            icon = item.icon,
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            checked = item.toggleChecked,
+                                            onCheckedChange = item.onToggle
+                                        )
+                                    } else {
+                                        SettingsChoiceRow(
+                                            icon = item.icon,
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            valueLabel = item.valueLabel,
+                                            onClick = item.onClick
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     // 1. Profile Card at the top
                     AccountSummaryCard(
                         authState = authState,
@@ -834,6 +1449,7 @@ fun ProfileSettingsScreen(
                             onClick = { openSettingsGroup(SettingsGroup.SYSTEM_UPDATES) }
                         )
                     }
+                    }
                 }
 
                 // Pure Progressive Blur Top Bar ONLY (zero pinned title or black scrim)
@@ -898,6 +1514,43 @@ fun ProfileSettingsScreen(
 
                     when (selectedGroup) {
                         SettingsGroup.APPEARANCE_LANGUAGE -> {
+                            SettingsSectionCard(title = strings.sectionTheme) {
+                                val appearanceLabel = when (settings.appearanceMode) {
+                                    AppAppearanceMode.SYSTEM -> strings.appearanceSystem
+                                    AppAppearanceMode.DARK -> strings.appearanceDark
+                                    AppAppearanceMode.LIGHT -> strings.appearanceLight
+                                }
+                                val appearanceSub = when (settings.appearanceMode) {
+                                    AppAppearanceMode.SYSTEM -> strings.appearanceSystemSub
+                                    AppAppearanceMode.DARK -> strings.appearanceDarkSub
+                                    AppAppearanceMode.LIGHT -> strings.appearanceLightSub
+                                }
+                                SettingsChoiceRow(
+                                    icon = MaterialSymbolsRounded.Bedtime,
+                                    title = strings.appearanceModeTitle,
+                                    subtitle = appearanceSub,
+                                    valueLabel = appearanceLabel,
+                                    onClick = { activePickerDialog = SettingsPickerDialog.APPEARANCE_MODE }
+                                )
+                                AnimatedVisibility(
+                                    visible = isDarkProfile,
+                                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SettingsRowDivider()
+                                        SettingsToggleRow(
+                                            icon = MaterialSymbolsRounded.Moon,
+                                            title = strings.amoledBlackTitle,
+                                            subtitle = strings.amoledBlackSubtitle,
+                                            checked = settings.amoledBlackEnabled,
+                                            onCheckedChange = appPreferences::setAmoledBlackEnabled,
+                                            isSubToggle = true
+                                        )
+                                    }
+                                }
+                            }
+
                             SettingsSectionCard(title = strings.sectionLanguage) {
                                 val effectiveLanguage = AppLanguage.resolveEffective(settings.appLanguage)
                                 SettingsChoiceRow(

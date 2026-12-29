@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
             val pendingEvent by pendingIntentEvent.collectAsStateWithLifecycle()
             YtmClientTheme(
                 appearanceMode = userSettings.appearanceMode,
-                themeMode = userSettings.themeMode
+                themeMode = userSettings.themeMode,
+                amoledBlackEnabled = userSettings.amoledBlackEnabled
             ) {
                 val isDark = LocalIsDarkTheme.current
                 val bgArgb = MaterialTheme.colorScheme.background.toArgb()

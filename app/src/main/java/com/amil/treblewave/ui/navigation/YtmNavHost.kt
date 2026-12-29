@@ -297,6 +297,7 @@ fun YtmNavHost(
 
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistForTrack by remember { mutableStateOf<Track?>(null) }
+    var autoSelectedNewPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // Global long-press & 3-dot context menu targets
     var contextMenuTrack by remember { mutableStateOf<Track?>(null) }
@@ -304,6 +305,7 @@ fun YtmNavHost(
     var contextMenuCollectionPinContext by remember { mutableStateOf<Boolean?>(null) } // null = not from Library, false = Playlists, true = Downloads
     var contextMenuArtist by remember { mutableStateOf<ArtistItem?>(null) }
     var contextMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var contextMenuIsPeek by remember { mutableStateOf(false) }
     var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
@@ -748,21 +750,25 @@ fun YtmNavHost(
 
     val itemContextMenuHandler = remember {
         ItemContextMenuHandler(
-            onOpenTrackMenu = { track, anchor ->
+            onOpenTrackMenu = { track, anchor, fromLongPress ->
                 contextMenuAnchorBounds = anchor
+                contextMenuIsPeek = fromLongPress
                 contextMenuTrack = track
             },
-            onOpenCollectionMenu = { collection, knownTracks, anchor ->
+            onOpenCollectionMenu = { collection, knownTracks, anchor, fromLongPress ->
                 contextMenuAnchorBounds = anchor
+                contextMenuIsPeek = fromLongPress
                 contextMenuCollectionPinContext = null
                 contextMenuCollection = collection to knownTracks
             },
             onOpenArtistMenu = { artist, anchor ->
                 contextMenuAnchorBounds = anchor
+                contextMenuIsPeek = false
                 contextMenuArtist = artist
             },
-            onOpenLibraryCollectionMenu = { collection, knownTracks, inDownloads, anchor ->
+            onOpenLibraryCollectionMenu = { collection, knownTracks, inDownloads, anchor, fromLongPress ->
                 contextMenuAnchorBounds = anchor
+                contextMenuIsPeek = fromLongPress
                 contextMenuCollectionPinContext = inDownloads
                 contextMenuCollection = collection to knownTracks
             }
@@ -980,7 +986,8 @@ fun YtmNavHost(
                         contextMenuTrack = null
                         trackActionHandler.onShowSongInfo(liveTrack)
                     },
-                    anchorBoundsInWindow = contextMenuAnchorBounds
+                    anchorBoundsInWindow = contextMenuAnchorBounds,
+                    isPeekMenu = contextMenuIsPeek
                 )
             }
 
@@ -1009,6 +1016,7 @@ fun YtmNavHost(
                     isSaved = isSaved,
                     hasDownloadedTracks = hasDownloaded,
                     isPinned = isCurrentlyPinned,
+                    isPeekMenu = contextMenuIsPeek,
                     onDismiss = {
                         contextMenuCollection = null
                         contextMenuCollectionPinContext = null
@@ -1245,15 +1253,10 @@ fun YtmNavHost(
                             )
                             createResult.fold(
                                 onSuccess = { createdPlaylist ->
-                                    appContainer.musicRepository.addTrackToLocalPlaylist(
-                                        playlist = createdPlaylist,
-                                        track = pendingTrackForCreatePlaylist
-                                    )
-                                    Toast.makeText(
-                                        context,
-                                        "Created \"${createdPlaylist.title}\" and added \"${pendingTrackForCreatePlaylist.title}\"",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    // Reopen the multi-playlist bottom sheet with the newly created
+                                    // playlist pre-selected so the user can add to additional playlists or tap Check.
+                                    autoSelectedNewPlaylistIds = autoSelectedNewPlaylistIds + createdPlaylist.playlistId
+                                    trackForPlaylistPicker = pendingTrackForCreatePlaylist
                                 },
                                 onFailure = { err ->
                                     Toast.makeText(
@@ -1278,39 +1281,73 @@ fun YtmNavHost(
                         savedPlaylists.filterNot { it.playlistId.startsWith(localFilesPrefix) }
                     }
                 }
+                val crossRefs by remember(pendingTrackForPlaylist.videoId) {
+                    appContainer.musicRepository.observeAllPlaylistTrackCrossRefs()
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val initialContainingIds = remember(crossRefs, pendingTrackForPlaylist.videoId) {
+                    crossRefs
+                        .asSequence()
+                        .filter { it.videoId == pendingTrackForPlaylist.videoId }
+                        .map { it.playlistId }
+                        .toSet()
+                }
                 AddToPlaylistBottomSheet(
                     track = pendingTrackForPlaylist,
                     playlists = pickerPlaylists,
-                    onDismiss = { trackForPlaylistPicker = null },
+                    initialContainingPlaylistIds = initialContainingIds,
+                    extraPreselectedPlaylistIds = autoSelectedNewPlaylistIds,
+                    onDismiss = {
+                        trackForPlaylistPicker = null
+                        autoSelectedNewPlaylistIds = emptySet()
+                    },
                     onCreateNewPlaylist = {
                         trackForPlaylistPicker = null
                         showCreatePlaylistForTrack = pendingTrackForPlaylist
                     },
-                    onSelectPlaylist = { playlist ->
+                    onConfirmSelection = { finalSelectedIds ->
+                        val playlistsById = pickerPlaylists.associateBy { it.playlistId }
+                        val toAdd = (finalSelectedIds - initialContainingIds).mapNotNull { playlistsById[it] }
+                        val toRemoveIds = (initialContainingIds - finalSelectedIds).filter { it in playlistsById }
                         trackForPlaylistPicker = null
+                        autoSelectedNewPlaylistIds = emptySet()
+                        if (toAdd.isEmpty() && toRemoveIds.isEmpty()) return@AddToPlaylistBottomSheet
                         scope.launch {
-                            val result = runCatching {
-                                appContainer.musicRepository.addTrackToLocalPlaylist(
-                                    playlist = playlist,
+                            var addedCount = 0
+                            var removedCount = 0
+                            var lastError: String? = null
+                            for (pl in toAdd) {
+                                runCatching {
+                                    appContainer.musicRepository.addTrackToLocalPlaylist(
+                                        playlist = pl,
+                                        track = pendingTrackForPlaylist
+                                    )
+                                }.onSuccess {
+                                    addedCount++
+                                }.onFailure { err ->
+                                    lastError = err.localizedMessage
+                                }
+                            }
+                            for (plId in toRemoveIds) {
+                                val res = appContainer.musicRepository.removeTrackFromPlaylist(
+                                    playlistId = plId,
                                     track = pendingTrackForPlaylist
                                 )
-                            }
-                            result.fold(
-                                onSuccess = {
-                                    Toast.makeText(
-                                        context,
-                                        "Added \"${pendingTrackForPlaylist.title}\" to ${playlist.title}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onFailure = { err: Throwable ->
-                                    Toast.makeText(
-                                        context,
-                                        err.localizedMessage ?: "Failed to add song to playlist",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                if (res.isSuccess) {
+                                    removedCount++
+                                } else {
+                                    lastError = res.exceptionOrNull()?.localizedMessage
                                 }
-                            )
+                            }
+                            val feedback = when {
+                                addedCount == 1 && removedCount == 0 ->
+                                    "Added \"${pendingTrackForPlaylist.title}\" to ${toAdd.first().title}"
+                                addedCount > 1 && removedCount == 0 ->
+                                    "Added \"${pendingTrackForPlaylist.title}\" to $addedCount playlists"
+                                addedCount > 0 || removedCount > 0 ->
+                                    appStrings.playlistsUpdatedToast
+                                else -> lastError ?: "Failed to update playlists"
+                            }
+                            Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -1348,15 +1385,27 @@ fun YtmNavHost(
                 0.dp
             }
 
+            val isAnyOverlayActive = menuOverlayState.isOverlayVisible || dialogOverlayState.isOverlayVisible
+            // Invalidate the frozen overlay backdrop snapshot once each time a new menu/sheet/dialog opens
+            // so frame 1 grabs a razor-sharp current snapshot and all open/close springs stay locked at 120fps.
+            LaunchedEffect(
+                isAnyOverlayActive,
+                menuOverlayState.activeEntry?.token,
+                dialogOverlayState.activeEntry?.token
+            ) {
+                if (isAnyOverlayActive) {
+                    overlayMenuBackdrop.invalidate()
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = overlayMenuBackdrop,
-                            enabled = userSettings.liquidGlassEnabled && (
-                                menuOverlayState.isOverlayVisible || dialogOverlayState.isOverlayVisible
-                                )
+                            enabled = userSettings.liquidGlassEnabled && isAnyOverlayActive,
+                            freeze = true
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
@@ -1409,7 +1458,7 @@ fun YtmNavHost(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 state = liquidGlassBackdrop,
-                                enabled = userSettings.liquidGlassEnabled
+                                enabled = userSettings.liquidGlassEnabled && expansionProgress < 0.96f
                             ),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -1532,11 +1581,27 @@ fun YtmNavHost(
                 // Apple Music–style airy progressive blur & soft vertical fade behind the floating
                 // Mini-Player and Bottom Navigation Bar (zIndex 43): gently diffuses scrolling rows
                 // while keeping vibrant album covers visible and refracting cleanly through both glass pills.
+                val defaultScrimBg = MaterialTheme.colorScheme.background
                 val animatedBottomScrimColor by animateColorAsState(
-                    targetValue = floatingChromeScrimController.color,
+                    targetValue = floatingChromeScrimController.color ?: defaultScrimBg,
                     animationSpec = tween(durationMillis = if (reducedMotion) 0 else 320),
                     label = "floating_bottom_chrome_scrim_color"
                 )
+                // Keep status bar icons crisp white on dark screens / expanded Now Playing / dark cover pages,
+                // and crisp dark on Light Mode primary screens (Home, Search, Library, Profile).
+                val rootView = androidx.compose.ui.platform.LocalView.current
+                val isDarkThemeNav = LocalIsDarkTheme.current
+                val forceLightStatusBarIcons = isDarkThemeNav ||
+                    isNowPlayingExpanded ||
+                    floatingChromeScrimController.color != null
+                androidx.compose.runtime.SideEffect {
+                    val activityWindow = (rootView.context as? android.app.Activity)?.window
+                    if (activityWindow != null) {
+                        val ctrl = androidx.core.view.WindowCompat.getInsetsController(activityWindow, rootView)
+                        ctrl.isAppearanceLightStatusBars = !forceLightStatusBarIcons
+                        ctrl.isAppearanceLightNavigationBars = !isDarkThemeNav && !isNowPlayingExpanded
+                    }
+                }
                 val bottomChromeScrimHeightDp = floatingBottomInsetDp + 34.dp
                 ProgressiveBlurBottomChromeBackdrop(
                     backdrop = liquidGlassBackdrop,
@@ -2513,42 +2578,65 @@ private fun LiquidGlassFloatingNavBar(
 private fun AddToPlaylistBottomSheet(
     track: Track,
     playlists: List<Playlist>,
+    initialContainingPlaylistIds: Set<String>,
+    extraPreselectedPlaylistIds: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onCreateNewPlaylist: () -> Unit,
-    onSelectPlaylist: (Playlist) -> Unit
+    onConfirmSelection: (Set<String>) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
+    val strings = LocalAppStrings.current
+    var selectedIds by remember(track.videoId) {
+        mutableStateOf(initialContainingPlaylistIds + extraPreselectedPlaylistIds)
+    }
+    var hasUserEdited by remember(track.videoId) { mutableStateOf(false) }
+
+    // Sync initial membership once Room emits initial cross-refs (before the user toggles checkboxes)
+    LaunchedEffect(initialContainingPlaylistIds, extraPreselectedPlaylistIds) {
+        if (!hasUserEdited) {
+            selectedIds = initialContainingPlaylistIds + extraPreselectedPlaylistIds
+        } else if (extraPreselectedPlaylistIds.isNotEmpty()) {
+            selectedIds = selectedIds + extraPreselectedPlaylistIds
+        }
+    }
+
+    val hasChanges = selectedIds != initialContainingPlaylistIds
+
+    com.amil.treblewave.ui.theme.LiquidGlassBottomSheet(
         onDismissRequest = onDismiss,
-        minWidth = 280.dp,
-        maxWidth = 352.dp
+        dimBackdrop = true
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp)
+                .padding(top = 4.dp, bottom = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = MaterialSymbolsRounded.PlaylistAdd,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(22.dp)
+                ArtworkImage(
+                    videoId = track.videoId,
+                    thumbnailUrl = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    cornerRadius = 9.dp,
+                    targetSizePx = 128,
+                    modifier = Modifier.size(40.dp)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Add to playlist",
+                        text = strings.menuAddToPlaylist,
                         style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${track.title} • ${track.artist}",
+                        text = "${track.title} • ${track.cleanArtist}",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -2558,7 +2646,7 @@ private fun AddToPlaylistBottomSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                     onClick = onCreateNewPlaylist,
-                    height = 36.dp,
+                    height = 38.dp,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     contentColor = cs.onSurface
                 ) {
@@ -2569,16 +2657,37 @@ private fun AddToPlaylistBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "New",
+                        text = strings.actionNewPlaylistShort,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (hasChanges) cs.primary else cs.surfaceContainerHighest.copy(alpha = 0.72f),
+                            CircleShape
+                        )
+                        .clickable {
+                            onConfirmSelection(selectedIds)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbolsRounded.Check,
+                        contentDescription = strings.actionDone,
+                        tint = if (hasChanges) cs.onPrimary else cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             HorizontalDivider(
-                color = cs.outlineVariant.copy(alpha = 0.5f),
+                color = cs.outlineVariant.copy(alpha = 0.45f),
                 modifier = Modifier.padding(vertical = 6.dp)
             )
 
@@ -2586,7 +2695,7 @@ private fun AddToPlaylistBottomSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
@@ -2603,7 +2712,7 @@ private fun AddToPlaylistBottomSheet(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Tap '+ New' above to create a playlist or sync your YouTube Music library.",
+                        text = "Tap '+ ${strings.actionNewPlaylistShort}' above to create a playlist or sync your YouTube Music library.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )
@@ -2612,25 +2721,33 @@ private fun AddToPlaylistBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp),
+                        .heightIn(max = 380.dp),
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     items(playlists, key = { it.playlistId }) { playlist ->
+                        val isSelected = playlist.playlistId in selectedIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectPlaylist(playlist) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .clickable {
+                                    hasUserEdited = true
+                                    selectedIds = if (isSelected) {
+                                        selectedIds - playlist.playlistId
+                                    } else {
+                                        selectedIds + playlist.playlistId
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ArtworkImage(
-                                videoId = playlist.playlistId,
+                                videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(playlist.playlistId),
                                 thumbnailUrl = playlist.thumbnailUrl,
                                 contentDescription = playlist.title,
                                 cornerRadius = 10.dp,
                                 targetSizePx = 192,
                                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(46.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(
@@ -2640,6 +2757,7 @@ private fun AddToPlaylistBottomSheet(
                                 Text(
                                     text = playlist.title,
                                     style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = cs.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -2651,6 +2769,33 @@ private fun AddToPlaylistBottomSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.background(cs.primary, CircleShape)
+                                        } else {
+                                            Modifier.border(
+                                                width = 1.6.dp,
+                                                color = cs.onSurfaceVariant.copy(alpha = 0.55f),
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = MaterialSymbolsRounded.Check,
+                                        contentDescription = null,
+                                        tint = cs.onPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }

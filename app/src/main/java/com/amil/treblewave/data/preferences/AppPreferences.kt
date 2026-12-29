@@ -46,7 +46,13 @@ enum class AppLanguage(
     FRENCH("fr", "Français", "French"),
     JAPANESE("ja", "日本語", "Japanese"),
     CHINESE("zh", "中文", "Chinese"),
-    HINDI("hi", "हिन्दी", "Indian (Hindi)");
+    HINDI("hi", "हिन्दी", "Indian (Hindi)"),
+    PORTUGUESE("pt", "Português", "Portuguese"),
+    BENGALI("bn", "বাংলা", "Bengali"),
+    INDONESIAN("id", "Bahasa Indonesia", "Indonesian"),
+    RUSSIAN("ru", "Русский", "Russian"),
+    VIETNAMESE("vi", "Tiếng Việt", "Vietnamese"),
+    KOREAN("ko", "한국어", "Korean");
 
     companion object {
         fun fromCodeOrDefault(raw: String?): AppLanguage {
@@ -67,7 +73,13 @@ enum class AppLanguage(
                 "fr" -> FRENCH
                 "ja" -> JAPANESE
                 "zh" -> CHINESE
-                "hi", "mr", "ta", "te", "bn", "gu", "kn", "ml", "pa", "ur", "in" -> HINDI
+                "pt" -> PORTUGUESE
+                "bn" -> BENGALI
+                "id", "in" -> INDONESIAN
+                "ru" -> RUSSIAN
+                "vi" -> VIETNAMESE
+                "ko" -> KOREAN
+                "hi", "mr", "ta", "te", "gu", "kn", "ml", "pa", "ur" -> HINDI
                 else -> ENGLISH
             }
         }
@@ -347,6 +359,7 @@ data class UserSettings(
     val audioCacheLimitMb: Int = 870,
     val imageCacheLimitMb: Int = 154,
     val appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
+    val amoledBlackEnabled: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.PURE_BLACK,
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.DEFAULT,
     val lyricsProvider: LyricsProvider = LyricsProvider.AUTO,
@@ -976,7 +989,11 @@ class AppPreferences(context: Context) {
             totalCacheLimitMb = totalCache,
             audioCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (totalCache <= 0) -1 else ((totalCache * 15) / 100).coerceAtLeast(64),
-            appearanceMode = AppAppearanceMode.DARK,
+            appearanceMode = AppAppearanceMode.fromNameOrDefault(
+                prefs.getString(KEY_APPEARANCE_MODE, null),
+                AppAppearanceMode.DARK
+            ),
+            amoledBlackEnabled = prefs.getBoolean(KEY_AMOLED_BLACK_ENABLED, true),
             themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 prefs.getString(KEY_NOW_PLAYING_BG_STYLE, null),
@@ -1043,7 +1060,6 @@ class AppPreferences(context: Context) {
         val safeHiddenHome = updated.hiddenHomeSections
             .let { if (it.size >= normalizedHomeOrder.size) emptySet() else it }
         val enforced = updated.copy(
-            appearanceMode = AppAppearanceMode.DARK,
             themeMode = ThemeMode.PURE_BLACK,
             dynamicNowPlayingColors = true,
             highResArtwork = true,
@@ -1081,6 +1097,7 @@ class AppPreferences(context: Context) {
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, enforced.audioCacheLimitMb)
             .putInt(KEY_IMAGE_CACHE_LIMIT_MB, enforced.imageCacheLimitMb)
             .putString(KEY_APPEARANCE_MODE, enforced.appearanceMode.name)
+            .putBoolean(KEY_AMOLED_BLACK_ENABLED, enforced.amoledBlackEnabled)
             .putString(KEY_THEME_MODE, enforced.themeMode.name)
             .putString(KEY_NOW_PLAYING_BG_STYLE, enforced.nowPlayingBackgroundStyle.name)
             .putString(KEY_LYRICS_PROVIDER, enforced.lyricsProvider.name)
@@ -1147,8 +1164,10 @@ class AppPreferences(context: Context) {
     }
     fun setAudioCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
     fun setImageCacheLimitMb(limitMb: Int) = setTotalCacheLimitMb(limitMb)
-    fun setAppearanceMode(@Suppress("UNUSED_PARAMETER") mode: AppAppearanceMode) =
-        updateSettings { it.copy(appearanceMode = AppAppearanceMode.DARK) }
+    fun setAppearanceMode(mode: AppAppearanceMode) =
+        updateSettings { it.copy(appearanceMode = mode) }
+    fun setAmoledBlackEnabled(enabled: Boolean) =
+        updateSettings { it.copy(amoledBlackEnabled = enabled) }
     fun setThemeMode(@Suppress("UNUSED_PARAMETER") mode: ThemeMode) =
         updateSettings { it.copy(themeMode = ThemeMode.PURE_BLACK) }
     fun setNowPlayingBackgroundStyle(style: NowPlayingBackgroundStyle) =
@@ -1495,6 +1514,7 @@ class AppPreferences(context: Context) {
                 put("audioCacheLimitMb", s.audioCacheLimitMb)
                 put("imageCacheLimitMb", s.imageCacheLimitMb)
                 put("appearanceMode", s.appearanceMode.name)
+                put("amoledBlackEnabled", s.amoledBlackEnabled)
                 put("themeMode", s.themeMode.name)
                 put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
                 put("lyricsProvider", s.lyricsProvider.name)
@@ -1663,7 +1683,12 @@ class AppPreferences(context: Context) {
             totalCacheLimitMb = importedTotalCache,
             audioCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 85) / 100).coerceAtLeast(128),
             imageCacheLimitMb = if (importedTotalCache <= 0) -1 else ((importedTotalCache * 15) / 100).coerceAtLeast(64),
-            appearanceMode = AppAppearanceMode.DARK,
+            appearanceMode = AppAppearanceMode.fromNameOrDefault(
+                settingsObj["appearanceMode"]?.jsonPrimitive?.contentOrNull,
+                current.appearanceMode
+            ),
+            amoledBlackEnabled = settingsObj["amoledBlackEnabled"]?.jsonPrimitive?.booleanOrNull
+                ?: current.amoledBlackEnabled,
             themeMode = ThemeMode.PURE_BLACK,
             nowPlayingBackgroundStyle = NowPlayingBackgroundStyle.fromNameOrDefault(
                 settingsObj["nowPlayingBackgroundStyle"]?.jsonPrimitive?.contentOrNull,
@@ -1767,6 +1792,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
         private const val KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
+        private const val KEY_AMOLED_BLACK_ENABLED = "amoled_black_enabled"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_NOW_PLAYING_BG_STYLE = "now_playing_bg_style"
         private const val KEY_LYRICS_PROVIDER = "lyrics_provider"

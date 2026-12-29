@@ -1242,7 +1242,7 @@ private fun SharePreviewAmbientBackdrop(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .captureLiquidGlassBackdrop(backdropState, enabled = liquidGlass)
+            .captureLiquidGlassBackdrop(backdropState, enabled = liquidGlass, snapshotKey = blurredBackdropBitmap)
             .background(Color(0xFF0A0A0A))
     ) {
         if (blurredBackdropBitmap != null && !blurredBackdropBitmap.isRecycled) {

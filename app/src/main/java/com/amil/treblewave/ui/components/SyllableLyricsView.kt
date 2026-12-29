@@ -648,7 +648,9 @@ internal fun SyllableLyricsView(
                         distanceFromActive = distance,
                         suppressBlur = suppressBlur,
                         showBackgroundVocal = isBackgroundVocalActive,
-                        reportedPositionMs = currentPositionMs,
+                        // Only pass live ticking playback position to lines that actually animate syllables;
+                        // inactive lines receive 0L so ExoPlayer's 120ms ticks never recompose the entire list.
+                        reportedPositionMs = if (isActive || isBackgroundVocalActive) currentPositionMs else 0L,
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
                         isSeeking = isSeeking || seekLockedLineIndex != null,
@@ -836,8 +838,9 @@ private fun LyricLineItem(
     )
     val selectionPillShape = remember { RoundedCornerShape(14.dp) }
 
-    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && animatedBlurDp > 0.1.dp) {
-        Modifier.blur(radius = animatedBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    val quantizedBlurDp = ((animatedBlurDp.value * 2f).roundToInt() * 0.5f).dp
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedBlurDp > 0.1.dp) {
+        Modifier.blur(radius = quantizedBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
         Modifier
     }

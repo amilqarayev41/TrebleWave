@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,19 +71,23 @@ import com.amil.treblewave.ui.motion.pressScale
  * Global handler for long-press / 3-dot context menus across Home, Search, Library, and Detail screens.
  */
 data class ItemContextMenuHandler(
-    val onOpenTrackMenu: (Track, androidx.compose.ui.geometry.Rect?) -> Unit,
-    val onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?) -> Unit,
+    val onOpenTrackMenu: (Track, androidx.compose.ui.geometry.Rect?, Boolean) -> Unit,
+    val onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?, Boolean) -> Unit,
     val onOpenArtistMenu: (ArtistItem, androidx.compose.ui.geometry.Rect?) -> Unit,
-    val onOpenLibraryCollectionMenu: ((Playlist, List<Track>?, Boolean, androidx.compose.ui.geometry.Rect?) -> Unit)? = null
+    val onOpenLibraryCollectionMenu: ((Playlist, List<Track>?, Boolean, androidx.compose.ui.geometry.Rect?, Boolean) -> Unit)? = null
 ) {
-    fun openTrack(track: Track, anchorBounds: androidx.compose.ui.geometry.Rect? = null) =
-        onOpenTrackMenu(track, anchorBounds)
+    fun openTrack(
+        track: Track,
+        anchorBounds: androidx.compose.ui.geometry.Rect? = null,
+        fromLongPress: Boolean = true
+    ) = onOpenTrackMenu(track, anchorBounds, fromLongPress)
 
     fun openCollection(
         collection: Playlist,
         knownTracks: List<Track>? = null,
-        anchorBounds: androidx.compose.ui.geometry.Rect? = null
-    ) = onOpenCollectionMenu(collection, knownTracks, anchorBounds)
+        anchorBounds: androidx.compose.ui.geometry.Rect? = null,
+        fromLongPress: Boolean = true
+    ) = onOpenCollectionMenu(collection, knownTracks, anchorBounds, fromLongPress)
 
     fun openArtist(artist: ArtistItem, anchorBounds: androidx.compose.ui.geometry.Rect? = null) =
         onOpenArtistMenu(artist, anchorBounds)
@@ -91,13 +96,14 @@ data class ItemContextMenuHandler(
         collection: Playlist,
         knownTracks: List<Track>? = null,
         inDownloads: Boolean = false,
-        anchorBounds: androidx.compose.ui.geometry.Rect? = null
+        anchorBounds: androidx.compose.ui.geometry.Rect? = null,
+        fromLongPress: Boolean = true
     ) {
         val lib = onOpenLibraryCollectionMenu
         if (lib != null) {
-            lib(collection, knownTracks, inDownloads, anchorBounds)
+            lib(collection, knownTracks, inDownloads, anchorBounds, fromLongPress)
         } else {
-            onOpenCollectionMenu(collection, knownTracks, anchorBounds)
+            onOpenCollectionMenu(collection, knownTracks, anchorBounds, fromLongPress)
         }
     }
 }
@@ -140,6 +146,7 @@ fun CollectionOptionsBottomSheet(
     hasDownloadedTracks: Boolean,
     isPinned: Boolean = false,
     anchorBoundsInWindow: androidx.compose.ui.geometry.Rect? = null,
+    isPeekMenu: Boolean = false,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onPlay: (() -> Unit)? = null,
@@ -159,6 +166,153 @@ fun CollectionOptionsBottomSheet(
         !collection.playlistId.startsWith("VL") &&
         !collection.playlistId.startsWith("PL") &&
         !collection.playlistId.startsWith("LOCAL_PL_")
+
+    val subtitleLine = buildList {
+        add(if (isAlbum) strings.labelAlbum else strings.labelPlaylist)
+        collection.cleanArtistSubtitle
+            ?.takeIf {
+                it.isNotBlank() &&
+                    !it.equals(strings.labelAlbum, ignoreCase = true) &&
+                    !it.equals(strings.labelPlaylist, ignoreCase = true)
+            }
+            ?.let { add(it) }
+        val count = collection.trackCount
+        if (count != null && count > 0) {
+            add("$count ${if (isAlbum) strings.labelSongsUnit else strings.labelTracksUnit}")
+        }
+    }.distinct().joinToString(" • ")
+
+    val actionItems: @Composable ColumnScope.() -> Unit = {
+        if (onPlay != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.PlayArrow,
+                label = strings.actionPlay,
+                tint = dropdownItemColor,
+                onClick = onPlay
+            )
+        }
+        if (onShuffle != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Shuffle,
+                label = strings.actionShuffle,
+                tint = dropdownItemColor,
+                onClick = onShuffle
+            )
+        }
+        if (onDownloadAll != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Download,
+                label = if (isAlbum) strings.menuDownloadAlbum else strings.menuDownloadPlaylist,
+                tint = dropdownItemColor,
+                onClick = onDownloadAll
+            )
+        }
+        ContextMenuActionRow(
+            icon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
+            label = if (isAlbum) strings.menuOpenAlbum else strings.menuOpenPlaylist,
+            tint = dropdownItemColor,
+            onClick = onOpen
+        )
+        if (onShare != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Share,
+                label = strings.menuShare,
+                tint = dropdownItemColor,
+                onClick = onShare
+            )
+        }
+        if (onTogglePin != null) {
+            ContextMenuActionRow(
+                icon = if (isPinned) MaterialSymbolsRounded.KeepOff else MaterialSymbolsRounded.Keep,
+                label = if (isPinned) "Unpin playlist" else "Pin playlist",
+                tint = dropdownItemColor,
+                onClick = onTogglePin
+            )
+        }
+        if (hasDownloadedTracks && onDeleteDownloadedCollection != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.FileDownloadOff,
+                label = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
+                tint = dropdownItemColor,
+                onClick = onDeleteDownloadedCollection
+            )
+        }
+        if (onToggleSave != null) {
+            ContextMenuActionRow(
+                icon = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
+                label = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
+                tint = dropdownItemColor,
+                onClick = onToggleSave
+            )
+        }
+        if (onRename != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Edit,
+                label = strings.actionEditPlaylist,
+                tint = dropdownItemColor,
+                onClick = onRename
+            )
+        }
+        if (onDeletePlaylist != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.Delete,
+                label = strings.actionDelete,
+                tint = dropdownItemColor,
+                onClick = onDeletePlaylist
+            )
+        }
+    }
+
+    if (isPeekMenu) {
+        com.amil.treblewave.ui.theme.LiquidGlassPeekContextMenu(
+            onDismissRequest = onDismiss,
+            anchorBoundsInWindow = anchorBoundsInWindow,
+            minWidth = 252.dp,
+            maxWidth = 304.dp,
+            peekHeader = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpen)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtworkImage(
+                        videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(collection.playlistId),
+                        thumbnailUrl = collection.thumbnailUrl,
+                        contentDescription = collection.title,
+                        cornerRadius = 12.dp,
+                        targetSizePx = 256,
+                        placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
+                        modifier = Modifier.size(58.dp)
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = collection.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = dropdownItemColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitleLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            content = actionItems
+        )
+        return
+    }
 
     com.amil.treblewave.ui.theme.LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
@@ -213,84 +367,7 @@ fun CollectionOptionsBottomSheet(
                 modifier = Modifier.padding(vertical = 4.dp)
             )
 
-            ContextMenuActionRow(
-                icon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
-                label = if (isAlbum) strings.menuOpenAlbum else strings.menuOpenPlaylist,
-                tint = dropdownItemColor,
-                onClick = onOpen
-            )
-            if (onPlay != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.PlayArrow,
-                    label = strings.actionPlay,
-                    tint = dropdownItemColor,
-                    onClick = onPlay
-                )
-            }
-            if (onShuffle != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Shuffle,
-                    label = strings.actionShuffle,
-                    tint = dropdownItemColor,
-                    onClick = onShuffle
-                )
-            }
-            if (onTogglePin != null) {
-                ContextMenuActionRow(
-                    icon = if (isPinned) MaterialSymbolsRounded.KeepOff else MaterialSymbolsRounded.Keep,
-                    label = if (isPinned) "Unpin playlist" else "Pin playlist",
-                    tint = dropdownItemColor,
-                    onClick = onTogglePin
-                )
-            }
-            if (onDownloadAll != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Download,
-                    label = if (isAlbum) strings.menuDownloadAlbum else strings.menuDownloadPlaylist,
-                    tint = dropdownItemColor,
-                    onClick = onDownloadAll
-                )
-            }
-            if (hasDownloadedTracks && onDeleteDownloadedCollection != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.FileDownloadOff,
-                    label = if (isAlbum) strings.menuDeleteDownloadedAlbum else strings.menuDeleteDownloadedPlaylist,
-                    tint = dropdownItemColor,
-                    onClick = onDeleteDownloadedCollection
-                )
-            }
-            if (onToggleSave != null) {
-                ContextMenuActionRow(
-                    icon = if (isSaved) MaterialSymbolsRounded.BookmarkFilled else MaterialSymbolsRounded.Bookmark,
-                    label = if (isSaved) strings.menuRemoveFromLibrary else strings.menuSaveToLibrary,
-                    tint = dropdownItemColor,
-                    onClick = onToggleSave
-                )
-            }
-            if (onRename != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Edit,
-                    label = strings.actionEditPlaylist,
-                    tint = dropdownItemColor,
-                    onClick = onRename
-                )
-            }
-            if (onShare != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Share,
-                    label = strings.menuShare,
-                    tint = dropdownItemColor,
-                    onClick = onShare
-                )
-            }
-            if (onDeletePlaylist != null) {
-                ContextMenuActionRow(
-                    icon = MaterialSymbolsRounded.Delete,
-                    label = strings.actionDelete,
-                    tint = dropdownItemColor,
-                    onClick = onDeletePlaylist
-                )
-            }
+            actionItems()
         }
     }
 }

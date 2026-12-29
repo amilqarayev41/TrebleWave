@@ -115,6 +115,8 @@ fun TrackListItem(
     val actionHandler = LocalTrackActionHandler.current
     val haptic = LocalHapticFeedback.current
     var showMenuDropdown by remember { mutableStateOf(false) }
+    var showPeekMenu by remember { mutableStateOf(false) }
+    var rowBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
 
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
@@ -124,11 +126,12 @@ fun TrackListItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBoundsInWindow = it.boundsInWindow() }
             .combinedClickable(
                 onClick = { onTrackClick(track) },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showMenuDropdown = true
+                    showPeekMenu = true
                 }
             )
     ) {
@@ -443,6 +446,87 @@ fun TrackListItem(
             )
         }
     }
+
+    if (showPeekMenu) {
+        TrackOptionsBottomSheet(
+            track = track,
+            effectiveDownloadState = effectiveDownloadState,
+            downloadProgress = downloadProgress,
+            anchorBoundsInWindow = rowBoundsInWindow,
+            isPeekMenu = true,
+            onDismiss = { showPeekMenu = false },
+            onPlayClick = {
+                showPeekMenu = false
+                onTrackClick(track)
+            },
+            onPlayNext = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onPlayNext(track)
+                }
+            },
+            onAddToQueue = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onAddToQueue(track)
+                }
+            },
+            onAddToPlaylist = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onAddToPlaylist(track)
+                }
+            },
+            onRemoveFromPlaylist = onRemoveFromPlaylist?.let { callback ->
+                {
+                    showPeekMenu = false
+                    callback(track)
+                }
+            },
+            onToggleLike = onToggleLike?.let { callback ->
+                {
+                    showPeekMenu = false
+                    callback(track)
+                }
+            },
+            onToggleDownload = onToggleDownload?.let { callback ->
+                {
+                    showPeekMenu = false
+                    callback(track)
+                }
+            },
+            onGoToArtist = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onGoToArtist(track)
+                }
+            },
+            onGoToAlbum = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onGoToAlbum(track)
+                }
+            },
+            onStartRadio = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onStartRadio(track)
+                }
+            },
+            onShareTrack = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onShareTrack(track)
+                }
+            },
+            onShowSongInfo = actionHandler?.let { handler ->
+                {
+                    showPeekMenu = false
+                    handler.onShowSongInfo(track)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -451,6 +535,7 @@ fun TrackOptionsBottomSheet(
     effectiveDownloadState: DownloadState,
     downloadProgress: TrackDownloadProgress?,
     anchorBoundsInWindow: Rect? = null,
+    isPeekMenu: Boolean = false,
     onDismiss: () -> Unit,
     onPlayClick: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
@@ -471,6 +556,98 @@ fun TrackOptionsBottomSheet(
     onShareTrack: (() -> Unit)? = null,
     onShowSongInfo: (() -> Unit)? = null
 ) {
+    if (isPeekMenu) {
+        val cs = MaterialTheme.colorScheme
+        val isDark = LocalIsDarkTheme.current
+        val primaryTextColor = if (isDark) Color.White else Color.Black
+        val subtitleLine = buildList {
+            add(track.cleanArtist)
+            track.album?.takeIf { it.isNotBlank() && !it.equals(track.title, ignoreCase = true) }?.let { add(it) }
+        }.joinToString(" • ")
+
+        com.amil.treblewave.ui.theme.LiquidGlassPeekContextMenu(
+            onDismissRequest = onDismiss,
+            anchorBoundsInWindow = anchorBoundsInWindow,
+            minWidth = 252.dp,
+            maxWidth = 304.dp,
+            peekHeader = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onPlayClick != null) {
+                                Modifier.clickable(onClick = onPlayClick)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtworkImage(
+                        videoId = track.videoId,
+                        thumbnailUrl = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        cornerRadius = 12.dp,
+                        targetSizePx = 256,
+                        modifier = Modifier.size(58.dp)
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (track.isExplicit) {
+                                ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                            }
+                            Text(
+                                text = subtitleLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        ) {
+            TrackOptionsDropdownItems(
+                track = track,
+                effectiveDownloadState = effectiveDownloadState,
+                downloadProgress = downloadProgress,
+                onPlayClick = onPlayClick,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylist = onAddToPlaylist,
+                onRemoveFromPlaylist = onRemoveFromPlaylist,
+                onToggleLike = onToggleLike,
+                onToggleDownload = onToggleDownload,
+                onGoToArtist = onGoToArtist,
+                onGoToAlbum = onGoToAlbum,
+                onStartRadio = onStartRadio,
+                autoplayEnabled = autoplayEnabled,
+                onToggleAutoplay = onToggleAutoplay,
+                onSleepTimerClick = onSleepTimerClick,
+                sleepTimerBadge = sleepTimerBadge,
+                abLoopLabel = abLoopLabel,
+                onAbLoopClick = onAbLoopClick,
+                onShareTrack = onShareTrack,
+                onShowSongInfo = onShowSongInfo
+            )
+        }
+        return
+    }
+
     LiquidGlassDropdownMenuCard(
         onDismissRequest = onDismiss,
         anchorBoundsInWindow = anchorBoundsInWindow,

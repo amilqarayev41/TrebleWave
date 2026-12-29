@@ -470,6 +470,18 @@ open class AppStrings {
     open val labelPlaylistNamePlaceholder: String = "Playlist name"
     open val labelDescription: String = "Description"
     open val labelAddDescriptionPlaceholder: String = "Add a description"
+
+    // Theme (System / Dark / Light + AMOLED), Settings Search & Multi-Playlist Sheet
+    open val sectionTheme: String = "Theme"
+    open val appearanceSystemSub: String = "Follow device light or dark mode"
+    open val appearanceDarkSub: String = "Apple Music dark surfaces"
+    open val appearanceLightSub: String = "Apple Music crisp light surfaces"
+    open val amoledBlackTitle: String = "AMOLED Pure Black"
+    open val amoledBlackSubtitle: String = "Use true #000000 black background in Dark mode"
+    open val settingsSearchPlaceholder: String = "Search settings..."
+    open val settingsSearchNoResults: String = "No matching settings found"
+    open val actionNewPlaylistShort: String = "New"
+    open val playlistsUpdatedToast: String = "Playlists updated"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { stringsForLanguage(AppLanguage.ENGLISH) }
@@ -484,6 +496,12 @@ fun stringsForLanguage(selected: AppLanguage): AppStrings {
         AppLanguage.JAPANESE -> JapaneseStrings
         AppLanguage.CHINESE -> ChineseStrings
         AppLanguage.HINDI -> HindiStrings
+        AppLanguage.PORTUGUESE -> PortugueseStrings
+        AppLanguage.BENGALI -> BengaliStrings
+        AppLanguage.INDONESIAN -> IndonesianStrings
+        AppLanguage.RUSSIAN -> RussianStrings
+        AppLanguage.VIETNAMESE -> VietnameseStrings
+        AppLanguage.KOREAN -> KoreanStrings
         else -> EnglishStrings
     }
 }
@@ -920,6 +938,16 @@ private object TurkishStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "Çalma listesi adı"
     override val labelDescription: String = "Açıklama"
     override val labelAddDescriptionPlaceholder: String = "Açıklama ekle"
+    override val sectionTheme: String = "Tema"
+    override val appearanceSystemSub: String = "Cihazın açık veya koyu modunu takip et"
+    override val appearanceDarkSub: String = "Apple Music koyu yüzeyleri"
+    override val appearanceLightSub: String = "Apple Music net açık yüzeyleri"
+    override val amoledBlackTitle: String = "AMOLED Saf Siyah"
+    override val amoledBlackSubtitle: String = "Koyu modda gerçek #000000 siyah arka plan kullan"
+    override val settingsSearchPlaceholder: String = "Ayarlarda ara..."
+    override val settingsSearchNoResults: String = "Eşleşen ayar bulunamadı"
+    override val actionNewPlaylistShort: String = "Yeni"
+    override val playlistsUpdatedToast: String = "Çalma listeleri güncellendi"
 }
 
 private object AzerbaijaniStrings : AppStrings() {
@@ -1352,6 +1380,16 @@ private object AzerbaijaniStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "Pleylist adı"
     override val labelDescription: String = "Təsvir"
     override val labelAddDescriptionPlaceholder: String = "Təsvir əlavə et"
+    override val sectionTheme: String = "Mövzu"
+    override val appearanceSystemSub: String = "Cihazın açıq və ya tünd rejimini izlə"
+    override val appearanceDarkSub: String = "Apple Music tünd səthləri"
+    override val appearanceLightSub: String = "Apple Music aydın açıq səthləri"
+    override val amoledBlackTitle: String = "AMOLED Saf Qara"
+    override val amoledBlackSubtitle: String = "Tünd rejimdə əsl #000000 qara fon istifadə et"
+    override val settingsSearchPlaceholder: String = "Ayarlarda axtar..."
+    override val settingsSearchNoResults: String = "Uyğun ayar tapılmadı"
+    override val actionNewPlaylistShort: String = "Yeni"
+    override val playlistsUpdatedToast: String = "Pleylistlər yeniləndi"
 }
 
 private object GermanStrings : AppStrings() {
@@ -1784,6 +1822,16 @@ private object GermanStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "Playlist-Name"
     override val labelDescription: String = "Beschreibung"
     override val labelAddDescriptionPlaceholder: String = "Beschreibung hinzufügen"
+    override val sectionTheme: String = "Design"
+    override val appearanceSystemSub: String = "Hellem oder dunklem Gerätemodus folgen"
+    override val appearanceDarkSub: String = "Dunkle Apple Music-Oberflächen"
+    override val appearanceLightSub: String = "Helle, klare Apple Music-Oberflächen"
+    override val amoledBlackTitle: String = "AMOLED Reinschwarz"
+    override val amoledBlackSubtitle: String = "Echten #000000-Hintergrund im Dunkelmodus nutzen"
+    override val settingsSearchPlaceholder: String = "Einstellungen durchsuchen..."
+    override val settingsSearchNoResults: String = "Keine passenden Einstellungen gefunden"
+    override val actionNewPlaylistShort: String = "Neu"
+    override val playlistsUpdatedToast: String = "Playlists aktualisiert"
 }
 
 private object SpanishStrings : AppStrings() {
@@ -2216,6 +2264,16 @@ private object SpanishStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "Nombre de la playlist"
     override val labelDescription: String = "Descripción"
     override val labelAddDescriptionPlaceholder: String = "Añadir una descripción"
+    override val sectionTheme: String = "Tema"
+    override val appearanceSystemSub: String = "Seguir el modo claro u oscuro del dispositivo"
+    override val appearanceDarkSub: String = "Superficies oscuras de Apple Music"
+    override val appearanceLightSub: String = "Superficies claras de Apple Music"
+    override val amoledBlackTitle: String = "Negro puro AMOLED"
+    override val amoledBlackSubtitle: String = "Usar fondo negro puro #000000 en modo oscuro"
+    override val settingsSearchPlaceholder: String = "Buscar ajustes..."
+    override val settingsSearchNoResults: String = "No se encontraron ajustes"
+    override val actionNewPlaylistShort: String = "Nueva"
+    override val playlistsUpdatedToast: String = "Listas actualizadas"
 }
 
 private object FrenchStrings : AppStrings() {
@@ -2648,6 +2706,16 @@ private object FrenchStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "Nom de la playlist"
     override val labelDescription: String = "Description"
     override val labelAddDescriptionPlaceholder: String = "Ajouter une description"
+    override val sectionTheme: String = "Thème"
+    override val appearanceSystemSub: String = "Suivre le mode clair ou sombre de l'appareil"
+    override val appearanceDarkSub: String = "Surfaces sombres Apple Music"
+    override val appearanceLightSub: String = "Surfaces claires Apple Music"
+    override val amoledBlackTitle: String = "Noir pur AMOLED"
+    override val amoledBlackSubtitle: String = "Utiliser un fond noir pur #000000 en mode sombre"
+    override val settingsSearchPlaceholder: String = "Rechercher dans les paramètres..."
+    override val settingsSearchNoResults: String = "Aucun paramètre correspondant"
+    override val actionNewPlaylistShort: String = "Nouvelle"
+    override val playlistsUpdatedToast: String = "Playlists mises à jour"
 }
 
 private object JapaneseStrings : AppStrings() {
@@ -3080,6 +3148,16 @@ private object JapaneseStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "プレイリスト名"
     override val labelDescription: String = "説明"
     override val labelAddDescriptionPlaceholder: String = "説明を追加"
+    override val sectionTheme: String = "テーマ"
+    override val appearanceSystemSub: String = "デバイスのライト／ダークモードに合わせる"
+    override val appearanceDarkSub: String = "Apple Music ダークサーフェス"
+    override val appearanceLightSub: String = "Apple Music クリアライトサーフェス"
+    override val amoledBlackTitle: String = "AMOLED ピュアブラック"
+    override val amoledBlackSubtitle: String = "ダークモードで完全な #000000 の黒背景を使用"
+    override val settingsSearchPlaceholder: String = "設定を検索..."
+    override val settingsSearchNoResults: String = "一致する設定が見つかりません"
+    override val actionNewPlaylistShort: String = "新規"
+    override val playlistsUpdatedToast: String = "プレイリストを更新しました"
 }
 
 private object ChineseStrings : AppStrings() {
@@ -3512,6 +3590,16 @@ private object ChineseStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "歌单名称"
     override val labelDescription: String = "简介"
     override val labelAddDescriptionPlaceholder: String = "添加简介"
+    override val sectionTheme: String = "主题"
+    override val appearanceSystemSub: String = "跟随设备的浅色或深色模式"
+    override val appearanceDarkSub: String = "Apple Music 深色界面"
+    override val appearanceLightSub: String = "Apple Music 清爽浅色界面"
+    override val amoledBlackTitle: String = "AMOLED 纯黑"
+    override val amoledBlackSubtitle: String = "在深色模式下使用纯正 #000000 黑色背景"
+    override val settingsSearchPlaceholder: String = "搜索设置..."
+    override val settingsSearchNoResults: String = "未找到匹配的设置"
+    override val actionNewPlaylistShort: String = "新建"
+    override val playlistsUpdatedToast: String = "播放列表已更新"
 }
 
 private object HindiStrings : AppStrings() {
@@ -3944,4 +4032,14 @@ private object HindiStrings : AppStrings() {
     override val labelPlaylistNamePlaceholder: String = "प्लेलिस्ट का नाम"
     override val labelDescription: String = "विवरण"
     override val labelAddDescriptionPlaceholder: String = "विवरण जोड़ें"
+    override val sectionTheme: String = "थीम"
+    override val appearanceSystemSub: String = "डिवाइस के लाइट या डार्क मोड का पालन करें"
+    override val appearanceDarkSub: String = "Apple Music डार्क सतहें"
+    override val appearanceLightSub: String = "Apple Music साफ़ लाइट सतहें"
+    override val amoledBlackTitle: String = "AMOLED प्योर ब्लैक"
+    override val amoledBlackSubtitle: String = "डार्क मोड में असली #000000 काला बैकग्राउंड उपयोग करें"
+    override val settingsSearchPlaceholder: String = "सेटिंग्स खोजें..."
+    override val settingsSearchNoResults: String = "कोई मिलती-जुलती सेटिंग नहीं मिली"
+    override val actionNewPlaylistShort: String = "नई"
+    override val playlistsUpdatedToast: String = "प्लेलिस्ट अपडेट हो गईं"
 }

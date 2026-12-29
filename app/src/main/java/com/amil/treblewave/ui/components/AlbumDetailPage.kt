@@ -159,7 +159,7 @@ val LocalLoopingArtistVideoEnabled = androidx.compose.runtime.staticCompositionL
 val LocalArtistMediaFetcher = androidx.compose.runtime.staticCompositionLocalOf<com.amil.treblewave.data.remote.ArtistMediaFetcher?> { null }
 
 class FloatingChromeScrimController {
-    var color by mutableStateOf(Color.Black)
+    var color: Color? by mutableStateOf(null)
 }
 
 val LocalFloatingChromeScrimController =
@@ -696,7 +696,7 @@ fun AlbumDetailPage(
     }
     DisposableEffect(bottomScrimController) {
         onDispose {
-            bottomScrimController?.color = Color.Black
+            bottomScrimController?.color = null
         }
     }
     val readablePageColorScheme = remember(cs, pageTopColor) {
@@ -852,7 +852,7 @@ fun AlbumDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true)
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(

@@ -2267,16 +2267,16 @@ private fun LibraryContentView(
                     onPlayTrack = onPlayTrack,
                     onToggleLike = onToggleLike,
                     onToggleDownload = onToggleDownload,
-                    onOpenCollectionMenu = { pl, tracks, anchor ->
+                    onOpenCollectionMenu = { pl, tracks, anchor, fromLongPress ->
                         val isPinEligiblePlaylist = !pl.isAlbum &&
                             !pl.playlistId.startsWith("DL_ARTIST_") &&
                             !pl.playlistId.startsWith("DL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
                             !pl.playlistId.startsWith("LOCAL_ARTIST_")
                         if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
+                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor, fromLongPress)
                         } else {
-                            contextMenu?.openCollection(pl, tracks, anchor)
+                            contextMenu?.openCollection(pl, tracks, anchor, fromLongPress)
                         }
                     },
                     onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
@@ -2674,7 +2674,7 @@ private fun LibraryListRow(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onToggleDownload: (Track) -> Unit,
-    onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?) -> Unit,
+    onOpenCollectionMenu: (Playlist, List<Track>?, androidx.compose.ui.geometry.Rect?, Boolean) -> Unit,
     onOpenArtistMenu: (ArtistItem, androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -2696,8 +2696,11 @@ private fun LibraryListRow(
 
         is LibraryEntry.PlaylistEntry -> {
             val pl = entry.playlist
-            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
-                onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
+            val openLongMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor, true)
+            }
+            val openMoreMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(pl, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor, false)
             }
             val subText = buildList {
                 add(strings.labelPlaylist)
@@ -2723,15 +2726,18 @@ private fun LibraryListRow(
                 downloadPercent = entry.downloadPercent,
                 hasOfflineTracks = entry.offlineCount > 0,
                 onClick = { onOpenPlaylist(pl) },
-                onLongClick = openMenu,
-                onMoreClick = openMenu
+                onLongClick = openLongMenu,
+                onMoreClick = openMoreMenu
             )
         }
 
         is LibraryEntry.AlbumEntry -> {
             val alb = entry.album
-            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
-                onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor)
+            val openLongMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor, true)
+            }
+            val openMoreMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(alb, entry.downloadedTracksInCollection.takeIf { it.isNotEmpty() }, anchor, false)
             }
             val subText = buildList {
                 add(strings.labelAlbum)
@@ -2756,15 +2762,18 @@ private fun LibraryListRow(
                 downloadPercent = entry.downloadPercent,
                 hasOfflineTracks = entry.offlineCount > 0,
                 onClick = { onOpenPlaylist(alb) },
-                onLongClick = openMenu,
-                onMoreClick = openMenu
+                onLongClick = openLongMenu,
+                onMoreClick = openMoreMenu
             )
         }
 
         is LibraryEntry.DownloadedCollectionEntry -> {
             val col = entry.collection
-            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
-                onOpenCollectionMenu(col, entry.offlineTracks, anchor)
+            val openLongMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(col, entry.offlineTracks, anchor, true)
+            }
+            val openMoreMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(col, entry.offlineTracks, anchor, false)
             }
             val subText = "${if (entry.isAlbum) strings.labelAlbum else strings.labelPlaylist} • ${entry.offlineTracks.size} ${strings.labelSongsUnit}"
 
@@ -2780,8 +2789,8 @@ private fun LibraryListRow(
                 downloadPercent = 100,
                 hasOfflineTracks = true,
                 onClick = { onOpenVirtualDownloadCollection(col, entry.offlineTracks) },
-                onLongClick = openMenu,
-                onMoreClick = openMenu
+                onLongClick = openLongMenu,
+                onMoreClick = openMoreMenu
             )
         }
 
@@ -2820,8 +2829,11 @@ private fun LibraryListRow(
                     isAlbum = false
                 )
             }
-            val openMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
-                onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, anchor)
+            val openLongMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, anchor, true)
+            }
+            val openMoreMenu: (androidx.compose.ui.geometry.Rect?) -> Unit = { anchor ->
+                onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, anchor, false)
             }
             CollectionListRow(
                 artworkVideoId = entry.offlineTracks.firstOrNull()?.videoId,
@@ -2834,8 +2846,8 @@ private fun LibraryListRow(
                 downloadPercent = 100,
                 hasOfflineTracks = true,
                 onClick = { onOpenVirtualDownloadCollection(virtualPlaylist, entry.offlineTracks) },
-                onLongClick = openMenu,
-                onMoreClick = openMenu
+                onLongClick = openLongMenu,
+                onMoreClick = openMoreMenu
             )
         }
     }
@@ -2859,13 +2871,15 @@ private fun CollectionListRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
+    var rowBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var moreAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = { onLongClick(moreAnchorBounds) },
+                onLongClick = { onLongClick(rowBounds) },
                 onClick = onClick
             )
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),

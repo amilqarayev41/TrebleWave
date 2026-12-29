@@ -989,9 +989,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 spotColor = if (isDarkTheme) Color.Black else Color.Black.copy(alpha = 0.14f)
             )
             .clip(containerShape)
+            // Keep unifiedGestureModifier BEFORE any progress-dependent visual modifiers so crossing
+            // collapsedGlassStrength / clickable thresholds NEVER tears down the active gesture coroutine
+            // mid-drag — the mini-player stays locked 1:1 to your thumb until release.
+            .then(unifiedGestureModifier)
             .liquidGlassTouchObserver(
                 touchState = miniTouchState,
-                enabled = liquidGlass && collapsedGlassStrength > 0.2f
+                enabled = liquidGlass
             )
             .then(
                 if (useHardwareLiquidGlass && collapsedGlassStrength > 0.01f) {
@@ -1062,16 +1066,20 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 indication = null,
                 onClick = {}
             )
-            .then(unifiedGestureModifier)
     ) {
-        // --- Layer 1: Expanded Opaque Now Playing Backdrop (captured into live GPU backdrop for player glass controls) ---
+        // --- Layer 1: Expanded Opaque Now Playing Backdrop (cached GPU snapshot per track/cover for locked 120fps) ---
         if (effectiveProgress > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .captureLiquidGlassBackdrop(
                         state = nowPlayingBackdrop,
-                        enabled = useHardwareLiquidGlass && effectiveProgress > 0.55f
+                        enabled = useHardwareLiquidGlass && effectiveProgress > 0.55f,
+                        snapshotKey = Triple(
+                            track.videoId,
+                            blurredBgBitmap,
+                            Pair(config.backgroundStyle, selectedTab != NowPlayingTab.PLAYER)
+                        )
                     )
             ) {
                 ExpandedBackdropLayer(

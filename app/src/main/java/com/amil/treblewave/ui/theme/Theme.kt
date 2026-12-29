@@ -1,5 +1,6 @@
 package com.amil.treblewave.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -828,15 +829,135 @@ val TrebleWaveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+private val AppleMusicDarkAmoledColorScheme = darkColorScheme(
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF2C2C2E),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    secondary = Color(0xFFD1D1D6),
+    onSecondary = Color(0xFF111111),
+    secondaryContainer = Color(0xFF262628),
+    onSecondaryContainer = Color(0xFFFFFFFF),
+    tertiary = Color(0xFFAEAEB2),
+    onTertiary = Color(0xFF121214),
+    tertiaryContainer = Color(0xFF222224),
+    onTertiaryContainer = Color(0xFFE5E5EA),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF000000),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF1C1C1E),
+    onSurfaceVariant = Color(0xFF8E8E93),
+    surfaceDim = Color(0xFF000000),
+    surfaceBright = Color(0xFF2C2C2E),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0E0E10),
+    surfaceContainer = Color(0xFF161618),
+    surfaceContainerHigh = Color(0xFF1C1C1E),
+    surfaceContainerHighest = Color(0xFF2C2C2E),
+    outline = Color(0xFF636366),
+    outlineVariant = Color(0xFF2C2C2E),
+    inverseSurface = Color(0xFFF2F2F7),
+    inverseOnSurface = Color(0xFF121214),
+    inversePrimary = Color(0xFF2C2C2E),
+    error = Color(0xFFFF453A),
+    onError = Color(0xFF000000),
+    errorContainer = Color(0xFF5C1513),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val AppleMusicDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF3A3A3C),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    secondary = Color(0xFFD1D1D6),
+    onSecondary = Color(0xFF121214),
+    secondaryContainer = Color(0xFF2C2C2E),
+    onSecondaryContainer = Color(0xFFFFFFFF),
+    tertiary = Color(0xFFAEAEB2),
+    onTertiary = Color(0xFF1C1C1E),
+    tertiaryContainer = Color(0xFF2C2C2E),
+    onTertiaryContainer = Color(0xFFE5E5EA),
+    background = Color(0xFF121214),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF121214),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF2C2C2E),
+    onSurfaceVariant = Color(0xFF8E8E93),
+    surfaceDim = Color(0xFF0E0E10),
+    surfaceBright = Color(0xFF3A3A3C),
+    surfaceContainerLowest = Color(0xFF0E0E10),
+    surfaceContainerLow = Color(0xFF18181A),
+    surfaceContainer = Color(0xFF1C1C1E),
+    surfaceContainerHigh = Color(0xFF242426),
+    surfaceContainerHighest = Color(0xFF2C2C2E),
+    outline = Color(0xFF636366),
+    outlineVariant = Color(0xFF38383A),
+    inverseSurface = Color(0xFFF2F2F7),
+    inverseOnSurface = Color(0xFF1C1C1E),
+    inversePrimary = Color(0xFF3A3A3C),
+    error = Color(0xFFFF453A),
+    onError = Color(0xFF000000),
+    errorContainer = Color(0xFF5C1513),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val AppleMusicLightColorScheme = lightColorScheme(
+    primary = Color(0xFF000000),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE5E5EA),
+    onPrimaryContainer = Color(0xFF000000),
+    secondary = Color(0xFF3A3A3C),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE5E5EA),
+    onSecondaryContainer = Color(0xFF000000),
+    tertiary = Color(0xFF6E6E73),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFE5E5EA),
+    onTertiaryContainer = Color(0xFF1C1C1E),
+    background = Color(0xFFFFFFFF),
+    onBackground = Color(0xFF000000),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF000000),
+    surfaceVariant = Color(0xFFF2F2F7),
+    onSurfaceVariant = Color(0xFF6E6E73),
+    surfaceDim = Color(0xFFE5E5EA),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF2F2F7),
+    surfaceContainer = Color(0xFFF2F2F7),
+    surfaceContainerHigh = Color(0xFFE5E5EA),
+    surfaceContainerHighest = Color(0xFFD1D1D6),
+    outline = Color(0xFFAEAEB2),
+    outlineVariant = Color(0xFFE5E5EA),
+    inverseSurface = Color(0xFF1C1C1E),
+    inverseOnSurface = Color(0xFFFFFFFF),
+    inversePrimary = Color(0xFFFFFFFF),
+    error = Color(0xFFFF3B30),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002)
+)
+
 @Composable
 fun YtmClientTheme(
-    @Suppress("UNUSED_PARAMETER") appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
+    appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
     @Suppress("UNUSED_PARAMETER") themeMode: ThemeMode = ThemeMode.PURE_BLACK,
+    amoledBlackEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    // App theme is permanently locked to Pure Black AMOLED (#000000).
-    val darkTheme = true
-    val colorScheme = darkSchemeFor(ThemeMode.PURE_BLACK)
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (appearanceMode) {
+        AppAppearanceMode.SYSTEM -> systemDark
+        AppAppearanceMode.DARK -> true
+        AppAppearanceMode.LIGHT -> false
+    }
+    val colorScheme = when {
+        !darkTheme -> AppleMusicLightColorScheme
+        amoledBlackEnabled -> AppleMusicDarkAmoledColorScheme
+        else -> AppleMusicDarkColorScheme
+    }
     TrebleWaveColors.syncFromColorScheme(colorScheme)
 
     CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
