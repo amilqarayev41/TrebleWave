@@ -829,7 +829,7 @@ val TrebleWaveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val AppleMusicDarkAmoledColorScheme = darkColorScheme(
+private val TrebleWaveDarkAmoledColorScheme = darkColorScheme(
     primary = Color(0xFFFFFFFF),
     onPrimary = Color(0xFF000000),
     primaryContainer = Color(0xFF2C2C2E),
@@ -866,7 +866,7 @@ private val AppleMusicDarkAmoledColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
-private val AppleMusicLightColorScheme = lightColorScheme(
+private val TrebleWaveLightColorScheme = lightColorScheme(
     primary = Color(0xFF000000),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFE5E5EA),
@@ -915,7 +915,7 @@ fun YtmClientTheme(
         AppAppearanceMode.DARK -> true
         AppAppearanceMode.LIGHT -> false
     }
-    val colorScheme = if (darkTheme) AppleMusicDarkAmoledColorScheme else AppleMusicLightColorScheme
+    val colorScheme = if (darkTheme) TrebleWaveDarkAmoledColorScheme else TrebleWaveLightColorScheme
     TrebleWaveColors.syncFromColorScheme(colorScheme)
 
     CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {

@@ -1304,7 +1304,7 @@ fun AlbumDetailPage(
                                                 Icon(
                                                     imageVector = MaterialSymbolsRounded.Search,
                                                     contentDescription = strings.navSearch,
-                                                    tint = cs.onSurfaceVariant,
+                                                    tint = readablePageColorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(10.dp))
@@ -1313,7 +1313,7 @@ fun AlbumDetailPage(
                                                         Text(
                                                             text = strings.findInPlaylistPlaceholder,
                                                             style = MaterialTheme.typography.bodyMedium,
-                                                            color = cs.onSurfaceVariant,
+                                                            color = readablePageColorScheme.onSurfaceVariant,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -1323,9 +1323,9 @@ fun AlbumDetailPage(
                                                         onValueChange = { inPlaylistSearchQuery = it },
                                                         singleLine = true,
                                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                            color = cs.onSurface
+                                                            color = readablePageColorScheme.onSurface
                                                         ),
-                                                        cursorBrush = SolidColor(cs.primary),
+                                                        cursorBrush = SolidColor(readablePageColorScheme.primary),
                                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                                         keyboardActions = KeyboardActions(
                                                             onSearch = { dismissSearchKeyboardAndFocus() }
@@ -1346,7 +1346,7 @@ fun AlbumDetailPage(
                                                     Icon(
                                                         imageVector = MaterialSymbolsRounded.Close,
                                                         contentDescription = strings.actionClose,
-                                                        tint = cs.onSurfaceVariant,
+                                                        tint = readablePageColorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
@@ -1373,14 +1373,14 @@ fun AlbumDetailPage(
                                                     Icon(
                                                         imageVector = MaterialSymbolsRounded.Sort,
                                                         contentDescription = sortOrder.localizedLabel(strings),
-                                                        tint = cs.onSurfaceVariant,
+                                                        tint = readablePageColorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(20.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(8.dp))
                                                     Text(
                                                         text = sortOrder.localizedLabel(strings),
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                        color = cs.onSurfaceVariant,
+                                                        color = readablePageColorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -1526,7 +1526,7 @@ fun AlbumDetailPage(
                                                     Icon(
                                                         imageVector = MaterialSymbolsRounded.Search,
                                                         contentDescription = strings.findInPlaylistPlaceholder,
-                                                        tint = cs.onSurfaceVariant,
+                                                        tint = readablePageColorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
@@ -1588,7 +1588,7 @@ fun AlbumDetailPage(
                                     text = strings.actionAddSong,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = cs.onSurface,
+                                    color = readablePageColorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1615,7 +1615,7 @@ fun AlbumDetailPage(
                                         "0 ${if (isPlaylist) strings.labelTracksUnit else strings.labelSongsUnit}"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant
+                                    color = readablePageColorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -1724,17 +1724,11 @@ fun AlbumDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (liquidGlass) {
-            Color.White
-        } else if (isDarkTheme) {
-            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
-        } else {
-            Color(0xFF111111)
-        }
+        val buttonIconTint = Color.White
         com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
-            isDark = isDarkTheme,
+            isDark = true,
             solidBackgroundColor = pageTopColor,
             solidFallbackColor = Color.Transparent,
             extraFadeHeight = 28.dp,

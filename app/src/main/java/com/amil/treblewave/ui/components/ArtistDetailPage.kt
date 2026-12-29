@@ -813,7 +813,7 @@ fun ArtistDetailPage(
                                     .padding(36.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = cs.primary)
+                                CircularProgressIndicator(color = readablePageColorScheme.primary)
                             }
                         }
                     }
@@ -834,7 +834,7 @@ fun ArtistDetailPage(
                                     text = strings.artistTopSongs,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = cs.onSurface,
+                                    color = readablePageColorScheme.onSurface,
                                     modifier = Modifier.padding(
                                         start = 16.dp,
                                         end = 16.dp,
@@ -1004,17 +1004,11 @@ fun ArtistDetailPage(
             collapsedBarAlpha
         }
         val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
-        val buttonIconTint = if (liquidGlass) {
-            Color.White
-        } else if (isDarkTheme) {
-            lerp(Color.White, cs.onSurface, collapsedBarAlpha)
-        } else {
-            Color(0xFF111111)
-        }
+        val buttonIconTint = Color.White
         ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
             enabled = progressiveBlurTopBar,
-            isDark = isDarkTheme,
+            isDark = true,
             solidBackgroundColor = pageTopColor,
             solidFallbackColor = Color.Transparent,
             extraFadeHeight = 28.dp,

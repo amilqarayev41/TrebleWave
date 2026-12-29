@@ -849,10 +849,11 @@ private fun ParametricResponseGraphCard(
 
             val curveColor = if (enabled) cs.primary else cs.onSurfaceVariant
             val selectedCurveColor = if (enabled) cs.onSurface.copy(alpha = 0.42f) else cs.onSurfaceVariant.copy(alpha = 0.25f)
-            val gridColor = cs.outlineVariant.copy(alpha = 0.32f)
-            val zeroLineColor = cs.outlineVariant.copy(alpha = 0.72f)
+            val isDarkEq = LocalIsDarkTheme.current
+            val gridColor = if (isDarkEq) cs.outlineVariant.copy(alpha = 0.32f) else cs.outline.copy(alpha = 0.28f)
+            val zeroLineColor = if (isDarkEq) cs.outlineVariant.copy(alpha = 0.72f) else cs.outline.copy(alpha = 0.62f)
             val nodeFillDefault = cs.surfaceContainerHighest
-            val nodeStrokeColor = cs.outlineVariant.copy(alpha = 0.75f)
+            val nodeStrokeColor = if (isDarkEq) cs.outlineVariant.copy(alpha = 0.75f) else cs.outline.copy(alpha = 0.75f)
 
             Box(
                 modifier = Modifier

@@ -2134,8 +2134,15 @@ private fun FloatingPillNavigationBar(
                     val isSelected = currentRoute == screen.route
                     val tabLabel = localizedTabLabel(screen)
                     val interactionSource = remember { MutableInteractionSource() }
+                    val isDarkStandard = LocalIsDarkTheme.current
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                        targetValue = if (isSelected) {
+                            cs.onSecondaryContainer
+                        } else if (isDarkStandard) {
+                            cs.onSurfaceVariant
+                        } else {
+                            Color(0xFF1C1C1E).copy(alpha = 0.74f)
+                        },
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
                         label = "nav_pill_content_${screen.route}"
                     )
@@ -2415,13 +2422,13 @@ private fun LiquidGlassFloatingNavBar(
                             cornerRadius = 34.dp,
                             enabled = true,
                             strength = 1f,
-                            blurRadius = if (isDark) 3.2.dp else 3.6.dp,
+                            blurRadius = if (isDark) 3.2.dp else 7.5.dp,
                             bezelWidth = 18.dp,
                             refractionAmount = 19.dp,
                             dispersionAmount = 2.8.dp,
-                            tintAlpha = if (isDark) 0.24f else 0.44f,
-                            adaptiveDarken = if (isDark) 0.36f else 0f,
-                            vibrancy = if (isDark) 1.24f else 1.15f
+                            tintAlpha = if (isDark) 0.24f else 0.64f,
+                            adaptiveDarken = if (isDark) 0.36f else 0.48f,
+                            vibrancy = if (isDark) 1.24f else 1.08f
                         )
                     } else {
                         Modifier
@@ -2465,7 +2472,7 @@ private fun LiquidGlassFloatingNavBar(
                     val inactiveColor = if (isDark) {
                         Color.White.copy(alpha = 0.52f)
                     } else {
-                        Color(0xFF2B2C32).copy(alpha = 0.52f)
+                        Color(0xFF1C1C1E).copy(alpha = 0.78f)
                     }
                     val activeColor = if (isDark) Color.White else Color.Black
                     val contentColor by animateColorAsState(

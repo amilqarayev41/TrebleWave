@@ -2921,7 +2921,8 @@ private fun LyricsOffsetBottomSheet(
 
     LiquidGlassBottomSheet(
         onDismissRequest = onDismiss,
-        dimBackdrop = false
+        dimBackdrop = false,
+        forceDark = true
     ) {
         Column(
             modifier = Modifier
@@ -3009,7 +3010,7 @@ private fun LyricsOffsetBottomSheet(
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
                         activeTrackColor = Color.White,
-                        inactiveTrackColor = cs.onSurface.copy(alpha = 0.22f)
+                        inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                     ),
                     modifier = Modifier.weight(1f)
                 )

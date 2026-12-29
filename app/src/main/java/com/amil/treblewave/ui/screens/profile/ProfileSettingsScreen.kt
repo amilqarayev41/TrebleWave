@@ -83,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -792,6 +793,19 @@ fun ProfileSettingsScreen(
                             .fillMaxWidth()
                             .height(48.dp)
                             .then(
+                                if (liquidGlassProfile && !isDarkProfile) {
+                                    Modifier.shadow(
+                                        elevation = 3.dp,
+                                        shape = searchShape,
+                                        clip = false,
+                                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                                        spotColor = Color.Black.copy(alpha = 0.10f)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .then(
                                 if (liquidGlassProfile) {
                                     Modifier.liquidGlassPill(
                                         shape = searchShape,
@@ -959,7 +973,7 @@ fun ProfileSettingsScreen(
                                     title = strings.liquidGlassTitle,
                                     subtitle = strings.liquidGlassSubtitle,
                                     category = strings.sectionAppearance,
-                                    keywords = "liquid glass blur refraction translucent frosted ios",
+                                    keywords = "liquid glass blur refraction translucent frosted",
                                     toggleChecked = settings.liquidGlassEnabled,
                                     onToggle = appPreferences::setLiquidGlassEnabled,
                                     onClick = { appPreferences.setLiquidGlassEnabled(!settings.liquidGlassEnabled) }
@@ -985,7 +999,7 @@ fun ProfileSettingsScreen(
                                     title = strings.animatedCoverArtTitle,
                                     subtitle = strings.animatedCoverArtSubtitle,
                                     category = strings.sectionAppearance,
-                                    keywords = "animated album art motion cover video apple music",
+                                    keywords = "animated album art motion cover video",
                                     toggleChecked = settings.animatedCoverArtEnabled,
                                     onToggle = appPreferences::setAnimatedCoverArtEnabled,
                                     onClick = { appPreferences.setAnimatedCoverArtEnabled(!settings.animatedCoverArtEnabled) }
@@ -2599,12 +2613,12 @@ private fun ProfilePhotoPickerBottomSheet(
                         text = strings.profilePhotoTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = cs.onSurface
                     )
                     Text(
                         text = accountName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2618,14 +2632,14 @@ private fun ProfilePhotoPickerBottomSheet(
             ProfilePhotoOptionRow(
                 icon = MaterialSymbolsRounded.AddPhotoAlternate,
                 label = strings.profilePhotoGallery,
-                tint = Color.White,
+                tint = cs.onSurface,
                 onClick = onChooseFromGallery
             )
 
             ProfilePhotoOptionRow(
                 icon = MaterialSymbolsRounded.Camera,
                 label = strings.profilePhotoCamera,
-                tint = Color.White,
+                tint = cs.onSurface,
                 onClick = onTakePhoto
             )
 
@@ -2641,7 +2655,7 @@ private fun ProfilePhotoPickerBottomSheet(
                     } else {
                         strings.profilePhotoUseCustom
                     },
-                    tint = Color.White,
+                    tint = cs.onSurface,
                     onClick = onToggleGoogleVsCustom
                 )
 

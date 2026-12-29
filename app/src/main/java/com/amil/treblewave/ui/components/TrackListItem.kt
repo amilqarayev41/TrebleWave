@@ -557,9 +557,9 @@ fun TrackOptionsBottomSheet(
     onShowSongInfo: (() -> Unit)? = null
 ) {
     if (isPeekMenu) {
-        val cs = MaterialTheme.colorScheme
         val isDark = LocalIsDarkTheme.current
         val primaryTextColor = if (isDark) Color.White else Color.Black
+        val secondaryTextColor = if (isDark) Color.White.copy(alpha = 0.70f) else Color.Black.copy(alpha = 0.65f)
         val subtitleLine = buildList {
             add(track.cleanArtist)
             track.album?.takeIf { it.isNotBlank() && !it.equals(track.title, ignoreCase = true) }?.let { add(it) }
@@ -612,7 +612,7 @@ fun TrackOptionsBottomSheet(
                             Text(
                                 text = subtitleLine,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
+                                color = secondaryTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

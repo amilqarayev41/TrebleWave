@@ -92,6 +92,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -1295,13 +1296,27 @@ private fun LibraryMainContent(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val backCircleShape = CircleShape
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
                                 .then(
+                                    if (liquidGlassLib && !isDarkLib) {
+                                        Modifier.shadow(
+                                            elevation = 3.dp,
+                                            shape = backCircleShape,
+                                            clip = false,
+                                            ambientColor = Color.Black.copy(alpha = 0.06f),
+                                            spotColor = Color.Black.copy(alpha = 0.10f)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
                                     if (liquidGlassLib) {
                                         Modifier.liquidGlassPill(
-                                            shape = CircleShape,
+                                            shape = backCircleShape,
                                             fillColor = LiquidGlassStyle.floatingCornerButtonFill(cs, isDarkLib),
                                             isDark = isDarkLib,
                                             backdrop = null,
@@ -1309,7 +1324,7 @@ private fun LibraryMainContent(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.clip(backCircleShape)
                                     }
                                 )
                                 .clickable(onClick = onCloseSearchClick),
@@ -1323,14 +1338,28 @@ private fun LibraryMainContent(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
+                        val libSearchShape = RoundedCornerShape(50)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
                                 .then(
+                                    if (liquidGlassLib && !isDarkLib) {
+                                        Modifier.shadow(
+                                            elevation = 3.dp,
+                                            shape = libSearchShape,
+                                            clip = false,
+                                            ambientColor = Color.Black.copy(alpha = 0.06f),
+                                            spotColor = Color.Black.copy(alpha = 0.10f)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
                                     if (liquidGlassLib) {
                                         Modifier.liquidGlassPill(
-                                            shape = RoundedCornerShape(50),
+                                            shape = libSearchShape,
                                             fillColor = LiquidGlassStyle.floatingBarFill(cs, isDarkLib),
                                             isDark = isDarkLib,
                                             backdrop = null,
@@ -1339,7 +1368,7 @@ private fun LibraryMainContent(
                                         )
                                     } else {
                                         Modifier
-                                            .clip(RoundedCornerShape(50))
+                                            .clip(libSearchShape)
                                             .background(cs.surfaceContainerHigh)
                                     }
                                 )

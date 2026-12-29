@@ -435,6 +435,19 @@ fun SearchScreen(
                                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
                                 .height(56.dp)
                                 .then(
+                                    if (liquidGlass && !isDarkTheme) {
+                                        Modifier.shadow(
+                                            elevation = 4.dp,
+                                            shape = searchBarShape,
+                                            clip = false,
+                                            ambientColor = Color.Black.copy(alpha = 0.06f),
+                                            spotColor = Color.Black.copy(alpha = 0.11f)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
                                     if (liquidGlass) {
                                         Modifier.liquidGlassPill(
                                             shape = searchBarShape,

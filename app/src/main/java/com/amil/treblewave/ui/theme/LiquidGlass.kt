@@ -485,17 +485,20 @@ half4 main(float2 fragCoord) {
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 vivid = clamp(mix(float3(luma), rgb, mix(1.0, vibrancy, strength)), 0.0, 1.0);
 
-    // Per-pixel adaptive luminance protection: lets dark/vivid artwork (like flames) stay crystal clear
-    // and only adds gentle neutral contrast darkening over very bright highlights (e.g. white sky/covers)
-    // so white icons and labels stay effortlessly readable without clouding vibrant details.
-    float baseTint = clamp(tintAlpha * strength, 0.0, 0.84);
+    // Per-pixel adaptive luminance protection:
+    // - Dark mode: keeps vibrant dark artwork clear while gently darkening very bright highlights
+    // - Light mode: keeps bright pages airy while lifting/frosting dark covers & dark detail pages
+    //   so dark icons & labels stay effortlessly readable over any background
+    float baseTint = clamp(tintAlpha * strength, 0.0, 0.88);
     float3 body = mix(vivid, tintColor, baseTint);
     float brightProtect = smoothstep(0.46, 0.94, luma) * adaptiveDarken * isDark * strength;
     body = mix(body, float3(0.05, 0.07, 0.11), clamp(brightProtect, 0.0, 0.42));
+    float darkProtect = (1.0 - smoothstep(0.05, 0.56, luma)) * adaptiveDarken * (1.0 - isDark) * strength;
+    body = mix(body, float3(0.96, 0.97, 0.99), clamp(darkProtect, 0.0, 0.54));
 
     // Subtle glass-thickness depth trough just inside the outer bevel
     float edgeTrough = smoothstep(bw * 0.85, 0.0, edgeDist) * (1.0 - smoothstep(bw * 0.24, 0.0, edgeDist));
-    float troughFactor = mix(0.006, 0.068, isDark) * edgeTrough * strength;
+    float troughFactor = mix(0.032, 0.068, isDark) * edgeTrough * strength;
     body = clamp(body - float3(troughFactor), 0.0, 1.0);
 
     // Razor-thin dual-angle studio specular rim + grazing Fresnel illumination
@@ -591,9 +594,9 @@ half4 main(float2 fragCoord) {
     float3 rgb = float3(sR.r, sG.g, sB.b);
     float alpha = max(sG.a, max(sR.a, sB.a));
 
-    // Luminous crystal lens body so the selected white icon & label pop clearly like iOS 26
+    // Luminous crystal lens body so the selected icon & label pop cleanly
     float3 glassTint = mix(float3(1.0, 1.0, 1.0), float3(0.92, 0.95, 1.0), isDark);
-    float centerTintAlpha = mix(0.24, 0.13, isDark) * (1.0 - interactionBoost * 0.35);
+    float centerTintAlpha = mix(0.32, 0.13, isDark) * (1.0 - interactionBoost * 0.30);
     rgb = mix(rgb, glassTint, centerTintAlpha);
 
     // Crisp dual-angle studio specular rim highlight + soft dome sheen
@@ -603,10 +606,12 @@ half4 main(float2 fragCoord) {
     float innerSheen = smoothstep(bw * 0.58, 0.0, edgeDist);
 
     float rimSpec = pow(topLight, 1.35) * 1.0 + pow(bottomBounce, 1.75) * 0.56 + 0.15;
-    float rimGlow = mix(0.90, 0.52, isDark) * rimSpec * rimMask * (1.0 + interactionBoost * 0.25);
-    float domeGlow = mix(0.20, 0.10, isDark) * (topLight * 0.72 + bottomBounce * 0.28) * innerSheen;
+    float rimGlow = mix(0.45, 0.52, isDark) * rimSpec * rimMask * (1.0 + interactionBoost * 0.25);
+    float domeGlow = mix(0.14, 0.10, isDark) * (topLight * 0.72 + bottomBounce * 0.28) * innerSheen;
+    // Subtle neutral graphite outer edge definition in Light Mode so the droplet rim reads crisply on white
+    float lightRimEdge = (1.0 - isDark) * smoothstep(2.4, 0.0, edgeDist) * (0.12 + 0.05 * interactionBoost);
 
-    float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow), 0.0, 1.0);
+    float3 finalRgb = clamp(rgb + float3(rimGlow + domeGlow) - float3(lightRimEdge), 0.0, 1.0);
     return half4(finalRgb, max(alpha, 0.96));
 }
 """
@@ -621,7 +626,7 @@ object LiquidGlassStyle {
         return if (isDark) {
             lerp(cs.surfaceContainerHigh, Color(0xFF0E1118), 0.52f).copy(alpha = 0.54f)
         } else {
-            Color.White.copy(alpha = 0.76f)
+            Color(0xFFF1F2F6).copy(alpha = 0.92f)
         }
     }
 
@@ -629,7 +634,7 @@ object LiquidGlassStyle {
         return if (isDark) {
             lerp(cs.surfaceContainerHigh, Color(0xFF0F131C), 0.66f)
         } else {
-            lerp(Color.White, cs.primaryContainer, 0.05f)
+            Color(0xFFF7F8FB)
         }
     }
 
@@ -637,7 +642,7 @@ object LiquidGlassStyle {
         return if (isDark) {
             Color.White.copy(alpha = 0.12f)
         } else {
-            Color.White.copy(alpha = 0.72f)
+            Color(0xFFF0F1F5).copy(alpha = 0.94f)
         }
     }
 
@@ -673,7 +678,7 @@ object LiquidGlassStyle {
         return if (isDark) {
             lerp(cs.surfaceContainerLow, Color(0xFF151923), 0.40f).copy(alpha = 0.62f)
         } else {
-            Color.White.copy(alpha = 0.92f)
+            Color(0xFFF4F5F8).copy(alpha = 0.96f)
         }
     }
 
@@ -681,16 +686,16 @@ object LiquidGlassStyle {
         return if (isDark) {
             lerp(cs.surfaceContainerHigh, Color(0xFF121620), 0.54f).copy(alpha = 0.90f)
         } else {
-            Color.White.copy(alpha = 0.95f)
+            Color(0xFFFBFBFD).copy(alpha = 0.97f)
         }
     }
 
     fun chipFill(cs: ColorScheme, isDark: Boolean, selected: Boolean): Color {
         return when {
             selected && isDark -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.62f)
-            selected -> lerp(cs.secondaryContainer, Color.White, 0.22f).copy(alpha = 0.84f)
+            selected -> Color(0xFFDFDFE6).copy(alpha = 0.96f)
             isDark -> Color(0xFF181C26).copy(alpha = 0.56f)
-            else -> Color.White.copy(alpha = 0.82f)
+            else -> Color(0xFFF2F3F7).copy(alpha = 0.94f)
         }
     }
 
@@ -704,9 +709,9 @@ object LiquidGlassStyle {
             )
         } else {
             Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.88f),
-                0.50f to Color.White.copy(alpha = 0.68f),
-                1.0f to Color.White.copy(alpha = 0.78f)
+                0.0f to Color.White.copy(alpha = 0.96f),
+                0.50f to Color(0xFFF2F3F7).copy(alpha = 0.88f),
+                1.0f to Color.White.copy(alpha = 0.92f)
             )
         }
     }
@@ -743,10 +748,10 @@ object LiquidGlassStyle {
         } else {
             Brush.linearGradient(
                 colorStops = arrayOf(
-                    0.0f to Color.White.copy(alpha = (0.96f * s).coerceAtMost(0.99f)),
-                    0.45f to Color.White.copy(alpha = (0.68f * s).coerceAtMost(0.84f)),
-                    0.82f to Color(0xFFBCC4D4).copy(alpha = (0.34f * s).coerceAtMost(0.48f)),
-                    1.0f to Color.White.copy(alpha = (0.86f * s).coerceAtMost(0.94f))
+                    0.0f to Color(0xFF8B92A0).copy(alpha = (0.34f * s).coerceAtMost(0.56f)),
+                    0.34f to Color(0xFF7B8291).copy(alpha = (0.20f * s).coerceAtMost(0.40f)),
+                    0.72f to Color(0xFF6B7280).copy(alpha = (0.24f * s).coerceAtMost(0.44f)),
+                    1.0f to Color(0xFF8B92A0).copy(alpha = (0.38f * s).coerceAtMost(0.58f))
                 )
             )
         }
@@ -767,10 +772,10 @@ object LiquidGlassStyle {
             )
         } else {
             Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = (0.48f * s).coerceAtMost(0.68f)),
-                0.32f to Color.White.copy(alpha = (0.12f * s).coerceAtMost(0.22f)),
-                0.78f to Color.Transparent,
-                1.0f to Color.White.copy(alpha = (0.20f * s).coerceAtMost(0.34f))
+                0.0f to Color.White.copy(alpha = (0.52f * s).coerceAtMost(0.72f)),
+                0.34f to Color.White.copy(alpha = (0.14f * s).coerceAtMost(0.24f)),
+                0.76f to Color.Transparent,
+                1.0f to Color(0xFF8E95A3).copy(alpha = (0.08f * s).coerceAtMost(0.14f))
             )
         }
     }
@@ -1142,9 +1147,9 @@ fun Modifier.liquidGlassPill(
     val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (useOptical) {
         val blur = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.5.dp else 1.8.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.8.dp else 2.0.dp
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 9.5.dp else 9.0.dp
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.5.dp else 4.5.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.8.dp else 2.6.dp
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 9.5.dp else 10.5.dp
         }
         val bezel = when (tier) {
             LiquidGlassTier.CLEAR_FLOATING -> 14.dp
@@ -1162,19 +1167,19 @@ fun Modifier.liquidGlassPill(
             LiquidGlassTier.ELEVATED_READABLE -> 2.0.dp
         }
         val tAlpha = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.10f else 0.34f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.22f else 0.68f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.48f else 0.62f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.10f else 0.56f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.22f else 0.72f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.48f else 0.78f
         }
         val adaptiveDark = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.24f else 0.0f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.26f else 0.0f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.26f else 0.0f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.24f else 0.36f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.26f else 0.18f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.26f else 0.42f
         }
         val vib = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.30f else 1.16f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.26f else 1.15f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 1.18f else 1.12f
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 1.30f else 1.10f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 1.26f else 1.10f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 1.18f else 1.06f
         }
         val rimStrength = when (tier) {
             LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.32f else 1.15f
@@ -1580,6 +1585,7 @@ internal data class LiquidGlassMenuOverlayEntry(
     val shape: Shape,
     val cornerRadius: Dp,
     val isBottomSheet: Boolean = false,
+    val forceDark: Boolean = false,
     val peekHeader: (@Composable () -> Unit)? = null,
     val onDismissRequest: () -> Unit,
     val content: @Composable ColumnScope.() -> Unit
@@ -1808,7 +1814,7 @@ fun LiquidGlassDialogHostOverlay(
                 ) {
                     CompositionLocalProvider(
                         LocalContentColor provides cs.onSurface,
-                        LocalLiquidGlassOverlayBackdrop provides backdrop
+                        LocalLiquidGlassOverlayBackdrop provides null
                     ) {
                         entry.content(this)
                     }
@@ -1905,6 +1911,7 @@ fun LiquidGlassMenuHostOverlay(
         var cardSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
 
         if (entry.isBottomSheet) {
+            val effectiveSheetDark = isDark || entry.forceDark
             val sheetDragOffsetPx = remember(entry.token) { Animatable(0f) }
             var sheetHeightPx by remember(entry.token) { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
             var sheetOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
@@ -1921,7 +1928,7 @@ fun LiquidGlassMenuHostOverlay(
                     .background(
                         Color.Black.copy(
                             alpha = (if (entry.dimBackdrop) {
-                                if (isDark) 0.48f else 0.28f
+                                if (effectiveSheetDark) 0.48f else 0.28f
                             } else {
                                 0.04f
                             }) * scrimStrength
@@ -1988,8 +1995,8 @@ fun LiquidGlassMenuHostOverlay(
                         elevation = if (liquidGlass) 20.dp * scrimStrength else 14.dp * scrimStrength,
                         shape = sheetShape,
                         clip = false,
-                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                        ambientColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                        spotColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.18f)
                     )
                     .then(
                         if (liquidGlass) {
@@ -1999,18 +2006,18 @@ fun LiquidGlassMenuHostOverlay(
                             }
                             Modifier.liquidGlassPill(
                                 shape = sheetShape,
-                                fillColor = LiquidGlassStyle.sheetFill(cs, isDark),
-                                isDark = isDark,
+                                fillColor = LiquidGlassStyle.sheetFill(cs, effectiveSheetDark),
+                                isDark = effectiveSheetDark,
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 28.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, effectiveSheetDark),
                                 explicitOriginInWindow = dynamicOrigin
                             )
                         } else {
                             Modifier
                                 .clip(sheetShape)
-                                .background(cs.surfaceContainerHigh)
+                                .background(if (effectiveSheetDark) Color(0xFF161618) else cs.surfaceContainerHigh)
                         }
                     )
                     .clickable(
@@ -2038,11 +2045,11 @@ fun LiquidGlassMenuHostOverlay(
                                 .height(4.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)
+                                    if (effectiveSheetDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)
                                 )
                         )
                     }
-                    CompositionLocalProvider(LocalLiquidGlassOverlayBackdrop provides backdrop) {
+                    CompositionLocalProvider(LocalLiquidGlassOverlayBackdrop provides null) {
                         entry.content(this)
                     }
                 }
@@ -2469,6 +2476,7 @@ fun LiquidGlassAnchoredDropdownMenu(
 fun LiquidGlassBottomSheet(
     onDismissRequest: () -> Unit,
     dimBackdrop: Boolean = true,
+    forceDark: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val host = LocalLiquidGlassMenuOverlay.current
@@ -2487,6 +2495,7 @@ fun LiquidGlassBottomSheet(
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     cornerRadius = 28.dp,
                     isBottomSheet = true,
+                    forceDark = forceDark,
                     onDismissRequest = onDismissRequest,
                     content = content
                 )

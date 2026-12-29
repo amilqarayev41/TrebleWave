@@ -994,13 +994,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             cornerRadius = containerCornerDp,
                             enabled = true,
                             strength = collapsedGlassStrength,
-                            blurRadius = if (isDarkTheme) 3.2.dp else 3.6.dp,
+                            blurRadius = if (isDarkTheme) 3.2.dp else 7.5.dp,
                             bezelWidth = 18.dp,
                             refractionAmount = 19.dp,
                             dispersionAmount = 2.8.dp,
-                            tintAlpha = if (isDarkTheme) 0.22f else 0.42f,
-                            adaptiveDarken = if (isDarkTheme) 0.36f else 0f,
-                            vibrancy = if (isDarkTheme) 1.24f else 1.15f
+                            tintAlpha = if (isDarkTheme) 0.22f else 0.64f,
+                            adaptiveDarken = if (isDarkTheme) 0.36f else 0.48f,
+                            vibrancy = if (isDarkTheme) 1.24f else 1.08f
                         )
                         // Smoothly crossfade to opaque base in sync with backdrop so no empty dark void hangs mid-drag
                         .background(expandedOpaqueBase.copy(alpha = opaqueProgress))
@@ -1370,7 +1370,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 expandedPlayCenterXPx = resolvedExpandedPlayCenterXPx,
                 expandedPlayCenterYPx = resolvedExpandedPlayCenterYPx,
                 collapsedTitleColor = cs.onSurface,
-                collapsedArtistColor = cs.onSurfaceVariant,
+                collapsedArtistColor = if (isDarkTheme) cs.onSurfaceVariant else Color(0xFF1C1C1E).copy(alpha = 0.76f),
                 expandedTitleColor = npPalette.onBackdrop,
                 expandedArtistColor = npPalette.onBackdropVariant,
                 onPageWidthChanged = { miniTextPageWidthPx = it },
