@@ -277,6 +277,7 @@ private class DrawBackdropNode(
     private var padding by mutableFloatStateOf(0f)
 
     private val recordBackdropBlock: (DrawScope.() -> Unit) = {
+        val drawScope = this
         val canvas = drawContext.canvas
         val pad = padding
         val downScale = backdropScale.coerceIn(0.1f, 1f)
@@ -291,7 +292,7 @@ private class DrawBackdropNode(
             }
             with(backdrop) {
                 drawBackdrop(
-                    density = this@recordBackdropBlock,
+                    density = drawScope,
                     coordinates = layoutCoordinates,
                     layerBlock = layerBlock
                 )
