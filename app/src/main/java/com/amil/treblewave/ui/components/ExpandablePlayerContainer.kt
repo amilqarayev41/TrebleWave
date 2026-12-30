@@ -1051,17 +1051,35 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             )
     ) {
         // --- Layer 1: Expanded Opaque Now Playing Backdrop (cached GPU snapshot per track/cover for locked 120fps) ---
+        var npBackdropSettleTick by remember { mutableIntStateOf(0) }
+        val isNpExpandedBackdropActive = useHardwareLiquidGlass && effectiveProgress > 0.55f
+        LaunchedEffect(
+            track.videoId,
+            blurredBgBitmap,
+            config.backgroundStyle,
+            selectedTab,
+            isNpExpandedBackdropActive
+        ) {
+            if (!isNpExpandedBackdropActive) return@LaunchedEffect
+            npBackdropSettleTick++
+            // Re-capture once ExpandedBackdropLayer's 260ms Queue/Lyrics dim scrim fade finishes
+            // so closing Queue never freezes the dimmed dark scrim inside the Heart / 3-dot glass.
+            delay(320L)
+            npBackdropSettleTick++
+        }
         if (effectiveProgress > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .captureLiquidGlassBackdrop(
                         state = nowPlayingBackdrop,
-                        enabled = useHardwareLiquidGlass && effectiveProgress > 0.55f,
-                        snapshotKey = Triple(
+                        enabled = isNpExpandedBackdropActive,
+                        snapshotKey = listOf<Any?>(
                             track.videoId,
                             blurredBgBitmap,
-                            Pair(config.backgroundStyle, selectedTab != NowPlayingTab.PLAYER)
+                            config.backgroundStyle,
+                            selectedTab != NowPlayingTab.PLAYER,
+                            npBackdropSettleTick
                         )
                     )
             ) {
@@ -1108,7 +1126,10 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val activeDialogOverlay = com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay.current
         val isAnyNpOverlayOpen = activeMenuOverlay?.isOverlayVisible == true ||
             activeDialogOverlay?.isOverlayVisible == true
-        val isNpArtworkCaptureActive = useHardwareLiquidGlass && effectiveProgress > 0.55f && compactSubTabProgress < 0.05f
+        val isNpArtworkLayerEnabled = useHardwareLiquidGlass && effectiveProgress > 0.55f
+        val isNpArtworkCaptureActive = isNpArtworkLayerEnabled &&
+            selectedTab == NowPlayingTab.PLAYER &&
+            compactSubTabProgress < 0.05f
         val isAnyNpAnimatedVideoPlaying = isNpArtworkCaptureActive &&
             !isAnyNpOverlayOpen &&
             playerState.isPlaying &&
@@ -1126,13 +1147,14 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
             config.edgeToEdgeArtwork,
             useDirectTallStaticCover,
             tallEditorialVisualAlpha > 0.02f,
+            selectedTab,
             isNpArtworkCaptureActive
         ) {
             if (!isNpArtworkCaptureActive) return@LaunchedEffect
             artworkSettleTick++
-            delay(180L)
+            delay(160L)
             artworkSettleTick++
-            delay(450L)
+            delay(360L)
             artworkSettleTick++
         }
         val artworkBackdropKey = remember(
@@ -1163,9 +1185,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 .zIndex(if (compactSubTabProgress > 0.01f && effectiveProgress > 0.85f) 2f else 0f)
                 .captureLiquidGlassBackdrop(
                     state = nowPlayingArtworkBackdrop,
-                    enabled = isNpArtworkCaptureActive,
+                    enabled = isNpArtworkLayerEnabled,
                     snapshotKey = artworkBackdropKey,
-                    freeze = isAnyNpOverlayOpen,
+                    freeze = isAnyNpOverlayOpen || !isNpArtworkCaptureActive,
                     drawLiveContent = true,
                     refreshTick = npVideoRefreshTick
                 )

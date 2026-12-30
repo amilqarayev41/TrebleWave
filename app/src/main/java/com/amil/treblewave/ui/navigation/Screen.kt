@@ -13,7 +13,7 @@ enum class Screen(
         route = "home",
         label = "Home",
         selectedIcon = MaterialSymbolsRounded.HomeFilled,
-        unselectedIcon = MaterialSymbolsRounded.Home
+        unselectedIcon = MaterialSymbolsRounded.HomeFilled
     ),
     SEARCH(
         route = "search",
@@ -25,12 +25,12 @@ enum class Screen(
         route = "library",
         label = "Library",
         selectedIcon = MaterialSymbolsRounded.BookmarkFilled,
-        unselectedIcon = MaterialSymbolsRounded.Bookmark
+        unselectedIcon = MaterialSymbolsRounded.BookmarkFilled
     ),
     PROFILE(
         route = "profile",
         label = "Profile",
         selectedIcon = MaterialSymbolsRounded.AccountCircleFilled,
-        unselectedIcon = MaterialSymbolsRounded.AccountCircle
+        unselectedIcon = MaterialSymbolsRounded.AccountCircleFilled
     )
 }

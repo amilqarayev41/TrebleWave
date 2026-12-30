@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -47,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -884,10 +887,23 @@ private fun SpotifyLoginOverlay(
     val cs = MaterialTheme.colorScheme
     var statusText by remember { mutableStateOf("Sign in to Spotify to view your playlists") }
 
+    // Pause root Scaffold offscreen GraphicsLayer backdrop capture & hide floating glass chrome
+    // while Chromium WebView is mounted so Android HWUI never flickers the Spotify login surface.
+    val setFullScreenWebViewActive = com.amil.treblewave.ui.theme.LocalFullScreenWebViewActiveSetter.current
+    DisposableEffect(setFullScreenWebViewActive) {
+        setFullScreenWebViewActive?.invoke(true)
+        onDispose {
+            setFullScreenWebViewActive?.invoke(false)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(cs.background)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
         Row(
             modifier = Modifier
@@ -990,7 +1006,12 @@ private fun SpotifyLoginOverlay(
                     loadUrl("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F")
                 }
             },
-            onRelease = { it.destroy() }
+            onRelease = { webView ->
+                runCatching {
+                    webView.stopLoading()
+                    webView.destroy()
+                }
+            }
         )
     }
 }
@@ -1007,6 +1028,7 @@ private fun SpotifySilentTokenRefresher(
             .alpha(0f),
         factory = { ctx ->
             WebView(ctx).apply {
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.userAgentString = settings.userAgentString

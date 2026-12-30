@@ -1220,29 +1220,12 @@ private fun TrebleWaveBrandHeader(
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isDark) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_music_note),
-                    contentDescription = "TrebleWave Logo",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF111111)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_music_note),
-                        contentDescription = "TrebleWave Logo",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
+            Icon(
+                painter = painterResource(id = R.drawable.ic_music_note),
+                contentDescription = "TrebleWave Logo",
+                tint = if (isDark) Color.White else Color.Black,
+                modifier = Modifier.size(30.dp)
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = "TrebleWave",

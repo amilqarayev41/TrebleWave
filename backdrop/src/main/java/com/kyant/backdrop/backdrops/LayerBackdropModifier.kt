@@ -56,7 +56,7 @@ private class LayerBackdropElement(
         node.snapshotKey = snapshotKey
         node.freeze = freeze
         node.refreshTick = refreshTick
-        if (enabled && (!prevEnabled || (freeze && !prevFreeze))) {
+        if (enabled && (!prevEnabled || (prevFreeze && !freeze))) {
             backdrop.invalidateSnapshot()
         }
         node.invalidateDraw()
@@ -124,6 +124,7 @@ private class LayerBackdropNode(
                 backdrop.lastSnapshotKey = null
                 backdrop.lastRefreshTick = refreshTick
                 backdrop.lastResumeGeneration = curResumeGen
+                backdrop.needsReRecord = false
                 backdrop.hasRecordedContent = true
                 backdrop.version++
             } finally {
@@ -138,8 +139,9 @@ private class LayerBackdropNode(
         val resumedSinceLastCapture = curResumeGen != backdrop.lastResumeGeneration
         val shouldRecord = when {
             freeze -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture
-            else -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture ||
-                backdrop.lastSnapshotKey != snapshotKey || backdrop.lastRefreshTick != refreshTick
+            else -> !backdrop.hasRecordedContent || backdrop.needsReRecord || sizeChanged ||
+                resumedSinceLastCapture || backdrop.lastSnapshotKey != snapshotKey ||
+                backdrop.lastRefreshTick != refreshTick
         }
         if (shouldRecord) {
             backdrop.isRecording = true
@@ -151,11 +153,18 @@ private class LayerBackdropNode(
                 backdrop.lastSnapshotKey = snapshotKey
                 backdrop.lastRefreshTick = refreshTick
                 backdrop.lastResumeGeneration = curResumeGen
+                backdrop.needsReRecord = false
                 backdrop.hasRecordedContent = true
                 backdrop.version++
             } finally {
                 backdrop.isRecording = false
             }
+        }
+    }
+
+    override fun onAttach() {
+        if (enabled) {
+            backdrop.needsReRecord = true
         }
     }
 

@@ -179,13 +179,11 @@ import com.amil.treblewave.ui.screens.search.SearchScreen
 import com.amil.treblewave.ui.screens.search.SearchViewModel
 import com.amil.treblewave.ui.screens.stats.ListeningStatsSharePreviewOverlay
 import com.amil.treblewave.ui.screens.stats.StatsShareCardType
-import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -237,9 +235,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 /**
  * Total height occupied by the floating bottom navigation pill (and mini-player pill when active),
@@ -2201,11 +2197,11 @@ private fun FloatingPillNavigationBar(
                     val isDarkStandard = LocalIsDarkTheme.current
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) {
-                            cs.onSecondaryContainer
+                            if (isDarkStandard) Color.White else Color.Black
                         } else if (isDarkStandard) {
-                            cs.onSurfaceVariant
+                            Color(0xFFB3B3B8)
                         } else {
-                            Color(0xFF1C1C1E).copy(alpha = 0.74f)
+                            Color(0xFF48484A)
                         },
                         animationSpec = TrebleMotion.effectFast(reducedMotion),
                         label = "nav_pill_content_${screen.route}"
@@ -2321,9 +2317,9 @@ private fun LiquidGlassFloatingNavBar(
         Color(0xFFFAFAFA).copy(alpha = 0.62f)
     }
     val inactiveColor = if (isDark) {
-        Color.White.copy(alpha = 0.52f)
+        Color(0xFFB3B3B8)
     } else {
-        Color(0xFF1C1C1E).copy(alpha = 0.78f)
+        Color(0xFF48484A)
     }
     val activeColor = if (isDark) Color.White else Color.Black
 
@@ -2344,20 +2340,6 @@ private fun LiquidGlassFloatingNavBar(
         val innerPadPx = with(density) { innerPadDp.toPx() }
         val tabWidthPx = ((barWidthPx - innerPadPx * 2f) / tabCount).coerceAtLeast(1f)
 
-        val offsetAnimation = remember { Animatable(0f) }
-        val panelOffset by remember(density, barWidthPx) {
-            derivedStateOf {
-                if (reducedMotion) {
-                    0f
-                } else {
-                    val fraction = (offsetAnimation.value / barWidthPx).coerceIn(-1f, 1f)
-                    with(density) {
-                        4f.dp.toPx() * fraction.sign * EaseOut.transform(abs(fraction))
-                    }
-                }
-            }
-        }
-
         val dampedDragAnimation = remember(animationScope, tabCount, tabWidthPx, isLtr) {
             DampedDragAnimation(
                 animationScope = animationScope,
@@ -2365,22 +2347,16 @@ private fun LiquidGlassFloatingNavBar(
                 valueRange = 0f..(tabCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                pressedScale = if (reducedMotion) 1f else 74f / 58f,
+                pressedScale = if (reducedMotion) 1f else 1.25f,
                 onDragStarted = {},
                 onDragStopped = {
                     val targetIndex = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                     animateToValue(targetIndex.toFloat())
                     latestOnNavigate(Screen.entries[targetIndex])
-                    animationScope.launch {
-                        offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
-                    }
                 },
                 onDrag = { _, dragAmount ->
                     val delta = (dragAmount.x / tabWidthPx) * if (isLtr) 1f else -1f
                     updateValue((targetValue + delta).coerceIn(0f, (tabCount - 1).toFloat()))
-                    animationScope.launch {
-                        offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
-                    }
                 }
             )
         }
@@ -2397,13 +2373,10 @@ private fun LiquidGlassFloatingNavBar(
             }
         }
 
-        // Layer 1: Kyant0 Outer Clear-Adaptive Liquid Glass Pill Bar + Interactive Tabs
+        // Layer 1: Stationary Kyant0 Outer Clear-Adaptive Liquid Glass Pill Bar + Interactive Tabs
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    translationX = panelOffset
-                }
                 .then(
                     if (useOpticalGlass) {
                         Modifier.drawBackdrop(
@@ -2430,14 +2403,6 @@ private fun LiquidGlassFloatingNavBar(
                                     radius = 20.dp,
                                     color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f)
                                 )
-                            },
-                            layerBlock = {
-                                if (!reducedMotion && size.isSpecified && size.width >= 1f) {
-                                    val p = dampedDragAnimation.pressProgress
-                                    val scale = lerp(1f, 1f + 16f.dp.toPx() / size.width.coerceAtLeast(1f), p)
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
                             },
                             onDrawBackdrop = { drawBackdrop ->
                                 drawRect(fallbackBg)
@@ -2521,6 +2486,7 @@ private fun LiquidGlassFloatingNavBar(
 
         // Layer 2 & 3: Idle-state GPU bypass — only record tabsBackdrop and run the crystal droplet
         // refraction lens while actively pressing/dragging or animating between tabs.
+        // Layer 3 runs at full 1f resolution so the icon & label refracted inside the 1.25x droplet stay razor-sharp.
         val isDropletRefracting = useOpticalGlass && dampedDragAnimation.pressProgress > 0.005f
         if (isDropletRefracting) {
             Row(
@@ -2530,9 +2496,6 @@ private fun LiquidGlassFloatingNavBar(
                     .layerBackdrop(tabsBackdrop)
                     .fillMaxWidth()
                     .height(58.dp)
-                    .graphicsLayer {
-                        translationX = panelOffset
-                    }
                     .drawBackdrop(
                         backdrop = appBackdrop,
                         shape = { barShape },
@@ -2557,14 +2520,14 @@ private fun LiquidGlassFloatingNavBar(
                             drawBackdrop()
                         },
                         onDrawSurface = { drawRect(containerColor) },
-                        backdropScale = 0.33f
+                        backdropScale = 0.5f
                     )
                     .padding(horizontal = innerPadDp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Screen.entries.forEach { screen ->
                     val tabLabel = localizedTabLabel(screen)
-                    val tabScale = lerp(1f, 1.15f, dampedDragAnimation.pressProgress)
+                    val tabScale = lerp(1f, 1.12f, dampedDragAnimation.pressProgress)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2602,15 +2565,15 @@ private fun LiquidGlassFloatingNavBar(
             }
         }
 
-        // Layer 3: Kyant0 Interactive Optical Liquid Glass Droplet Indicator (tap or scrub across tabs)
+        // Layer 3: Kyant0 Interactive Optical Liquid Glass Droplet Indicator (1.25x pop + wobble, full 1f sharpness)
         val combinedDropletBackdrop = rememberCombinedBackdrop(appBackdrop, tabsBackdrop)
         Box(
             modifier = Modifier
                 .padding(horizontal = innerPadDp)
                 .graphicsLayer {
                     translationX =
-                        if (isLtr) dampedDragAnimation.value * tabWidthPx + panelOffset
-                        else barWidthPx - innerPadPx * 2f - (dampedDragAnimation.value + 1f) * tabWidthPx + panelOffset
+                        if (isLtr) dampedDragAnimation.value * tabWidthPx
+                        else barWidthPx - innerPadPx * 2f - (dampedDragAnimation.value + 1f) * tabWidthPx
                 }
                 .then(dampedDragAnimation.modifier)
                 .height(58.dp)
@@ -2664,7 +2627,7 @@ private fun LiquidGlassFloatingNavBar(
                                 )
                                 drawRect(Color.Black.copy(alpha = 0.03f * p))
                             },
-                            backdropScale = 0.5f
+                            backdropScale = 1f
                         )
                 )
             } else if (useOpticalGlass) {

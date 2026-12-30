@@ -47,6 +47,8 @@ class LayerBackdrop internal constructor(
         get() = layerCoordinates?.takeIf { it.isAttached }?.positionInWindow() ?: Offset.Zero
     var hasRecordedContent: Boolean by mutableStateOf(false)
         internal set
+    val isReady: Boolean
+        get() = hasRecordedContent && layerCoordinates?.isAttached == true
     var isRecording: Boolean = false
         internal set
     var version: Long by mutableLongStateOf(0L)
@@ -55,10 +57,10 @@ class LayerBackdrop internal constructor(
     internal var lastSnapshotKey: Any? = null
     internal var lastRefreshTick: Long = -1L
     internal var lastResumeGeneration: Int = -1
+    internal var needsReRecord: Boolean = false
 
     fun invalidateSnapshot() {
-        hasRecordedContent = false
-        lastRecordedSize = IntSize.Zero
+        needsReRecord = true
         lastSnapshotKey = null
         lastRefreshTick = -1L
         lastResumeGeneration = -1

@@ -187,6 +187,7 @@ class LiquidGlassBackdropState(
     val layer: GraphicsLayer get() = backdrop.graphicsLayer
     val originInWindow: Offset get() = backdrop.originInWindow
     val hasRecordedContent: Boolean get() = backdrop.hasRecordedContent
+    val isReady: Boolean get() = backdrop.isReady
     val isRecording: Boolean get() = backdrop.isRecording
     val version: Long get() = backdrop.version
 
@@ -320,10 +321,9 @@ fun Modifier.captureLiquidGlassBackdrop(
     @Suppress("UNUSED_PARAMETER") drawLiveContent: Boolean = false,
     refreshTick: Long = 0L
 ): Modifier {
-    if (!enabled) return this
     return this.layerBackdrop(
         backdrop = state.backdrop,
-        enabled = true,
+        enabled = enabled,
         snapshotKey = snapshotKey,
         freeze = freeze,
         refreshTick = refreshTick
@@ -517,20 +517,26 @@ fun Modifier.liquidGlassBackdropSurface(
     @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null,
     underlayBackdrop: LiquidGlassBackdropState? = null
 ): Modifier = composed {
-    val hasPrimary = backdrop != null
-    val hasUnderlay = underlayBackdrop != null
+    val readyPrimary = backdrop?.takeIf { it.isReady }
+    val readyUnderlay = underlayBackdrop?.takeIf { it.isReady }
     val clampedStrength = strength.coerceIn(0f, 1f)
-    if (!enabled || (!hasPrimary && !hasUnderlay) || clampedStrength <= 0.01f) {
+    if (!enabled || (backdrop == null && underlayBackdrop == null) || clampedStrength <= 0.01f) {
         return@composed this
     }
 
     val fallbackBg = MaterialTheme.colorScheme.background
     val surfaceShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    if (readyPrimary == null && readyUnderlay == null) {
+        return@composed this.background(
+            color = tintColor.copy(alpha = (tintAlpha * clampedStrength).coerceIn(0f, 0.85f)),
+            shape = surfaceShape
+        )
+    }
     val resolvedBackdrop: Backdrop = when {
-        backdrop != null && underlayBackdrop != null ->
-            rememberCombinedBackdrop(underlayBackdrop.backdrop, backdrop.backdrop)
-        backdrop != null -> backdrop.backdrop
-        underlayBackdrop != null -> underlayBackdrop.backdrop
+        readyPrimary != null && readyUnderlay != null ->
+            rememberCombinedBackdrop(readyUnderlay.backdrop, readyPrimary.backdrop)
+        readyPrimary != null -> readyPrimary.backdrop
+        readyUnderlay != null -> readyUnderlay.backdrop
         else -> emptyBackdrop()
     }
     val useDispersion = dispersionAmount > 0.1.dp
@@ -640,14 +646,16 @@ fun Modifier.liquidGlassPill(
     tintColor: Color = fillColor.copy(alpha = 1f),
     @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null
 ): Modifier {
-    val useOptical = (backdrop != null || underlayBackdrop != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val readyPrimary = backdrop?.takeIf { it.isReady }
+    val readyUnderlay = underlayBackdrop?.takeIf { it.isReady }
+    val useOptical = (readyPrimary != null || readyUnderlay != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (useOptical) {
         val fallbackBg = MaterialTheme.colorScheme.background
         val resolvedBackdrop: Backdrop = when {
-            backdrop != null && underlayBackdrop != null ->
-                rememberCombinedBackdrop(underlayBackdrop.backdrop, backdrop.backdrop)
-            backdrop != null -> backdrop.backdrop
-            underlayBackdrop != null -> underlayBackdrop.backdrop
+            readyPrimary != null && readyUnderlay != null ->
+                rememberCombinedBackdrop(readyUnderlay.backdrop, readyPrimary.backdrop)
+            readyPrimary != null -> readyPrimary.backdrop
+            readyUnderlay != null -> readyUnderlay.backdrop
             else -> emptyBackdrop()
         }
         val opticalStrength = strength.coerceIn(0f, 1f)
@@ -738,7 +746,11 @@ fun Modifier.liquidGlassPill(
                     }
                 },
                 onDrawBackdrop = { drawBackdrop ->
-                    drawRect(fallbackBg)
+                    if (tier == LiquidGlassTier.ELEVATED_READABLE) {
+                        drawRect(fallbackBg)
+                    } else {
+                        drawRect(fillColor)
+                    }
                     drawBackdrop()
                 },
                 onDrawSurface = {
