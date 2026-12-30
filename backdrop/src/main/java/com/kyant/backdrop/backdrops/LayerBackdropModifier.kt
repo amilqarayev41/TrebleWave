@@ -1,6 +1,7 @@
 package com.kyant.backdrop.backdrops
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.DrawModifierNode
@@ -99,7 +100,7 @@ private class LayerBackdropNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (!enabled || size.width < 1f || size.height < 1f) return
+        if (!enabled || size.isUnspecified || size.width < 1f || size.height < 1f) return
         val curSize = IntSize(
             size.width.roundToInt().coerceAtLeast(1),
             size.height.roundToInt().coerceAtLeast(1)

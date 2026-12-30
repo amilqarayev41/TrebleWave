@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -668,9 +669,11 @@ fun KyantLiquidSlider(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    val rawX = (-size.width / 2f + trackWidthPx * dampedDragAnimation.progress)
-                        .coerceIn(-size.width / 4f, trackWidthPx - size.width * 3f / 4f)
-                    translationX = rawX * if (isLtr) 1f else -1f
+                    if (size.isSpecified) {
+                        val rawX = (-size.width / 2f + trackWidthPx * dampedDragAnimation.progress)
+                            .coerceIn(-size.width / 4f, trackWidthPx - size.width * 3f / 4f)
+                        translationX = rawX * if (isLtr) 1f else -1f
+                    }
                 }
                 .then(if (enabled) dampedDragAnimation.modifier else Modifier)
                 .then(
@@ -870,7 +873,9 @@ fun KyantVerticalLiquidEqSlider(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationY = thumbCenterY - size.height * 0.5f
+                    if (size.isSpecified) {
+                        translationY = thumbCenterY - size.height * 0.5f
+                    }
                 }
                 .then(if (enabled) damped.modifier else Modifier)
                 .then(

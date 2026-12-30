@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -281,7 +283,7 @@ private class DrawBackdropNode(
 
     private val drawBackdropLayer: DrawScope.() -> Unit = {
         val layer = graphicsLayer
-        if (layer != null && size.width >= 1f && size.height >= 1f) {
+        if (layer != null && size.isSpecified && size.width >= 1f && size.height >= 1f) {
             val padding = padding
             recordLayer(
                 node = this@DrawBackdropNode,
@@ -312,7 +314,7 @@ private class DrawBackdropNode(
 
     override fun ContentDrawScope.draw() {
         if (effectScope.update(this)) {
-            updateEffects()
+            observeEffects()
         }
 
         onDrawBehind?.invoke(this)
@@ -322,7 +324,7 @@ private class DrawBackdropNode(
         onDrawFront?.invoke(this)
 
         exportedBackdrop?.let { exported ->
-            if (size.width >= 1f && size.height >= 1f) {
+            if (size.isSpecified && size.width >= 1f && size.height >= 1f) {
                 recordLayer(this@DrawBackdropNode, exported.graphicsLayer) {
                 onDrawBehind?.invoke(this)
                 drawBackdropLayer()
@@ -361,6 +363,12 @@ private class DrawBackdropNode(
 
     private fun updateEffects() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val s = effectScope.size
+            if (s.isUnspecified || s.width < 1f || s.height < 1f) {
+                graphicsLayer?.renderEffect = null
+                padding = 0f
+                return
+            }
             effectScope.apply(effects)
             graphicsLayer?.renderEffect = effectScope.renderEffect?.asComposeRenderEffect()
             padding = effectScope.padding

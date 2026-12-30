@@ -185,6 +185,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -2385,7 +2386,7 @@ private fun LiquidGlassFloatingNavBar(
                                 )
                             },
                             layerBlock = {
-                                if (!reducedMotion) {
+                                if (!reducedMotion && size.isSpecified && size.width >= 1f) {
                                     val p = dampedDragAnimation.pressProgress
                                     val scale = lerp(1f, 1f + 16f.dp.toPx() / size.width.coerceAtLeast(1f), p)
                                     scaleX = scale

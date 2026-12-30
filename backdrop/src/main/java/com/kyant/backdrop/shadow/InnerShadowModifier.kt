@@ -2,6 +2,7 @@ package com.kyant.backdrop.shadow
 
 import android.os.Build
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Outline
@@ -83,7 +84,7 @@ internal class InnerShadowNode(
         val shadow = shadow() ?: return
 
         val shadowLayer = shadowLayer
-        if (shadowLayer != null && size.width >= 1f && size.height >= 1f) {
+        if (shadowLayer != null && size.isSpecified && size.width >= 1f && size.height >= 1f) {
             val size = size
             val density: Density = this
             val layoutDirection = layoutDirection

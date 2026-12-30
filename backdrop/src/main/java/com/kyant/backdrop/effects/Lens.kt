@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.annotation.FloatRange
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.unit.LayoutDirection
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.RoundedRectRefractionShaderString
@@ -17,7 +18,7 @@ fun BackdropEffectScope.lens(
     chromaticAberration: Boolean = false
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    if (refractionHeight <= 0f || refractionAmount <= 0f || size.width < 1f || size.height < 1f) return
+    if (refractionHeight <= 0f || refractionAmount <= 0f || size.isUnspecified || size.width < 1f || size.height < 1f) return
 
     if (padding > 0f) {
         padding = (padding - refractionHeight).coerceAtLeast(0f)

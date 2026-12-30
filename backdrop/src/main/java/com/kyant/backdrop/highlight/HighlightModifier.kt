@@ -3,6 +3,7 @@ package com.kyant.backdrop.highlight
 import android.graphics.BlurMaskFilter
 import android.os.Build
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
@@ -89,7 +90,7 @@ internal class HighlightNode(
         drawContent()
 
         val highlightLayer = highlightLayer
-        if (highlightLayer != null && size.width >= 1f && size.height >= 1f) {
+        if (highlightLayer != null && size.isSpecified && size.width >= 1f && size.height >= 1f) {
             val size = size
             val density: Density = this
             val layoutDirection = layoutDirection
