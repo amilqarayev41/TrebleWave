@@ -45,8 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -272,26 +270,9 @@ fun LibraryScreen(
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
-    // Per-filter & sub-filter persistent scroll states so switching Library tabs, sub-views,
-    // bottom tabs, or returning from History/Playlists/Albums/Artists always lands on the exact spot.
-    val allTabListState = rememberLazyListState()
-    val allTabGridState = rememberLazyGridState()
-    val perTabListStates = LibraryTab.entries.associateWith { tab ->
-        androidx.compose.runtime.key("lib_list_${tab.name}") { rememberLazyListState() }
-    }
-    val perTabGridStates = LibraryTab.entries.associateWith { tab ->
-        androidx.compose.runtime.key("lib_grid_${tab.name}") { rememberLazyGridState() }
-    }
-    val downloadsSubListStates = DownloadsSubView.entries.associateWith { sub ->
-        androidx.compose.runtime.key("lib_dl_list_${sub.name}") { rememberLazyListState() }
-    }
-    val downloadsSubGridStates = DownloadsSubView.entries.associateWith { sub ->
-        androidx.compose.runtime.key("lib_dl_grid_${sub.name}") { rememberLazyGridState() }
-    }
-    val localFilesAllListState = rememberLazyListState()
-    val localFilesSubListStates = LocalFilesSubView.entries.associateWith { sub ->
-        androidx.compose.runtime.key("lib_local_list_${sub.name}") { rememberLazyListState() }
-    }
+    // Single unified scroll state for LibraryMainContent so switching between Downloads, Playlists,
+    // Songs, Albums, Artists, Local files, or Grid/List never swaps containers or shifts the header.
+    val libraryGridState = rememberLazyGridState()
     val historyListState = rememberLazyListState()
 
     // Stack-based scroll reset: fresh entry into History starts at top (no exit-fade jump),
@@ -303,21 +284,6 @@ fun LibraryScreen(
         }
         prevShowHistory = uiState.showHistoryScreen
     }
-
-    val mainListState: LazyListState = when (val tab = uiState.selectedTab) {
-        null -> allTabListState
-        LibraryTab.DOWNLOADS -> uiState.selectedDownloadsSubView?.let { downloadsSubListStates[it] }
-            ?: perTabListStates.getValue(LibraryTab.DOWNLOADS)
-        else -> perTabListStates.getValue(tab)
-    }
-    val mainGridState: LazyGridState = when (val tab = uiState.selectedTab) {
-        null -> allTabGridState
-        LibraryTab.DOWNLOADS -> uiState.selectedDownloadsSubView?.let { downloadsSubGridStates[it] }
-            ?: perTabGridStates.getValue(LibraryTab.DOWNLOADS)
-        else -> perTabGridStates.getValue(tab)
-    }
-    val localFilesListState: LazyListState = uiState.selectedLocalFilesSubView?.let { localFilesSubListStates[it] }
-        ?: localFilesAllListState
 
     // Monitor network connectivity and automatically select Downloads when offline
     DisposableEffect(context) {
@@ -353,13 +319,7 @@ fun LibraryScreen(
     LaunchedEffect(retapTrigger) {
         if (retapTrigger > lastHandledRetap) {
             lastHandledRetap = retapTrigger
-            if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
-                localFilesListState.animateScrollToItem(0)
-            } else if (uiState.isGridView) {
-                mainGridState.animateScrollToItem(0)
-            } else {
-                mainListState.animateScrollToItem(0)
-            }
+            libraryGridState.animateScrollToItem(0)
         }
     }
 
@@ -668,9 +628,7 @@ fun LibraryScreen(
                     pinnedDownloadPlaylistIds = pinnedDownloadPlaylistIds,
                     libraryFilterOrder = libraryFilterOrder,
                     hiddenLibraryFilters = hiddenLibraryFilters,
-                    mainListState = mainListState,
-                    mainGridState = mainGridState,
-                    localFilesListState = localFilesListState,
+                    gridState = libraryGridState,
                     animatedVisibilityScope = animatedVisibilityScope,
                     onNavigateToAccount = onNavigateToAccount,
                     onCreatePlaylistClick = { showCreatePlaylistDialog = true },
@@ -723,9 +681,7 @@ private fun LibraryMainContent(
     pinnedDownloadPlaylistIds: List<String>,
     libraryFilterOrder: List<String>,
     hiddenLibraryFilters: Set<String>,
-    mainListState: LazyListState,
-    mainGridState: LazyGridState,
-    localFilesListState: LazyListState,
+    gridState: LazyGridState,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onNavigateToAccount: () -> Unit,
     onCreatePlaylistClick: () -> Unit,
@@ -757,6 +713,43 @@ private fun LibraryMainContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
     var showSortMenu by remember { mutableStateOf(false) }
+    val mainTabsScrollState = rememberScrollState()
+    val downloadsSubScrollState = rememberScrollState()
+    val localFilesSubScrollState = rememberScrollState()
+
+    val localAudioPermission = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    }
+    var hasLocalAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, localAudioPermission) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasTriggeredInitialLocalScan by remember { mutableStateOf(false) }
+    val localAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasLocalAudioPermission = granted
+        if (granted) {
+            hasTriggeredInitialLocalScan = true
+            onScanLocalFiles()
+        }
+    }
+    LaunchedEffect(uiState.selectedTab, hasLocalAudioPermission) {
+        if (uiState.selectedTab == LibraryTab.LOCAL_FILES &&
+            hasLocalAudioPermission &&
+            !hasTriggeredInitialLocalScan &&
+            uiState.localAudioTracks.isEmpty() &&
+            !uiState.isScanningLocalFiles
+        ) {
+            hasTriggeredInitialLocalScan = true
+            onScanLocalFiles()
+        }
+    }
 
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
     BackHandler(enabled = uiState.isLibrarySearchOpen && !isNowPlayingExpanded) {
@@ -1495,7 +1488,6 @@ private fun LibraryMainContent(
             }
 
             // 2. Visible Horizontal Filter Chip Bar (respects hiddenLibraryFilters from Settings)
-            val mainTabsScrollState = rememberScrollState()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1565,7 +1557,6 @@ private fun LibraryMainContent(
                 enter = fadeIn(tween(150)) + expandVertically(),
                 exit = fadeOut(tween(120)) + shrinkVertically()
             ) {
-                val downloadsSubScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1635,7 +1626,6 @@ private fun LibraryMainContent(
                 enter = fadeIn(tween(150)) + expandVertically(),
                 exit = fadeOut(tween(120)) + shrinkVertically()
             ) {
-                val localFilesSubScrollState = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1923,6 +1913,14 @@ private fun LibraryMainContent(
         }
     }
 
+    val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
+    val libraryScrollBlurStrength by remember(gridState, blurRampPx) {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) 1f
+            else (gridState.firstVisibleItemScrollOffset.toFloat() / blurRampPx).coerceIn(0f, 1f)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1934,12 +1932,7 @@ private fun LibraryMainContent(
             isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
             onRefresh = {
                 if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
-                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Manifest.permission.READ_MEDIA_AUDIO
-                    } else {
-                        Manifest.permission.READ_EXTERNAL_STORAGE
-                    }
-                    if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+                    if (hasLocalAudioPermission) {
                         onScanLocalFiles()
                     }
                 } else if (authState is AuthState.SignedIn) {
@@ -1962,86 +1955,312 @@ private fun LibraryMainContent(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     libraryBackdrop,
-                    enabled = liquidGlassLib || progressiveBlurTopBar
+                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f
                 )
         ) {
-            if (uiState.selectedTab == LibraryTab.LOCAL_FILES) {
-                LocalFilesSection(
-                    tracks = filteredLocalFiles,
-                    entries = displayedEntries,
-                    isGridView = isPlaylistsFilterActive && uiState.isGridView,
-                    isScanning = uiState.isScanningLocalFiles,
-                    currentPlayingVideoId = currentPlayingVideoId,
-                    downloadProgressMap = downloadProgressMap,
-                    pinnedCanonicalIds = activePinnedCanonicalIds,
-                    listState = localFilesListState,
-                    gridState = mainGridState,
-                    headerContent = libraryScrollableHeader,
-                    isSearchActive = query.isNotEmpty(),
-                    selectedSubView = uiState.selectedLocalFilesSubView,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onScanLocalFiles = onScanLocalFiles,
-                    onCreateLocalPlaylist = onCreatePlaylistClick,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-                    onOpenArtist = onOpenArtist,
-                    onPlayTrack = onPlayTrack,
-                    onShuffleTracks = onShuffleTracks,
-                    onToggleLike = onToggleLike,
-                    onToggleDownload = onToggleDownload
+            val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
+            val trackActionQueue: List<Track>? = when {
+                uiState.selectedTab == LibraryTab.SONGS -> filteredLikedTracks
+                uiState.selectedTab == LibraryTab.DOWNLOADS &&
+                    uiState.selectedDownloadsSubView == DownloadsSubView.ALL_SONGS -> filteredDownloadedTracks
+                uiState.selectedTab == LibraryTab.DOWNLOADS &&
+                    uiState.selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS -> filteredCachedTracks
+                else -> null
+            }
+            val contextMenu = LocalItemContextMenuHandler.current
+            val floatingBottomInset = LocalFloatingBottomInset.current
+            val inDownloadsContext = uiState.selectedTab == LibraryTab.DOWNLOADS
+
+            // Single unified LazyVerticalGrid across ALL tabs, sub-views, Grid/List, Local Files,
+            // and empty states: libraryScrollableHeader stays permanently mounted at item 0 so
+            // switching filters NEVER shifts icons, filter chips, chip scroll, or the Sort button.
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = 0.dp,
+                    bottom = floatingBottomInset + 24.dp
                 )
-            } else {
-                val trackActionQueue: List<Track>? = when {
-                    uiState.selectedTab == LibraryTab.SONGS -> filteredLikedTracks
-                    uiState.selectedTab == LibraryTab.DOWNLOADS &&
-                        uiState.selectedDownloadsSubView == DownloadsSubView.ALL_SONGS -> filteredDownloadedTracks
-                    uiState.selectedTab == LibraryTab.DOWNLOADS &&
-                        uiState.selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS -> filteredCachedTracks
-                    else -> null
+            ) {
+                item(
+                    key = "library_unified_scrollable_header",
+                    span = { GridItemSpan(2) },
+                    contentType = "library_header"
+                ) {
+                    libraryScrollableHeader()
                 }
 
-                LibraryContentView(
-                    entries = displayedEntries,
-                    isGridView = isPlaylistsFilterActive && uiState.isGridView,
-                    trackShuffleQueue = trackActionQueue,
-                    currentPlayingVideoId = currentPlayingVideoId,
-                    downloadProgressMap = downloadProgressMap,
-                    pinnedCanonicalIds = activePinnedCanonicalIds,
-                    listState = mainListState,
-                    gridState = mainGridState,
-                    headerContent = libraryScrollableHeader,
-                    isSearchActive = query.isNotEmpty(),
-                    selectedTab = uiState.selectedTab,
-                    selectedDownloadsSubView = uiState.selectedDownloadsSubView,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-                    onOpenArtist = onOpenArtist,
-                    onPlayTrack = onPlayTrack,
-                    onShuffleTracks = onShuffleTracks,
-                    onToggleLike = onToggleLike,
-                    onToggleDownload = onToggleDownload
-                )
+                when {
+                    uiState.selectedTab == LibraryTab.LOCAL_FILES && !hasLocalAudioPermission -> {
+                        item(
+                            key = "library_local_permission",
+                            span = { GridItemSpan(2) },
+                            contentType = "state_card"
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 72.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = MaterialSymbolsRounded.FolderOpen,
+                                                contentDescription = null,
+                                                tint = cs.primary,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = strings.tabLocalFiles,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = cs.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                                        onClick = { localAudioPermissionLauncher.launch(localAudioPermission) },
+                                        primary = true,
+                                        height = 42.dp,
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.actionAllowAudioAccess,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    uiState.selectedTab == LibraryTab.LOCAL_FILES &&
+                        uiState.isScanningLocalFiles &&
+                        filteredLocalFiles.isEmpty() -> {
+                        item(
+                            key = "library_local_scanning",
+                            span = { GridItemSpan(2) },
+                            contentType = "state_card"
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 84.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = cs.primary,
+                                    strokeWidth = 2.5.dp
+                                )
+                            }
+                        }
+                    }
+
+                    displayedEntries.isEmpty() -> {
+                        item(
+                            key = "library_empty_state",
+                            span = { GridItemSpan(2) },
+                            contentType = "state_card"
+                        ) {
+                            val isLocalSearchEmpty = uiState.selectedTab == LibraryTab.LOCAL_FILES &&
+                                uiState.selectedLocalFilesSubView != null &&
+                                uiState.selectedLocalFilesSubView != LocalFilesSubView.PLAYLISTS &&
+                                filteredLocalFiles.isNotEmpty()
+                            val isLocalPlaylistsEmpty = uiState.selectedTab == LibraryTab.LOCAL_FILES &&
+                                uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS &&
+                                query.isEmpty()
+                            val (icon, titleText) = when {
+                                isLocalPlaylistsEmpty -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
+                                query.isNotEmpty() || isLocalSearchEmpty -> MaterialSymbolsRounded.Search to strings.searchNoResults
+                                uiState.selectedTab == LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone to strings.emptyDownloadsTitle
+                                uiState.selectedTab == LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen to strings.emptyLocalFilesTitle
+                                uiState.selectedTab == LibraryTab.SONGS -> MaterialSymbolsRounded.FavoriteFilled to strings.emptyLikedSongsTitle
+                                uiState.selectedTab == LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
+                                uiState.selectedTab == LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album to strings.tabAlbums
+                                uiState.selectedTab == LibraryTab.ARTISTS -> MaterialSymbolsRounded.Person to strings.tabArtists
+                                else -> MaterialSymbolsRounded.LibraryMusic to strings.libraryTitle
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp, vertical = 72.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.surfaceContainerHigh,
+                                    modifier = Modifier.size(64.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = cs.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (isLocalPlaylistsEmpty) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                                        onClick = onCreatePlaylistClick,
+                                        primary = true,
+                                        height = 42.dp,
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.actionCreate,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        if (!trackActionQueue.isNullOrEmpty()) {
+                            item(
+                                key = "library_shuffle_header",
+                                span = { GridItemSpan(2) },
+                                contentType = "shuffle_header"
+                            ) {
+                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    CompactTrackActionHeader(
+                                        count = trackActionQueue.size,
+                                        unitLabel = when {
+                                            uiState.selectedTab == LibraryTab.DOWNLOADS &&
+                                                uiState.selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS ->
+                                                strings.labelCachedUnit
+                                            uiState.selectedTab == LibraryTab.DOWNLOADS -> strings.labelDownloadedUnit
+                                            else -> strings.labelLikedUnit
+                                        },
+                                        onShuffleAll = { onShuffleTracks(trackActionQueue) }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (usingLibraryGrid) {
+                            itemsIndexed(
+                                items = displayedEntries,
+                                key = { _, it -> "grid_${it.stableKey}" },
+                                contentType = { _, entry -> "grid_${entry::class.simpleName}" }
+                            ) { idx, entry ->
+                                val isPinned = when (entry) {
+                                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in activePinnedCanonicalIds
+                                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in activePinnedCanonicalIds
+                                    else -> false
+                                }
+                                val isLeftCol = idx % 2 == 0
+                                Box(
+                                    modifier = Modifier.padding(
+                                        start = if (isLeftCol) 16.dp else 7.dp,
+                                        end = if (isLeftCol) 7.dp else 16.dp,
+                                        top = if (idx < 2) 6.dp else 0.dp,
+                                        bottom = 18.dp
+                                    )
+                                ) {
+                                    LibraryGridCard(
+                                        entry = entry,
+                                        isPinned = isPinned,
+                                        currentPlayingVideoId = currentPlayingVideoId,
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        onOpenPlaylist = onOpenPlaylist,
+                                        onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
+                                        onOpenArtist = onOpenArtist,
+                                        onPlayTrack = onPlayTrack,
+                                        onOpenTrackMenu = { track, anchor -> contextMenu?.openTrack(track, anchor) },
+                                        onOpenCollectionMenu = { pl, tracks, anchor ->
+                                            val isPinEligiblePlaylist = !pl.isAlbum &&
+                                                !pl.playlistId.startsWith("DL_ARTIST_") &&
+                                                !pl.playlistId.startsWith("DL_ALBUM_") &&
+                                                !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
+                                                !pl.playlistId.startsWith("LOCAL_ARTIST_")
+                                            if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
+                                                contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
+                                            } else {
+                                                contextMenu?.openCollection(pl, tracks, anchor)
+                                            }
+                                        },
+                                        onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                items = displayedEntries,
+                                key = { "list_${it.stableKey}" },
+                                span = { GridItemSpan(2) },
+                                contentType = { entry -> "list_${entry::class.simpleName}" }
+                            ) { entry ->
+                                val isPinned = when (entry) {
+                                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in activePinnedCanonicalIds
+                                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in activePinnedCanonicalIds
+                                    else -> false
+                                }
+                                LibraryListRow(
+                                    entry = entry,
+                                    isPinned = isPinned,
+                                    currentPlayingVideoId = currentPlayingVideoId,
+                                    downloadProgressMap = downloadProgressMap,
+                                    onOpenPlaylist = onOpenPlaylist,
+                                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
+                                    onOpenArtist = onOpenArtist,
+                                    onPlayTrack = onPlayTrack,
+                                    onToggleLike = onToggleLike,
+                                    onToggleDownload = onToggleDownload,
+                                    onOpenCollectionMenu = { pl, tracks, anchor, fromLongPress ->
+                                        val isPinEligiblePlaylist = !pl.isAlbum &&
+                                            !pl.playlistId.startsWith("DL_ARTIST_") &&
+                                            !pl.playlistId.startsWith("DL_ALBUM_") &&
+                                            !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
+                                            !pl.playlistId.startsWith("LOCAL_ARTIST_")
+                                        if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
+                                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor, fromLongPress)
+                                        } else {
+                                            contextMenu?.openCollection(pl, tracks, anchor, fromLongPress)
+                                        }
+                                    },
+                                    onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
         // Pure Progressive Blur Top Bar ONLY (zero pinned titles, icons, filters, or black scrim!)
         if (progressiveBlurTopBar) {
-            val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
-            val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
-            val libraryScrollBlurStrength by remember(usingLibraryGrid, uiState.selectedTab, blurRampPx) {
-                derivedStateOf {
-                    val (idx, offset) = when {
-                        usingLibraryGrid ->
-                            mainGridState.firstVisibleItemIndex to mainGridState.firstVisibleItemScrollOffset
-                        uiState.selectedTab == LibraryTab.LOCAL_FILES ->
-                            localFilesListState.firstVisibleItemIndex to localFilesListState.firstVisibleItemScrollOffset
-                        else ->
-                            mainListState.firstVisibleItemIndex to mainListState.firstVisibleItemScrollOffset
-                    }
-                    if (idx > 0) 1f else (offset.toFloat() / blurRampPx).coerceIn(0f, 1f)
-                }
-            }
             ProgressiveBlurTopBarOverlay(
                 backdrop = libraryBackdrop,
                 enabled = true,
@@ -2057,262 +2276,6 @@ private fun LibraryMainContent(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .height(38.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryContentView(
-    entries: List<LibraryEntry>,
-    isGridView: Boolean,
-    trackShuffleQueue: List<Track>?,
-    currentPlayingVideoId: String?,
-    downloadProgressMap: Map<String, TrackDownloadProgress>,
-    pinnedCanonicalIds: Set<String>,
-    listState: LazyListState,
-    gridState: LazyGridState,
-    headerContent: @Composable () -> Unit,
-    isSearchActive: Boolean,
-    selectedTab: LibraryTab?,
-    selectedDownloadsSubView: DownloadsSubView?,
-    selectedLocalFilesSubView: LocalFilesSubView? = null,
-    onCreateLocalPlaylist: (() -> Unit)? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope?,
-    onOpenPlaylist: (Playlist) -> Unit,
-    onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
-    onOpenArtist: (ArtistItem) -> Unit,
-    onPlayTrack: (Track, List<Track>) -> Unit,
-    onShuffleTracks: (List<Track>) -> Unit,
-    onToggleLike: (Track) -> Unit,
-    onToggleDownload: (Track) -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val strings = LocalAppStrings.current
-    val contextMenu = LocalItemContextMenuHandler.current
-    val floatingBottomInset = LocalFloatingBottomInset.current
-    val inDownloadsContext = selectedTab == LibraryTab.DOWNLOADS
-
-    if (entries.isEmpty()) {
-        val isLocalPlaylistsEmpty = selectedTab == LibraryTab.LOCAL_FILES &&
-            selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS &&
-            !isSearchActive
-        val (icon, titleText) = when {
-            isLocalPlaylistsEmpty -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
-            isSearchActive -> MaterialSymbolsRounded.Search to strings.searchNoResults
-            selectedTab == LibraryTab.DOWNLOADS -> MaterialSymbolsRounded.DownloadDone to strings.emptyDownloadsTitle
-            selectedTab == LibraryTab.LOCAL_FILES -> MaterialSymbolsRounded.FolderOpen to strings.emptyLocalFilesTitle
-            selectedTab == LibraryTab.SONGS -> MaterialSymbolsRounded.FavoriteFilled to strings.emptyLikedSongsTitle
-            selectedTab == LibraryTab.PLAYLISTS -> MaterialSymbolsRounded.QueueMusic to strings.tabPlaylists
-            selectedTab == LibraryTab.ALBUMS -> MaterialSymbolsRounded.Album to strings.tabAlbums
-            selectedTab == LibraryTab.ARTISTS -> MaterialSymbolsRounded.Person to strings.tabArtists
-            else -> MaterialSymbolsRounded.LibraryMusic to strings.libraryTitle
-        }
-        Column(modifier = Modifier.fillMaxSize()) {
-            headerContent()
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp, vertical = 28.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cs.onSurface,
-                    textAlign = TextAlign.Center
-                )
-                if (isLocalPlaylistsEmpty && onCreateLocalPlaylist != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
-                        onClick = onCreateLocalPlaylist,
-                        primary = true,
-                        height = 42.dp,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.actionCreate,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    if (isGridView) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = 0.dp,
-                bottom = floatingBottomInset + 24.dp
-            )
-        ) {
-            item(
-                key = "library_grid_scrollable_header",
-                span = { GridItemSpan(2) },
-                contentType = "library_header"
-            ) {
-                headerContent()
-            }
-            if (!trackShuffleQueue.isNullOrEmpty()) {
-                item(
-                    key = "grid_shuffle_header",
-                    span = { GridItemSpan(2) },
-                    contentType = "shuffle_header"
-                ) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        CompactTrackActionHeader(
-                            count = trackShuffleQueue.size,
-                            unitLabel = when {
-                                selectedTab == LibraryTab.DOWNLOADS && selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS ->
-                                    strings.labelCachedUnit
-                                selectedTab == LibraryTab.DOWNLOADS -> strings.labelDownloadedUnit
-                                else -> strings.labelLikedUnit
-                            },
-                            onShuffleAll = { onShuffleTracks(trackShuffleQueue) }
-                        )
-                    }
-                }
-            }
-
-            itemsIndexed(
-                items = entries,
-                key = { _, it -> it.stableKey },
-                contentType = { _, entry -> entry::class.simpleName }
-            ) { idx, entry ->
-                val isPinned = when (entry) {
-                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in pinnedCanonicalIds
-                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in pinnedCanonicalIds
-                    else -> false
-                }
-                val isLeftCol = idx % 2 == 0
-                Box(
-                    modifier = Modifier.padding(
-                        start = if (isLeftCol) 16.dp else 7.dp,
-                        end = if (isLeftCol) 7.dp else 16.dp,
-                        top = if (idx < 2) 6.dp else 0.dp,
-                        bottom = 18.dp
-                    )
-                ) {
-                    LibraryGridCard(
-                        entry = entry,
-                        isPinned = isPinned,
-                        currentPlayingVideoId = currentPlayingVideoId,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        onOpenPlaylist = onOpenPlaylist,
-                        onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-                        onOpenArtist = onOpenArtist,
-                        onPlayTrack = onPlayTrack,
-                        onOpenTrackMenu = { track, anchor -> contextMenu?.openTrack(track, anchor) },
-                        onOpenCollectionMenu = { pl, tracks, anchor ->
-                            val isPinEligiblePlaylist = !pl.isAlbum &&
-                                !pl.playlistId.startsWith("DL_ARTIST_") &&
-                                !pl.playlistId.startsWith("DL_ALBUM_") &&
-                                !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
-                                !pl.playlistId.startsWith("LOCAL_ARTIST_")
-                            if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                                contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor)
-                            } else {
-                                contextMenu?.openCollection(pl, tracks, anchor)
-                            }
-                        },
-                        onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
-                    )
-                }
-            }
-        }
-    } else {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = 0.dp,
-                bottom = floatingBottomInset + 24.dp
-            )
-        ) {
-            item(key = "library_list_scrollable_header", contentType = "library_header") {
-                headerContent()
-            }
-            if (!trackShuffleQueue.isNullOrEmpty()) {
-                item(key = "list_shuffle_header", contentType = "shuffle_header") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        CompactTrackActionHeader(
-                            count = trackShuffleQueue.size,
-                            unitLabel = when {
-                                selectedTab == LibraryTab.DOWNLOADS && selectedDownloadsSubView == DownloadsSubView.CACHED_SONGS ->
-                                    strings.labelCachedUnit
-                                selectedTab == LibraryTab.DOWNLOADS -> strings.labelDownloadedUnit
-                                else -> strings.labelLikedUnit
-                            },
-                            onShuffleAll = { onShuffleTracks(trackShuffleQueue) }
-                        )
-                    }
-                }
-            }
-
-            items(
-                items = entries,
-                key = { it.stableKey },
-                contentType = { entry -> entry::class.simpleName }
-            ) { entry ->
-                val isPinned = when (entry) {
-                    is LibraryEntry.PlaylistEntry -> entry.playlist.playlistId.removePrefix("VL") in pinnedCanonicalIds
-                    is LibraryEntry.DownloadedCollectionEntry -> !entry.isAlbum && entry.collection.playlistId.removePrefix("VL") in pinnedCanonicalIds
-                    else -> false
-                }
-                LibraryListRow(
-                    entry = entry,
-                    isPinned = isPinned,
-                    currentPlayingVideoId = currentPlayingVideoId,
-                    downloadProgressMap = downloadProgressMap,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-                    onOpenArtist = onOpenArtist,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onToggleDownload = onToggleDownload,
-                    onOpenCollectionMenu = { pl, tracks, anchor, fromLongPress ->
-                        val isPinEligiblePlaylist = !pl.isAlbum &&
-                            !pl.playlistId.startsWith("DL_ARTIST_") &&
-                            !pl.playlistId.startsWith("DL_ALBUM_") &&
-                            !pl.playlistId.startsWith("LOCAL_ALBUM_") &&
-                            !pl.playlistId.startsWith("LOCAL_ARTIST_")
-                        if (isPinEligiblePlaylist && contextMenu?.onOpenLibraryCollectionMenu != null) {
-                            contextMenu.openLibraryCollection(pl, tracks, inDownloadsContext, anchor, fromLongPress)
-                        } else {
-                            contextMenu?.openCollection(pl, tracks, anchor, fromLongPress)
-                        }
-                    },
-                    onOpenArtistMenu = { artist, anchor -> contextMenu?.openArtist(artist, anchor) }
                 )
             }
         }
@@ -3065,164 +3028,5 @@ fun CreatePlaylistDialog(
                 )
             }
         }
-    )
-}
-
-@Composable
-private fun LocalFilesSection(
-    tracks: List<Track>,
-    entries: List<LibraryEntry>,
-    isGridView: Boolean,
-    isScanning: Boolean,
-    currentPlayingVideoId: String?,
-    downloadProgressMap: Map<String, TrackDownloadProgress>,
-    pinnedCanonicalIds: Set<String>,
-    listState: LazyListState,
-    gridState: LazyGridState,
-    headerContent: @Composable () -> Unit,
-    isSearchActive: Boolean,
-    selectedSubView: LocalFilesSubView?,
-    animatedVisibilityScope: AnimatedVisibilityScope?,
-    onScanLocalFiles: () -> Unit,
-    onCreateLocalPlaylist: () -> Unit,
-    onOpenPlaylist: (Playlist) -> Unit,
-    onOpenVirtualDownloadCollection: (Playlist, List<Track>) -> Unit,
-    onOpenArtist: (ArtistItem) -> Unit,
-    onPlayTrack: (Track, List<Track>) -> Unit,
-    onShuffleTracks: (List<Track>) -> Unit,
-    onToggleLike: (Track) -> Unit,
-    onToggleDownload: (Track) -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val strings = LocalAppStrings.current
-    val context = LocalContext.current
-    val audioPermission = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-    }
-
-    var hasPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var hasTriggeredInitialScan by remember { mutableStateOf(false) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission = granted
-        if (granted) {
-            hasTriggeredInitialScan = true
-            onScanLocalFiles()
-        }
-    }
-
-    LaunchedEffect(hasPermission) {
-        if (hasPermission && !hasTriggeredInitialScan && tracks.isEmpty() && !isScanning) {
-            hasTriggeredInitialScan = true
-            onScanLocalFiles()
-        }
-    }
-
-    if (!hasPermission) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            headerContent()
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.size(64.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = MaterialSymbolsRounded.FolderOpen,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = strings.tabLocalFiles,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = cs.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-                    com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
-                        onClick = { permissionLauncher.launch(audioPermission) },
-                        primary = true,
-                        height = 42.dp,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
-                    ) {
-                        Text(
-                            text = strings.actionAllowAudioAccess,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    if (isScanning && tracks.isEmpty()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            headerContent()
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(
-                    color = cs.primary,
-                    strokeWidth = 2.5.dp
-                )
-            }
-        }
-        return
-    }
-
-    LibraryContentView(
-        entries = entries,
-        isGridView = isGridView,
-        trackShuffleQueue = null,
-        currentPlayingVideoId = currentPlayingVideoId,
-        downloadProgressMap = downloadProgressMap,
-        pinnedCanonicalIds = pinnedCanonicalIds,
-        listState = listState,
-        gridState = gridState,
-        headerContent = headerContent,
-        isSearchActive = isSearchActive || (selectedSubView != null && selectedSubView != LocalFilesSubView.PLAYLISTS && tracks.isNotEmpty() && entries.isEmpty()),
-        selectedTab = LibraryTab.LOCAL_FILES,
-        selectedDownloadsSubView = null,
-        selectedLocalFilesSubView = selectedSubView,
-        onCreateLocalPlaylist = onCreateLocalPlaylist,
-        animatedVisibilityScope = animatedVisibilityScope,
-        onOpenPlaylist = onOpenPlaylist,
-        onOpenVirtualDownloadCollection = onOpenVirtualDownloadCollection,
-        onOpenArtist = onOpenArtist,
-        onPlayTrack = onPlayTrack,
-        onShuffleTracks = onShuffleTracks,
-        onToggleLike = onToggleLike,
-        onToggleDownload = onToggleDownload
     )
 }

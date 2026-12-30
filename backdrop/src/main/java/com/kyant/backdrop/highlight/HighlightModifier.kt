@@ -3,11 +3,13 @@ package com.kyant.backdrop.highlight
 import android.graphics.BlurMaskFilter
 import android.os.Build
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -20,7 +22,10 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import com.kyant.backdrop.BackdropLifecycleRegistry
 import com.kyant.backdrop.RuntimeShaderCacheImpl
 import com.kyant.backdrop.ShapeProvider
 import com.kyant.backdrop.clipOutline
@@ -81,9 +86,19 @@ internal class HighlightNode(
 
     private val runtimeShaderCache = RuntimeShaderCacheImpl()
 
+    private var hasCachedLayer = false
+    private var cachedSize: Size = Size.Unspecified
+    private var cachedDensity: Float = Float.NaN
+    private var cachedLayoutDirection: LayoutDirection? = null
+    private var cachedShape: Shape? = null
+    private var cachedWidth: Dp = Dp.Unspecified
+    private var cachedBlurRadius: Dp = Dp.Unspecified
+    private var cachedStyle: HighlightStyle? = null
+    private var cachedResumeGen: Int = -1
+
     override fun ContentDrawScope.draw() {
         val highlight = highlight()
-        if (highlight == null || highlight.width.value <= 0f) {
+        if (highlight == null || highlight.width.value <= 0f || highlight.alpha <= 0.001f) {
             return drawContent()
         }
 
@@ -91,38 +106,63 @@ internal class HighlightNode(
 
         val highlightLayer = highlightLayer
         if (highlightLayer != null && size.isSpecified && size.width >= 1f && size.height >= 1f) {
-            val size = size
-            val density: Density = this
-            val layoutDirection = layoutDirection
+            val curResumeGen = BackdropLifecycleRegistry.resumeGeneration
+            val curShape = shapeProvider.shape
+            val needsRecord = !hasCachedLayer ||
+                cachedResumeGen != curResumeGen ||
+                cachedSize != size ||
+                cachedDensity != density ||
+                cachedLayoutDirection != layoutDirection ||
+                cachedShape != curShape ||
+                cachedWidth != highlight.width ||
+                cachedBlurRadius != highlight.blurRadius ||
+                cachedStyle != highlight.style
 
-            val safeSize =
-                IntSize(
-                    (ceil(size.width).toInt() + 2).coerceAtLeast(1),
-                    (ceil(size.height).toInt() + 2).coerceAtLeast(1)
-                )
+            if (needsRecord) {
+                val size = size
+                val density: Density = this
+                val layoutDirection = layoutDirection
 
-            val outline = shapeProvider.shape.createOutline(size, layoutDirection, density)
-            val clipPath =
-                if (outline is Outline.Rounded) {
-                    clipPath ?: Path().also { clipPath = it }
-                } else {
-                    null
+                val safeSize =
+                    IntSize(
+                        (ceil(size.width).toInt() + 2).coerceAtLeast(1),
+                        (ceil(size.height).toInt() + 2).coerceAtLeast(1)
+                    )
+
+                val outline = curShape.createOutline(size, layoutDirection, density)
+                val clipPath =
+                    if (outline is Outline.Rounded) {
+                        clipPath ?: Path().also { clipPath = it }
+                    } else {
+                        null
+                    }
+
+                configurePaint(highlight)
+
+                highlightLayer.blendMode = highlight.style.blendMode
+                highlightLayer.record(safeSize) {
+                    translate(1f, 1f) {
+                        val canvas = drawContext.canvas
+                        canvas.save()
+                        canvas.clipOutline(outline, clipPath)
+                        canvas.drawOutline(outline, paint)
+                        canvas.restore()
+                    }
                 }
 
-            configurePaint(highlight)
+                cachedSize = size
+                cachedDensity = this.density
+                cachedLayoutDirection = layoutDirection
+                cachedShape = curShape
+                cachedWidth = highlight.width
+                cachedBlurRadius = highlight.blurRadius
+                cachedStyle = highlight.style
+                cachedResumeGen = curResumeGen
+                hasCachedLayer = true
+            }
 
             highlightLayer.alpha = highlight.alpha
             highlightLayer.blendMode = highlight.style.blendMode
-            highlightLayer.record(safeSize) {
-                translate(1f, 1f) {
-                    val canvas = drawContext.canvas
-                    canvas.save()
-                    canvas.clipOutline(outline, clipPath)
-                    canvas.drawOutline(outline, paint)
-                    canvas.restore()
-                }
-            }
-
             translate(-1f, -1f) {
                 drawLayer(highlightLayer)
             }
@@ -132,6 +172,7 @@ internal class HighlightNode(
     override fun onAttach() {
         val graphicsContext = requireGraphicsContext()
         highlightLayer = graphicsContext.createGraphicsLayer()
+        hasCachedLayer = false
     }
 
     override fun onDetach() {
@@ -141,6 +182,7 @@ internal class HighlightNode(
             highlightLayer = null
         }
         clipPath = null
+        hasCachedLayer = false
         runtimeShaderCache.clear()
     }
 

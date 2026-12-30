@@ -1116,6 +1116,134 @@ class PlayerConnection(
         persistCurrentPlaybackSession(force = true)
     }
 
+    fun playNextTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (tracks.size == 1) {
+            playNext(tracks.first())
+            return
+        }
+        tracks.forEach { t ->
+            registerTrackInLookup(t)
+            streamResolver?.registerTrack(t)
+        }
+        streamResolver?.prefetchTrackAsync(tracks.first())
+
+        if (activeQueue.isEmpty() || currentQueueIndex < 0) {
+            playNextInsertCount = 0
+            playTrack(tracks.first(), tracks)
+            return
+        }
+
+        val maxAfterCurrent = (activeQueue.size - 1 - currentQueueIndex).coerceAtLeast(0)
+        playNextInsertCount = playNextInsertCount.coerceIn(0, maxAfterCurrent)
+
+        val playNextOrder = appPreferences?.settings?.value?.playNextOrder ?: PlayNextOrder.IN_ORDER
+        val insertIndex = when (playNextOrder) {
+            PlayNextOrder.IN_ORDER -> {
+                val target = (currentQueueIndex + 1 + playNextInsertCount).coerceIn(0, activeQueue.size)
+                playNextInsertCount += tracks.size
+                target
+            }
+            PlayNextOrder.MOST_RECENT_FIRST -> {
+                playNextInsertCount = tracks.size
+                (currentQueueIndex + 1).coerceIn(0, activeQueue.size)
+            }
+        }
+
+        val newIds = List(tracks.size) { nextQueueItemId.getAndIncrement() }
+        activeQueue.addAll(insertIndex, tracks)
+        activeQueueIds.addAll(insertIndex.coerceIn(0, activeQueueIds.size), newIds)
+        val origInsertIndex = insertIndex.coerceIn(0, originalUnshuffledQueue.size)
+        originalUnshuffledQueue.addAll(origInsertIndex, tracks)
+        originalUnshuffledQueueIds.addAll(origInsertIndex.coerceIn(0, originalUnshuffledQueueIds.size), newIds)
+
+        val mediaItems = tracks.map { t ->
+            val pid = streamResolver?.getCachedAtvVideoId(t.videoId) ?: t.videoId
+            registerTrackInLookup(t, pid)
+            t.toMediaItem(pid)
+        }
+        if (!isRestoredDormantSession && (controller?.mediaItemCount ?: 0) > 0) {
+            isMutatingQueue = true
+            try {
+                val safeControllerIdx = insertIndex.coerceIn(0, controller?.mediaItemCount ?: 0)
+                controller?.addMediaItems(safeControllerIdx, mediaItems)
+            } finally {
+                isMutatingQueue = false
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                queueItemIds = activeQueueIds.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = true
+            )
+        }
+        persistCurrentPlaybackSession(force = true)
+    }
+
+    fun addTracksToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (tracks.size == 1) {
+            addToQueue(tracks.first())
+            return
+        }
+        tracks.forEach { t ->
+            registerTrackInLookup(t)
+            streamResolver?.registerTrack(t)
+        }
+
+        if (activeQueue.isEmpty() || currentQueueIndex < 0) {
+            playTrack(tracks.first(), tracks)
+            return
+        }
+
+        val firstAutoplayIdx = ((currentQueueIndex + 1) until activeQueue.size)
+            .firstOrNull { idx -> activeQueueIds.getOrNull(idx) in autoplayQueueItemIds }
+            ?: activeQueue.size
+        val minInsertIndex = (currentQueueIndex + 1 + playNextInsertCount)
+            .coerceIn(0, activeQueue.size)
+        val insertIndex = firstAutoplayIdx.coerceIn(minInsertIndex, activeQueue.size)
+
+        val newIds = List(tracks.size) { nextQueueItemId.getAndIncrement() }
+        activeQueue.addAll(insertIndex, tracks)
+        activeQueueIds.addAll(insertIndex.coerceIn(0, activeQueueIds.size), newIds)
+
+        val origFirstAutoplayIdx = originalUnshuffledQueueIds
+            .indexOfFirst { it in autoplayQueueItemIds }
+            .takeIf { it >= 0 }
+            ?: originalUnshuffledQueue.size
+        val origInsertIndex = origFirstAutoplayIdx.coerceIn(0, originalUnshuffledQueue.size)
+        originalUnshuffledQueue.addAll(origInsertIndex, tracks)
+        originalUnshuffledQueueIds.addAll(origInsertIndex.coerceIn(0, originalUnshuffledQueueIds.size), newIds)
+
+        val mediaItems = tracks.map { t ->
+            val pid = streamResolver?.getCachedAtvVideoId(t.videoId) ?: t.videoId
+            registerTrackInLookup(t, pid)
+            t.toMediaItem(pid)
+        }
+        if (!isRestoredDormantSession && (controller?.mediaItemCount ?: 0) > 0) {
+            isMutatingQueue = true
+            try {
+                val safeControllerIdx = insertIndex.coerceIn(0, controller?.mediaItemCount ?: 0)
+                controller?.addMediaItems(safeControllerIdx, mediaItems)
+            } finally {
+                isMutatingQueue = false
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                queue = activeQueue.toList(),
+                queueItemIds = activeQueueIds.toList(),
+                currentQueueIndex = currentQueueIndex,
+                hasNext = true
+            )
+        }
+        persistCurrentPlaybackSession(force = true)
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices) return
         if (fromIndex == toIndex) return

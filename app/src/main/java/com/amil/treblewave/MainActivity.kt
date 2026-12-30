@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         enableHighRefreshRate()
+        com.kyant.backdrop.BackdropLifecycleRegistry.notifyResume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

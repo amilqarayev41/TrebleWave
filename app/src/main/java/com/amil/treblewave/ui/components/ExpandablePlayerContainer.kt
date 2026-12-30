@@ -1104,8 +1104,13 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
 
         // Refract live animated artwork (~30fps while playing) and automatically settle static Coil covers
         // into nowPlayingArtworkBackdrop so ♡, ⋮, and A-B Loop glass buttons refract actual flames/cover art!
+        val activeMenuOverlay = com.amil.treblewave.ui.theme.LocalLiquidGlassMenuOverlay.current
+        val activeDialogOverlay = com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay.current
+        val isAnyNpOverlayOpen = activeMenuOverlay?.isOverlayVisible == true ||
+            activeDialogOverlay?.isOverlayVisible == true
         val isNpArtworkCaptureActive = useHardwareLiquidGlass && effectiveProgress > 0.55f && compactSubTabProgress < 0.05f
         val isAnyNpAnimatedVideoPlaying = isNpArtworkCaptureActive &&
+            !isAnyNpOverlayOpen &&
             playerState.isPlaying &&
             config.animatedCoverArtEnabled &&
             ((tallEditorialCover != null && tallEditorialVisualAlpha > 0.02f) || !squareAnimatedUrl.isNullOrBlank())
@@ -1160,6 +1165,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     state = nowPlayingArtworkBackdrop,
                     enabled = isNpArtworkCaptureActive,
                     snapshotKey = artworkBackdropKey,
+                    freeze = isAnyNpOverlayOpen,
                     drawLiveContent = true,
                     refreshTick = npVideoRefreshTick
                 )

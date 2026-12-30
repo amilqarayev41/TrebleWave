@@ -62,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -264,6 +265,7 @@ fun ProfileSettingsScreen(
     }
     var activePickerDialog by remember { mutableStateOf<SettingsPickerDialog?>(null) }
     var clearCacheTarget by remember { mutableStateOf<ClearCacheConfirmTarget?>(null) }
+    var showSignOutConfirmDialog by remember { mutableStateOf(false) }
     var showAvatarSheet by remember { mutableStateOf(false) }
     var pendingCameraCaptureFile by remember { mutableStateOf<File?>(null) }
     val avatarVersion by appPreferences.avatarVersion.collectAsStateWithLifecycle()
@@ -682,6 +684,48 @@ fun ProfileSettingsScreen(
         )
     }
 
+    if (showSignOutConfirmDialog) {
+        OpaqueModalDialog(
+            title = strings.signOutConfirmTitle,
+            onDismissRequest = { showSignOutConfirmDialog = false },
+            content = {
+                Text(
+                    text = strings.signOutConfirmMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
+                )
+            },
+            actions = {
+                LiquidGlassActionPillButton(
+                    onClick = { showSignOutConfirmDialog = false },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(strings.actionCancel, style = MaterialTheme.typography.labelLarge)
+                }
+                LiquidGlassActionPillButton(
+                    onClick = {
+                        showSignOutConfirmDialog = false
+                        authManager.signOut()
+                        streamResolver.clearStreamUrlCache()
+                        scope.launch { musicRepository.clearRemoteSyncedAccountLibrary() }
+                        appPreferences.addSyncLog("Signed out of Google account")
+                        statusFeedback = null
+                    },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = cs.error
+                ) {
+                    Text(
+                        text = strings.actionSignOut,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        )
+    }
+
     clearCacheTarget?.let { target ->
         val isAudio = target == ClearCacheConfirmTarget.AUDIO_CACHE
         OpaqueModalDialog(
@@ -765,7 +809,7 @@ fun ProfileSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(profileBackdrop, enabled = liquidGlassProfile || progressiveBlurTopBar)
+                        .captureLiquidGlassBackdrop(profileBackdrop, enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f)
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
@@ -1388,11 +1432,7 @@ fun ProfileSettingsScreen(
                             ).show()
                         },
                         onSignOutClick = {
-                            authManager.signOut()
-                            streamResolver.clearStreamUrlCache()
-                            scope.launch { musicRepository.clearRemoteSyncedAccountLibrary() }
-                            appPreferences.addSyncLog("Signed out of Google account")
-                            statusFeedback = null
+                            showSignOutConfirmDialog = true
                         }
                     )
 
@@ -2955,7 +2995,7 @@ private fun CacheSizeLimitSliderBlock(
             }
         }
 
-        com.amil.treblewave.ui.theme.KyantLiquidSlider(
+        Slider(
             value = sliderPosition,
             onValueChange = { newValue ->
                 sliderPosition = newValue
@@ -3506,7 +3546,7 @@ private fun CrossfadeSliderBlock(
             }
         }
 
-        com.amil.treblewave.ui.theme.KyantLiquidSlider(
+        Slider(
             value = clamped.toFloat(),
             onValueChange = { raw ->
                 onSecondsChange(raw.roundToInt().coerceIn(0, UserSettings.MAX_CROSSFADE_SECONDS))

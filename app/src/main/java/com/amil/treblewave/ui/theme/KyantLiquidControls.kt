@@ -8,20 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,8 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,23 +43,18 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -83,12 +69,11 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Ported from Kyant0/AndroidLiquidGlass catalog (`DampedDragAnimation.kt`, Apache-2.0):
- * Spring-damped drag & press-scale physics driving interactive Liquid Glass tabs, toggles,
- * and sliders with velocity-based squash-and-stretch.
+ * Spring-damped drag & press-scale physics driving interactive Liquid Glass tabs and toggles
+ * with velocity-based squash-and-stretch.
  */
 class DampedDragAnimation(
     private val animationScope: CoroutineScope,
@@ -291,16 +276,18 @@ private suspend inline fun AwaitPointerEventScope.awaitInspectDragOrUp(
 
 /**
  * Authentic Kyant0 `LiquidToggle` adapted to TrebleWave's monochrome AMOLED Dark & Light palette:
- * pressing or dragging smoothly melts the capsule thumb into a crystal-clear optical glass droplet
- * with 7-band chromatic dispersion refracting the track underneath via [rememberCombinedBackdrop].
+ * - At rest (`pressProgress <= 0.005f`), renders a crisp zero-overhead white capsule (zero GPU
+ *   shader passes and completely safe inside scrolled screens with parent `LayerBackdrop`s).
+ * - While pressed or dragged, captures ONLY its sibling track pill into `trackBackdrop` (never
+ *   sampling ancestor `Scaffold` backdrops, preventing cyclic `RenderNode` crashes) and melts the
+ *   thumb into a crystal-clear chromatic refracting glass droplet.
  */
 @Composable
 fun KyantLiquidToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    backdrop: Backdrop? = null
+    enabled: Boolean = true
 ) {
     val liquidGlass = LocalLiquidGlassEnabled.current
     if (!liquidGlass) {
@@ -314,9 +301,9 @@ fun KyantLiquidToggle(
     }
 
     val isDark = LocalIsDarkTheme.current
-    val resolvedBackdrop = backdrop ?: LocalLiquidGlassBackdrop.current?.backdrop ?: emptyBackdrop()
     val checkedTrackColor = if (isDark) Color(0xFF686870) else Color(0xFF1C1C1E)
     val uncheckedTrackColor = if (isDark) Color(0xFF787880).copy(alpha = 0.36f) else Color(0xFF787878).copy(alpha = 0.22f)
+    val trackBackdropFallback = if (isDark) Color(0xFF141720) else Color(0xFFF4F5F8)
 
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -336,7 +323,7 @@ fun KyantLiquidToggle(
             valueRange = 0f..1f,
             visibilityThreshold = 0.001f,
             initialScale = 1f,
-            pressedScale = 1.48f,
+            pressedScale = 1.44f,
             onDragStarted = {},
             onDragStopped = {
                 if (!latestEnabled) {
@@ -383,18 +370,17 @@ fun KyantLiquidToggle(
         }
     }
 
+    val isInteractiveGlass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        dampedDragAnimation.pressProgress > 0.005f
     val trackBackdrop = rememberLayerBackdrop()
-    val combinedBackdrop = rememberCombinedBackdrop(
-        resolvedBackdrop,
-        rememberBackdrop(trackBackdrop) { drawBackdrop ->
-            val progress = dampedDragAnimation.pressProgress
-            val scaleX = lerp(2f / 3f, 0.78f, progress)
-            val scaleY = lerp(0f, 0.78f, progress)
-            scale(scaleX, scaleY) {
-                drawBackdrop()
-            }
+    val scaledTrackBackdrop = rememberBackdrop(trackBackdrop) { drawBackdrop ->
+        val progress = dampedDragAnimation.pressProgress
+        val sX = lerp(2f / 3f, 0.78f, progress)
+        val sY = lerp(0.25f, 0.78f, progress)
+        scale(sX, sY) {
+            drawBackdrop()
         }
-    )
+    }
 
     Box(
         modifier = modifier
@@ -410,7 +396,7 @@ fun KyantLiquidToggle(
     ) {
         Box(
             Modifier
-                .layerBackdrop(trackBackdrop)
+                .layerBackdrop(trackBackdrop, enabled = isInteractiveGlass)
                 .clip(CircleShape)
                 .drawBehind {
                     val f = dampedDragAnimation.value
@@ -429,10 +415,14 @@ fun KyantLiquidToggle(
                         else lerp(-padding, -(padding + dragWidth), f)
                 }
                 .then(if (enabled) dampedDragAnimation.modifier else Modifier)
-                .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.drawBackdrop(
-                            backdrop = combinedBackdrop,
+                .size(36.dp, 24.dp)
+        ) {
+            if (isInteractiveGlass) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBackdrop(
+                            backdrop = scaledTrackBackdrop,
                             shape = { CircleShape },
                             effects = {
                                 val progress = dampedDragAnimation.pressProgress
@@ -471,461 +461,32 @@ fun KyantLiquidToggle(
                                 scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
                                 scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
                             },
+                            onDrawBackdrop = { drawBackdrop ->
+                                drawRect(trackBackdropFallback)
+                                drawBackdrop()
+                            },
                             onDrawSurface = {
                                 val progress = dampedDragAnimation.pressProgress
                                 drawRect(Color.White.copy(alpha = 1f - progress))
-                            }
+                            },
+                            backdropScale = 0.5f
                         )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    }
                 )
-                .size(36.dp, 24.dp)
-        )
-    }
-}
-
-/**
- * Authentic Kyant0 `LiquidSlider` with optical crystal-droplet thumb refraction (magnifying the
- * track and optional [trackOverlay] such as A-B Loop markers right through the thumb while dragging).
- * Falls back cleanly to standard Material 3 [Slider] when Liquid Glass is disabled in Settings.
- */
-@Composable
-fun KyantLiquidSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    enabled: Boolean = true,
-    onValueChangeFinished: (() -> Unit)? = null,
-    steps: Int = 0,
-    backdrop: Backdrop? = null,
-    activeTrackColor: Color = MaterialTheme.colorScheme.primary,
-    inactiveTrackColor: Color = if (LocalIsDarkTheme.current) {
-        Color(0xFF787880).copy(alpha = 0.36f)
-    } else {
-        Color(0xFF787878).copy(alpha = 0.22f)
-    },
-    thumbColor: Color = Color.White,
-    trackHeight: Dp = 6.dp,
-    thumbWidth: Dp = 36.dp,
-    thumbHeight: Dp = 22.dp,
-    trackOverlay: (@Composable BoxScope.(trackWidthDp: Dp) -> Unit)? = null
-) {
-    val liquidGlass = LocalLiquidGlassEnabled.current
-    if (!liquidGlass && trackOverlay == null) {
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            steps = steps,
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = thumbColor,
-                activeTrackColor = activeTrackColor,
-                inactiveTrackColor = inactiveTrackColor
-            ),
-            modifier = modifier
-        )
-        return
-    }
-
-    val isDark = LocalIsDarkTheme.current
-    val resolvedBackdrop = backdrop
-        ?: LocalLiquidGlassBackdrop.current?.backdrop
-        ?: emptyBackdrop()
-    val safeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
-    val clampedValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
-    val latestOnChange by rememberUpdatedState(onValueChange)
-    val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
-    val latestEnabled by rememberUpdatedState(enabled)
-    val latestRange by rememberUpdatedState(valueRange)
-
-    val trackBackdrop = rememberLayerBackdrop()
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val trackWidthPx = constraints.maxWidth.coerceAtLeast(1)
-        val trackWidthDp = maxWidth
-        val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-        val animationScope = rememberCoroutineScope()
-        var isDraggingThumb by remember { mutableStateOf(false) }
-
-        val dampedDragAnimation = remember(animationScope, valueRange.start, valueRange.endInclusive) {
-            DampedDragAnimation(
-                animationScope = animationScope,
-                initialValue = clampedValue,
-                valueRange = valueRange,
-                visibilityThreshold = (safeSpan * 0.002f).coerceAtLeast(0.0005f),
-                initialScale = 1f,
-                pressedScale = 1.42f,
-                onDragStarted = {
-                    if (latestEnabled) {
-                        isDraggingThumb = true
-                    }
-                },
-                onDragStopped = {
-                    if (isDraggingThumb) {
-                        isDraggingThumb = false
-                        latestOnChange(targetValue)
-                        latestOnFinished?.invoke()
-                    }
-                },
-                onDrag = { _, dragAmount ->
-                    if (!latestEnabled) return@DampedDragAnimation
-                    val range = latestRange
-                    val span = (range.endInclusive - range.start).coerceAtLeast(1e-5f)
-                    val delta = span * (dragAmount.x / trackWidthPx.toFloat())
-                    val next = (if (isLtr) targetValue + delta else targetValue - delta)
-                        .coerceIn(range.start, range.endInclusive)
-                    updateValue(next)
-                    latestOnChange(next)
-                }
-            )
-        }
-
-        LaunchedEffect(clampedValue, isDraggingThumb) {
-            if (!isDraggingThumb && abs(dampedDragAnimation.targetValue - clampedValue) > safeSpan * 0.001f) {
-                dampedDragAnimation.updateValue(clampedValue)
-            }
-        }
-
-        // Track layer captured into trackBackdrop so the crystal glass thumb refracts it live
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .layerBackdrop(trackBackdrop),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(inactiveTrackColor)
-                    .then(
-                        if (enabled) {
-                            Modifier.pointerInput(animationScope, valueRange.start, valueRange.endInclusive, trackWidthPx) {
-                                detectTapGestures { position ->
-                                    val frac = (position.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                                    val target = (if (isLtr) {
-                                        valueRange.start + safeSpan * frac
-                                    } else {
-                                        valueRange.endInclusive - safeSpan * frac
-                                    }).coerceIn(valueRange.start, valueRange.endInclusive)
-                                    dampedDragAnimation.animateToValue(target)
-                                    latestOnChange(target)
-                                    latestOnFinished?.invoke()
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .height(trackHeight)
-                    .fillMaxWidth()
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(activeTrackColor)
-                    .height(trackHeight)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val w = (constraints.maxWidth * dampedDragAnimation.progress)
-                            .roundToInt()
-                            .coerceIn(0, constraints.maxWidth)
-                        layout(w, placeable.height) {
-                            placeable.place(0, 0)
-                        }
-                    }
-            )
-
-            if (trackOverlay != null) {
-                trackOverlay(trackWidthDp)
-            }
-        }
-
-        val combinedBackdrop = rememberCombinedBackdrop(
-            resolvedBackdrop,
-            rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                val progress = dampedDragAnimation.pressProgress
-                val sX = lerp(2f / 3f, 1f, progress)
-                val sY = lerp(0f, 1f, progress)
-                scale(sX, sY) {
-                    drawBackdrop()
-                }
-            }
-        )
-
-        // Refracting Liquid Glass capsule thumb
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    if (size.isSpecified) {
-                        val rawX = (-size.width / 2f + trackWidthPx * dampedDragAnimation.progress)
-                            .coerceIn(-size.width / 4f, trackWidthPx - size.width * 3f / 4f)
-                        translationX = rawX * if (isLtr) 1f else -1f
-                    }
-                }
-                .then(if (enabled) dampedDragAnimation.modifier else Modifier)
-                .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.drawBackdrop(
-                            backdrop = combinedBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                val progress = dampedDragAnimation.pressProgress
-                                blur(8f.dp.toPx() * (1f - progress))
-                                lens(
-                                    refractionHeight = 10f.dp.toPx() * progress,
-                                    refractionAmount = 14f.dp.toPx() * progress,
-                                    chromaticAberration = true
-                                )
-                            },
-                            highlight = {
-                                val progress = dampedDragAnimation.pressProgress
-                                Highlight.Ambient.copy(
-                                    width = Highlight.Ambient.width / 1.5f,
-                                    blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                                    alpha = progress
-                                )
-                            },
-                            shadow = {
-                                Shadow(
-                                    radius = 5f.dp,
-                                    color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
-                                )
-                            },
-                            innerShadow = {
-                                val progress = dampedDragAnimation.pressProgress
-                                InnerShadow(
-                                    radius = 4f.dp * progress,
-                                    alpha = progress
-                                )
-                            },
-                            layerBlock = {
-                                scaleX = dampedDragAnimation.scaleX
-                                scaleY = dampedDragAnimation.scaleY
-                                val vel = dampedDragAnimation.velocity / 10f
-                                scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
-                                scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
-                            },
-                            onDrawSurface = {
-                                val progress = dampedDragAnimation.pressProgress
-                                drawRect(thumbColor.copy(alpha = 1f - progress))
-                            }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .shadow(
+                            elevation = 3.dp,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.16f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.16f)
                         )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(thumbColor)
-                    }
+                        .clip(CircleShape)
+                        .background(Color.White)
                 )
-                .size(thumbWidth, thumbHeight)
-        )
-    }
-}
-
-/**
- * Vertical Kyant0 `LiquidSlider` built for the 10-band Graphic Equalizer (`-12 dB .. +12 dB`),
- * turning the vertical band knob into a live refracting optical glass droplet while dragging.
- */
-@Composable
-fun KyantVerticalLiquidEqSlider(
-    gainDb: Float,
-    enabled: Boolean,
-    onGainChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    backdrop: Backdrop? = null
-) {
-    val cs = MaterialTheme.colorScheme
-    val isDark = LocalIsDarkTheme.current
-    val liquidGlass = LocalLiquidGlassEnabled.current
-    val resolvedBackdrop = backdrop ?: LocalLiquidGlassBackdrop.current?.backdrop ?: emptyBackdrop()
-    val activeColor = if (enabled) cs.primary else cs.onSurfaceVariant
-    val trackColor = if (isDark) Color(0xFF787880).copy(alpha = 0.34f) else Color(0xFF787878).copy(alpha = 0.20f)
-    val latestOnGain by rememberUpdatedState(onGainChange)
-    val latestEnabled by rememberUpdatedState(enabled)
-
-    val trackBackdrop = rememberLayerBackdrop()
-    val animationScope = rememberCoroutineScope()
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(178.dp),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val density = LocalDensity.current
-        val padPx = with(density) { 14.dp.toPx() }
-        val usablePx = (totalHeightPx - padPx * 2f).coerceAtLeast(1f)
-
-        var isDragging by remember { mutableStateOf(false) }
-        val damped = remember(animationScope) {
-            DampedDragAnimation(
-                animationScope = animationScope,
-                initialValue = gainDb.coerceIn(-12f, 12f),
-                valueRange = -12f..12f,
-                visibilityThreshold = 0.05f,
-                initialScale = 1f,
-                pressedScale = 1.42f,
-                onDragStarted = {
-                    if (latestEnabled) isDragging = true
-                },
-                onDragStopped = {
-                    if (isDragging) {
-                        isDragging = false
-                        val snapped = (targetValue * 2f).roundToInt() / 2f
-                        latestOnGain(if (abs(snapped) < 0.35f) 0f else snapped)
-                    }
-                },
-                onDrag = { _, dragAmount ->
-                    if (!latestEnabled) return@DampedDragAnimation
-                    val deltaDb = -24f * (dragAmount.y / usablePx)
-                    val next = (targetValue + deltaDb).coerceIn(-12f, 12f)
-                    updateValue(next)
-                    val snapped = (next * 2f).roundToInt() / 2f
-                    latestOnGain(if (abs(snapped) < 0.35f) 0f else snapped)
-                }
-            )
-        }
-
-        LaunchedEffect(gainDb, isDragging) {
-            if (!isDragging && abs(damped.targetValue - gainDb) > 0.05f) {
-                damped.updateValue(gainDb.coerceIn(-12f, 12f))
             }
         }
-
-        val normFromTop = ((12f - damped.value) / 24f).coerceIn(0f, 1f)
-        val centerY = padPx + usablePx * 0.5f
-        val thumbCenterY = padPx + normFromTop * usablePx
-
-        // Vertical track captured into trackBackdrop
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .layerBackdrop(trackBackdrop)
-                .then(
-                    if (enabled) {
-                        Modifier.pointerInput(animationScope, usablePx) {
-                            detectTapGestures { pos ->
-                                val norm = ((pos.y - padPx) / usablePx).coerceIn(0f, 1f)
-                                val raw = 12f - norm * 24f
-                                val snapped = (raw * 2f).roundToInt() / 2f
-                                val finalDb = if (abs(snapped) < 0.35f) 0f else snapped
-                                damped.animateToValue(finalDb)
-                                latestOnGain(finalDb)
-                            }
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .drawBehind {
-                    val cx = size.width * 0.5f
-                    val trackW = 5.dp.toPx()
-                    drawLine(
-                        color = trackColor,
-                        start = Offset(cx, padPx),
-                        end = Offset(cx, padPx + usablePx),
-                        strokeWidth = trackW,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                    // 0 dB reference notch
-                    drawLine(
-                        color = cs.outline.copy(alpha = 0.55f),
-                        start = Offset(cx - 7.dp.toPx(), centerY),
-                        end = Offset(cx + 7.dp.toPx(), centerY),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                    // Active fill from 0 dB center to thumb
-                    drawLine(
-                        color = activeColor,
-                        start = Offset(cx, centerY),
-                        end = Offset(cx, thumbCenterY),
-                        strokeWidth = trackW,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                }
-        )
-
-        val combinedBackdrop = rememberCombinedBackdrop(
-            resolvedBackdrop,
-            rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                val p = damped.pressProgress
-                scale(lerp(0f, 1f, p), lerp(2f / 3f, 1f, p)) {
-                    drawBackdrop()
-                }
-            }
-        )
-
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    if (size.isSpecified) {
-                        translationY = thumbCenterY - size.height * 0.5f
-                    }
-                }
-                .then(if (enabled) damped.modifier else Modifier)
-                .then(
-                    if (liquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.drawBackdrop(
-                            backdrop = combinedBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                val p = damped.pressProgress
-                                blur(6f.dp.toPx() * (1f - p))
-                                lens(
-                                    refractionHeight = 6f.dp.toPx() * p,
-                                    refractionAmount = 10f.dp.toPx() * p,
-                                    chromaticAberration = true
-                                )
-                            },
-                            highlight = {
-                                val p = damped.pressProgress
-                                Highlight.Ambient.copy(
-                                    width = Highlight.Ambient.width / 1.5f,
-                                    blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                                    alpha = p
-                                )
-                            },
-                            shadow = {
-                                Shadow(
-                                    radius = 4f.dp,
-                                    color = Color.Black.copy(alpha = if (isDark) 0.30f else 0.16f)
-                                )
-                            },
-                            innerShadow = {
-                                val p = damped.pressProgress
-                                InnerShadow(radius = 3.5.dp * p, alpha = p)
-                            },
-                            layerBlock = {
-                                scaleX = damped.scaleX
-                                scaleY = damped.scaleY
-                            },
-                            onDrawSurface = {
-                                val p = damped.pressProgress
-                                drawRect(Color.White.copy(alpha = 1f - p))
-                            }
-                        )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(activeColor)
-                    }
-                )
-                .size(20.dp, 26.dp)
-        )
     }
 }

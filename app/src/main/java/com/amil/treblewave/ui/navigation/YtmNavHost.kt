@@ -748,6 +748,18 @@ fun YtmNavHost(
                 appContainer.playerConnection.addToQueue(track)
                 toastController.show("Added to queue: ${track.title}")
             },
+            onPlayNextTracks = { tracks, label ->
+                if (tracks.isNotEmpty()) {
+                    appContainer.playerConnection.playNextTracks(tracks)
+                    toastController.show("Playing next: $label")
+                }
+            },
+            onAddTracksToQueue = { tracks, label ->
+                if (tracks.isNotEmpty()) {
+                    appContainer.playerConnection.addTracksToQueue(tracks)
+                    toastController.show("Added to queue: $label")
+                }
+            },
             onAddToPlaylist = { track ->
                 trackForPlaylistPicker = track
             },
@@ -808,6 +820,7 @@ fun YtmNavHost(
     val dialogOverlayState = remember { LiquidGlassDialogOverlayState() }
     val artistPickerCache = remember { mutableStateMapOf<String, ArtistItem>() }
     val floatingChromeScrimController = remember { FloatingChromeScrimController() }
+    var isFullScreenWebViewActive by remember { mutableStateOf(false) }
 
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -839,7 +852,10 @@ fun YtmNavHost(
             LocalLiquidGlassBackdrop provides liquidGlassBackdrop,
             LocalModalBackdropBlurController provides modalBlurController,
             LocalLiquidGlassMenuOverlay provides menuOverlayState,
-            LocalLiquidGlassDialogOverlay provides dialogOverlayState
+            LocalLiquidGlassDialogOverlay provides dialogOverlayState,
+            com.amil.treblewave.ui.theme.LocalFullScreenWebViewActiveSetter provides { active ->
+                isFullScreenWebViewActive = active
+            }
         ) {
             // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
             artistPickerTarget?.let { (track, artists) ->
@@ -1071,6 +1087,32 @@ fun YtmNavHost(
                             if (tracks.isNotEmpty()) {
                                 appContainer.musicRepository.recordPlaylistListened(collection.playlistId)
                                 appContainer.playerConnection.playShuffled(tracks)
+                            }
+                        }
+                    },
+                    onPlayNext = {
+                        contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
+                        scope.launch {
+                            val tracks = knownTracks?.takeIf { it.isNotEmpty() }
+                                ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
+                                    .getOrNull()?.tracks.orEmpty()
+                            if (tracks.isNotEmpty()) {
+                                appContainer.playerConnection.playNextTracks(tracks)
+                                toastController.show("Playing next: ${collection.title}")
+                            }
+                        }
+                    },
+                    onAddToQueue = {
+                        contextMenuCollection = null
+                        contextMenuCollectionPinContext = null
+                        scope.launch {
+                            val tracks = knownTracks?.takeIf { it.isNotEmpty() }
+                                ?: appContainer.musicRepository.fetchAlbumPage(collection.playlistId, collection)
+                                    .getOrNull()?.tracks.orEmpty()
+                            if (tracks.isNotEmpty()) {
+                                appContainer.playerConnection.addTracksToQueue(tracks)
+                                toastController.show("Added to queue: ${collection.title}")
                             }
                         }
                     },
@@ -1487,7 +1529,9 @@ fun YtmNavHost(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 state = liquidGlassBackdrop,
-                                enabled = userSettings.liquidGlassEnabled && expansionProgress < 0.96f
+                                enabled = userSettings.liquidGlassEnabled &&
+                                    expansionProgress < 0.96f &&
+                                    !isFullScreenWebViewActive
                             ),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -1632,50 +1676,52 @@ fun YtmNavHost(
                     }
                 }
                 val bottomChromeScrimHeightDp = floatingBottomInsetDp + 34.dp
-                ProgressiveBlurBottomChromeBackdrop(
-                    backdrop = liquidGlassBackdrop,
-                    scrimColor = animatedBottomScrimColor,
-                    enabled = userSettings.liquidGlassEnabled,
-                    blurRadius = 11.dp,
-                    maxScrimAlpha = if (userSettings.liquidGlassEnabled) 0.60f else 0.96f,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(43f)
-                        .fillMaxWidth()
-                        .height(bottomChromeScrimHeightDp)
-                        .graphicsLayer {
-                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
-                            alpha = (1f - navHideFrac).coerceIn(0f, 1f)
-                        }
-                )
-
-                // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): slides & fades out smoothly
-                // right from expansionProgress > 0f so light upward drags stay clean over the nav area.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(44f)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(
-                            start = MINI_PLAYER_HORIZONTAL_PADDING,
-                            end = MINI_PLAYER_HORIZONTAL_PADDING,
-                            bottom = FLOATING_NAV_BOTTOM_PADDING
-                        )
-                        .graphicsLayer {
-                            val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
-                            translationY = navHideFrac * bottomNavSlidePx
-                            alpha = (1f - navHideFrac).coerceIn(0f, 1f)
-                        }
-                ) {
-                    FloatingPillNavigationBar(
-                        currentRoute = currentRoute,
-                        onNavigateToTab = { screen ->
-                            if (expansionProgress <= 0.08f) {
-                                navigateToTab(screen)
+                if (!isFullScreenWebViewActive) {
+                    ProgressiveBlurBottomChromeBackdrop(
+                        backdrop = liquidGlassBackdrop,
+                        scrimColor = animatedBottomScrimColor,
+                        enabled = userSettings.liquidGlassEnabled,
+                        blurRadius = 11.dp,
+                        maxScrimAlpha = if (userSettings.liquidGlassEnabled) 0.60f else 0.96f,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(43f)
+                            .fillMaxWidth()
+                            .height(bottomChromeScrimHeightDp)
+                            .graphicsLayer {
+                                val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
+                                alpha = (1f - navHideFrac).coerceIn(0f, 1f)
                             }
-                        }
                     )
+
+                    // Coordinated Floating Pill Bottom Navigation Bar (zIndex 44): slides & fades out smoothly
+                    // right from expansionProgress > 0f so light upward drags stay clean over the nav area.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(44f)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(
+                                start = MINI_PLAYER_HORIZONTAL_PADDING,
+                                end = MINI_PLAYER_HORIZONTAL_PADDING,
+                                bottom = FLOATING_NAV_BOTTOM_PADDING
+                            )
+                            .graphicsLayer {
+                                val navHideFrac = FastOutSlowInEasing.transform((expansionProgress / 0.42f).coerceIn(0f, 1f))
+                                translationY = navHideFrac * bottomNavSlidePx
+                                alpha = (1f - navHideFrac).coerceIn(0f, 1f)
+                            }
+                    ) {
+                        FloatingPillNavigationBar(
+                            currentRoute = currentRoute,
+                            onNavigateToTab = { screen ->
+                                if (expansionProgress <= 0.08f) {
+                                    navigateToTab(screen)
+                                }
+                            }
+                        )
+                    }
                 }
 
                 // True optical Liquid Glass Play Next / Queue Toast Pill anchored cleanly ABOVE the mini-player
@@ -1769,7 +1815,7 @@ fun YtmNavHost(
                 }
 
                 // Single Unified 1:1 Morphing Player Surface (Mini-Player <-> Full-Screen Now Playing)
-                if (hasActiveMiniPlayer) {
+                if (hasActiveMiniPlayer && !isFullScreenWebViewActive) {
                     UnifiedPlayerOverlaySlot(
                         appContainer = appContainer,
                         anchoredState = playerAnchoredState,
@@ -2397,7 +2443,8 @@ private fun LiquidGlassFloatingNavBar(
                                 drawRect(fallbackBg)
                                 drawBackdrop()
                             },
-                            onDrawSurface = { drawRect(containerColor) }
+                            onDrawSurface = { drawRect(containerColor) },
+                            backdropScale = 0.33f
                         )
                     } else {
                         Modifier
@@ -2472,8 +2519,10 @@ private fun LiquidGlassFloatingNavBar(
             }
         }
 
-        // Layer 2: Magnified active tab layer recorded into tabsBackdrop for crystal droplet refraction
-        if (useOpticalGlass) {
+        // Layer 2 & 3: Idle-state GPU bypass — only record tabsBackdrop and run the crystal droplet
+        // refraction lens while actively pressing/dragging or animating between tabs.
+        val isDropletRefracting = useOpticalGlass && dampedDragAnimation.pressProgress > 0.005f
+        if (isDropletRefracting) {
             Row(
                 modifier = Modifier
                     .clearAndSetSemantics {}
@@ -2507,7 +2556,8 @@ private fun LiquidGlassFloatingNavBar(
                             drawRect(fallbackBg)
                             drawBackdrop()
                         },
-                        onDrawSurface = { drawRect(containerColor) }
+                        onDrawSurface = { drawRect(containerColor) },
+                        backdropScale = 0.33f
                     )
                     .padding(horizontal = innerPadDp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2563,9 +2613,14 @@ private fun LiquidGlassFloatingNavBar(
                         else barWidthPx - innerPadPx * 2f - (dampedDragAnimation.value + 1f) * tabWidthPx + panelOffset
                 }
                 .then(dampedDragAnimation.modifier)
-                .then(
-                    if (useOpticalGlass) {
-                        Modifier.drawBackdrop(
+                .height(58.dp)
+                .fillMaxWidth(1f / tabCount)
+        ) {
+            if (isDropletRefracting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBackdrop(
                             backdrop = combinedDropletBackdrop,
                             shape = { CircleShape },
                             effects = {
@@ -2608,21 +2663,33 @@ private fun LiquidGlassFloatingNavBar(
                                     alpha = 1f - p
                                 )
                                 drawRect(Color.Black.copy(alpha = 0.03f * p))
-                            }
+                            },
+                            backdropScale = 0.5f
                         )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(LiquidGlassStyle.activeNavLensBrush(cs, isDark))
-                            .border(
-                                border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 0.85.dp),
-                                shape = CircleShape
-                            )
-                    }
                 )
-                .height(58.dp)
-                .fillMaxWidth(1f / tabCount)
-        )
+            } else if (useOpticalGlass) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(
+                            if (isDark) Color.White.copy(alpha = 0.13f)
+                            else Color.Black.copy(alpha = 0.10f)
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(LiquidGlassStyle.activeNavLensBrush(cs, isDark))
+                        .border(
+                            border = LiquidGlassStyle.rimBorder(isDark = isDark, width = 0.85.dp),
+                            shape = CircleShape
+                        )
+                )
+            }
+        }
     }
 }
 

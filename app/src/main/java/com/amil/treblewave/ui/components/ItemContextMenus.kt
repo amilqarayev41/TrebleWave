@@ -151,6 +151,8 @@ fun CollectionOptionsBottomSheet(
     onOpen: () -> Unit,
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
     onTogglePin: (() -> Unit)? = null,
     onDownloadAll: (() -> Unit)? = null,
     onDeleteDownloadedCollection: (() -> Unit)? = null,
@@ -197,6 +199,22 @@ fun CollectionOptionsBottomSheet(
                 label = strings.actionShuffle,
                 tint = dropdownItemColor,
                 onClick = onShuffle
+            )
+        }
+        if (onPlayNext != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.PlaylistPlay,
+                label = strings.menuPlayNext,
+                tint = dropdownItemColor,
+                onClick = onPlayNext
+            )
+        }
+        if (onAddToQueue != null) {
+            ContextMenuActionRow(
+                icon = MaterialSymbolsRounded.QueueMusic,
+                label = strings.menuAddToQueue,
+                tint = dropdownItemColor,
+                onClick = onAddToQueue
             )
         }
         if (onDownloadAll != null) {

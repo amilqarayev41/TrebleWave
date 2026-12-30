@@ -90,6 +90,8 @@ import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.ExplicitBadge
 import com.amil.treblewave.ui.components.FullDiscographyView
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
+import com.amil.treblewave.ui.components.LocalTrackActionHandler
+import com.amil.treblewave.ui.components.SwipeableTrackRow
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
@@ -657,6 +659,7 @@ fun SearchScreen(
             else -> {
                 val results = uiState.searchResults
                 val isAllMode = uiState.selectedFilter == SearchFilter.ALL
+                val searchTrackActionHandler = LocalTrackActionHandler.current
 
                 LazyColumn(
                     state = resultsListState,
@@ -688,18 +691,28 @@ fun SearchScreen(
                                 Box(modifier = Modifier.padding(vertical = 4.dp)) {
                                     when (topResult) {
                                         is SearchTopResult.TrackResult -> {
-                                            TrackListItem(
-                                                track = topResult.track,
-                                                isCurrentTrack = currentPlayingVideoId == topResult.track.videoId,
-                                                onTrackClick = { clicked ->
-                                                    keyboardController?.hide()
-                                                    val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
-                                                    viewModel.onTrackSelected(clicked, queue)
+                                            SwipeableTrackRow(
+                                                itemKey = "search_top_${topResult.track.videoId}",
+                                                onSwipeRight = searchTrackActionHandler?.let { handler ->
+                                                    { handler.onPlayNext(topResult.track) }
                                                 },
-                                                onToggleLike = viewModel::onToggleLike,
-                                                onToggleDownload = viewModel::onToggleDownload,
-                                                downloadProgress = downloadProgressMap[topResult.track.videoId]
-                                            )
+                                                onSwipeLeft = searchTrackActionHandler?.let { handler ->
+                                                    { handler.onAddToPlaylist(topResult.track) }
+                                                }
+                                            ) {
+                                                TrackListItem(
+                                                    track = topResult.track,
+                                                    isCurrentTrack = currentPlayingVideoId == topResult.track.videoId,
+                                                    onTrackClick = { clicked ->
+                                                        keyboardController?.hide()
+                                                        val queue = (listOf(clicked) + results.songs).distinctBy { it.videoId }
+                                                        viewModel.onTrackSelected(clicked, queue)
+                                                    },
+                                                    onToggleLike = viewModel::onToggleLike,
+                                                    onToggleDownload = viewModel::onToggleDownload,
+                                                    downloadProgress = downloadProgressMap[topResult.track.videoId]
+                                                )
+                                            }
                                         }
                                         is SearchTopResult.ArtistResult -> {
                                             ArtistSearchResultRow(
@@ -751,17 +764,27 @@ fun SearchScreen(
                             key = { "song_${it.videoId}" },
                             contentType = { "track_row" }
                         ) { track ->
-                            TrackListItem(
-                                track = track,
-                                isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                onTrackClick = { clicked ->
-                                    keyboardController?.hide()
-                                    viewModel.onTrackSelected(clicked, results.songs)
+                            SwipeableTrackRow(
+                                itemKey = "search_song_${track.videoId}",
+                                onSwipeRight = searchTrackActionHandler?.let { handler ->
+                                    { handler.onPlayNext(track) }
                                 },
-                                onToggleLike = viewModel::onToggleLike,
-                                onToggleDownload = viewModel::onToggleDownload,
-                                downloadProgress = downloadProgressMap[track.videoId]
-                            )
+                                onSwipeLeft = searchTrackActionHandler?.let { handler ->
+                                    { handler.onAddToPlaylist(track) }
+                                }
+                            ) {
+                                TrackListItem(
+                                    track = track,
+                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                    onTrackClick = { clicked ->
+                                        keyboardController?.hide()
+                                        viewModel.onTrackSelected(clicked, results.songs)
+                                    },
+                                    onToggleLike = viewModel::onToggleLike,
+                                    onToggleDownload = viewModel::onToggleDownload,
+                                    downloadProgress = downloadProgressMap[track.videoId]
+                                )
+                            }
                         }
                         if (isAllMode && results.songs.size > INITIAL_SECTION_LIMIT) {
                             item(key = "more_songs_button", contentType = "more_button") {
@@ -964,17 +987,27 @@ fun SearchScreen(
                             key = { "episode_${it.videoId}" },
                             contentType = { "track_row" }
                         ) { episode ->
-                            TrackListItem(
-                                track = episode,
-                                isCurrentTrack = currentPlayingVideoId == episode.videoId,
-                                onTrackClick = { clicked ->
-                                    keyboardController?.hide()
-                                    viewModel.onTrackSelected(clicked, results.podcastEpisodes)
+                            SwipeableTrackRow(
+                                itemKey = "search_episode_${episode.videoId}",
+                                onSwipeRight = searchTrackActionHandler?.let { handler ->
+                                    { handler.onPlayNext(episode) }
                                 },
-                                onToggleLike = viewModel::onToggleLike,
-                                onToggleDownload = viewModel::onToggleDownload,
-                                downloadProgress = downloadProgressMap[episode.videoId]
-                            )
+                                onSwipeLeft = searchTrackActionHandler?.let { handler ->
+                                    { handler.onAddToPlaylist(episode) }
+                                }
+                            ) {
+                                TrackListItem(
+                                    track = episode,
+                                    isCurrentTrack = currentPlayingVideoId == episode.videoId,
+                                    onTrackClick = { clicked ->
+                                        keyboardController?.hide()
+                                        viewModel.onTrackSelected(clicked, results.podcastEpisodes)
+                                    },
+                                    onToggleLike = viewModel::onToggleLike,
+                                    onToggleDownload = viewModel::onToggleDownload,
+                                    downloadProgress = downloadProgressMap[episode.videoId]
+                                )
+                            }
                         }
                         if (isAllMode && results.podcastEpisodes.size > INITIAL_SECTION_LIMIT) {
                             item(key = "more_episodes_button", contentType = "more_button") {
@@ -1003,17 +1036,27 @@ fun SearchScreen(
                             key = { "video_${it.videoId}" },
                             contentType = { "video_row" }
                         ) { video ->
-                            VideoSearchResultRow(
-                                track = video,
-                                isCurrentTrack = currentPlayingVideoId == video.videoId,
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                    val explicitVideo = video.copy(preserveOriginalVideo = true)
-                                    val explicitVideoQueue = results.videos.map { it.copy(preserveOriginalVideo = true) }
-                                    viewModel.onTrackSelected(explicitVideo, explicitVideoQueue)
+                            val explicitVideo = video.copy(preserveOriginalVideo = true)
+                            SwipeableTrackRow(
+                                itemKey = "search_video_${video.videoId}",
+                                onSwipeRight = searchTrackActionHandler?.let { handler ->
+                                    { handler.onPlayNext(explicitVideo) }
+                                },
+                                onSwipeLeft = searchTrackActionHandler?.let { handler ->
+                                    { handler.onAddToPlaylist(explicitVideo) }
                                 }
-                            )
+                            ) {
+                                VideoSearchResultRow(
+                                    track = video,
+                                    isCurrentTrack = currentPlayingVideoId == video.videoId,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        val explicitVideoQueue = results.videos.map { it.copy(preserveOriginalVideo = true) }
+                                        viewModel.onTrackSelected(explicitVideo, explicitVideoQueue)
+                                    }
+                                )
+                            }
                         }
                         if (isAllMode && results.videos.size > INITIAL_SECTION_LIMIT) {
                             item(key = "more_videos_button", contentType = "more_button") {

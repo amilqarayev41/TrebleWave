@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +64,7 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
 
     var showWebViewLogin by remember { mutableStateOf(false) }
+    var showSignOutConfirmDialog by remember { mutableStateOf(false) }
     var showManualCookieInput by remember { mutableStateOf(false) }
     var cookieInput by remember { mutableStateOf("") }
     var isSyncing by remember { mutableStateOf(false) }
@@ -105,6 +109,41 @@ fun AuthScreen(
     }
 
     val floatingBottomInset = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current
+    val authStrings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
+    if (showSignOutConfirmDialog) {
+        com.amil.treblewave.ui.components.OpaqueModalDialog(
+            title = authStrings.signOutConfirmTitle,
+            onDismissRequest = { showSignOutConfirmDialog = false },
+            content = {
+                Text(
+                    text = authStrings.signOutConfirmMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            actions = {
+                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                    onClick = { showSignOutConfirmDialog = false },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                ) {
+                    Text(authStrings.actionCancel, style = MaterialTheme.typography.labelLarge)
+                }
+                com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
+                    onClick = {
+                        showSignOutConfirmDialog = false
+                        authManager.signOut()
+                        statusFeedback = "Signed out."
+                    },
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentColor = MaterialTheme.colorScheme.error
+                ) {
+                    Text(authStrings.actionSignOut, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        )
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -174,15 +213,12 @@ fun AuthScreen(
                     }
 
                     com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
-                        onClick = {
-                            authManager.signOut()
-                            statusFeedback = "Signed out."
-                        },
+                        onClick = { showSignOutConfirmDialog = true },
                         enabled = !isSyncing,
                         height = 42.dp,
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
                     ) {
-                        Text("Sign Out", style = MaterialTheme.typography.labelLarge)
+                        Text(authStrings.actionSignOut, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -269,8 +305,17 @@ internal fun WebViewLoginView(
 ) {
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val initialUrl = if (switchAccount) GOOGLE_YTM_SWITCH_ACCOUNT_URL else GOOGLE_YTM_LOGIN_URL
-    var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var hasCaptured by remember(initialUrl) { mutableStateOf(false) }
+
+    // Pause root Scaffold offscreen GraphicsLayer backdrop capture & hide floating glass chrome
+    // while Chromium WebView is mounted so Android HWUI never flickers the WebView surface.
+    val setFullScreenWebViewActive = com.amil.treblewave.ui.theme.LocalFullScreenWebViewActiveSetter.current
+    DisposableEffect(setFullScreenWebViewActive) {
+        setFullScreenWebViewActive?.invoke(true)
+        onDispose {
+            setFullScreenWebViewActive?.invoke(false)
+        }
+    }
 
     val isNowPlayingExpanded = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onDismiss)
@@ -281,6 +326,8 @@ internal fun WebViewLoginView(
             .fillMaxSize()
             .background(cs.background)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
         Row(
             modifier = Modifier
@@ -345,6 +392,7 @@ internal fun WebViewLoginView(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    setBackgroundColor(android.graphics.Color.WHITE)
 
                     val cookieManager = CookieManager.getInstance()
                     cookieManager.setAcceptCookie(true)
@@ -368,7 +416,6 @@ internal fun WebViewLoginView(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             val loadedUrl = url ?: return
-                            currentUrl = loadedUrl
 
                             if (!hasCaptured && loadedUrl.startsWith(AuthManager.YTM_ORIGIN)) {
                                 val cookie = cookieManager.getCookie(AuthManager.YTM_ORIGIN).orEmpty()
@@ -391,6 +438,12 @@ internal fun WebViewLoginView(
                     } else {
                         loadUrl(GOOGLE_YTM_LOGIN_URL)
                     }
+                }
+            },
+            onRelease = { webView ->
+                runCatching {
+                    webView.stopLoading()
+                    webView.destroy()
                 }
             }
         )

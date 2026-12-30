@@ -1853,11 +1853,46 @@ fun AlbumDetailPage(
 
         // Localized in-window Liquid Glass 3-dot overflow menu (monochrome White in dark, Black in light)
         val overflowItemColor = if (isDarkTheme) Color.White else Color.Black
+        val trackActionHandler = LocalTrackActionHandler.current
         com.amil.treblewave.ui.theme.LiquidGlassInWindowOverflowMenu(
             expanded = showOverflowMenu,
             onDismissRequest = { showOverflowMenu = false },
             backdrop = pageBackdrop
         ) {
+            if (tracks.isNotEmpty() && trackActionHandler != null) {
+                val collectionLabel = albumPage?.title.orEmpty()
+                    .ifBlank { if (isPlaylist) strings.labelPlaylist else strings.labelAlbum }
+                DropdownMenuItem(
+                    text = { Text(strings.menuPlayNext, color = overflowItemColor) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.PlaylistPlay,
+                            contentDescription = null,
+                            tint = overflowItemColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        trackActionHandler.onPlayNextTracks(tracks, collectionLabel)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.menuAddToQueue, color = overflowItemColor) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbolsRounded.QueueMusic,
+                            contentDescription = null,
+                            tint = overflowItemColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        trackActionHandler.onAddTracksToQueue(tracks, collectionLabel)
+                    }
+                )
+            }
             if (isPlaylist && onAddTrackToPlaylist != null) {
                 DropdownMenuItem(
                     text = { Text(strings.actionAddSong, color = overflowItemColor) },

@@ -467,6 +467,14 @@ fun HomeScreen(
                         val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
                         val homeBackdrop = rememberLiquidGlassBackdropState()
 
+                        val homeDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val homeBlurRampPx = with(homeDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
+                        val homeScrollBlur by remember(homeListState, homeBlurRampPx) {
+                            androidx.compose.runtime.derivedStateOf {
+                                if (homeListState.firstVisibleItemIndex > 0) 1f
+                                else (homeListState.firstVisibleItemScrollOffset / homeBlurRampPx).coerceIn(0f, 1f)
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -493,7 +501,7 @@ fun HomeScreen(
                                     state = homeListState,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .captureLiquidGlassBackdrop(homeBackdrop, enabled = progressiveBlurTopBar),
+                                        .captureLiquidGlassBackdrop(homeBackdrop, enabled = progressiveBlurTopBar && homeScrollBlur > 0.01f),
                                     contentPadding = PaddingValues(
                                         top = statusBarTopPadding,
                                         bottom = LocalFloatingBottomInset.current + 20.dp
@@ -835,14 +843,6 @@ fun HomeScreen(
 
                             // Subtle status-bar progressive blur & readability scrim over scrolled artwork
                             if (progressiveBlurTopBar) {
-                                val homeDensity = androidx.compose.ui.platform.LocalDensity.current
-                                val homeBlurRampPx = with(homeDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
-                                val homeScrollBlur by remember(homeListState, homeBlurRampPx) {
-                                    androidx.compose.runtime.derivedStateOf {
-                                        if (homeListState.firstVisibleItemIndex > 0) 1f
-                                        else (homeListState.firstVisibleItemScrollOffset / homeBlurRampPx).coerceIn(0f, 1f)
-                                    }
-                                }
                                 ProgressiveBlurTopBarOverlay(
                                     backdrop = homeBackdrop,
                                     enabled = true,

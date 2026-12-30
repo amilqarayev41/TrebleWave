@@ -5,6 +5,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
@@ -39,10 +40,15 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         return runtimeShaderCache.obtainRuntimeShader(key, string)
     }
 
-    fun update(scope: DrawScope): Boolean {
-        val newDensity = scope.density
+    fun update(scope: DrawScope, contentScale: Float = 1f): Boolean {
+        val safeScale = contentScale.coerceIn(0.1f, 1f)
+        val newDensity = scope.density * safeScale
         val newFontScale = scope.fontScale
-        val newSize = scope.size
+        val newSize = if (safeScale != 1f && scope.size.isSpecified) {
+            Size(scope.size.width * safeScale, scope.size.height * safeScale)
+        } else {
+            scope.size
+        }
         val newLayoutDirection = scope.layoutDirection
 
         val changed = newDensity != density ||

@@ -79,6 +79,8 @@ import kotlin.math.abs
 data class TrackActionHandler(
     val onPlayNext: (Track) -> Unit,
     val onAddToQueue: (Track) -> Unit,
+    val onPlayNextTracks: (List<Track>, String) -> Unit = { _, _ -> },
+    val onAddTracksToQueue: (List<Track>, String) -> Unit = { _, _ -> },
     val onAddToPlaylist: (Track) -> Unit,
     val onGoToArtist: (Track) -> Unit,
     val onGoToAlbum: (Track) -> Unit,

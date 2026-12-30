@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -144,6 +145,13 @@ val LocalProgressiveBlurTopBarEnabled = compositionLocalOf { true }
  * screens disable their own BackHandlers and Back gestures ALWAYS close Now Playing first.
  */
 val LocalIsNowPlayingExpanded = compositionLocalOf { false }
+
+/**
+ * Reports whether a full-screen hardware WebView (such as Google Sign-In) is currently active,
+ * so the root Scaffold pauses offscreen `GraphicsLayer` backdrop capture and hides floating
+ * glass chrome to prevent Android Chromium WebView compositing flicker.
+ */
+val LocalFullScreenWebViewActiveSetter = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
 
 /**
  * Controller that coordinates root-screen backdrop blur behind modal overlays
@@ -577,7 +585,8 @@ fun Modifier.liquidGlassBackdropSurface(
                 if (effectiveAlpha > 0.005f) {
                     drawRect(tintColor.copy(alpha = effectiveAlpha))
                 }
-            }
+            },
+            backdropScale = 0.33f
         )
     } else {
         this.background(
@@ -734,7 +743,8 @@ fun Modifier.liquidGlassPill(
                 },
                 onDrawSurface = {
                     drawRect(tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f)))
-                }
+                },
+                backdropScale = if (tier == LiquidGlassTier.ELEVATED_READABLE) 0.33f else 0.50f
             )
             .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
     } else {
@@ -919,21 +929,27 @@ fun ProgressiveBlurTopBarOverlay(
                             if (canUseBackdropBlur && backdrop.hasRecordedContent && !backdrop.isRecording) {
                                 val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
                                 val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
+                                val blurDownScale = 0.35f
                                 val layerSize = IntSize(
-                                    w.roundToInt().coerceAtLeast(1),
-                                    h.roundToInt().coerceAtLeast(1)
+                                    (w * blurDownScale).roundToInt().coerceAtLeast(1),
+                                    (h * blurDownScale).roundToInt().coerceAtLeast(1)
                                 )
-                                // Pass 1: Soft base blur using screen's true background color so zero sharp pixels bleed through
+                                val scaledSoftPx = softBlurPx * blurDownScale
+                                val scaledHeavyPx = heavyBlurPx * blurDownScale
+                                // Pass 1: Soft base blur using screen's true background color (downscaled 0.35x = 8x lighter GPU fill)
                                 softBlurLayer.record(size = layerSize) {
                                     drawRect(color = solidBackgroundColor)
+                                    drawContext.canvas.save()
+                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
+                                    drawContext.canvas.restore()
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && softBlurPx > 0.5f) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledSoftPx > 0.5f) {
                                     softBlurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                        softBlurPx,
-                                        softBlurPx,
+                                        scaledSoftPx,
+                                        scaledSoftPx,
                                         Shader.TileMode.CLAMP
                                     ).asComposeRenderEffect()
                                 } else {
@@ -943,7 +959,10 @@ fun ProgressiveBlurTopBarOverlay(
                                     androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
                                     androidx.compose.ui.graphics.Paint()
                                 )
+                                drawContext.canvas.save()
+                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
                                 drawLayer(softBlurLayer)
+                                drawContext.canvas.restore()
                                 drawRect(
                                     brush = Brush.verticalGradient(
                                         0.00f to Color.Black.copy(alpha = clampedStrength),
@@ -958,14 +977,17 @@ fun ProgressiveBlurTopBarOverlay(
                                 // Pass 2: Heavy progressive upper blur (pure optical blur, zero dark rectangle scrim)
                                 heavyBlurLayer.record(size = layerSize) {
                                     drawRect(color = solidBackgroundColor)
+                                    drawContext.canvas.save()
+                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
+                                    drawContext.canvas.restore()
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && heavyBlurPx > 0.5f) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledHeavyPx > 0.5f) {
                                     heavyBlurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                        heavyBlurPx,
-                                        heavyBlurPx,
+                                        scaledHeavyPx,
+                                        scaledHeavyPx,
                                         Shader.TileMode.CLAMP
                                     ).asComposeRenderEffect()
                                 } else {
@@ -975,7 +997,10 @@ fun ProgressiveBlurTopBarOverlay(
                                     androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
                                     androidx.compose.ui.graphics.Paint()
                                 )
+                                drawContext.canvas.save()
+                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
                                 drawLayer(heavyBlurLayer)
+                                drawContext.canvas.restore()
                                 drawRect(
                                     brush = Brush.verticalGradient(
                                         0.00f to Color.Black.copy(alpha = clampedStrength),
@@ -1054,28 +1079,38 @@ fun ProgressiveBlurBottomChromeBackdrop(
                     if (canBlur && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
                         val relX = originInWindow.x - backdrop.originInWindow.x
                         val relY = originInWindow.y - backdrop.originInWindow.y
+                        val blurDownScale = 0.35f
                         val layerSize = IntSize(
-                            w.roundToInt().coerceAtLeast(1),
-                            h.roundToInt().coerceAtLeast(1)
+                            (w * blurDownScale).roundToInt().coerceAtLeast(1),
+                            (h * blurDownScale).roundToInt().coerceAtLeast(1)
                         )
+                        val scaledBlurPx = blurPx * blurDownScale
                         blurLayer.record(size = layerSize) {
                             drawRect(color = scrimColor)
+                            drawContext.canvas.save()
+                            drawContext.canvas.scale(blurDownScale, blurDownScale)
                             translate(left = -relX, top = -relY) {
                                 drawLayer(backdrop.layer)
                             }
+                            drawContext.canvas.restore()
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledBlurPx > 0.5f) {
                             blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                blurPx,
-                                blurPx,
+                                scaledBlurPx,
+                                scaledBlurPx,
                                 Shader.TileMode.CLAMP
                             ).asComposeRenderEffect()
+                        } else {
+                            blurLayer.renderEffect = null
                         }
                         drawContext.canvas.saveLayer(
                             androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
                             androidx.compose.ui.graphics.Paint()
                         )
+                        drawContext.canvas.save()
+                        drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
                         drawLayer(blurLayer)
+                        drawContext.canvas.restore()
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.00f to Color.Transparent,

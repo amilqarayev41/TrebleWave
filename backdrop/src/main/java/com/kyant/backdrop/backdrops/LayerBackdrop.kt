@@ -54,12 +54,14 @@ class LayerBackdrop internal constructor(
     internal var lastRecordedSize: IntSize = IntSize.Zero
     internal var lastSnapshotKey: Any? = null
     internal var lastRefreshTick: Long = -1L
+    internal var lastResumeGeneration: Int = -1
 
     fun invalidateSnapshot() {
         hasRecordedContent = false
         lastRecordedSize = IntSize.Zero
         lastSnapshotKey = null
         lastRefreshTick = -1L
+        lastResumeGeneration = -1
     }
 
     private var inverseLayerScope: InverseLayerScope? = null

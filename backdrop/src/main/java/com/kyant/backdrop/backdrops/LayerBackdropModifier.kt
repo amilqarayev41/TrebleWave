@@ -3,6 +3,7 @@ package com.kyant.backdrop.backdrops
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
@@ -10,6 +11,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntSize
+import com.kyant.backdrop.BackdropLifecycleRegistry
 import com.kyant.backdrop.recordLayer
 import kotlin.math.roundToInt
 
@@ -99,18 +101,45 @@ private class LayerBackdropNode(
 ) : DrawModifierNode, GlobalPositionAwareModifierNode, Modifier.Node() {
 
     override fun ContentDrawScope.draw() {
-        drawContent()
-        if (!enabled || size.isUnspecified || size.width < 1f || size.height < 1f) return
+        if (!enabled || size.isUnspecified || size.width < 1f || size.height < 1f) {
+            drawContent()
+            return
+        }
+        val curResumeGen = BackdropLifecycleRegistry.resumeGeneration
         val curSize = IntSize(
             size.width.roundToInt().coerceAtLeast(1),
             size.height.roundToInt().coerceAtLeast(1)
         )
+        val isContinuousLive = !freeze && snapshotKey == null
+        if (isContinuousLive) {
+            // BitChord-style record-once-and-blit: records the content into backdrop.graphicsLayer
+            // in a single draw pass and composites that layer to screen instead of drawing the
+            // entire screen tree twice on every frame (~50% lower CPU/GPU draw cost).
+            backdrop.isRecording = true
+            try {
+                recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer, curSize) {
+                    backdrop.onDraw(this@draw)
+                }
+                backdrop.lastRecordedSize = curSize
+                backdrop.lastSnapshotKey = null
+                backdrop.lastRefreshTick = refreshTick
+                backdrop.lastResumeGeneration = curResumeGen
+                backdrop.hasRecordedContent = true
+                backdrop.version++
+            } finally {
+                backdrop.isRecording = false
+            }
+            drawLayer(backdrop.graphicsLayer)
+            return
+        }
+
+        drawContent()
         val sizeChanged = curSize != backdrop.lastRecordedSize
+        val resumedSinceLastCapture = curResumeGen != backdrop.lastResumeGeneration
         val shouldRecord = when {
-            freeze -> !backdrop.hasRecordedContent || sizeChanged
-            snapshotKey != null -> !backdrop.hasRecordedContent || sizeChanged ||
+            freeze -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture
+            else -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture ||
                 backdrop.lastSnapshotKey != snapshotKey || backdrop.lastRefreshTick != refreshTick
-            else -> true
         }
         if (shouldRecord) {
             backdrop.isRecording = true
@@ -121,6 +150,7 @@ private class LayerBackdropNode(
                 backdrop.lastRecordedSize = curSize
                 backdrop.lastSnapshotKey = snapshotKey
                 backdrop.lastRefreshTick = refreshTick
+                backdrop.lastResumeGeneration = curResumeGen
                 backdrop.hasRecordedContent = true
                 backdrop.version++
             } finally {
