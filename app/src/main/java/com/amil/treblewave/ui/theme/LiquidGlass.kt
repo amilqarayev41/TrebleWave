@@ -623,7 +623,7 @@ fun Modifier.liquidGlassBackdropSurface(
             innerShadow = innerShadowBlock,
             onDrawBackdrop = onDrawBackdropBlock,
             onDrawSurface = onDrawSurfaceBlock,
-            backdropScale = 1f
+            backdropScale = 0.33f
         )
     } else {
         this.background(
@@ -810,7 +810,7 @@ fun Modifier.liquidGlassPill(
                 innerShadow = innerShadowBlock,
                 onDrawBackdrop = onDrawBackdropBlock,
                 onDrawSurface = onDrawSurfaceBlock,
-                backdropScale = 1f
+                backdropScale = if (tier == LiquidGlassTier.ELEVATED_READABLE) 0.33f else 0.50f
             )
             .border(rimStroke, shape)
     } else {
@@ -977,9 +977,10 @@ fun ProgressiveBlurTopBarOverlay(
     val statusBarDimTailPx = with(density) { 26.dp.toPx() }
     val statusBarMinHeightDp = with(density) { (statusBarTopPx + statusBarDimTailPx).toDp() }
 
-    // Cache native RenderEffect instances with remember so they are never recreated per frame.
-    val quantizedSoftPx = (softBlurPx * 2f).roundToInt() / 2f
-    val quantizedHeavyPx = (heavyBlurPx * 2f).roundToInt() / 2f
+    // Restore fast 0.35x downscaled GPU blur fill (~8x lighter) with cached RenderEffects.
+    val blurDownScale = 0.35f
+    val quantizedSoftPx = ((softBlurPx * blurDownScale) * 2f).roundToInt() / 2f
+    val quantizedHeavyPx = ((heavyBlurPx * blurDownScale) * 2f).roundToInt() / 2f
     val cachedSoftRenderEffect = remember(quantizedSoftPx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedSoftPx > 0.5f) {
             RenderEffect.createBlurEffect(
@@ -1032,17 +1033,16 @@ fun ProgressiveBlurTopBarOverlay(
                                 val overlayOrigin = originHolder.value
                                 val relX = overlayOrigin.x - backdrop.originInWindow.x
                                 val relY = overlayOrigin.y - backdrop.originInWindow.y
-                                val recW = ceil(w).toInt().coerceAtLeast(1)
-                                val softMargin = ceil(quantizedSoftPx).toInt().coerceAtLeast(0)
-                                val heavyMargin = ceil(quantizedHeavyPx).toInt().coerceAtLeast(0)
-                                val softLayerSize = IntSize(recW, (ceil(h).toInt() + softMargin).coerceAtLeast(1))
-                                val heavyLayerSize = IntSize(recW, (ceil(h).toInt() + heavyMargin).coerceAtLeast(1))
+                                val layerSize = IntSize(
+                                    (w * blurDownScale).roundToInt().coerceAtLeast(1),
+                                    (h * blurDownScale).roundToInt().coerceAtLeast(1)
+                                )
 
-                                // Pass 1: Soft base blur at native 1f resolution, strictly cropped to top bar + blur margin
-                                softBlurLayer.record(size = softLayerSize) {
+                                // Pass 1: Soft base blur using screen's true background color (downscaled 0.35x = 8x lighter GPU fill)
+                                softBlurLayer.record(size = layerSize) {
                                     drawRect(color = solidBackgroundColor)
                                     drawContext.canvas.save()
-                                    drawContext.canvas.clipRect(0f, 0f, softLayerSize.width.toFloat(), softLayerSize.height.toFloat())
+                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
@@ -1054,7 +1054,7 @@ fun ProgressiveBlurTopBarOverlay(
                                     androidx.compose.ui.graphics.Paint()
                                 )
                                 drawContext.canvas.save()
-                                drawContext.canvas.clipRect(0f, 0f, w, h)
+                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
                                 drawLayer(softBlurLayer)
                                 drawContext.canvas.restore()
                                 drawRect(
@@ -1068,11 +1068,11 @@ fun ProgressiveBlurTopBarOverlay(
                                 )
                                 drawContext.canvas.restore()
 
-                                // Pass 2: Heavy progressive upper blur at native 1f resolution, strictly cropped
-                                heavyBlurLayer.record(size = heavyLayerSize) {
+                                // Pass 2: Heavy progressive upper blur (pure optical blur, zero dark rectangle scrim)
+                                heavyBlurLayer.record(size = layerSize) {
                                     drawRect(color = solidBackgroundColor)
                                     drawContext.canvas.save()
-                                    drawContext.canvas.clipRect(0f, 0f, heavyLayerSize.width.toFloat(), heavyLayerSize.height.toFloat())
+                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
@@ -1084,7 +1084,7 @@ fun ProgressiveBlurTopBarOverlay(
                                     androidx.compose.ui.graphics.Paint()
                                 )
                                 drawContext.canvas.save()
-                                drawContext.canvas.clipRect(0f, 0f, w, h)
+                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
                                 drawLayer(heavyBlurLayer)
                                 drawContext.canvas.restore()
                                 drawRect(
@@ -1183,11 +1183,13 @@ fun ProgressiveBlurBottomChromeBackdrop(
     val originHolder = remember { OffsetHolder() }
     val blurPx = with(density) { blurRadius.toPx() }
     val canBlur = enabled && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val cachedBlurRenderEffect = remember(blurPx) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+    val blurDownScale = 0.35f
+    val scaledBlurPx = blurPx * blurDownScale
+    val cachedBlurRenderEffect = remember(scaledBlurPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledBlurPx > 0.5f) {
             RenderEffect.createBlurEffect(
-                blurPx,
-                blurPx,
+                scaledBlurPx,
+                scaledBlurPx,
                 Shader.TileMode.CLAMP
             ).asComposeRenderEffect()
         } else {
@@ -1204,19 +1206,19 @@ fun ProgressiveBlurBottomChromeBackdrop(
                 val w = size.width
                 val h = size.height
                 if (w >= 2f && h >= 2f) {
-                    if (canBlur && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
+                    if (canBlur && backdrop.hasRecordedContent && !backdrop.isRecording && scaledBlurPx > 0.5f) {
                         val origin = originHolder.value
                         val relX = origin.x - backdrop.originInWindow.x
                         val relY = origin.y - backdrop.originInWindow.y
-                        val blurMargin = ceil(blurPx).toInt().coerceAtLeast(0)
-                        val recW = ceil(w).toInt().coerceAtLeast(1)
-                        val recH = (ceil(h).toInt() + blurMargin).coerceAtLeast(1)
-                        val layerSize = IntSize(recW, recH)
+                        val layerSize = IntSize(
+                            (w * blurDownScale).roundToInt().coerceAtLeast(1),
+                            (h * blurDownScale).roundToInt().coerceAtLeast(1)
+                        )
                         blurLayer.record(size = layerSize) {
                             drawRect(color = scrimColor)
                             drawContext.canvas.save()
-                            drawContext.canvas.clipRect(0f, 0f, recW.toFloat(), recH.toFloat())
-                            translate(left = -relX, top = -relY + blurMargin.toFloat()) {
+                            drawContext.canvas.scale(blurDownScale, blurDownScale)
+                            translate(left = -relX, top = -relY) {
                                 drawLayer(backdrop.layer)
                             }
                             drawContext.canvas.restore()
@@ -1227,10 +1229,8 @@ fun ProgressiveBlurBottomChromeBackdrop(
                             androidx.compose.ui.graphics.Paint()
                         )
                         drawContext.canvas.save()
-                        drawContext.canvas.clipRect(0f, 0f, w, h)
-                        translate(top = -blurMargin.toFloat()) {
-                            drawLayer(blurLayer)
-                        }
+                        drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
+                        drawLayer(blurLayer)
                         drawContext.canvas.restore()
                         drawRect(
                             brush = Brush.verticalGradient(

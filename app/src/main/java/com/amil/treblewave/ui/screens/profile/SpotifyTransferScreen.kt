@@ -77,6 +77,7 @@ import com.amil.treblewave.data.spotify.SpotifyTransferState
 import androidx.compose.foundation.shape.CircleShape
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -106,7 +107,7 @@ fun SpotifyTransferScreen(
     val transferLiquidGlass = LocalLiquidGlassEnabled.current
     val transferDark = LocalIsDarkTheme.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val transferBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val transferBackdrop = rememberLiquidGlassBackdropState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTop + 74.dp
 
@@ -233,8 +234,9 @@ fun SpotifyTransferScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     transferBackdrop,
-                    enabled = (transferLiquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded
+                    enabled = transferLiquidGlass || progressiveBlurTopBar
                 )
+                .iosElasticOverscroll()
                 .verticalScroll(transferScrollState)
                 .padding(
                     start = 16.dp,

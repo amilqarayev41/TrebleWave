@@ -849,6 +849,7 @@ fun YtmNavHost(
             LocalModalBackdropBlurController provides modalBlurController,
             LocalLiquidGlassMenuOverlay provides menuOverlayState,
             LocalLiquidGlassDialogOverlay provides dialogOverlayState,
+            androidx.compose.foundation.LocalOverscrollConfiguration provides null,
             com.amil.treblewave.ui.theme.LocalFullScreenWebViewActiveSetter provides { active ->
                 isFullScreenWebViewActive = active
             }
@@ -1521,7 +1522,14 @@ fun YtmNavHost(
                     LocalIsNowPlayingExpanded provides isNowPlayingExpanded
                 ) {
                     Scaffold(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .captureLiquidGlassBackdrop(
+                                state = liquidGlassBackdrop,
+                                enabled = userSettings.liquidGlassEnabled &&
+                                    expansionProgress < 0.96f &&
+                                    !isFullScreenWebViewActive
+                            ),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) { _ ->
@@ -1626,18 +1634,6 @@ fun YtmNavHost(
                             }
                         }
                     }
-                }
-
-                // Smooth proportional backdrop dim scrim (zIndex 42) so underlying screen & header dim cleanly
-                // without snapping out on the final frame.
-                if (hasActiveMiniPlayer && expansionProgress > 0.005f) {
-                    val dimAlpha = FastOutSlowInEasing.transform((expansionProgress / 0.85f).coerceIn(0f, 1f)) * 0.90f
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(42f)
-                            .background(Color.Black.copy(alpha = dimAlpha))
-                    )
                 }
 
                 // Apple Music–style airy progressive blur & soft vertical fade behind the floating
@@ -2143,7 +2139,7 @@ private fun FloatingPillNavigationBar(
     }
 
     val activeColor = if (isDarkStandard) Color.White else Color.Black
-    val inactiveColor = Color(0xFF808080)
+    val inactiveColor = if (isDarkStandard) Color(0xFFB3B3B8) else Color(0xFF48484A)
     val barShape = RoundedCornerShape(34.dp)
     val innerPadDp = 5.dp
 
@@ -2371,7 +2367,11 @@ private fun LiquidGlassFloatingNavBar(
     } else {
         Color(0xFFFAFAFA).copy(alpha = 0.62f)
     }
-    val inactiveColor = Color(0xFF808080)
+    val inactiveColor = if (isDark) {
+        Color(0xFFB3B3B8)
+    } else {
+        Color(0xFF48484A)
+    }
     val activeColor = if (isDark) Color.White else Color.Black
 
     val barShape = CircleShape
@@ -2487,7 +2487,7 @@ private fun LiquidGlassFloatingNavBar(
                             shadow = outerBarShadowBlock,
                             onDrawBackdrop = navOnDrawBackdrop,
                             onDrawSurface = navOnDrawSurface,
-                            backdropScale = 1f
+                            backdropScale = 0.33f
                         )
                     } else {
                         Modifier
@@ -2596,7 +2596,7 @@ private fun LiquidGlassFloatingNavBar(
                         shadow = null,
                         onDrawBackdrop = navOnDrawBackdrop,
                         onDrawSurface = navOnDrawSurface,
-                        backdropScale = 1f
+                        backdropScale = 0.5f
                     )
                     .padding(horizontal = innerPadDp),
                 verticalAlignment = Alignment.CenterVertically

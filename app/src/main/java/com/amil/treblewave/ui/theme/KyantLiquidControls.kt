@@ -85,6 +85,8 @@ class DampedDragAnimation(
     val onDragStarted: DampedDragAnimation.(position: Offset) -> Unit,
     val onDragStopped: DampedDragAnimation.() -> Unit,
     val onDrag: DampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit,
+    val lockVerticalScrollOnHorizontalDrag: Boolean = false,
+    val onDragCancelled: (DampedDragAnimation.() -> Unit)? = null
 ) {
     private val safeSpan: Float
         get() = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
@@ -122,22 +124,41 @@ class DampedDragAnimation(
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
 
-    val modifier: Modifier = Modifier.pointerInput(Unit) {
-        inspectDragGestures(
-            onDragStart = { down ->
-                onDragStarted(down.position)
-                press()
-            },
-            onDragEnd = {
-                onDragStopped()
-                release()
-            },
-            onDragCancel = {
-                onDragStopped()
-                release()
+    val modifier: Modifier = Modifier.pointerInput(lockVerticalScrollOnHorizontalDrag) {
+        if (lockVerticalScrollOnHorizontalDrag) {
+            inspectHorizontalLockedDragGestures(
+                onDragStart = { down ->
+                    onDragStarted(down.position)
+                    press()
+                },
+                onDragEnd = {
+                    onDragStopped()
+                    release()
+                },
+                onDragCancel = {
+                    (onDragCancelled ?: onDragStopped).invoke(this@DampedDragAnimation)
+                    release()
+                }
+            ) { _, dragAmount ->
+                onDrag(size, dragAmount)
             }
-        ) { _, dragAmount ->
-            onDrag(size, dragAmount)
+        } else {
+            inspectDragGestures(
+                onDragStart = { down ->
+                    onDragStarted(down.position)
+                    press()
+                },
+                onDragEnd = {
+                    onDragStopped()
+                    release()
+                },
+                onDragCancel = {
+                    (onDragCancelled ?: onDragStopped).invoke(this@DampedDragAnimation)
+                    release()
+                }
+            ) { _, dragAmount ->
+                onDrag(size, dragAmount)
+            }
         }
     }
 
@@ -200,6 +221,73 @@ class DampedDragAnimation(
         )
         val targetVelocity = velocityTracker.calculateVelocity().x / safeSpan
         animationScope.launch { velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec) }
+    }
+}
+
+suspend fun PointerInputScope.inspectHorizontalLockedDragGestures(
+    onDragStart: (down: PointerInputChange) -> Unit = {},
+    onDragEnd: (change: PointerInputChange) -> Unit = {},
+    onDragCancel: () -> Unit = {},
+    onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
+) {
+    val touchSlop = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        onDragStart(down)
+        var pointer = down.id
+        var totalDx = 0f
+        var totalDy = 0f
+        var horizontalLocked = false
+        var endedNormally: PointerInputChange? = null
+
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            val change = event.changes.fastFirstOrNull { it.id == pointer } ?: break
+            if (change.changedToUpIgnoreConsumed()) {
+                val otherDown = event.changes.fastFirstOrNull { it.pressed }
+                if (otherDown == null) {
+                    if (horizontalLocked) change.consume()
+                    endedNormally = change
+                    break
+                } else {
+                    pointer = otherDown.id
+                    continue
+                }
+            }
+            if (!horizontalLocked && change.isConsumed) {
+                break
+            }
+            val delta = change.positionChange()
+            if (delta != Offset.Zero) {
+                totalDx += delta.x
+                totalDy += delta.y
+                if (!horizontalLocked) {
+                    when {
+                        // Lock horizontal axis early (before parent verticalScroll hits touch slop)
+                        // so sliding the toggle horizontally completely locks vertical screen scroll.
+                        abs(totalDx) >= 3f && abs(totalDx) >= abs(totalDy) * 0.75f -> {
+                            horizontalLocked = true
+                            change.consume()
+                            onDrag(change, Offset(totalDx, 0f))
+                        }
+                        abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.4f -> {
+                            // Clear vertical scroll intent — let parent scroll smoothly
+                            break
+                        }
+                    }
+                } else {
+                    // Consume every event while dragging horizontally so parent verticalScroll stays locked
+                    change.consume()
+                    onDrag(change, delta)
+                }
+            }
+        }
+
+        if (endedNormally != null) {
+            onDragEnd(endedNormally)
+        } else {
+            onDragCancel()
+        }
     }
 }
 
@@ -352,6 +440,13 @@ fun KyantLiquidToggle(
                         if (isLtr) (fraction + delta).coerceIn(0f, 1f)
                         else (fraction - delta).coerceIn(0f, 1f)
                 }
+            },
+            lockVerticalScrollOnHorizontalDrag = true,
+            onDragCancelled = {
+                didDrag = false
+                val currentTarget = if (latestChecked) 1f else 0f
+                fraction = currentTarget
+                updateValue(currentTarget)
             }
         )
     }
@@ -386,12 +481,7 @@ fun KyantLiquidToggle(
         modifier = modifier
             .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .semantics { role = Role.Switch }
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { onCheckedChange(!checked) }
-            ),
+            .then(if (enabled) dampedDragAnimation.modifier else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
@@ -414,7 +504,6 @@ fun KyantLiquidToggle(
                         if (isLtr) lerp(padding, padding + dragWidth, f)
                         else lerp(-padding, -(padding + dragWidth), f)
                 }
-                .then(if (enabled) dampedDragAnimation.modifier else Modifier)
                 .size(36.dp, 24.dp)
         ) {
             if (isInteractiveGlass) {
@@ -497,7 +586,7 @@ fun KyantLiquidToggle(
                             layerBlock = thumbLayerBlock,
                             onDrawBackdrop = thumbOnDrawBackdrop,
                             onDrawSurface = thumbOnDrawSurface,
-                            backdropScale = 1f
+                            backdropScale = 0.5f
                         )
                 )
             } else {

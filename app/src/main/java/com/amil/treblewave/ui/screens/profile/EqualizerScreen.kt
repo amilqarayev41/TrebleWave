@@ -83,6 +83,7 @@ import com.amil.treblewave.media.ParametricBand
 import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
@@ -219,7 +220,7 @@ fun EqualizerScreen(
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val eqBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val eqBackdrop = rememberLiquidGlassBackdropState()
     val strings = LocalAppStrings.current
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val floatingBottomInset = LocalFloatingBottomInset.current
@@ -270,7 +271,8 @@ fun EqualizerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(eqBackdrop, enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded)
+                .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                .iosElasticOverscroll()
                 .verticalScroll(eqScrollState)
                 .padding(
                     start = 16.dp,

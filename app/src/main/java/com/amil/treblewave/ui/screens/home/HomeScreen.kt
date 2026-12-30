@@ -18,6 +18,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import androidx.compose.foundation.pager.HorizontalPager
@@ -174,27 +175,37 @@ fun HomeScreen(
         },
         transitionSpec = {
             if (reducedMotion) {
-                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-            } else if (targetState.first != null || targetState.second) {
-                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = TrebleMotion.spatialDefault(false)
-                )).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40)) + scaleOut(
-                        targetScale = 0.98f,
-                        animationSpec = TrebleMotion.spatialFast(false)
-                    )
+                androidx.compose.animation.ContentTransform(
+                    targetContentEnter = fadeIn(tween(0)),
+                    initialContentExit = fadeOut(tween(0))
                 )
             } else {
-                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
-                    initialScale = 0.98f,
-                    animationSpec = TrebleMotion.spatialDefault(false)
-                )).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
-                        targetScale = 0.96f,
-                        animationSpec = TrebleMotion.spatialFast(false)
+                val targetIsDiscography = targetState.first is SearchDetailDestination.Discography
+                val initialIsDiscography = initialState.first is SearchDetailDestination.Discography
+                val isPushing = (targetState.first != null && initialState.first == null) ||
+                    (targetState.second && !initialState.second) ||
+                    (targetIsDiscography && !initialIsDiscography)
+                if (isPushing) {
+                    // Opaque-on-top transition: keep exiting Artist/Home solid underneath while
+                    // entering screen fades smoothly over it -> zero flicker, zero video flash, zero bottom leak.
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialDefault(false)
+                        ),
+                        initialContentExit = androidx.compose.animation.ExitTransition.None,
+                        targetContentZIndex = 1f
                     )
-                )
+                } else {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.EnterTransition.None,
+                        initialContentExit = fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 20)) + scaleOut(
+                            targetScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialFast(false)
+                        ),
+                        targetContentZIndex = 0f
+                    )
+                }
             }
         },
         modifier = modifier.fillMaxSize(),
@@ -388,10 +399,8 @@ fun HomeScreen(
 
             else -> {
                 val isDarkHome = LocalIsDarkTheme.current
-                val liquidGlassHome = LocalLiquidGlassEnabled.current
                 val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-                val isNowPlayingExpandedHome = LocalIsNowPlayingExpanded.current
-                val homeBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+                val homeBackdrop = rememberLiquidGlassBackdropState()
                 when {
                     uiState.isLoading && uiState.feed.isEmpty -> {
                         HomeLoadingSkeletonFeed(
@@ -403,7 +412,6 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .captureLiquidGlassBackdrop(homeBackdrop, enabled = liquidGlassHome && !isNowPlayingExpandedHome)
                                 .statusBarsPadding()
                         )
                     }
@@ -412,7 +420,6 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .captureLiquidGlassBackdrop(homeBackdrop, enabled = liquidGlassHome && !isNowPlayingExpandedHome)
                                 .statusBarsPadding()
                         ) {
                             TrebleWaveBrandHeader(
@@ -511,8 +518,10 @@ fun HomeScreen(
                                         .fillMaxSize()
                                         .captureLiquidGlassBackdrop(
                                             homeBackdrop,
-                                            enabled = (liquidGlassHome || (progressiveBlurTopBar && homeScrollBlur > 0.01f)) &&
-                                                !isNowPlayingExpandedHome
+                                            enabled = progressiveBlurTopBar && homeScrollBlur > 0.01f
+                                        )
+                                        .then(
+                                            Modifier.iosElasticOverscroll(passThroughTopPull = true)
                                         ),
                                     contentPadding = PaddingValues(
                                         top = statusBarTopPadding,

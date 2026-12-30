@@ -132,6 +132,7 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.BoundsHolder
@@ -365,21 +366,34 @@ fun LibraryScreen(
         },
         transitionSpec = {
             if (reducedMotion) {
-                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-            } else if (targetState !is LibraryDestination.Main) {
-                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
-                    initialScale = 0.97f,
-                    animationSpec = TrebleMotion.spatialDefault(false)
-                )).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40))
+                androidx.compose.animation.ContentTransform(
+                    targetContentEnter = fadeIn(tween(0)),
+                    initialContentExit = fadeOut(tween(0))
                 )
             } else {
-                fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
-                        targetScale = 0.97f,
-                        animationSpec = TrebleMotion.spatialFast(false)
+                val targetIsDisco = (targetState as? LibraryDestination.Detail)?.detail is SearchDetailDestination.Discography
+                val initialIsDisco = (initialState as? LibraryDestination.Detail)?.detail is SearchDetailDestination.Discography
+                val isPushing = (targetState !is LibraryDestination.Main && initialState is LibraryDestination.Main) ||
+                    (targetIsDisco && !initialIsDisco)
+                if (isPushing) {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialDefault(false)
+                        ),
+                        initialContentExit = androidx.compose.animation.ExitTransition.None,
+                        targetContentZIndex = 1f
                     )
-                )
+                } else {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.EnterTransition.None,
+                        initialContentExit = fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 20)) + scaleOut(
+                            targetScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialFast(false)
+                        ),
+                        targetContentZIndex = 0f
+                    )
+                }
             }
         },
         modifier = modifier.fillMaxSize(),
@@ -1244,8 +1258,7 @@ private fun LibraryMainContent(
     val isDarkLib = LocalIsDarkTheme.current
     val liquidGlassLib = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val isNowPlayingExpandedLib = LocalIsNowPlayingExpanded.current
-    val libraryBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val libraryBackdrop = rememberLiquidGlassBackdropState()
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -1960,8 +1973,7 @@ private fun LibraryMainContent(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     libraryBackdrop,
-                    enabled = (liquidGlassLib || (progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f)) &&
-                        !isNowPlayingExpandedLib
+                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f
                 )
         ) {
             val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
@@ -1983,7 +1995,9 @@ private fun LibraryMainContent(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .iosElasticOverscroll(passThroughTopPull = true),
                 contentPadding = PaddingValues(
                     top = 0.dp,
                     bottom = floatingBottomInset + 24.dp

@@ -72,6 +72,7 @@ import com.amil.treblewave.ui.i18n.AppStrings
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -121,7 +122,7 @@ fun HistoryScreen(
     val isDarkHist = LocalIsDarkTheme.current
     val liquidGlassHist = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val historyBackdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val historyBackdrop = rememberLiquidGlassBackdropState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTop + 62.dp
 
@@ -198,7 +199,7 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     historyBackdrop,
-                    enabled = (liquidGlassHist || progressiveBlurTopBar) && !isNowPlayingExpanded
+                    enabled = liquidGlassHist || progressiveBlurTopBar
                 )
         ) {
             when {
@@ -248,7 +249,9 @@ fun HistoryScreen(
                 else -> {
                     LazyColumn(
                         state = historyListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .iosElasticOverscroll(passThroughTopPull = true),
                         contentPadding = PaddingValues(
                             top = topBarClearance,
                             bottom = floatingBottomInset + 24.dp

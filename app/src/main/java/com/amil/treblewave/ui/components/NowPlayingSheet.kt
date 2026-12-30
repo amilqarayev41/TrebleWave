@@ -30,6 +30,7 @@ import androidx.compose.animation.togetherWith
 import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.motion.sharedContainerBounds
@@ -1582,6 +1583,7 @@ internal fun UpNextQueuePanel(
                                 )
                             }
                         }
+                        .iosElasticOverscroll(enabled = !isDraggingActive)
                         .nestedScroll(scrollChromeConnection),
                     contentPadding = PaddingValues(
                         start = 8.dp,
@@ -2511,8 +2513,9 @@ internal fun LyricsPanel(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(plainScrollChromeConnection)
-                        .then(plainVerticalEdgeFadeModifier),
+                        .then(plainVerticalEdgeFadeModifier)
+                        .iosElasticOverscroll()
+                        .nestedScroll(plainScrollChromeConnection),
                     contentPadding = PaddingValues(
                         top = 108.dp,
                         bottom = bottomContentPadding
@@ -3107,6 +3110,7 @@ internal fun RelatedPanel(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .iosElasticOverscroll()
                     .nestedScroll(scrollChromeConnection),
                 contentPadding = PaddingValues(bottom = bottomContentPadding)
             ) {

@@ -106,7 +106,11 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.data.remote.AnimatedCoverFetcher
 import com.amil.treblewave.data.remote.AnimatedCoverResult
 import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
+import com.amil.treblewave.ui.motion.iosHeroContentOverscrollShift
+import com.amil.treblewave.ui.motion.iosHeroOverscrollExtend
 import com.amil.treblewave.ui.motion.pressScale
+import com.amil.treblewave.ui.motion.rememberIosOverscrollState
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
@@ -544,7 +548,7 @@ fun AlbumDetailPage(
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled.current
-    val pageBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val pageBackdrop = rememberLiquidGlassBackdropState()
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialScrollIndex,
         initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -691,7 +695,7 @@ fun AlbumDetailPage(
         }
     }
     val animatedBackdropColor by animateColorAsState(
-        targetValue = if (albumPage != null) rawBackdropColor else cs.background,
+        targetValue = rawBackdropColor,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 420),
         label = "collection_backdrop_color"
     )
@@ -710,10 +714,8 @@ fun AlbumDetailPage(
         )
     }
     val bottomScrimController = LocalFloatingChromeScrimController.current
-    LaunchedEffect(bottomScrimController, pageBottomColor, albumPage != null) {
-        if (albumPage != null) {
-            bottomScrimController?.color = pageBottomColor
-        }
+    LaunchedEffect(bottomScrimController, pageBottomColor) {
+        bottomScrimController?.color = pageBottomColor
     }
     DisposableEffect(bottomScrimController) {
         onDispose {
@@ -884,7 +886,7 @@ fun AlbumDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor, freeze = true)
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -902,17 +904,27 @@ fun AlbumDetailPage(
                     isVideoActivelyPlaying = isAlbumVideoPlaying && liquidGlass,
                     fps = 30
                 )
+                val overscrollState = rememberIosOverscrollState()
+                val contentOverscrollShift = if (edgeToEdgeCover) {
+                    Modifier.iosHeroContentOverscrollShift(overscrollState)
+                } else {
+                    Modifier
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = pageBackdrop,
-                            enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded,
+                            enabled = liquidGlass || progressiveBlurTopBar,
                             drawLiveContent = isAlbumVideoPlaying,
                             refreshTick = albumVideoRefreshTick
                         )
-                        .background(pageBackdropBrush),
+                        .background(pageBackdropBrush)
+                        .iosElasticOverscroll(
+                            state = overscrollState,
+                            translateTop = !edgeToEdgeCover
+                        ),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     // 1. Hero cover art (full-screen or classic rounded square) + title + metadata + actions
@@ -923,6 +935,7 @@ fun AlbumDetailPage(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
+                                        .iosHeroOverscrollExtend(overscrollState)
                                         .clipToBounds()
                                         .background(pageTopColor)
                                 ) {
@@ -1042,6 +1055,11 @@ fun AlbumDetailPage(
                             }
 
                             // Horizontally centered Album/Playlist title, artist, and metadata cleanly below the cover
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(contentOverscrollShift)
+                            ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1540,6 +1558,7 @@ fun AlbumDetailPage(
                             } else {
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
+                            }
                         }
                     }
 
@@ -1549,6 +1568,7 @@ fun AlbumDetailPage(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(contentOverscrollShift)
                                     .clickable {
                                         dismissSearchKeyboardAndFocus()
                                         showAddSongSheet = true
@@ -1608,6 +1628,7 @@ fun AlbumDetailPage(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(contentOverscrollShift)
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1651,7 +1672,9 @@ fun AlbumDetailPage(
                                     }
                                 },
                                 swipeLeftIsRemove = canSwipeRemove,
-                                modifier = Modifier.animateItem(
+                                modifier = Modifier
+                                    .then(contentOverscrollShift)
+                                    .animateItem(
                                     fadeInSpec = tween(if (reducedMotion) 0 else 170),
                                     placementSpec = androidx.compose.animation.core.spring(
                                         dampingRatio = 0.86f,
@@ -1682,13 +1705,15 @@ fun AlbumDetailPage(
                     // 4. Album "Other versions" shelf (Deluxe, Clean, Explicit editions)
                     if (!isPlaylist && albumPage.otherVersions.isNotEmpty() && onAlbumClick != null) {
                         item(key = "album_other_versions_shelf") {
-                            OtherVersionsCarouselSection(
-                                versions = albumPage.otherVersions,
-                                onAlbumClick = { edition ->
-                                    dismissSearchKeyboardAndFocus()
-                                    onAlbumClick(edition)
-                                }
-                            )
+                            Box(modifier = Modifier.fillMaxWidth().then(contentOverscrollShift)) {
+                                OtherVersionsCarouselSection(
+                                    versions = albumPage.otherVersions,
+                                    onAlbumClick = { edition ->
+                                        dismissSearchKeyboardAndFocus()
+                                        onAlbumClick(edition)
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -1696,12 +1721,14 @@ fun AlbumDetailPage(
                     val aboutDescription = albumPage.description?.trim()?.takeIf { it.isNotEmpty() }
                     if (aboutDescription != null) {
                         item(key = "collection_about_section", contentType = "about") {
-                            CollectionAboutSection(
-                                keyId = albumPage.albumId,
-                                description = aboutDescription,
-                                showMoreLabel = strings.actionShowMore,
-                                showLessLabel = strings.actionShowLess
-                            )
+                            Box(modifier = Modifier.fillMaxWidth().then(contentOverscrollShift)) {
+                                CollectionAboutSection(
+                                    keyId = albumPage.albumId,
+                                    description = aboutDescription,
+                                    showMoreLabel = strings.actionShowMore,
+                                    showLessLabel = strings.actionShowLess
+                                )
+                            }
                         }
                     }
                 }

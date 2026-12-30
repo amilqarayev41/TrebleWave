@@ -20,6 +20,10 @@ fun BackdropEffectScope.lens(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     if (refractionHeight <= 0f || refractionAmount <= 0f || size.isUnspecified || size.width < 1f || size.height < 1f) return
 
+    if (padding > 0f) {
+        padding = (padding - refractionHeight).coerceAtLeast(0f)
+    }
+
     val cornerRadii = cornerRadii
     val shader =
         if (!chromaticAberration) {

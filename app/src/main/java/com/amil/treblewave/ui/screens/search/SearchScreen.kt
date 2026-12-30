@@ -97,6 +97,7 @@ import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
@@ -162,27 +163,34 @@ fun SearchScreen(
         },
         transitionSpec = {
             if (reducedMotion) {
-                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-            } else if (targetState != null) {
-                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = TrebleMotion.spatialDefault(false)
-                )).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 40)) + scaleOut(
-                        targetScale = 0.98f,
-                        animationSpec = TrebleMotion.spatialFast(false)
-                    )
+                androidx.compose.animation.ContentTransform(
+                    targetContentEnter = fadeIn(tween(0)),
+                    initialContentExit = fadeOut(tween(0))
                 )
             } else {
-                (fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
-                    initialScale = 0.98f,
-                    animationSpec = TrebleMotion.spatialDefault(false)
-                )).togetherWith(
-                    fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 30)) + scaleOut(
-                        targetScale = 0.96f,
-                        animationSpec = TrebleMotion.spatialFast(false)
+                val targetIsDisco = targetState is SearchDetailDestination.Discography
+                val initialIsDisco = initialState is SearchDetailDestination.Discography
+                val isPushing = (targetState != null && initialState == null) ||
+                    (targetIsDisco && !initialIsDisco)
+                if (isPushing) {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = fadeIn(tween(TrebleMotion.DETAIL_FADE_MS)) + scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialDefault(false)
+                        ),
+                        initialContentExit = androidx.compose.animation.ExitTransition.None,
+                        targetContentZIndex = 1f
                     )
-                )
+                } else {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.EnterTransition.None,
+                        initialContentExit = fadeOut(tween(TrebleMotion.DETAIL_FADE_MS - 20)) + scaleOut(
+                            targetScale = 0.97f,
+                            animationSpec = TrebleMotion.spatialFast(false)
+                        ),
+                        targetContentZIndex = 0f
+                    )
+                }
             }
         },
         modifier = modifier.fillMaxSize(),
@@ -348,8 +356,7 @@ fun SearchScreen(
                 val isDarkTheme = LocalIsDarkTheme.current
                 val liquidGlass = LocalLiquidGlassEnabled.current
                 val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-                val isNowPlayingExpandedSearch = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
-                val searchBackdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+                val searchBackdrop = rememberLiquidGlassBackdropState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val searchBarClearanceDp = statusBarTop + 76.dp
 
@@ -537,7 +544,7 @@ fun SearchScreen(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 searchBackdrop,
-                                enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpandedSearch
+                                enabled = liquidGlass || progressiveBlurTopBar
                             )
                     ) {
                         val isResultsListMode = !uiState.query.isBlank() &&
@@ -664,7 +671,9 @@ fun SearchScreen(
 
                 LazyColumn(
                     state = resultsListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .iosElasticOverscroll(),
                     contentPadding = PaddingValues(
                         top = searchBarClearanceDp,
                         bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp
@@ -1221,7 +1230,9 @@ private fun RecentSearchesList(
     val cs = MaterialTheme.colorScheme
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .iosElasticOverscroll(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
         item(key = "recent_searches_header") {

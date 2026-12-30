@@ -132,6 +132,7 @@ import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
@@ -787,8 +788,7 @@ fun ProfileSettingsScreen(
     // --- Redesigned Grouped Profile & Settings UI ---
     val liquidGlassProfile = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val isNowPlayingExpandedProfile = LocalIsNowPlayingExpanded.current
-    val profileBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val profileBackdrop = rememberLiquidGlassBackdropState()
     val density = LocalDensity.current
     val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -815,9 +815,9 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             profileBackdrop,
-                            enabled = (liquidGlassProfile || (progressiveBlurTopBar && hubBlurStrength > 0.01f)) &&
-                                !isNowPlayingExpandedProfile
+                            enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f
                         )
+                        .iosElasticOverscroll()
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
@@ -1526,7 +1526,7 @@ fun ProfileSettingsScreen(
         } else {
             // Dedicated Category Sub-Screen with ONLY top-left Back button pinned over pure progressive blur
             val subScrollState = groupScrollStates.getValue(selectedGroup)
-            val subBackdrop = profileBackdrop
+            val subBackdrop = rememberLiquidGlassBackdropState()
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
                 SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
@@ -1545,8 +1545,9 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             subBackdrop,
-                            enabled = (liquidGlassProfile || progressiveBlurTopBar) && !isNowPlayingExpandedProfile
+                            enabled = liquidGlassProfile || progressiveBlurTopBar
                         )
+                        .iosElasticOverscroll()
                         .verticalScroll(subScrollState)
                         .padding(
                             start = 16.dp,
@@ -2195,12 +2196,12 @@ private fun AccountSummaryCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = when {
-            !isDark -> cs.surfaceContainerLowest
+            !isDark -> cs.surfaceContainerLow
             liquidGlass -> LiquidGlassStyle.cardFill(cs, true)
             else -> cs.surfaceContainerLow
         },
         border = when {
-            !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.08f))
+            !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.06f))
             liquidGlass -> LiquidGlassStyle.rimBorder(isDark = true, width = 1.dp, strength = 0.90f)
             else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
         }
@@ -2848,12 +2849,12 @@ private fun SettingsSectionCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
             color = when {
-                !isDark -> cs.surfaceContainerLowest
+                !isDark -> cs.surfaceContainerLow
                 liquidGlass -> LiquidGlassStyle.cardFill(cs, true)
                 else -> cs.surfaceContainerLow
             },
             border = when {
-                !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.08f))
+                !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.06f))
                 liquidGlass -> LiquidGlassStyle.rimBorder(isDark = true, width = 1.dp, strength = 0.85f)
                 else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
             }

@@ -1,6 +1,11 @@
 package com.kyant.backdrop
 
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -18,20 +23,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
-import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import kotlin.math.ceil
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightElement
@@ -270,27 +272,20 @@ private class DrawBackdropNode(
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }
 
-    // Plain non-State bounds/padding holders read only in draw/layout to avoid
-    // onGloballyPositioned Snapshot state recomposition churn during scrolling & dragging.
-    private var layoutCoordinates: LayoutCoordinates? = null
-    private var lastWindowPosition: Offset = Offset.Unspecified
-    private var padding: Float = 0f
+    private var layoutCoordinates: LayoutCoordinates? by mutableStateOf(null, neverEqualPolicy())
+
+    private var padding by mutableFloatStateOf(0f)
 
     private val recordBackdropBlock: (DrawScope.() -> Unit) = {
         val drawScope = this
         val canvas = drawContext.canvas
-        val padPx = ceil(padding).toInt()
-        val padF = padPx.toFloat()
+        val pad = padding
         val downScale = backdropScale.coerceIn(0.1f, 1f)
 
-        // Strictly crop backdrop sampling to this glass surface's local rect + blur radius margin
-        // so Skia's RenderEffect never processes pixels from the full screen buffer.
-        canvas.save()
-        canvas.clipRect(0f, 0f, drawScope.size.width, drawScope.size.height)
         onDrawBackdrop {
             canvas.save()
-            if (padPx != 0) {
-                canvas.translate(padF, padF)
+            if (pad != 0f) {
+                canvas.translate(pad, pad)
             }
             if (downScale != 1f) {
                 canvas.scale(downScale, downScale)
@@ -304,7 +299,6 @@ private class DrawBackdropNode(
             }
             canvas.restore()
         }
-        canvas.restore()
     }
 
     private val drawRecordedBackdrop: DrawScope.() -> Unit = {
@@ -324,20 +318,20 @@ private class DrawBackdropNode(
     private val drawBackdropLayer: DrawScope.() -> Unit = {
         val layer = graphicsLayer
         if (layer != null && size.isSpecified && size.width >= 1f && size.height >= 1f) {
-            val padPx = ceil(padding).toInt()
+            val pad = padding
             val downScale = backdropScale.coerceIn(0.1f, 1f)
             recordLayer(
                 node = this@DrawBackdropNode,
                 layer = layer,
                 size = IntSize(
-                    (ceil(size.width * downScale).toInt() + padPx * 2).coerceAtLeast(1),
-                    (ceil(size.height * downScale).toInt() + padPx * 2).coerceAtLeast(1)
+                    ((size.width * downScale).toInt() + pad.toInt() * 2).coerceAtLeast(1),
+                    ((size.height * downScale).toInt() + pad.toInt() * 2).coerceAtLeast(1)
                 ),
                 block = recordBackdropBlock
             )
 
             layer.topLeft =
-                if (padPx != 0) IntOffset(-padPx, -padPx)
+                if (pad != 0f) IntOffset(-pad.toInt(), -pad.toInt())
                 else IntOffset.Zero
             drawRecordedBackdrop()
         }
@@ -381,15 +375,9 @@ private class DrawBackdropNode(
         if (coordinates.isAttached) {
             if (backdrop.isCoordinatesDependent) {
                 layoutCoordinates = coordinates
-                val newPos = coordinates.positionInWindow()
-                if (newPos != lastWindowPosition) {
-                    lastWindowPosition = newPos
-                    invalidateDraw()
-                }
             } else {
                 if (layoutCoordinates != null) {
                     layoutCoordinates = null
-                    lastWindowPosition = Offset.Unspecified
                 }
             }
             exportedBackdrop?.layerCoordinates = coordinates
@@ -438,7 +426,6 @@ private class DrawBackdropNode(
 
         effectScope.reset()
         layoutCoordinates = null
-        lastWindowPosition = Offset.Unspecified
         exportedBackdrop?.layerCoordinates = null
     }
 }

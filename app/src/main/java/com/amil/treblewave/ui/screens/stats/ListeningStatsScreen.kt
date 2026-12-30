@@ -53,6 +53,7 @@ import com.amil.treblewave.data.repository.RankedStatItem
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -92,7 +93,7 @@ fun ListeningStatsScreen(
 
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onBack)
 
-    val backdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
+    val backdrop = rememberLiquidGlassBackdropState()
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTopPadding + 62.dp
     val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
@@ -112,7 +113,8 @@ fun ListeningStatsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(backdrop, enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded),
+                .captureLiquidGlassBackdrop(backdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                .iosElasticOverscroll(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -555,12 +557,12 @@ private fun StatsSurfaceCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = when {
-            !isDark -> cs.surfaceContainerLowest
+            !isDark -> cs.surfaceContainerLow
             liquidGlass -> LiquidGlassStyle.cardFill(cs, true)
             else -> cs.surfaceContainerLow
         },
         border = when {
-            !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.08f))
+            !isDark -> BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.06f))
             liquidGlass -> LiquidGlassStyle.rimBorder(isDark = true, width = 1.dp, strength = 0.85f)
             else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.30f))
         }

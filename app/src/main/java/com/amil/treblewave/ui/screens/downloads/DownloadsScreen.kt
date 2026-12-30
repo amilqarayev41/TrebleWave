@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.domain.model.DownloadState
 import com.amil.treblewave.ui.components.TrackListItem
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -141,7 +142,11 @@ fun DownloadsScreen(
                 )
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .iosElasticOverscroll()
+            ) {
                 items(
                     items = tracks,
                     key = { it.videoId },

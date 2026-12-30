@@ -3781,9 +3781,8 @@ private fun UnifiedMiniAndMorphControlsLayer(
     val titleLayoutWidthPx = (targetVisualWidthPx / titleScale.coerceAtLeast(0.1f)).roundToInt().coerceAtLeast(1)
     val artistLayoutWidthPx = (targetVisualWidthPx / artistScale.coerceAtLeast(0.1f)).roundToInt().coerceAtLeast(1)
 
-    // Pure continuous horizontal interpolation in screen space (ZERO sideways snap!)
-    val curTitleXPx = (lerpFloat(startTitleScreenXPx, endTitleScreenXPx, smoothstep(p)) - containerLeftPx)
-        .coerceAtLeast(with(density) { 12.dp.toPx() })
+    // Pure straight-line screen-space horizontal interpolation matching Play/Pause (ZERO curve or snap!)
+    val curTitleXPx = lerpFloat(startTitleScreenXPx, endTitleScreenXPx, p) - containerLeftPx
 
     // Pure straight-line screen-space interpolation for Play/Pause (ZERO horizontal or vertical jumps!)
     val playBoxPx = with(density) { SHARED_PLAY_ICON_SIZE.toPx() }
@@ -4037,7 +4036,10 @@ private fun UnifiedMiniAndMorphControlsLayer(
                 val totalVisualH = visualTitleH + visualGapPx + visualArtistH
                 val curScaledHalfHeightPx = totalVisualH * 0.5f
 
-                val playerEndCenterScreenYPx = expandedControlsTopPx + curScaledHalfHeightPx
+                // Use the exact resting full-expanded half-height so endCenterScreenYPx is a fixed
+                // screen-space point and Title + Artist travel along one straight line just like Play/Pause.
+                val fullExpandedHalfHeightPx = (titlePlaceable.height + fullGapPx + artistPlaceable.height) * 0.5f
+                val playerEndCenterScreenYPx = expandedControlsTopPx + fullExpandedHalfHeightPx
                 val endCenterScreenYPx = lerpFloat(playerEndCenterScreenYPx, compactEndCenterScreenYPx, subTab)
 
                 val curCenterYPx = if (isCompactSubTab) {
@@ -4047,14 +4049,7 @@ private fun UnifiedMiniAndMorphControlsLayer(
                             (containerHeightPx - curScaledHalfHeightPx - 4f).coerceAtLeast(curScaledHalfHeightPx + 4f)
                         )
                 } else {
-                    val baseLocalY = lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx
-                    val belowArtLocalY = artBottomPx + with(density) { 10.dp.toPx() } + curScaledHalfHeightPx
-                    val clearWeight = smoothstep((p / 0.28f).coerceIn(0f, 1f)) *
-                        (1f - smoothstep(((p - 0.78f) / 0.22f).coerceIn(0f, 1f)))
-                    val smoothLocalY = lerpFloat(baseLocalY, max(baseLocalY, belowArtLocalY), clearWeight)
-                    val maxSafeCenterY = (containerHeightPx - curScaledHalfHeightPx - with(density) { 6.dp.toPx() })
-                        .coerceAtLeast(geometry.miniPlayerHeightPx * 0.5f)
-                    smoothLocalY.coerceAtMost(maxSafeCenterY)
+                    lerpFloat(startCenterScreenYPx, endCenterScreenYPx, p) - containerTopPx
                 }
 
                 val titleTopY = curCenterYPx - curScaledHalfHeightPx
