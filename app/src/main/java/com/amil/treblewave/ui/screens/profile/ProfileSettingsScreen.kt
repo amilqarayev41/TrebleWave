@@ -142,6 +142,8 @@ import com.amil.treblewave.ui.theme.LiquidGlassBottomSheet
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
@@ -149,6 +151,7 @@ import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -784,7 +787,8 @@ fun ProfileSettingsScreen(
     // --- Redesigned Grouped Profile & Settings UI ---
     val liquidGlassProfile = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val profileBackdrop = rememberLiquidGlassBackdropState()
+    val isNowPlayingExpandedProfile = LocalIsNowPlayingExpanded.current
+    val profileBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val density = LocalDensity.current
     val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -809,7 +813,11 @@ fun ProfileSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(profileBackdrop, enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f)
+                        .captureLiquidGlassBackdrop(
+                            profileBackdrop,
+                            enabled = (liquidGlassProfile || (progressiveBlurTopBar && hubBlurStrength > 0.01f)) &&
+                                !isNowPlayingExpandedProfile
+                        )
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
@@ -1497,30 +1505,28 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-                // Pure Progressive Blur Top Bar ONLY (zero pinned title or black scrim)
-                if (progressiveBlurTopBar) {
-                    ProgressiveBlurTopBarOverlay(
-                        backdrop = profileBackdrop,
-                        enabled = true,
-                        solidFallbackColor = Color.Transparent,
-                        extraFadeHeight = 32.dp,
-                        blurRadius = 28.dp,
-                        blurStrength = hubBlurStrength,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    ) {
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .height(38.dp)
-                        )
-                    }
+                // Pure Progressive Blur Top Bar (or theme-adaptive soft status-bar gradient dim when OFF)
+                ProgressiveBlurTopBarOverlay(
+                    backdrop = profileBackdrop,
+                    enabled = progressiveBlurTopBar,
+                    solidFallbackColor = Color.Transparent,
+                    extraFadeHeight = 32.dp,
+                    blurRadius = 28.dp,
+                    blurStrength = if (progressiveBlurTopBar) hubBlurStrength else 1f,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(if (progressiveBlurTopBar) 38.dp else 0.dp)
+                    )
                 }
             }
         } else {
             // Dedicated Category Sub-Screen with ONLY top-left Back button pinned over pure progressive blur
             val subScrollState = groupScrollStates.getValue(selectedGroup)
-            val subBackdrop = rememberLiquidGlassBackdropState()
+            val subBackdrop = profileBackdrop
             val subBlurStrength = (subScrollState.value.toFloat() / blurRampPx).coerceIn(0f, 1f)
             val groupTitle = when (selectedGroup) {
                 SettingsGroup.APPEARANCE_LANGUAGE -> strings.sectionAppearance
@@ -1537,7 +1543,10 @@ fun ProfileSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .captureLiquidGlassBackdrop(subBackdrop, enabled = liquidGlassProfile || progressiveBlurTopBar)
+                        .captureLiquidGlassBackdrop(
+                            subBackdrop,
+                            enabled = (liquidGlassProfile || progressiveBlurTopBar) && !isNowPlayingExpandedProfile
+                        )
                         .verticalScroll(subScrollState)
                         .padding(
                             start = 16.dp,
@@ -2108,7 +2117,7 @@ fun ProfileSettingsScreen(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkProfile)
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.standardTopCornerCircle()
                                     }
                                 )
                                 .clickable {
@@ -2180,7 +2189,7 @@ private fun AccountSummaryCard(
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     var showSwitchDropdown by remember { mutableStateOf(false) }
-    var switchButtonAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val switchButtonAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2258,7 +2267,7 @@ private fun AccountSummaryCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .onGloballyPositioned { coords ->
-                                    switchButtonAnchorBounds = coords.boundsInWindow()
+                                    switchButtonAnchorHolder.value = coords.boundsInWindow()
                                 }
                         ) {
                             if (isSyncing) {
@@ -2314,7 +2323,7 @@ private fun AccountSummaryCard(
                     LiquidGlassAnchoredDropdownMenu(
                         expanded = showSwitchDropdown,
                         onDismissRequest = { showSwitchDropdown = false },
-                        anchorBoundsInWindow = switchButtonAnchorBounds,
+                        anchorBoundsInWindow = switchButtonAnchorHolder.value,
                         minWidth = 250.dp,
                         maxWidth = 310.dp,
                         maxHeight = 380.dp,

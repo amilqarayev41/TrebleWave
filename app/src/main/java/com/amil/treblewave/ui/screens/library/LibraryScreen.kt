@@ -134,8 +134,11 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
+import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
@@ -144,6 +147,7 @@ import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.horizontalEdgeFade
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import kotlinx.coroutines.delay
 
 private sealed class LibraryDestination {
@@ -1240,7 +1244,8 @@ private fun LibraryMainContent(
     val isDarkLib = LocalIsDarkTheme.current
     val liquidGlassLib = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val libraryBackdrop = rememberLiquidGlassBackdropState()
+    val isNowPlayingExpandedLib = LocalIsNowPlayingExpanded.current
+    val libraryBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -1317,7 +1322,7 @@ private fun LibraryMainContent(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkLib)
                                         )
                                     } else {
-                                        Modifier.clip(backCircleShape)
+                                        Modifier.standardTopCornerCircle()
                                     }
                                 )
                                 .clickable(onClick = onCloseSearchClick),
@@ -1698,9 +1703,9 @@ private fun LibraryMainContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                val sortAnchorHolder = remember { BoundsHolder() }
                 Box(
-                    modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                    modifier = Modifier.onGloballyPositioned { sortAnchorHolder.value = it.boundsInWindow() }
                 ) {
                     Row(
                         modifier = Modifier
@@ -1728,7 +1733,7 @@ private fun LibraryMainContent(
                     com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false },
-                        anchorBoundsInWindow = sortAnchorBounds,
+                        anchorBoundsInWindow = sortAnchorHolder.value,
                         minWidth = 220.dp,
                         maxWidth = 264.dp,
                         maxHeight = 360.dp
@@ -1955,7 +1960,8 @@ private fun LibraryMainContent(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     libraryBackdrop,
-                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f
+                    enabled = (liquidGlassLib || (progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f)) &&
+                        !isNowPlayingExpandedLib
                 )
         ) {
             val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
@@ -2259,25 +2265,23 @@ private fun LibraryMainContent(
             }
         }
 
-        // Pure Progressive Blur Top Bar ONLY (zero pinned titles, icons, filters, or black scrim!)
-        if (progressiveBlurTopBar) {
-            ProgressiveBlurTopBarOverlay(
-                backdrop = libraryBackdrop,
-                enabled = true,
-                isDark = isDarkLib,
-                solidFallbackColor = Color.Transparent,
-                extraFadeHeight = 32.dp,
-                blurRadius = 28.dp,
-                blurStrength = libraryScrollBlurStrength,
-                modifier = Modifier.align(Alignment.TopCenter)
-            ) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(38.dp)
-                )
-            }
+        // Pure Progressive Blur Top Bar (or theme-adaptive soft status-bar gradient dim when OFF)
+        ProgressiveBlurTopBarOverlay(
+            backdrop = libraryBackdrop,
+            enabled = progressiveBlurTopBar,
+            isDark = isDarkLib,
+            solidFallbackColor = Color.Transparent,
+            extraFadeHeight = 32.dp,
+            blurRadius = 28.dp,
+            blurStrength = if (progressiveBlurTopBar) libraryScrollBlurStrength else 1f,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(if (progressiveBlurTopBar) 38.dp else 0.dp)
+            )
         }
     }
 }
@@ -2344,14 +2348,14 @@ private fun LibraryGridCard(
 
     when (entry) {
         is LibraryEntry.ArtistEntry -> {
-            var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            val cardBoundsHolder = remember { BoundsHolder() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                    .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
                     .pressableLongClickable(
                         pressedScale = 0.96f,
-                        onLongClick = { onOpenArtistMenu(entry.artist, cardBounds) },
+                        onLongClick = { onOpenArtistMenu(entry.artist, cardBoundsHolder.value) },
                         onClick = { onOpenArtist(entry.artist) }
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2404,14 +2408,14 @@ private fun LibraryGridCard(
                     isAlbum = false
                 )
             }
-            var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            val cardBoundsHolder = remember { BoundsHolder() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                    .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
                     .pressableLongClickable(
                         pressedScale = 0.96f,
-                        onLongClick = { onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, cardBounds) },
+                        onLongClick = { onOpenCollectionMenu(virtualPlaylist, entry.offlineTracks, cardBoundsHolder.value) },
                         onClick = { onOpenVirtualDownloadCollection(virtualPlaylist, entry.offlineTracks) }
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2552,14 +2556,14 @@ private fun SquareLibraryGridCard(
     onLongClick: (androidx.compose.ui.geometry.Rect?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val cardBoundsHolder = remember { BoundsHolder() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+            .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = { onLongClick(cardBounds) },
+                onLongClick = { onLongClick(cardBoundsHolder.value) },
                 onClick = onClick
             )
     ) {
@@ -2867,15 +2871,15 @@ private fun CollectionListRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
-    var rowBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var moreAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val rowBoundsHolder = remember { BoundsHolder() }
+    val moreAnchorHolder = remember { BoundsHolder() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = { onLongClick(rowBounds) },
+                onLongClick = { onLongClick(rowBoundsHolder.value) },
                 onClick = onClick
             )
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -2951,10 +2955,10 @@ private fun CollectionListRow(
             )
         }
         IconButton(
-            onClick = { onMoreClick(moreAnchorBounds) },
+            onClick = { onMoreClick(moreAnchorHolder.value) },
             modifier = Modifier
                 .size(32.dp)
-                .onGloballyPositioned { moreAnchorBounds = it.boundsInWindow() }
+                .onGloballyPositioned { moreAnchorHolder.value = it.boundsInWindow() }
         ) {
             Icon(
                 imageVector = MaterialSymbolsRounded.MoreVert,

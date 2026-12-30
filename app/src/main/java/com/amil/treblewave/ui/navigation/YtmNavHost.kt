@@ -1521,14 +1521,7 @@ fun YtmNavHost(
                     LocalIsNowPlayingExpanded provides isNowPlayingExpanded
                 ) {
                     Scaffold(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .captureLiquidGlassBackdrop(
-                                state = liquidGlassBackdrop,
-                                enabled = userSettings.liquidGlassEnabled &&
-                                    expansionProgress < 0.96f &&
-                                    !isFullScreenWebViewActive
-                            ),
+                        modifier = Modifier.fillMaxSize(),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) { _ ->
@@ -2135,7 +2128,12 @@ private fun FloatingPillNavigationBar(
     val density = LocalDensity.current
     val strings = LocalAppStrings.current
     val cs = MaterialTheme.colorScheme
+    val isDarkStandard = LocalIsDarkTheme.current
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val animationScope = rememberCoroutineScope()
+    val latestOnNavigate by androidx.compose.runtime.rememberUpdatedState(onNavigateToTab)
     val selectedIndex = Screen.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val tabCount = Screen.entries.size.coerceAtLeast(1)
 
     fun localizedTabLabel(screen: Screen): String = when (screen) {
         Screen.HOME -> strings.navHome
@@ -2144,138 +2142,195 @@ private fun FloatingPillNavigationBar(
         Screen.PROFILE -> strings.navProfile
     }
 
+    val activeColor = if (isDarkStandard) Color.White else Color.Black
+    val inactiveColor = Color(0xFF808080)
     val barShape = RoundedCornerShape(34.dp)
-    Surface(
+    val innerPadDp = 5.dp
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(68.dp),
-        shape = barShape,
-        color = cs.surfaceContainerHigh,
-        contentColor = cs.onSurface,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = cs.outlineVariant.copy(alpha = 0.55f)
-        )
+        contentAlignment = Alignment.CenterStart
     ) {
-        BoxWithConstraints(
+        val barWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val innerPadPx = with(density) { innerPadDp.toPx() }
+        val tabWidthPx = ((barWidthPx - innerPadPx * 2f) / tabCount).coerceAtLeast(1f)
+
+        val dampedDragAnimation = remember(animationScope, tabCount, tabWidthPx, isLtr) {
+            DampedDragAnimation(
+                animationScope = animationScope,
+                initialValue = selectedIndex.toFloat(),
+                valueRange = 0f..(tabCount - 1).toFloat(),
+                visibilityThreshold = 0.001f,
+                initialScale = 1f,
+                pressedScale = if (reducedMotion) 1f else 1.25f,
+                onDragStarted = {},
+                onDragStopped = {
+                    val targetIndex = targetValue.roundToInt().coerceIn(0, tabCount - 1)
+                    animateToValue(targetIndex.toFloat())
+                    latestOnNavigate(Screen.entries[targetIndex])
+                },
+                onDrag = { _, dragAmount ->
+                    val delta = (dragAmount.x / tabWidthPx) * if (isLtr) 1f else -1f
+                    updateValue((targetValue + delta).coerceIn(0f, (tabCount - 1).toFloat()))
+                }
+            )
+        }
+
+        LaunchedEffect(selectedIndex) {
+            if (dampedDragAnimation.targetValue.roundToInt() != selectedIndex) {
+                dampedDragAnimation.animateToValue(selectedIndex.toFloat())
+            }
+        }
+
+        val activeDisplayIndex by remember(dampedDragAnimation) {
+            derivedStateOf {
+                dampedDragAnimation.value.roundToInt().coerceIn(0, tabCount - 1)
+            }
+        }
+
+        // Layer 0: Stationary outer pill bar surface (never scales when holding the active pill)
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = barShape,
+            color = cs.surfaceContainerHigh,
+            contentColor = cs.onSurface,
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = cs.outlineVariant.copy(alpha = 0.55f)
+            )
+        ) {}
+
+        // Layer 1: Hold-and-draggable active pill capsule (unclipped so 1.25x press pop & wobble breathe freely)
+        val lensShape = RoundedCornerShape(50)
+        Box(
+            modifier = Modifier
+                .padding(horizontal = innerPadDp)
+                .graphicsLayer {
+                    translationX =
+                        if (isLtr) dampedDragAnimation.value * tabWidthPx
+                        else barWidthPx - innerPadPx * 2f - (dampedDragAnimation.value + 1f) * tabWidthPx
+                    if (!reducedMotion) {
+                        scaleX = dampedDragAnimation.scaleX
+                        scaleY = dampedDragAnimation.scaleY
+                        val vel = dampedDragAnimation.velocity / 10f
+                        scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
+                        scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
+                    }
+                    shadowElevation = (dampedDragAnimation.pressProgress * 8.dp.toPx()).coerceAtLeast(0f)
+                    shape = lensShape
+                    clip = true
+                }
+                .height(58.dp)
+                .fillMaxWidth(1f / tabCount)
+                .background(cs.secondaryContainer, lensShape)
+        )
+
+        // Layer 2: Interactive Tab Icons & Labels
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(5.dp)
+                .padding(innerPadDp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val tabCount = Screen.entries.size.coerceAtLeast(1)
-            val tabWidthDp = maxWidth / tabCount
-            val tabWidthPx = with(density) { tabWidthDp.toPx() }
-            val indicatorTranslationX by animateFloatAsState(
-                targetValue = selectedIndex * tabWidthPx,
-                animationSpec = TrebleMotion.spatialDefault(reducedMotion),
-                label = "nav_pill_glide_x"
-            )
+            Screen.entries.forEachIndexed { index, screen ->
+                val isSelected = index == activeDisplayIndex
+                val tabLabel = localizedTabLabel(screen)
+                val interactionSource = remember { MutableInteractionSource() }
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) activeColor else inactiveColor,
+                    animationSpec = TrebleMotion.effectFast(reducedMotion),
+                    label = "nav_pill_content_${screen.route}"
+                )
 
-            // Standard M3 secondaryContainer pill indicator
-            val lensShape = RoundedCornerShape(50)
-            Box(
-                modifier = Modifier
-                    .width(tabWidthDp)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        translationX = indicatorTranslationX
+                val selectionPulse = remember { Animatable(1f) }
+                LaunchedEffect(isSelected) {
+                    if (isSelected && !reducedMotion) {
+                        selectionPulse.snapTo(0.92f)
+                        selectionPulse.animateTo(
+                            targetValue = 1f,
+                            animationSpec = TrebleMotion.spatialExpressive(false)
+                        )
+                    } else {
+                        selectionPulse.snapTo(1f)
                     }
-                    .clip(lensShape)
-                    .background(cs.secondaryContainer)
-            )
+                }
 
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Screen.entries.forEach { screen ->
-                    val isSelected = currentRoute == screen.route
-                    val tabLabel = localizedTabLabel(screen)
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val isDarkStandard = LocalIsDarkTheme.current
-                    val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            if (isDarkStandard) Color.White else Color.Black
-                        } else if (isDarkStandard) {
-                            Color(0xFFB3B3B8)
-                        } else {
-                            Color(0xFF48484A)
-                        },
-                        animationSpec = TrebleMotion.effectFast(reducedMotion),
-                        label = "nav_pill_content_${screen.route}"
-                    )
-
-                    val selectionPulse = remember { Animatable(1f) }
-                    LaunchedEffect(isSelected) {
-                        if (isSelected && !reducedMotion) {
-                            selectionPulse.snapTo(0.92f)
-                            selectionPulse.animateTo(
-                                targetValue = 1f,
-                                animationSpec = TrebleMotion.spatialExpressive(false)
-                            )
-                        } else {
-                            selectionPulse.snapTo(1f)
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .pressScale(
-                                interactionSource = interactionSource,
-                                pressedScale = 0.94f
-                            )
-                            .clip(RoundedCornerShape(50))
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) { onNavigateToTab(screen) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            modifier = Modifier.graphicsLayer {
-                                val s = selectionPulse.value
-                                scaleX = s
-                                scaleY = s
-                            },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressScale(
+                            interactionSource = interactionSource,
+                            pressedScale = 0.94f
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
                         ) {
-                            Crossfade(
-                                targetState = isSelected,
-                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3),
-                                label = "nav_icon_crossfade_${screen.route}"
-                            ) { active ->
-                                Icon(
-                                    imageVector = if (active) {
-                                        screen.selectedIcon
-                                    } else {
-                                        screen.unselectedIcon
-                                    },
-                                    contentDescription = tabLabel,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tabLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = contentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                            dampedDragAnimation.animateToValue(index.toFloat())
+                            latestOnNavigate(screen)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier.graphicsLayer {
+                            val s = selectionPulse.value
+                            scaleX = s
+                            scaleY = s
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Crossfade(
+                            targetState = isSelected,
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else TrebleMotion.DURATION_SHORT_3),
+                            label = "nav_icon_crossfade_${screen.route}"
+                        ) { active ->
+                            Icon(
+                                imageVector = if (active) {
+                                    screen.selectedIcon
+                                } else {
+                                    screen.unselectedIcon
+                                },
+                                contentDescription = tabLabel,
+                                tint = contentColor,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tabLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
+
+        // Layer 3: Transparent hold-and-drag touch target over the active pill (lets other tabs receive normal clicks)
+        Box(
+            modifier = Modifier
+                .padding(horizontal = innerPadDp)
+                .graphicsLayer {
+                    translationX =
+                        if (isLtr) dampedDragAnimation.value * tabWidthPx
+                        else barWidthPx - innerPadPx * 2f - (dampedDragAnimation.value + 1f) * tabWidthPx
+                }
+                .then(dampedDragAnimation.modifier)
+                .height(58.dp)
+                .fillMaxWidth(1f / tabCount)
+        )
     }
 }
 
@@ -2316,11 +2371,7 @@ private fun LiquidGlassFloatingNavBar(
     } else {
         Color(0xFFFAFAFA).copy(alpha = 0.62f)
     }
-    val inactiveColor = if (isDark) {
-        Color(0xFFB3B3B8)
-    } else {
-        Color(0xFF48484A)
-    }
+    val inactiveColor = Color(0xFF808080)
     val activeColor = if (isDark) Color.White else Color.Black
 
     val barShape = CircleShape
@@ -2373,7 +2424,56 @@ private fun LiquidGlassFloatingNavBar(
             }
         }
 
-        // Layer 1: Stationary Kyant0 Outer Clear-Adaptive Liquid Glass Pill Bar + Interactive Tabs
+        // Memoized drawBackdrop lambdas so RenderEffect & RuntimeShader instances are never recreated per frame
+        val barShapeBlock = remember(barShape) { { barShape } }
+        val outerBarEffectsBlock: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(isDark) {
+            {
+                vibrancy()
+                if (!isDark) {
+                    colorControls(brightness = 0.14f)
+                }
+                blur(8f.dp.toPx())
+                lens(
+                    refractionHeight = 24f.dp.toPx(),
+                    refractionAmount = 24f.dp.toPx(),
+                    depthEffect = true,
+                    chromaticAberration = true
+                )
+            }
+        }
+        val outerBarHighlightBlock: () -> Highlight = remember(isDark) {
+            val h = if (isDark) Highlight.Default else Highlight.Ambient
+            val block: () -> Highlight = { h }
+            block
+        }
+        val outerBarShadowBlock: () -> Shadow = remember(isDark) {
+            val s = Shadow(
+                radius = 20.dp,
+                color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f)
+            )
+            val block: () -> Shadow = { s }
+            block
+        }
+        val navOnDrawBackdrop: androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) -> Unit =
+            remember(fallbackBg) {
+                { drawBackdrop ->
+                    drawRect(fallbackBg)
+                    drawBackdrop()
+                }
+            }
+        val navOnDrawSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+            remember(containerColor) {
+                { drawRect(containerColor) }
+            }
+        val outerRimBorder = remember(isDark) {
+            LiquidGlassStyle.rimBorder(
+                isDark = isDark,
+                width = 0.85.dp,
+                strength = if (isDark) 0.90f else 1.0f
+            )
+        }
+
+        // Layer 1: Stationary Kyant0 Outer Clear-Adaptive Liquid Glass Pill Bar + Interactive Tabs (full 1f resolution)
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -2381,35 +2481,13 @@ private fun LiquidGlassFloatingNavBar(
                     if (useOpticalGlass) {
                         Modifier.drawBackdrop(
                             backdrop = appBackdrop,
-                            shape = { barShape },
-                            effects = {
-                                vibrancy()
-                                if (!isDark) {
-                                    colorControls(brightness = 0.14f)
-                                }
-                                blur(8f.dp.toPx())
-                                lens(
-                                    refractionHeight = 24f.dp.toPx(),
-                                    refractionAmount = 24f.dp.toPx(),
-                                    depthEffect = true,
-                                    chromaticAberration = true
-                                )
-                            },
-                            highlight = {
-                                if (isDark) Highlight.Default else Highlight.Ambient
-                            },
-                            shadow = {
-                                Shadow(
-                                    radius = 20.dp,
-                                    color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f)
-                                )
-                            },
-                            onDrawBackdrop = { drawBackdrop ->
-                                drawRect(fallbackBg)
-                                drawBackdrop()
-                            },
-                            onDrawSurface = { drawRect(containerColor) },
-                            backdropScale = 0.33f
+                            shape = barShapeBlock,
+                            effects = outerBarEffectsBlock,
+                            highlight = outerBarHighlightBlock,
+                            shadow = outerBarShadowBlock,
+                            onDrawBackdrop = navOnDrawBackdrop,
+                            onDrawSurface = navOnDrawSurface,
+                            backdropScale = 1f
                         )
                     } else {
                         Modifier
@@ -2419,11 +2497,7 @@ private fun LiquidGlassFloatingNavBar(
                     }
                 )
                 .border(
-                    border = LiquidGlassStyle.rimBorder(
-                        isDark = isDark,
-                        width = 0.85.dp,
-                        strength = if (isDark) 0.90f else 1.0f
-                    ),
+                    border = outerRimBorder,
                     shape = barShape
                 )
                 .padding(innerPadDp),
@@ -2489,6 +2563,24 @@ private fun LiquidGlassFloatingNavBar(
         // Layer 3 runs at full 1f resolution so the icon & label refracted inside the 1.25x droplet stay razor-sharp.
         val isDropletRefracting = useOpticalGlass && dampedDragAnimation.pressProgress > 0.005f
         if (isDropletRefracting) {
+            val layer2EffectsBlock: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+                remember(isDark, dampedDragAnimation) {
+                    {
+                        val p = dampedDragAnimation.pressProgress
+                        vibrancy()
+                        if (!isDark) {
+                            colorControls(brightness = 0.14f)
+                        }
+                        blur(8f.dp.toPx())
+                        lens(
+                            refractionHeight = 24f.dp.toPx() * p,
+                            refractionAmount = 24f.dp.toPx() * p
+                        )
+                    }
+                }
+            val layer2HighlightBlock = remember(dampedDragAnimation) {
+                { Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress) }
+            }
             Row(
                 modifier = Modifier
                     .clearAndSetSemantics {}
@@ -2498,29 +2590,13 @@ private fun LiquidGlassFloatingNavBar(
                     .height(58.dp)
                     .drawBackdrop(
                         backdrop = appBackdrop,
-                        shape = { barShape },
-                        effects = {
-                            val p = dampedDragAnimation.pressProgress
-                            vibrancy()
-                            if (!isDark) {
-                                colorControls(brightness = 0.14f)
-                            }
-                            blur(8f.dp.toPx())
-                            lens(
-                                refractionHeight = 24f.dp.toPx() * p,
-                                refractionAmount = 24f.dp.toPx() * p
-                            )
-                        },
-                        highlight = {
-                            Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress)
-                        },
+                        shape = barShapeBlock,
+                        effects = layer2EffectsBlock,
+                        highlight = layer2HighlightBlock,
                         shadow = null,
-                        onDrawBackdrop = { drawBackdrop ->
-                            drawRect(fallbackBg)
-                            drawBackdrop()
-                        },
-                        onDrawSurface = { drawRect(containerColor) },
-                        backdropScale = 0.5f
+                        onDrawBackdrop = navOnDrawBackdrop,
+                        onDrawSurface = navOnDrawSurface,
+                        backdropScale = 1f
                     )
                     .padding(horizontal = innerPadDp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2567,6 +2643,52 @@ private fun LiquidGlassFloatingNavBar(
 
         // Layer 3: Kyant0 Interactive Optical Liquid Glass Droplet Indicator (1.25x pop + wobble, full 1f sharpness)
         val combinedDropletBackdrop = rememberCombinedBackdrop(appBackdrop, tabsBackdrop)
+        val dropletShapeBlock = remember { { CircleShape } }
+        val dropletEffectsBlock: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+            remember(dampedDragAnimation) {
+                {
+                    val p = dampedDragAnimation.pressProgress
+                    lens(
+                        refractionHeight = 10f.dp.toPx() * p,
+                        refractionAmount = 14f.dp.toPx() * p,
+                        chromaticAberration = true
+                    )
+                }
+            }
+        val dropletHighlightBlock = remember(dampedDragAnimation) {
+            { Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress) }
+        }
+        val dropletShadowBlock = remember(dampedDragAnimation) {
+            { Shadow(alpha = dampedDragAnimation.pressProgress) }
+        }
+        val dropletInnerShadowBlock = remember(dampedDragAnimation) {
+            {
+                val p = dampedDragAnimation.pressProgress
+                InnerShadow(radius = 8f.dp * p, alpha = p)
+            }
+        }
+        val dropletLayerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit =
+            remember(reducedMotion, dampedDragAnimation) {
+                {
+                    if (!reducedMotion) {
+                        scaleX = dampedDragAnimation.scaleX
+                        scaleY = dampedDragAnimation.scaleY
+                        val vel = dampedDragAnimation.velocity / 10f
+                        scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
+                        scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
+                    }
+                }
+            }
+        val dropletOnDrawSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+            remember(isDark, dampedDragAnimation) {
+                val restTint = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+                val block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+                    val p = dampedDragAnimation.pressProgress
+                    drawRect(restTint, alpha = 1f - p)
+                    drawRect(Color.Black.copy(alpha = 0.03f * p))
+                }
+                block
+            }
         Box(
             modifier = Modifier
                 .padding(horizontal = innerPadDp)
@@ -2585,48 +2707,13 @@ private fun LiquidGlassFloatingNavBar(
                         .fillMaxSize()
                         .drawBackdrop(
                             backdrop = combinedDropletBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                val p = dampedDragAnimation.pressProgress
-                                lens(
-                                    refractionHeight = 10f.dp.toPx() * p,
-                                    refractionAmount = 14f.dp.toPx() * p,
-                                    chromaticAberration = true
-                                )
-                            },
-                            highlight = {
-                                val p = dampedDragAnimation.pressProgress
-                                Highlight.Default.copy(alpha = p)
-                            },
-                            shadow = {
-                                val p = dampedDragAnimation.pressProgress
-                                Shadow(alpha = p)
-                            },
-                            innerShadow = {
-                                val p = dampedDragAnimation.pressProgress
-                                InnerShadow(
-                                    radius = 8f.dp * p,
-                                    alpha = p
-                                )
-                            },
-                            layerBlock = {
-                                if (!reducedMotion) {
-                                    scaleX = dampedDragAnimation.scaleX
-                                    scaleY = dampedDragAnimation.scaleY
-                                    val vel = dampedDragAnimation.velocity / 10f
-                                    scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
-                                    scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
-                                }
-                            },
-                            onDrawSurface = {
-                                val p = dampedDragAnimation.pressProgress
-                                drawRect(
-                                    if (isDark) Color.White.copy(alpha = 0.12f)
-                                    else Color.Black.copy(alpha = 0.10f),
-                                    alpha = 1f - p
-                                )
-                                drawRect(Color.Black.copy(alpha = 0.03f * p))
-                            },
+                            shape = dropletShapeBlock,
+                            effects = dropletEffectsBlock,
+                            highlight = dropletHighlightBlock,
+                            shadow = dropletShadowBlock,
+                            innerShadow = dropletInnerShadowBlock,
+                            layerBlock = dropletLayerBlock,
+                            onDrawSurface = dropletOnDrawSurface,
                             backdropScale = 1f
                         )
                 )

@@ -418,58 +418,86 @@ fun KyantLiquidToggle(
                 .size(36.dp, 24.dp)
         ) {
             if (isInteractiveGlass) {
+                val thumbShapeBlock = remember { { CircleShape } }
+                val thumbEffectsBlock = remember(dampedDragAnimation) {
+                    { scope: com.kyant.backdrop.BackdropEffectScope ->
+                        with(scope) {
+                            val progress = dampedDragAnimation.pressProgress
+                            blur(8f.dp.toPx() * (1f - progress))
+                            lens(
+                                refractionHeight = 5f.dp.toPx() * progress,
+                                refractionAmount = 10f.dp.toPx() * progress,
+                                chromaticAberration = true
+                            )
+                        }
+                    }
+                }
+                val thumbHighlightBlock = remember(dampedDragAnimation) {
+                    {
+                        val progress = dampedDragAnimation.pressProgress
+                        Highlight.Ambient.copy(
+                            width = Highlight.Ambient.width / 1.5f,
+                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                            alpha = progress
+                        )
+                    }
+                }
+                val thumbShadowBlock = remember(isDark) {
+                    {
+                        Shadow(
+                            radius = 4f.dp,
+                            color = Color.Black.copy(alpha = if (isDark) 0.24f else 0.12f)
+                        )
+                    }
+                }
+                val thumbInnerShadowBlock = remember(dampedDragAnimation) {
+                    {
+                        val progress = dampedDragAnimation.pressProgress
+                        InnerShadow(
+                            radius = 4f.dp * progress,
+                            alpha = progress
+                        )
+                    }
+                }
+                val thumbLayerBlock = remember(dampedDragAnimation) {
+                    { scope: androidx.compose.ui.graphics.GraphicsLayerScope ->
+                        with(scope) {
+                            scaleX = dampedDragAnimation.scaleX
+                            scaleY = dampedDragAnimation.scaleY
+                            val vel = dampedDragAnimation.velocity / 50f
+                            scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
+                            scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
+                        }
+                    }
+                }
+                val thumbOnDrawBackdrop = remember(trackBackdropFallback) {
+                    { scope: androidx.compose.ui.graphics.drawscope.DrawScope, drawBackdrop: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit ->
+                        with(scope) {
+                            drawRect(trackBackdropFallback)
+                            drawBackdrop()
+                        }
+                    }
+                }
+                val thumbOnDrawSurface = remember(dampedDragAnimation) {
+                    { scope: androidx.compose.ui.graphics.drawscope.DrawScope ->
+                        val progress = dampedDragAnimation.pressProgress
+                        scope.drawRect(Color.White.copy(alpha = 1f - progress))
+                    }
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
                         .drawBackdrop(
                             backdrop = scaledTrackBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                val progress = dampedDragAnimation.pressProgress
-                                blur(8f.dp.toPx() * (1f - progress))
-                                lens(
-                                    refractionHeight = 5f.dp.toPx() * progress,
-                                    refractionAmount = 10f.dp.toPx() * progress,
-                                    chromaticAberration = true
-                                )
-                            },
-                            highlight = {
-                                val progress = dampedDragAnimation.pressProgress
-                                Highlight.Ambient.copy(
-                                    width = Highlight.Ambient.width / 1.5f,
-                                    blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                                    alpha = progress
-                                )
-                            },
-                            shadow = {
-                                Shadow(
-                                    radius = 4f.dp,
-                                    color = Color.Black.copy(alpha = if (isDark) 0.24f else 0.12f)
-                                )
-                            },
-                            innerShadow = {
-                                val progress = dampedDragAnimation.pressProgress
-                                InnerShadow(
-                                    radius = 4f.dp * progress,
-                                    alpha = progress
-                                )
-                            },
-                            layerBlock = {
-                                scaleX = dampedDragAnimation.scaleX
-                                scaleY = dampedDragAnimation.scaleY
-                                val vel = dampedDragAnimation.velocity / 50f
-                                scaleX /= 1f - (vel * 0.75f).coerceIn(-0.2f, 0.2f)
-                                scaleY *= 1f - (vel * 0.25f).coerceIn(-0.2f, 0.2f)
-                            },
-                            onDrawBackdrop = { drawBackdrop ->
-                                drawRect(trackBackdropFallback)
-                                drawBackdrop()
-                            },
-                            onDrawSurface = {
-                                val progress = dampedDragAnimation.pressProgress
-                                drawRect(Color.White.copy(alpha = 1f - progress))
-                            },
-                            backdropScale = 0.5f
+                            shape = thumbShapeBlock,
+                            effects = thumbEffectsBlock,
+                            highlight = thumbHighlightBlock,
+                            shadow = thumbShadowBlock,
+                            innerShadow = thumbInnerShadowBlock,
+                            layerBlock = thumbLayerBlock,
+                            onDrawBackdrop = thumbOnDrawBackdrop,
+                            onDrawSurface = thumbOnDrawSurface,
+                            backdropScale = 1f
                         )
                 )
             } else {

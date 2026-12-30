@@ -348,7 +348,8 @@ fun SearchScreen(
                 val isDarkTheme = LocalIsDarkTheme.current
                 val liquidGlass = LocalLiquidGlassEnabled.current
                 val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-                val searchBackdrop = rememberLiquidGlassBackdropState()
+                val isNowPlayingExpandedSearch = com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded.current
+                val searchBackdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val searchBarClearanceDp = statusBarTop + 76.dp
 
@@ -536,7 +537,7 @@ fun SearchScreen(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 searchBackdrop,
-                                enabled = liquidGlass || progressiveBlurTopBar
+                                enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpandedSearch
                             )
                     ) {
                         val isResultsListMode = !uiState.query.isBlank() &&
@@ -1350,14 +1351,14 @@ private fun ArtistSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var rowBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, rowBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, rowBoundsHolder.value) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1408,14 +1409,14 @@ private fun AlbumSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var rowBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, rowBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, rowBoundsHolder.value) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1473,14 +1474,14 @@ private fun PlaylistSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var rowBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, rowBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, rowBoundsHolder.value) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1530,14 +1531,14 @@ private fun VideoSearchResultRow(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var rowBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.98f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, rowBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, rowBoundsHolder.value) } },
                 onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),

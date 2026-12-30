@@ -251,7 +251,7 @@ internal fun CompactPlayingHeader(
     hideTitleForMorph: Boolean = false,
     showOverflowMenu: Boolean = true
 ) {
-    var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val menuAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     var textSlotWidthPx by remember { mutableFloatStateOf(220f) }
     val pageW = textSlotWidthPx.coerceAtLeast(160f)
 
@@ -478,10 +478,10 @@ internal fun CompactPlayingHeader(
             }
             if (showOverflowMenu) {
                 IconButton(
-                    onClick = { onOpenTrackMenu(menuAnchorBounds) },
+                    onClick = { onOpenTrackMenu(menuAnchorHolder.value) },
                     modifier = Modifier
                         .size(38.dp)
-                        .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+                        .onGloballyPositioned { menuAnchorHolder.value = it.boundsInWindow() }
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
@@ -1663,7 +1663,7 @@ internal fun UpNextQueuePanel(
                             else -> 1f
                         }
                         val rowSurfaceColor = if (isCurrent && !isBeingDragged) palette.activeRowBg else Color.Transparent
-                        var rowBoundsInWindow by remember(entry.stableKey) { mutableStateOf<Rect?>(null) }
+                        val rowBoundsHolder = remember(entry.stableKey) { com.amil.treblewave.ui.theme.BoundsHolder() }
 
                         Box(
                             modifier = Modifier
@@ -1692,7 +1692,7 @@ internal fun UpNextQueuePanel(
                                     }
                                 }
                                 .then(if (isDismissing || rowHeightFraction.value < 0.999f) Modifier.clipToBounds() else Modifier)
-                                .onGloballyPositioned { rowBoundsInWindow = it.boundsInWindow() }
+                                .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
                                 .onSizeChanged {
                                     if (it.width > 0) rowWidthPx = it.width.toFloat()
                                     if (it.height > 0 && !isDismissing) rowHeightMeasuredPx = it.height.toFloat()
@@ -1859,7 +1859,7 @@ internal fun UpNextQueuePanel(
                                         onLongClick = {
                                             if (itemMenuHandler != null) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                itemMenuHandler.openTrack(item, rowBoundsInWindow)
+                                                itemMenuHandler.openTrack(item, rowBoundsHolder.value)
                                             }
                                         }
                                     )
@@ -2094,7 +2094,7 @@ private fun LyricsProviderChipDropdown(
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     fun providerLabel(p: LyricsProvider): String =
         if (p == LyricsProvider.AUTO) strings.labelProviderAuto else p.label
-    var anchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val anchorBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
     val chipTouchState = rememberLiquidGlassTouchState()
     val chipScale by animateFloatAsState(
         targetValue = if (!reducedMotion && chipTouchState.isPressed) 0.94f else 1f,
@@ -2104,7 +2104,7 @@ private fun LyricsProviderChipDropdown(
     val chipInteraction = remember { MutableInteractionSource() }
     val chipShape = RoundedCornerShape(50)
     Box(
-        modifier = modifier.onGloballyPositioned { anchorBounds = it.boundsInWindow() }
+        modifier = modifier.onGloballyPositioned { anchorBoundsHolder.value = it.boundsInWindow() }
     ) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Row(
@@ -2179,7 +2179,7 @@ private fun LyricsProviderChipDropdown(
         com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            anchorBoundsInWindow = anchorBounds,
+            anchorBoundsInWindow = anchorBoundsHolder.value,
             minWidth = 224.dp,
             maxWidth = 280.dp,
             maxHeight = 420.dp

@@ -108,11 +108,13 @@ import com.amil.treblewave.data.remote.AnimatedCoverResult
 import com.amil.treblewave.ui.motion.TrebleMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
@@ -120,6 +122,7 @@ import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import com.amil.treblewave.ui.theme.rememberVideoBackdropRefreshTick
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -541,7 +544,7 @@ fun AlbumDetailPage(
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled.current
-    val pageBackdrop = rememberLiquidGlassBackdropState()
+    val pageBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialScrollIndex,
         initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -881,7 +884,7 @@ fun AlbumDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor, freeze = true)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -905,7 +908,7 @@ fun AlbumDetailPage(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = pageBackdrop,
-                            enabled = liquidGlass || progressiveBlurTopBar,
+                            enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded,
                             drawLiveContent = isAlbumVideoPlaying,
                             refreshTick = albumVideoRefreshTick
                         )
@@ -1359,9 +1362,9 @@ fun AlbumDetailPage(
                                                 .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            var sortAnchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                                            val sortAnchorHolder = remember { BoundsHolder() }
                                             Box(
-                                                modifier = Modifier.onGloballyPositioned { sortAnchorBounds = it.boundsInWindow() }
+                                                modifier = Modifier.onGloballyPositioned { sortAnchorHolder.value = it.boundsInWindow() }
                                             ) {
                                                 Row(
                                                     modifier = Modifier
@@ -1388,7 +1391,7 @@ fun AlbumDetailPage(
                                                 LiquidGlassAnchoredDropdownMenu(
                                                     expanded = showSortMenu,
                                                     onDismissRequest = { showSortMenu = false },
-                                                    anchorBoundsInWindow = sortAnchorBounds,
+                                                    anchorBoundsInWindow = sortAnchorHolder.value,
                                                     minWidth = 220.dp,
                                                     maxWidth = 264.dp,
                                                     maxHeight = 340.dp
@@ -1723,7 +1726,6 @@ fun AlbumDetailPage(
         } else {
             collapsedBarAlpha
         }
-        val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = Color.White
         com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
@@ -1772,15 +1774,7 @@ fun AlbumDetailPage(
                                     tintColor = Color(0xFF141822)
                                 )
                             } else {
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isDarkTheme) {
-                                            Color.Black.copy(alpha = buttonBgAlpha)
-                                        } else {
-                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
-                                        }
-                                    )
+                                Modifier.standardTopCornerCircle(overDarkMedia = true)
                             }
                         )
                         .clickable {
@@ -1828,15 +1822,7 @@ fun AlbumDetailPage(
                                     tintColor = Color(0xFF141822)
                                 )
                             } else {
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isDarkTheme) {
-                                            Color.Black.copy(alpha = buttonBgAlpha)
-                                        } else {
-                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
-                                        }
-                                    )
+                                Modifier.standardTopCornerCircle(overDarkMedia = true)
                             }
                         )
                         .clickable { showOverflowMenu = true }

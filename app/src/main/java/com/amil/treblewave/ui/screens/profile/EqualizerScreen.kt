@@ -89,6 +89,7 @@ import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LiquidGlassSwitch
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
@@ -96,6 +97,7 @@ import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.horizontalEdgeFade
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
@@ -217,7 +219,7 @@ fun EqualizerScreen(
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val eqBackdrop = rememberLiquidGlassBackdropState()
+    val eqBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val strings = LocalAppStrings.current
     val settings by appPreferences.settings.collectAsStateWithLifecycle()
     val floatingBottomInset = LocalFloatingBottomInset.current
@@ -268,7 +270,7 @@ fun EqualizerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
+                .captureLiquidGlassBackdrop(eqBackdrop, enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded)
                 .verticalScroll(eqScrollState)
                 .padding(
                     start = 16.dp,
@@ -652,7 +654,7 @@ fun EqualizerScreen(
                                     tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                 )
                             } else {
-                                Modifier.clip(CircleShape)
+                                Modifier.standardTopCornerCircle()
                             }
                         )
                         .clickable(onClick = onBack),

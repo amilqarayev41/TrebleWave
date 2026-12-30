@@ -64,6 +64,7 @@ import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.liquidGlassSheen
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 
 @Composable
 fun ListeningStatsScreen(
@@ -91,7 +92,7 @@ fun ListeningStatsScreen(
 
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onBack)
 
-    val backdrop = rememberLiquidGlassBackdropState()
+    val backdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTopPadding + 62.dp
     val blurRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
@@ -111,7 +112,7 @@ fun ListeningStatsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(backdrop, enabled = liquidGlass || progressiveBlurTopBar),
+                .captureLiquidGlassBackdrop(backdrop, enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -330,7 +331,7 @@ fun ListeningStatsScreen(
                                     tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                 )
                             } else {
-                                Modifier.clip(CircleShape)
+                                Modifier.standardTopCornerCircle()
                             }
                         )
                         .clickable(onClick = onBack),
@@ -359,7 +360,7 @@ fun ListeningStatsScreen(
                                         tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                     )
                                 } else {
-                                    Modifier.clip(CircleShape)
+                                    Modifier.standardTopCornerCircle()
                                 }
                             )
                             .clickable { onShareStats(summary, StatsShareCardType.SUMMARY) },

@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
@@ -103,8 +104,12 @@ import com.amil.treblewave.ui.screens.stats.ListeningStatsScreen
 import com.amil.treblewave.ui.screens.stats.StatsShareCardType
 import com.amil.treblewave.data.repository.ListeningStatsRepository
 import com.amil.treblewave.data.repository.ListeningStatsSummary
+import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.InterFontFamily
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
+import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.TrebleWaveColors
@@ -382,6 +387,11 @@ fun HomeScreen(
             }
 
             else -> {
+                val isDarkHome = LocalIsDarkTheme.current
+                val liquidGlassHome = LocalLiquidGlassEnabled.current
+                val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
+                val isNowPlayingExpandedHome = LocalIsNowPlayingExpanded.current
+                val homeBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
                 when {
                     uiState.isLoading && uiState.feed.isEmpty -> {
                         HomeLoadingSkeletonFeed(
@@ -393,6 +403,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
+                                .captureLiquidGlassBackdrop(homeBackdrop, enabled = liquidGlassHome && !isNowPlayingExpandedHome)
                                 .statusBarsPadding()
                         )
                     }
@@ -401,6 +412,7 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .captureLiquidGlassBackdrop(homeBackdrop, enabled = liquidGlassHome && !isNowPlayingExpandedHome)
                                 .statusBarsPadding()
                         ) {
                             TrebleWaveBrandHeader(
@@ -463,10 +475,6 @@ fun HomeScreen(
                             state = recentsPagerState,
                             pagerSnapDistance = PagerSnapDistance.atMost(1)
                         )
-                        val isDarkHome = LocalIsDarkTheme.current
-                        val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-                        val homeBackdrop = rememberLiquidGlassBackdropState()
-
                         val homeDensity = androidx.compose.ui.platform.LocalDensity.current
                         val homeBlurRampPx = with(homeDensity) { 28.dp.toPx() }.coerceAtLeast(1f)
                         val homeScrollBlur by remember(homeListState, homeBlurRampPx) {
@@ -501,7 +509,11 @@ fun HomeScreen(
                                     state = homeListState,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .captureLiquidGlassBackdrop(homeBackdrop, enabled = progressiveBlurTopBar && homeScrollBlur > 0.01f),
+                                        .captureLiquidGlassBackdrop(
+                                            homeBackdrop,
+                                            enabled = (liquidGlassHome || (progressiveBlurTopBar && homeScrollBlur > 0.01f)) &&
+                                                !isNowPlayingExpandedHome
+                                        ),
                                     contentPadding = PaddingValues(
                                         top = statusBarTopPadding,
                                         bottom = LocalFloatingBottomInset.current + 20.dp
@@ -841,24 +853,23 @@ fun HomeScreen(
                             }
                         }
 
-                            // Subtle status-bar progressive blur & readability scrim over scrolled artwork
-                            if (progressiveBlurTopBar) {
-                                ProgressiveBlurTopBarOverlay(
-                                    backdrop = homeBackdrop,
-                                    enabled = true,
-                                    isDark = isDarkHome,
-                                    extraFadeHeight = 32.dp,
-                                    blurRadius = 28.dp,
-                                    blurStrength = homeScrollBlur,
-                                    modifier = Modifier.align(Alignment.TopCenter)
-                                ) {
-                                    Spacer(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .statusBarsPadding()
-                                            .height(38.dp)
-                                    )
-                                }
+                            // Subtle status-bar progressive blur (or soft gradient dim when Progressive Blur is off)
+                            ProgressiveBlurTopBarOverlay(
+                                backdrop = homeBackdrop,
+                                enabled = progressiveBlurTopBar,
+                                isDark = isDarkHome,
+                                solidFallbackColor = Color.Transparent,
+                                extraFadeHeight = 32.dp,
+                                blurRadius = 28.dp,
+                                blurStrength = if (progressiveBlurTopBar) homeScrollBlur else 1f,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            ) {
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .height(if (progressiveBlurTopBar) 38.dp else 0.dp)
+                                )
                             }
                         }
                     }
@@ -1256,14 +1267,14 @@ private fun TopPickSongCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    val cardBoundsHolder = remember { BoundsHolder() }
     Column(
         modifier = Modifier
             .width(132.dp)
-            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+            .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, cardBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openTrack(track, cardBoundsHolder.value) } },
                 onClick = onClick
             )
     ) {
@@ -1306,6 +1317,7 @@ private fun TopPickSongCard(
                 softWrap = false,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {}
                     .basicMarquee(
                         iterations = Int.MAX_VALUE,
                         initialDelayMillis = 1200,
@@ -1353,14 +1365,14 @@ private fun FavouriteArtistCircleItem(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    val cardBoundsHolder = remember { BoundsHolder() }
     Column(
         modifier = Modifier
             .width(104.dp)
-            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+            .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, cardBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openArtist(artist, cardBoundsHolder.value) } },
                 onClick = onClick
             ),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1393,14 +1405,14 @@ private fun HomeAlbumCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    val cardBoundsHolder = remember { BoundsHolder() }
     Column(
         modifier = Modifier
             .width(132.dp)
-            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+            .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBoundsHolder.value) } },
                 onClick = onClick
             )
     ) {
@@ -1439,14 +1451,14 @@ private fun HomePlaylistCard(
 ) {
     val itemMenuHandler = LocalItemContextMenuHandler.current
     val cs = MaterialTheme.colorScheme
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    val cardBoundsHolder = remember { BoundsHolder() }
     Column(
         modifier = Modifier
             .width(132.dp)
-            .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+            .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
             .pressableLongClickable(
                 pressedScale = 0.96f,
-                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, cardBounds) } },
+                onLongClick = itemMenuHandler?.let { h -> { h.openCollection(playlist, null, cardBoundsHolder.value) } },
                 onClick = onClick
             )
     ) {

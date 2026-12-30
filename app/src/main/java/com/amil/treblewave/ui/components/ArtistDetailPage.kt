@@ -110,12 +110,14 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.motion.sharedArtworkElement
+import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassAnchoredDropdownMenu
 import com.amil.treblewave.ui.theme.LiquidGlassCircleButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
 import com.amil.treblewave.ui.theme.LocalIsNowPlayingExpanded
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
@@ -125,6 +127,7 @@ import com.amil.treblewave.ui.theme.liquidGlassTouchObserver
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
 import com.amil.treblewave.ui.theme.rememberLiquidGlassTouchState
 import com.amil.treblewave.ui.theme.rememberVideoBackdropRefreshTick
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 
 /**
  * Fetches the full discography (all Albums or all Singles & EPs) for an artist when tapping
@@ -185,7 +188,7 @@ fun ArtistDetailPage(
         mutableStateOf(false)
     }
     var showArtistMenu by remember(artistPage?.artistId) { mutableStateOf(false) }
-    var artistMenuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val artistMenuAnchorHolder = remember { BoundsHolder() }
 
     val isDarkTheme = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
@@ -194,7 +197,7 @@ fun ArtistDetailPage(
     val artistLogosEnabled = LocalArtistLogosEnabled.current
     val loopingArtistVideoEnabled = LocalLoopingArtistVideoEnabled.current
     val artistMediaFetcher = LocalArtistMediaFetcher.current
-    val pageBackdrop = rememberLiquidGlassBackdropState()
+    val pageBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
 
     val artistIdKey = artistPage?.artistId.orEmpty()
     val resolvedArtistName = artistPage?.name
@@ -513,7 +516,7 @@ fun ArtistDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor, freeze = true)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -538,7 +541,7 @@ fun ArtistDetailPage(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             state = pageBackdrop,
-                            enabled = liquidGlass || progressiveBlurTopBar,
+                            enabled = (liquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded,
                             drawLiveContent = isArtistVideoPlaying,
                             refreshTick = artistVideoRefreshTick
                         )
@@ -1003,7 +1006,6 @@ fun ArtistDetailPage(
         } else {
             collapsedBarAlpha
         }
-        val buttonBgAlpha = 0.45f * (1f - collapsedBarAlpha)
         val buttonIconTint = Color.White
         ProgressiveBlurTopBarOverlay(
             backdrop = pageBackdrop,
@@ -1052,15 +1054,7 @@ fun ArtistDetailPage(
                                     tintColor = Color(0xFF141822)
                                 )
                             } else {
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isDarkTheme) {
-                                            Color.Black.copy(alpha = buttonBgAlpha)
-                                        } else {
-                                            Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
-                                        }
-                                    )
+                                Modifier.standardTopCornerCircle(overDarkMedia = true)
                             }
                         )
                         .clickable(onClick = onBack)
@@ -1094,7 +1088,7 @@ fun ArtistDetailPage(
                                 scaleX = moreScale
                                 scaleY = moreScale
                             }
-                            .onGloballyPositioned { artistMenuAnchorBounds = it.boundsInWindow() }
+                            .onGloballyPositioned { artistMenuAnchorHolder.value = it.boundsInWindow() }
                             .liquidGlassTouchObserver(moreTouch, enabled = liquidGlass)
                             .then(
                                 if (liquidGlass) {
@@ -1107,15 +1101,7 @@ fun ArtistDetailPage(
                                         tintColor = Color(0xFF141822)
                                     )
                                 } else {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isDarkTheme) {
-                                                Color.Black.copy(alpha = buttonBgAlpha)
-                                            } else {
-                                                Color.White.copy(alpha = 0.86f * (1f - collapsedBarAlpha))
-                                            }
-                                        )
+                                    Modifier.standardTopCornerCircle(overDarkMedia = true)
                                 }
                             )
                             .clickable { showArtistMenu = true }
@@ -1129,7 +1115,7 @@ fun ArtistDetailPage(
                         LiquidGlassAnchoredDropdownMenu(
                             expanded = showArtistMenu,
                             onDismissRequest = { showArtistMenu = false },
-                            anchorBoundsInWindow = artistMenuAnchorBounds,
+                            anchorBoundsInWindow = artistMenuAnchorHolder.value,
                             minWidth = 210.dp,
                             maxWidth = 264.dp,
                             maxHeight = 280.dp
@@ -1496,13 +1482,13 @@ private fun DiscographyCarouselSection(
                 items = items,
                 key = { it.playlistId }
             ) { album ->
-                var cardBounds by remember { mutableStateOf<Rect?>(null) }
+                val cardBoundsHolder = remember { BoundsHolder() }
                 Column(
                     modifier = Modifier
                         .width(146.dp)
-                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                        .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBoundsHolder.value) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
@@ -1574,14 +1560,14 @@ private fun SimilarArtistsCarouselSection(
                 items = artists,
                 key = { "similar_artist_${it.artistId}" }
             ) { similar ->
-                var cardBounds by remember { mutableStateOf<Rect?>(null) }
+                val cardBoundsHolder = remember { BoundsHolder() }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(108.dp)
-                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                        .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.openArtist(similar, cardBounds) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openArtist(similar, cardBoundsHolder.value) } },
                             onClick = { onArtistClick(similar) }
                         )
                 ) {
@@ -1629,7 +1615,7 @@ fun FullDiscographyView(
     val discographyLiquidGlass = LocalLiquidGlassEnabled.current
     val discographyDark = LocalIsDarkTheme.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val discoBackdrop = rememberLiquidGlassBackdropState()
+    val discoBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
 
     val isNowPlayingExpanded = LocalIsNowPlayingExpanded.current
     BackHandler(enabled = !isNowPlayingExpanded, onBack = onClose)
@@ -1703,7 +1689,7 @@ fun FullDiscographyView(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(discoBackdrop, enabled = discographyLiquidGlass || progressiveBlurTopBar)
+                .captureLiquidGlassBackdrop(discoBackdrop, enabled = (discographyLiquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded)
         ) {
             item(span = { GridItemSpan(2) }, key = "discography_scrollable_title") {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -1730,13 +1716,13 @@ fun FullDiscographyView(
                 items = items,
                 key = { "full_disco_${it.playlistId}" }
             ) { album ->
-                var cardBounds by remember { mutableStateOf<Rect?>(null) }
+                val cardBoundsHolder = remember { BoundsHolder() }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
+                        .onGloballyPositioned { cardBoundsHolder.value = it.boundsInWindow() }
                         .pressableLongClickable(
-                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBounds) } },
+                            onLongClick = itemMenuHandler?.let { h -> { h.openCollection(album, null, cardBoundsHolder.value) } },
                             onClick = { onAlbumClick(album) }
                         )
                 ) {
@@ -1819,7 +1805,7 @@ fun FullDiscographyView(
                                         tintColor = LiquidGlassStyle.floatingOpticalTint(cs, discographyDark)
                                     )
                                 } else {
-                                    Modifier.clip(CircleShape)
+                                    Modifier.standardTopCornerCircle()
                                 }
                             )
                             .clickable(onClick = onClose)

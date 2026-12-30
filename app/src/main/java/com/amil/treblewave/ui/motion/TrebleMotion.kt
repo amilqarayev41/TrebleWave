@@ -300,13 +300,13 @@ fun AnimatedEqualizerBars(
     val reducedMotion = LocalReducedMotion.current
     val active = isPlaying && !reducedMotion
 
-    val bar1Scale: Float
-    val bar2Scale: Float
-    val bar3Scale: Float
+    val bar1Provider: () -> Float
+    val bar2Provider: () -> Float
+    val bar3Provider: () -> Float
 
     if (active) {
         val transition = rememberInfiniteTransition(label = "treble_eq_bars")
-        val anim1 by transition.animateFloat(
+        val anim1 = transition.animateFloat(
             initialValue = 0.28f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
@@ -315,7 +315,7 @@ fun AnimatedEqualizerBars(
             ),
             label = "eq_bar_1"
         )
-        val anim2 by transition.animateFloat(
+        val anim2 = transition.animateFloat(
             initialValue = 0.92f,
             targetValue = 0.25f,
             animationSpec = infiniteRepeatable(
@@ -324,7 +324,7 @@ fun AnimatedEqualizerBars(
             ),
             label = "eq_bar_2"
         )
-        val anim3 by transition.animateFloat(
+        val anim3 = transition.animateFloat(
             initialValue = 0.42f,
             targetValue = 0.96f,
             animationSpec = infiniteRepeatable(
@@ -333,44 +333,48 @@ fun AnimatedEqualizerBars(
             ),
             label = "eq_bar_3"
         )
-        bar1Scale = anim1
-        bar2Scale = anim2
-        bar3Scale = anim3
+        bar1Provider = { anim1.value }
+        bar2Provider = { anim2.value }
+        bar3Provider = { anim3.value }
     } else {
-        val calm1 by animateFloatAsState(
+        val calm1 = animateFloatAsState(
             targetValue = if (isPlaying) 0.55f else 0.32f,
             animationSpec = TrebleMotion.effectFast(reducedMotion),
             label = "eq_rest_1"
         )
-        val calm2 by animateFloatAsState(
+        val calm2 = animateFloatAsState(
             targetValue = if (isPlaying) 0.90f else 0.55f,
             animationSpec = TrebleMotion.effectFast(reducedMotion),
             label = "eq_rest_2"
         )
-        val calm3 by animateFloatAsState(
+        val calm3 = animateFloatAsState(
             targetValue = if (isPlaying) 0.45f else 0.36f,
             animationSpec = TrebleMotion.effectFast(reducedMotion),
             label = "eq_rest_3"
         )
-        bar1Scale = calm1
-        bar2Scale = calm2
-        bar3Scale = calm3
+        bar1Provider = { calm1.value }
+        bar2Provider = { calm2.value }
+        bar3Provider = { calm3.value }
     }
 
+    // Isolate continuous bar animation in its own hardware layer so idle playback
+    // never bubbles draw invalidation into a parent screen-level backdrop GraphicsLayer.
     Row(
-        modifier = modifier.height(maxHeight),
+        modifier = modifier
+            .height(maxHeight)
+            .graphicsLayer {},
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        EqualizerBar(scaleY = bar1Scale, width = barWidth, color = color)
-        EqualizerBar(scaleY = bar2Scale, width = barWidth, color = color)
-        EqualizerBar(scaleY = bar3Scale, width = barWidth, color = color)
+        EqualizerBar(scaleYProvider = bar1Provider, width = barWidth, color = color)
+        EqualizerBar(scaleYProvider = bar2Provider, width = barWidth, color = color)
+        EqualizerBar(scaleYProvider = bar3Provider, width = barWidth, color = color)
     }
 }
 
 @Composable
 private fun EqualizerBar(
-    scaleY: Float,
+    scaleYProvider: () -> Float,
     width: Dp,
     color: Color
 ) {
@@ -379,7 +383,7 @@ private fun EqualizerBar(
             .width(width)
             .fillMaxHeight()
             .graphicsLayer {
-                this.scaleY = scaleY.coerceIn(0.18f, 1f)
+                this.scaleY = scaleYProvider().coerceIn(0.18f, 1f)
                 transformOrigin = TransformOrigin(0.5f, 1f)
             }
             .clip(RoundedCornerShape(50))

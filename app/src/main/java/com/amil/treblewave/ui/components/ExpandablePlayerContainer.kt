@@ -4577,7 +4577,7 @@ private fun UnifiedPlayerMetadataHeader(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
-    var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val menuAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
 
     // Crisp spring pop when toggling the Heart (Like) button
     val likeScale = remember { Animatable(1f) }
@@ -4919,7 +4919,7 @@ private fun UnifiedPlayerMetadataHeader(
                         scaleX = menuPressScale
                         scaleY = menuPressScale
                     }
-                    .onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+                    .onGloballyPositioned { menuAnchorHolder.value = it.boundsInWindow() }
                     .liquidGlassTouchObserver(menuTouchState, enabled = interactive && liquidGlass)
                     .then(
                         if (liquidGlass) {
@@ -4945,7 +4945,7 @@ private fun UnifiedPlayerMetadataHeader(
                         enabled = interactive,
                         interactionSource = menuInteractionSource,
                         indication = null,
-                        onClick = { onOpenTrackMenu(menuAnchorBounds) }
+                        onClick = { onOpenTrackMenu(menuAnchorHolder.value) }
                     ),
                 contentAlignment = Alignment.Center
             ) {

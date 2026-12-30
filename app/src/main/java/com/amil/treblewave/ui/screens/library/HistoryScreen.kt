@@ -81,6 +81,7 @@ import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -120,7 +121,7 @@ fun HistoryScreen(
     val isDarkHist = LocalIsDarkTheme.current
     val liquidGlassHist = LocalLiquidGlassEnabled.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val historyBackdrop = rememberLiquidGlassBackdropState()
+    val historyBackdrop = com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTop + 62.dp
 
@@ -197,7 +198,7 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     historyBackdrop,
-                    enabled = liquidGlassHist || progressiveBlurTopBar
+                    enabled = (liquidGlassHist || progressiveBlurTopBar) && !isNowPlayingExpanded
                 )
         ) {
             when {
@@ -404,7 +405,7 @@ fun HistoryScreen(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.standardTopCornerCircle()
                                     }
                                 )
                                 .clickable(onClick = ::closeSearch),
@@ -520,7 +521,7 @@ fun HistoryScreen(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.standardTopCornerCircle()
                                     }
                                 )
                                 .clickable(onClick = onBack),
@@ -549,7 +550,7 @@ fun HistoryScreen(
                                             tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDarkHist)
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.standardTopCornerCircle()
                                     }
                                 )
                                 .clickable { isSearchOpen = true },

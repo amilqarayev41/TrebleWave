@@ -80,12 +80,14 @@ import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
+import com.amil.treblewave.ui.theme.LocalLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.LocalLiquidGlassEnabled
 import com.amil.treblewave.ui.theme.LocalProgressiveBlurTopBarEnabled
 import com.amil.treblewave.ui.theme.ProgressiveBlurTopBarOverlay
 import com.amil.treblewave.ui.theme.captureLiquidGlassBackdrop
 import com.amil.treblewave.ui.theme.liquidGlassPill
 import com.amil.treblewave.ui.theme.rememberLiquidGlassBackdropState
+import com.amil.treblewave.ui.theme.standardTopCornerCircle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -104,7 +106,7 @@ fun SpotifyTransferScreen(
     val transferLiquidGlass = LocalLiquidGlassEnabled.current
     val transferDark = LocalIsDarkTheme.current
     val progressiveBlurTopBar = LocalProgressiveBlurTopBarEnabled.current
-    val transferBackdrop = rememberLiquidGlassBackdropState()
+    val transferBackdrop = LocalLiquidGlassBackdrop.current ?: rememberLiquidGlassBackdropState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarClearance = statusBarTop + 74.dp
 
@@ -231,7 +233,7 @@ fun SpotifyTransferScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     transferBackdrop,
-                    enabled = transferLiquidGlass || progressiveBlurTopBar
+                    enabled = (transferLiquidGlass || progressiveBlurTopBar) && !isNowPlayingExpanded
                 )
                 .verticalScroll(transferScrollState)
                 .padding(
@@ -607,7 +609,7 @@ fun SpotifyTransferScreen(
                                     tintColor = LiquidGlassStyle.floatingOpticalTint(cs, transferDark)
                                 )
                             } else {
-                                Modifier.clip(CircleShape)
+                                Modifier.standardTopCornerCircle()
                             }
                         )
                         .clickable(onClick = onBack),

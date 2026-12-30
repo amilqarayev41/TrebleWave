@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -112,6 +114,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -127,7 +130,14 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+/** Plain non-State bounds holder read only in draw/callbacks to prevent onGloballyPositioned recomposition loops. */
+class BoundsHolder(var value: Rect? = null)
+
+/** Plain non-State offset holder read only in draw/placement to prevent onGloballyPositioned recomposition loops. */
+class OffsetHolder(var value: Offset = Offset.Zero)
 
 /**
  * Global toggle for TrebleWave's Liquid Glass UI/UX styling across floating chrome,
@@ -138,7 +148,7 @@ val LocalLiquidGlassEnabled = compositionLocalOf { false }
 /**
  * Global toggle for the scroll-behind progressive vertical blur Top App Bar.
  */
-val LocalProgressiveBlurTopBarEnabled = compositionLocalOf { true }
+val LocalProgressiveBlurTopBarEnabled = compositionLocalOf { false }
 
 /**
  * Tracks whether the full-screen Now Playing player sheet is currently expanded so underlying
@@ -542,10 +552,11 @@ fun Modifier.liquidGlassBackdropSurface(
     val useDispersion = dispersionAmount > 0.1.dp
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        this.drawBackdrop(
-            backdrop = resolvedBackdrop,
-            shape = { surfaceShape },
-            effects = {
+        val shapeBlock = remember(surfaceShape) { { surfaceShape } }
+        val effectsBlock: BackdropEffectScope.() -> Unit = remember(
+            isDark, clampedStrength, blurRadius, bezelWidth, refractionAmount, useDispersion, adaptiveDarken, vibrancy
+        ) {
+            {
                 if (vibrancy > 1.01f) {
                     vibrancy()
                 }
@@ -566,33 +577,53 @@ fun Modifier.liquidGlassBackdropSurface(
                         chromaticAberration = useDispersion
                     )
                 }
-            },
-            highlight = {
-                if (isDark) {
-                    Highlight.Default.copy(alpha = (0.76f * clampedStrength).coerceIn(0f, 1f))
-                } else {
-                    Highlight.Ambient.copy(alpha = (0.68f * clampedStrength).coerceIn(0f, 1f))
-                }
-            },
-            shadow = null,
-            innerShadow = {
-                InnerShadow(
-                    radius = 8.dp * clampedStrength,
-                    color = Color.Black.copy(alpha = if (isDark) 0.14f else 0.06f),
-                    alpha = clampedStrength
-                )
-            },
-            onDrawBackdrop = { drawBackdrop ->
+            }
+        }
+        val highlightBlock: () -> Highlight = remember(isDark, clampedStrength) {
+            val h = if (isDark) {
+                Highlight.Default.copy(alpha = (0.76f * clampedStrength).coerceIn(0f, 1f))
+            } else {
+                Highlight.Ambient.copy(alpha = (0.68f * clampedStrength).coerceIn(0f, 1f))
+            }
+            val block: () -> Highlight = { h }
+            block
+        }
+        val innerShadowBlock: () -> InnerShadow = remember(isDark, clampedStrength) {
+            val s = InnerShadow(
+                radius = 8.dp * clampedStrength,
+                color = Color.Black.copy(alpha = if (isDark) 0.14f else 0.06f),
+                alpha = clampedStrength
+            )
+            val block: () -> InnerShadow = { s }
+            block
+        }
+        val onDrawBackdropBlock: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(fallbackBg) {
+            val block: DrawScope.(DrawScope.() -> Unit) -> Unit = { drawBackdrop ->
                 drawRect(fallbackBg)
                 drawBackdrop()
-            },
-            onDrawSurface = {
-                val effectiveAlpha = (tintAlpha * clampedStrength).coerceIn(0f, 0.90f)
+            }
+            block
+        }
+        val onDrawSurfaceBlock: DrawScope.() -> Unit = remember(tintColor, tintAlpha, clampedStrength) {
+            val effectiveAlpha = (tintAlpha * clampedStrength).coerceIn(0f, 0.90f)
+            val surfaceColor = tintColor.copy(alpha = effectiveAlpha)
+            val block: DrawScope.() -> Unit = {
                 if (effectiveAlpha > 0.005f) {
-                    drawRect(tintColor.copy(alpha = effectiveAlpha))
+                    drawRect(surfaceColor)
                 }
-            },
-            backdropScale = 0.33f
+            }
+            block
+        }
+        this.drawBackdrop(
+            backdrop = resolvedBackdrop,
+            shape = shapeBlock,
+            effects = effectsBlock,
+            highlight = highlightBlock,
+            shadow = null,
+            innerShadow = innerShadowBlock,
+            onDrawBackdrop = onDrawBackdropBlock,
+            onDrawSurface = onDrawSurfaceBlock,
+            backdropScale = 1f
         )
     } else {
         this.background(
@@ -690,75 +721,98 @@ fun Modifier.liquidGlassPill(
             else -> strength
         }
 
+        val shapeBlock = remember(shape) { { shape } }
+        val effectsBlock: BackdropEffectScope.() -> Unit = remember(
+            isDark, tier, opticalStrength, blurDp, refractHeightDp, refractAmountDp, lightBrightnessBoost
+        ) {
+            {
+                if (isDark || tier != LiquidGlassTier.ELEVATED_READABLE) {
+                    vibrancy()
+                }
+                if (!isDark && lightBrightnessBoost > 0f) {
+                    colorControls(brightness = lightBrightnessBoost * opticalStrength)
+                }
+                val blurPx = blurDp.toPx() * opticalStrength
+                if (blurPx > 0.5f) {
+                    blur(blurPx)
+                }
+                lens(
+                    refractionHeight = refractHeightDp.toPx() * opticalStrength,
+                    refractionAmount = refractAmountDp.toPx() * opticalStrength,
+                    depthEffect = true,
+                    chromaticAberration = true
+                )
+            }
+        }
+        val highlightBlock: () -> Highlight = remember(tier, isDark, opticalStrength) {
+            val h = when {
+                tier == LiquidGlassTier.ELEVATED_READABLE && !isDark ->
+                    Highlight.Plain.copy(alpha = 0.65f * opticalStrength)
+                isDark ->
+                    Highlight.Default.copy(
+                        alpha = (if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) 0.90f else 0.76f) * opticalStrength
+                    )
+                else ->
+                    Highlight.Ambient.copy(alpha = 0.72f * opticalStrength)
+            }
+            val block: () -> Highlight = { h }
+            block
+        }
+        val shadowBlock: (() -> Shadow?)? = remember(tier, isDark) {
+            if (tier == LiquidGlassTier.CLEAR_FLOATING && !isDark) {
+                val s = Shadow(
+                    radius = 8.dp,
+                    color = Color.Black.copy(alpha = 0.09f)
+                )
+                val block: () -> Shadow? = { s }
+                block
+            } else {
+                null
+            }
+        }
+        val innerShadowBlock: (() -> InnerShadow?)? = remember(tier, isDark, opticalStrength) {
+            if (tier != LiquidGlassTier.ELEVATED_READABLE) {
+                val s = InnerShadow(
+                    radius = 6.dp * opticalStrength,
+                    color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.05f),
+                    alpha = opticalStrength
+                )
+                val block: () -> InnerShadow? = { s }
+                block
+            } else {
+                null
+            }
+        }
+        val backdropBaseFill = if (tier == LiquidGlassTier.ELEVATED_READABLE) fallbackBg else fillColor
+        val onDrawBackdropBlock: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(backdropBaseFill) {
+            { drawBackdrop ->
+                drawRect(backdropBaseFill)
+                drawBackdrop()
+            }
+        }
+        val surfaceOverlayColor = tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f))
+        val onDrawSurfaceBlock: DrawScope.() -> Unit = remember(surfaceOverlayColor) {
+            {
+                drawRect(surfaceOverlayColor)
+            }
+        }
+        val rimStroke = remember(isDark, borderWidth, rimStrength) {
+            LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength)
+        }
+
         this
             .drawBackdrop(
                 backdrop = resolvedBackdrop,
-                shape = { shape },
-                effects = {
-                    if (isDark || tier != LiquidGlassTier.ELEVATED_READABLE) {
-                        vibrancy()
-                    }
-                    if (!isDark && lightBrightnessBoost > 0f) {
-                        colorControls(brightness = lightBrightnessBoost * opticalStrength)
-                    }
-                    val blurPx = blurDp.toPx() * opticalStrength
-                    if (blurPx > 0.5f) {
-                        blur(blurPx)
-                    }
-                    lens(
-                        refractionHeight = refractHeightDp.toPx() * opticalStrength,
-                        refractionAmount = refractAmountDp.toPx() * opticalStrength,
-                        depthEffect = true,
-                        chromaticAberration = true
-                    )
-                },
-                highlight = {
-                    when {
-                        tier == LiquidGlassTier.ELEVATED_READABLE && !isDark ->
-                            Highlight.Plain.copy(alpha = 0.65f * opticalStrength)
-                        isDark ->
-                            Highlight.Default.copy(
-                                alpha = (if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) 0.90f else 0.76f) * opticalStrength
-                            )
-                        else ->
-                            Highlight.Ambient.copy(alpha = 0.72f * opticalStrength)
-                    }
-                },
-                shadow = {
-                    if (tier == LiquidGlassTier.CLEAR_FLOATING && !isDark) {
-                        Shadow(
-                            radius = 8.dp,
-                            color = Color.Black.copy(alpha = 0.09f)
-                        )
-                    } else {
-                        null
-                    }
-                },
-                innerShadow = {
-                    if (tier != LiquidGlassTier.ELEVATED_READABLE) {
-                        InnerShadow(
-                            radius = 6.dp * opticalStrength,
-                            color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.05f),
-                            alpha = opticalStrength
-                        )
-                    } else {
-                        null
-                    }
-                },
-                onDrawBackdrop = { drawBackdrop ->
-                    if (tier == LiquidGlassTier.ELEVATED_READABLE) {
-                        drawRect(fallbackBg)
-                    } else {
-                        drawRect(fillColor)
-                    }
-                    drawBackdrop()
-                },
-                onDrawSurface = {
-                    drawRect(tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f)))
-                },
-                backdropScale = if (tier == LiquidGlassTier.ELEVATED_READABLE) 0.33f else 0.50f
+                shape = shapeBlock,
+                effects = effectsBlock,
+                highlight = highlightBlock,
+                shadow = shadowBlock,
+                innerShadow = innerShadowBlock,
+                onDrawBackdrop = onDrawBackdropBlock,
+                onDrawSurface = onDrawSurfaceBlock,
+                backdropScale = 1f
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
+            .border(rimStroke, shape)
     } else {
         val rimStrength = when (tier) {
             LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.30f else 1.12f
@@ -915,16 +969,52 @@ fun ProgressiveBlurTopBarOverlay(
 
     val softBlurLayer = rememberGraphicsLayer()
     val heavyBlurLayer = rememberGraphicsLayer()
-    var overlayOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+    val originHolder = remember { OffsetHolder() }
     val heavyBlurPx = with(density) { blurRadius.toPx() } * clampedStrength
     val softBlurPx = (heavyBlurPx * 0.44f).coerceAtLeast(0f)
     val extraFadePx = with(density) { extraFadeHeight.toPx() }
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val statusBarDimTailPx = with(density) { 26.dp.toPx() }
+    val statusBarMinHeightDp = with(density) { (statusBarTopPx + statusBarDimTailPx).toDp() }
+
+    // Cache native RenderEffect instances with remember so they are never recreated per frame.
+    val quantizedSoftPx = (softBlurPx * 2f).roundToInt() / 2f
+    val quantizedHeavyPx = (heavyBlurPx * 2f).roundToInt() / 2f
+    val cachedSoftRenderEffect = remember(quantizedSoftPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedSoftPx > 0.5f) {
+            RenderEffect.createBlurEffect(
+                quantizedSoftPx,
+                quantizedSoftPx,
+                Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
+    val cachedHeavyRenderEffect = remember(quantizedHeavyPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedHeavyPx > 0.5f) {
+            RenderEffect.createBlurEffect(
+                quantizedHeavyPx,
+                quantizedHeavyPx,
+                Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (!enabled && effectiveSolidColor.alpha <= 0.01f && statusBarTopPx > 0f) {
+                    Modifier.heightIn(min = statusBarMinHeightDp)
+                } else {
+                    Modifier
+                }
+            )
             .onGloballyPositioned { coords ->
-                overlayOriginInWindow = coords.positionInWindow()
+                originHolder.value = coords.positionInWindow()
             }
             .then(
                 if (enabled) {
@@ -939,40 +1029,32 @@ fun ProgressiveBlurTopBarOverlay(
                             val heavyHold = (contentEnd * 0.88f).coerceIn(0.25f, contentEnd)
 
                             if (canUseBackdropBlur && backdrop.hasRecordedContent && !backdrop.isRecording) {
-                                val relX = overlayOriginInWindow.x - backdrop.originInWindow.x
-                                val relY = overlayOriginInWindow.y - backdrop.originInWindow.y
-                                val blurDownScale = 0.35f
-                                val layerSize = IntSize(
-                                    (w * blurDownScale).roundToInt().coerceAtLeast(1),
-                                    (h * blurDownScale).roundToInt().coerceAtLeast(1)
-                                )
-                                val scaledSoftPx = softBlurPx * blurDownScale
-                                val scaledHeavyPx = heavyBlurPx * blurDownScale
-                                // Pass 1: Soft base blur using screen's true background color (downscaled 0.35x = 8x lighter GPU fill)
-                                softBlurLayer.record(size = layerSize) {
+                                val overlayOrigin = originHolder.value
+                                val relX = overlayOrigin.x - backdrop.originInWindow.x
+                                val relY = overlayOrigin.y - backdrop.originInWindow.y
+                                val recW = ceil(w).toInt().coerceAtLeast(1)
+                                val softMargin = ceil(quantizedSoftPx).toInt().coerceAtLeast(0)
+                                val heavyMargin = ceil(quantizedHeavyPx).toInt().coerceAtLeast(0)
+                                val softLayerSize = IntSize(recW, (ceil(h).toInt() + softMargin).coerceAtLeast(1))
+                                val heavyLayerSize = IntSize(recW, (ceil(h).toInt() + heavyMargin).coerceAtLeast(1))
+
+                                // Pass 1: Soft base blur at native 1f resolution, strictly cropped to top bar + blur margin
+                                softBlurLayer.record(size = softLayerSize) {
                                     drawRect(color = solidBackgroundColor)
                                     drawContext.canvas.save()
-                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
+                                    drawContext.canvas.clipRect(0f, 0f, softLayerSize.width.toFloat(), softLayerSize.height.toFloat())
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
                                     drawContext.canvas.restore()
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledSoftPx > 0.5f) {
-                                    softBlurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                        scaledSoftPx,
-                                        scaledSoftPx,
-                                        Shader.TileMode.CLAMP
-                                    ).asComposeRenderEffect()
-                                } else {
-                                    softBlurLayer.renderEffect = null
-                                }
+                                softBlurLayer.renderEffect = cachedSoftRenderEffect
                                 drawContext.canvas.saveLayer(
-                                    androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                                    Rect(0f, 0f, w, h),
                                     androidx.compose.ui.graphics.Paint()
                                 )
                                 drawContext.canvas.save()
-                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
+                                drawContext.canvas.clipRect(0f, 0f, w, h)
                                 drawLayer(softBlurLayer)
                                 drawContext.canvas.restore()
                                 drawRect(
@@ -986,31 +1068,23 @@ fun ProgressiveBlurTopBarOverlay(
                                 )
                                 drawContext.canvas.restore()
 
-                                // Pass 2: Heavy progressive upper blur (pure optical blur, zero dark rectangle scrim)
-                                heavyBlurLayer.record(size = layerSize) {
+                                // Pass 2: Heavy progressive upper blur at native 1f resolution, strictly cropped
+                                heavyBlurLayer.record(size = heavyLayerSize) {
                                     drawRect(color = solidBackgroundColor)
                                     drawContext.canvas.save()
-                                    drawContext.canvas.scale(blurDownScale, blurDownScale)
+                                    drawContext.canvas.clipRect(0f, 0f, heavyLayerSize.width.toFloat(), heavyLayerSize.height.toFloat())
                                     translate(left = -relX, top = -relY) {
                                         drawLayer(backdrop.layer)
                                     }
                                     drawContext.canvas.restore()
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledHeavyPx > 0.5f) {
-                                    heavyBlurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                        scaledHeavyPx,
-                                        scaledHeavyPx,
-                                        Shader.TileMode.CLAMP
-                                    ).asComposeRenderEffect()
-                                } else {
-                                    heavyBlurLayer.renderEffect = null
-                                }
+                                heavyBlurLayer.renderEffect = cachedHeavyRenderEffect
                                 drawContext.canvas.saveLayer(
-                                    androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                                    Rect(0f, 0f, w, h),
                                     androidx.compose.ui.graphics.Paint()
                                 )
                                 drawContext.canvas.save()
-                                drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
+                                drawContext.canvas.clipRect(0f, 0f, w, h)
                                 drawLayer(heavyBlurLayer)
                                 drawContext.canvas.restore()
                                 drawRect(
@@ -1044,6 +1118,37 @@ fun ProgressiveBlurTopBarOverlay(
                     Modifier.background(
                         effectiveSolidColor.copy(alpha = (effectiveSolidColor.alpha * clampedStrength).coerceIn(0f, 1f))
                     )
+                } else if (statusBarTopPx > 0f) {
+                    // Progressive Blur OFF: theme-adaptive soft vertical gradiental dim behind the status bar
+                    Modifier.drawWithContent {
+                        val scrimH = (statusBarTopPx + statusBarDimTailPx).coerceAtMost(size.height)
+                        if (scrimH > 1f && size.width > 1f) {
+                            val dimBrush = if (isDark) {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.62f),
+                                    0.52f to Color.Black.copy(alpha = 0.36f),
+                                    0.80f to Color.Black.copy(alpha = 0.12f),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = scrimH
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to cs.background.copy(alpha = 0.90f),
+                                    0.54f to cs.background.copy(alpha = 0.64f),
+                                    0.82f to cs.background.copy(alpha = 0.20f),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = scrimH
+                                )
+                            }
+                            drawRect(
+                                brush = dimBrush,
+                                size = Size(size.width, scrimH)
+                            )
+                        }
+                        drawContent()
+                    }
                 } else {
                     Modifier
                 }
@@ -1075,53 +1180,57 @@ fun ProgressiveBlurBottomChromeBackdrop(
 ) {
     val density = LocalDensity.current
     val blurLayer = rememberGraphicsLayer()
-    var originInWindow by remember { mutableStateOf(Offset.Zero) }
+    val originHolder = remember { OffsetHolder() }
     val blurPx = with(density) { blurRadius.toPx() }
     val canBlur = enabled && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val cachedBlurRenderEffect = remember(blurPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+            RenderEffect.createBlurEffect(
+                blurPx,
+                blurPx,
+                Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                originInWindow = coords.positionInWindow()
+                originHolder.value = coords.positionInWindow()
             }
             .drawWithContent {
                 val w = size.width
                 val h = size.height
                 if (w >= 2f && h >= 2f) {
                     if (canBlur && backdrop.hasRecordedContent && !backdrop.isRecording && blurPx > 0.5f) {
-                        val relX = originInWindow.x - backdrop.originInWindow.x
-                        val relY = originInWindow.y - backdrop.originInWindow.y
-                        val blurDownScale = 0.35f
-                        val layerSize = IntSize(
-                            (w * blurDownScale).roundToInt().coerceAtLeast(1),
-                            (h * blurDownScale).roundToInt().coerceAtLeast(1)
-                        )
-                        val scaledBlurPx = blurPx * blurDownScale
+                        val origin = originHolder.value
+                        val relX = origin.x - backdrop.originInWindow.x
+                        val relY = origin.y - backdrop.originInWindow.y
+                        val blurMargin = ceil(blurPx).toInt().coerceAtLeast(0)
+                        val recW = ceil(w).toInt().coerceAtLeast(1)
+                        val recH = (ceil(h).toInt() + blurMargin).coerceAtLeast(1)
+                        val layerSize = IntSize(recW, recH)
                         blurLayer.record(size = layerSize) {
                             drawRect(color = scrimColor)
                             drawContext.canvas.save()
-                            drawContext.canvas.scale(blurDownScale, blurDownScale)
-                            translate(left = -relX, top = -relY) {
+                            drawContext.canvas.clipRect(0f, 0f, recW.toFloat(), recH.toFloat())
+                            translate(left = -relX, top = -relY + blurMargin.toFloat()) {
                                 drawLayer(backdrop.layer)
                             }
                             drawContext.canvas.restore()
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledBlurPx > 0.5f) {
-                            blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                                scaledBlurPx,
-                                scaledBlurPx,
-                                Shader.TileMode.CLAMP
-                            ).asComposeRenderEffect()
-                        } else {
-                            blurLayer.renderEffect = null
-                        }
+                        blurLayer.renderEffect = cachedBlurRenderEffect
                         drawContext.canvas.saveLayer(
-                            androidx.compose.ui.geometry.Rect(0f, 0f, w, h),
+                            Rect(0f, 0f, w, h),
                             androidx.compose.ui.graphics.Paint()
                         )
                         drawContext.canvas.save()
-                        drawContext.canvas.scale(1f / blurDownScale, 1f / blurDownScale)
-                        drawLayer(blurLayer)
+                        drawContext.canvas.clipRect(0f, 0f, w, h)
+                        translate(top = -blurMargin.toFloat()) {
+                            drawLayer(blurLayer)
+                        }
                         drawContext.canvas.restore()
                         drawRect(
                             brush = Brush.verticalGradient(
@@ -1331,7 +1440,6 @@ fun LiquidGlassDialogHostOverlay(
                 )
         )
 
-        var cardOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1345,9 +1453,6 @@ fun LiquidGlassDialogHostOverlay(
                 modifier = Modifier
                     .widthIn(min = entry.minWidth, max = entry.maxWidth)
                     .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        cardOriginInWindow = coords.positionInWindow()
-                    }
             ) {
                 Column(
                     modifier = Modifier
@@ -1376,8 +1481,7 @@ fun LiquidGlassDialogHostOverlay(
                                     backdrop = backdrop,
                                     tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = entry.cornerRadius,
-                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                    explicitOriginInWindow = cardOriginInWindow
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                 )
                             } else {
                                 Modifier
@@ -1486,14 +1590,13 @@ fun LiquidGlassMenuHostOverlay(
         val marginPx = with(density) { 12.dp.toPx() }
         val anchorGapPx = with(density) { 6.dp.toPx() }
 
-        var hostOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+        val hostOriginHolder = remember { OffsetHolder() }
         var cardSize by remember(entry.token) { mutableStateOf(IntSize.Zero) }
 
         if (entry.isBottomSheet) {
             val effectiveSheetDark = isDark || entry.forceDark
             val sheetDragOffsetPx = remember(entry.token) { Animatable(0f) }
             var sheetHeightPx by remember(entry.token) { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
-            var sheetOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
             val latestDismiss by rememberUpdatedState(entry.onDismissRequest)
 
             val dragFraction = (sheetDragOffsetPx.value / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1503,7 +1606,7 @@ fun LiquidGlassMenuHostOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
+                    .onGloballyPositioned { hostOriginHolder.value = it.positionInWindow() }
                     .background(
                         Color.Black.copy(
                             alpha = (if (entry.dimBackdrop) {
@@ -1532,9 +1635,6 @@ fun LiquidGlassMenuHostOverlay(
                     .fillMaxWidth()
                     .onSizeChanged {
                         if (it.height > 0) sheetHeightPx = it.height.toFloat()
-                    }
-                    .onGloballyPositioned { coords ->
-                        sheetOriginInWindow = coords.positionInWindow()
                     }
                     .graphicsLayer {
                         val baseSlide = (1f - pClamped) * sheetHeightPx
@@ -1579,10 +1679,6 @@ fun LiquidGlassMenuHostOverlay(
                     )
                     .then(
                         if (liquidGlass) {
-                            val dynamicOrigin = sheetOriginInWindow?.let { base ->
-                                val baseSlide = (1f - pClamped) * sheetHeightPx
-                                Offset(base.x, base.y + (baseSlide + sheetDragOffsetPx.value).coerceAtLeast(0f))
-                            }
                             Modifier.liquidGlassPill(
                                 shape = sheetShape,
                                 fillColor = LiquidGlassStyle.sheetFill(cs, effectiveSheetDark),
@@ -1590,8 +1686,7 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 28.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, effectiveSheetDark),
-                                explicitOriginInWindow = dynamicOrigin
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, effectiveSheetDark)
                             )
                         } else {
                             Modifier
@@ -1659,25 +1754,27 @@ fun LiquidGlassMenuHostOverlay(
             }
             val totalBlockH = estCardH + gapPx + estMenuH
 
-            val anchorTopRel = entry.anchorBoundsInWindow?.let { it.top - hostOriginInWindow.y }
-            val startTopY = (anchorTopRel ?: (topSafePx + (availableH - totalBlockH).coerceAtLeast(0f) * 0.42f))
-                .coerceIn(topSafePx, (bottomSafePx - estCardH).coerceAtLeast(topSafePx))
-            val targetTopY = if (startTopY + totalBlockH > bottomSafePx) {
-                (bottomSafePx - totalBlockH).coerceAtLeast(topSafePx)
-            } else {
-                startTopY
-            }
-            val animatedTopY = startTopY + (targetTopY - startTopY) * pClamped
-            val menuTopY = animatedTopY + estCardH + gapPx
             val maxMenuHDp = with(density) { maxAllowedMenuH.toDp() }
             val cardShape = RoundedCornerShape(20.dp)
             val menuShape = RoundedCornerShape(24.dp)
+
+            fun computePeekTopY(): Float {
+                val anchorTopRel = entry.anchorBoundsInWindow?.let { it.top - hostOriginHolder.value.y }
+                val startTopY = (anchorTopRel ?: (topSafePx + (availableH - totalBlockH).coerceAtLeast(0f) * 0.42f))
+                    .coerceIn(topSafePx, (bottomSafePx - estCardH).coerceAtLeast(topSafePx))
+                val targetTopY = if (startTopY + totalBlockH > bottomSafePx) {
+                    (bottomSafePx - totalBlockH).coerceAtLeast(topSafePx)
+                } else {
+                    startTopY
+                }
+                return startTopY + (targetTopY - startTopY) * pClamped
+            }
 
             // Full-bleed edge-to-edge dim scrim (reaches y = 0 behind status bar & cutout)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
+                    .onGloballyPositioned { hostOriginHolder.value = it.positionInWindow() }
                     .background(
                         Color.Black.copy(
                             alpha = (if (isDark) 0.68f else 0.40f) * pClamped
@@ -1697,13 +1794,9 @@ fun LiquidGlassMenuHostOverlay(
             )
 
             // 1. Elevated Highlighted Preview Card
-            val exactPreviewOrigin = Offset(
-                x = hostOriginInWindow.x + sideMarginPx,
-                y = hostOriginInWindow.y + animatedTopY
-            )
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(sideMarginPx.roundToInt(), animatedTopY.roundToInt()) }
+                    .offset { IntOffset(sideMarginPx.roundToInt(), computePeekTopY().roundToInt()) }
                     .width(with(density) { (screenW - sideMarginPx * 2f).coerceAtLeast(1f).toDp() })
                     .onSizeChanged { peekCardSize = it }
                     .graphicsLayer {
@@ -1732,8 +1825,7 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 20.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                explicitOriginInWindow = exactPreviewOrigin
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                             )
                         } else {
                             Modifier
@@ -1749,13 +1841,9 @@ fun LiquidGlassMenuHostOverlay(
             }
 
             // 2. Blooming Liquid Glass Action Menu directly beneath the highlighted card
-            val exactMenuOrigin = Offset(
-                x = hostOriginInWindow.x + sideMarginPx,
-                y = hostOriginInWindow.y + menuTopY
-            )
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(sideMarginPx.roundToInt(), menuTopY.roundToInt()) }
+                    .offset { IntOffset(sideMarginPx.roundToInt(), (computePeekTopY() + estCardH + gapPx).roundToInt()) }
                     .onSizeChanged { peekMenuSize = it }
                     .graphicsLayer {
                         val safeP = p.coerceAtLeast(0f)
@@ -1783,8 +1871,7 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 24.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                explicitOriginInWindow = exactMenuOrigin
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                             )
                         } else {
                             Modifier
@@ -1812,7 +1899,7 @@ fun LiquidGlassMenuHostOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { hostOriginInWindow = it.positionInWindow() }
+                .onGloballyPositioned { hostOriginHolder.value = it.positionInWindow() }
                 .background(
                     if (entry.dimBackdrop) {
                         Color.Black.copy(alpha = (if (isDark) 0.36f else 0.22f) * pClamped)
@@ -1835,51 +1922,49 @@ fun LiquidGlassMenuHostOverlay(
 
         val anchor = entry.anchorBoundsInWindow
         if (anchor != null) {
-            val relLeft = anchor.left - hostOriginInWindow.x
-            val relRight = anchor.right - hostOriginInWindow.x
-            val relTop = anchor.top - hostOriginInWindow.y
-            val relBottom = anchor.bottom - hostOriginInWindow.y
-
             val estimatedW = if (cardSize.width > 0) cardSize.width.toFloat() else with(density) { entry.minWidth.toPx() }
             val estimatedH = if (cardSize.height > 0) cardSize.height.toFloat() else with(density) { 220.dp.toPx() }
-
-            // Align right edge when anchor is on right half (e.g. 3-dot buttons), left edge otherwise (e.g. Sort button)
-            val preferRightAlign = (relLeft + relRight) * 0.5f > screenW * 0.52f
-            val rawX = if (preferRightAlign) relRight - estimatedW else relLeft
-            val clampedX = rawX.coerceIn(marginPx, (screenW - estimatedW - marginPx).coerceAtLeast(marginPx))
-
-            // Open cleanly below anchor when space fits; flip above if near bottom edge
-            val belowY = relBottom + anchorGapPx
-            val aboveY = relTop - estimatedH - anchorGapPx
             val maxBottomY = screenH - navBottomPx - marginPx
             val minTopY = statusTopPx + marginPx
-            val opensAbove = belowY + estimatedH > maxBottomY && aboveY >= minTopY
-            val clampedY = when {
-                !opensAbove && belowY + estimatedH <= maxBottomY -> belowY
-                opensAbove -> aboveY
-                else -> belowY.coerceIn(minTopY, (maxBottomY - estimatedH).coerceAtLeast(minTopY))
-            }
-
-            // Pivot right on the 3-dot / trigger corner so the glass menu blooms smoothly out of the button
-            val anchorCenterX = (relLeft + relRight) * 0.5f
-            val originX = if (estimatedW > 1f) {
-                ((anchorCenterX - clampedX) / estimatedW).coerceIn(0.06f, 0.94f)
-            } else {
-                if (preferRightAlign) 0.92f else 0.08f
-            }
-            val originY = if (opensAbove) 0.96f else 0.04f
             val emergenceShiftPx = with(density) { 10.dp.toPx() }
 
-            val exactCardOriginInWindow = Offset(
-                x = hostOriginInWindow.x + clampedX,
-                y = hostOriginInWindow.y + clampedY
-            )
+            fun computeAnchoredLayout(): Triple<Float, Float, Pair<Float, Boolean>> {
+                val hostOrigin = hostOriginHolder.value
+                val relLeft = anchor.left - hostOrigin.x
+                val relRight = anchor.right - hostOrigin.x
+                val relTop = anchor.top - hostOrigin.y
+                val relBottom = anchor.bottom - hostOrigin.y
+                val preferRightAlign = (relLeft + relRight) * 0.5f > screenW * 0.52f
+                val rawX = if (preferRightAlign) relRight - estimatedW else relLeft
+                val clampedX = rawX.coerceIn(marginPx, (screenW - estimatedW - marginPx).coerceAtLeast(marginPx))
+                val belowY = relBottom + anchorGapPx
+                val aboveY = relTop - estimatedH - anchorGapPx
+                val opensAbove = belowY + estimatedH > maxBottomY && aboveY >= minTopY
+                val clampedY = when {
+                    !opensAbove && belowY + estimatedH <= maxBottomY -> belowY
+                    opensAbove -> aboveY
+                    else -> belowY.coerceIn(minTopY, (maxBottomY - estimatedH).coerceAtLeast(minTopY))
+                }
+                val anchorCenterX = (relLeft + relRight) * 0.5f
+                val originX = if (estimatedW > 1f) {
+                    ((anchorCenterX - clampedX) / estimatedW).coerceIn(0.06f, 0.94f)
+                } else {
+                    if (preferRightAlign) 0.92f else 0.08f
+                }
+                return Triple(clampedX, clampedY, originX to opensAbove)
+            }
 
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
+                    .offset {
+                        val (clampedX, clampedY, _) = computeAnchoredLayout()
+                        IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                    }
                     .onSizeChanged { cardSize = it }
                     .graphicsLayer {
+                        val (_, _, pivotInfo) = computeAnchoredLayout()
+                        val (originX, opensAbove) = pivotInfo
+                        val originY = if (opensAbove) 0.96f else 0.04f
                         val safeP = p.coerceAtLeast(0f)
                         scaleX = 0.28f + 0.72f * safeP
                         scaleY = 0.22f + 0.78f * safeP
@@ -1905,8 +1990,7 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = entry.cornerRadius,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                explicitOriginInWindow = exactCardOriginInWindow
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                             )
                         } else {
                             Modifier
@@ -1928,7 +2012,6 @@ fun LiquidGlassMenuHostOverlay(
                 )
             }
         } else {
-            var centeredCardOriginInWindow by remember(entry.token) { mutableStateOf<Offset?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1938,14 +2021,10 @@ fun LiquidGlassMenuHostOverlay(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 contentAlignment = entry.alignment
             ) {
-                // Measure unscaled slot coordinates outside the animated graphicsLayer
                 Box(
                     modifier = Modifier
                         .widthIn(min = entry.minWidth, max = entry.maxWidth)
                         .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            centeredCardOriginInWindow = coords.positionInWindow()
-                        }
                 ) {
                     Column(
                         modifier = Modifier
@@ -1974,8 +2053,7 @@ fun LiquidGlassMenuHostOverlay(
                                         backdrop = backdrop,
                                         tier = LiquidGlassTier.ELEVATED_READABLE,
                                         cornerRadius = entry.cornerRadius,
-                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                        explicitOriginInWindow = centeredCardOriginInWindow
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                     )
                                 } else {
                                     Modifier
@@ -2532,13 +2610,11 @@ fun LiquidGlassInWindowOverflowMenu(
             )
         }
 
-        var slotOriginInWindow by remember { mutableStateOf<Offset?>(null) }
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = topPadding, end = endPadding)
-                .onGloballyPositioned { slotOriginInWindow = it.positionInWindow() }
         ) {
             AnimatedVisibility(
                 visible = expanded,
@@ -2573,8 +2649,7 @@ fun LiquidGlassInWindowOverflowMenu(
                                     backdrop = backdrop,
                                     tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = 18.dp,
-                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
-                                    explicitOriginInWindow = slotOriginInWindow
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
                                 )
                             } else {
                                 Modifier
@@ -2588,6 +2663,32 @@ fun LiquidGlassInWindowOverflowMenu(
             }
         }
     }
+}
+
+/**
+ * Context-aware persistent circular container for top-left Back and top-right 3-dot buttons
+ * when Liquid Glass is OFF:
+ * - Over dark full-bleed cover headers ([overDarkMedia] = true): translucent dark circle with
+ *   a subtle white hairline border, staying visible while scrolling.
+ * - On standard screens ([overDarkMedia] = false): theme-matched [ColorScheme.surfaceContainerHigh]
+ *   circle with a subtle hairline border.
+ */
+@Composable
+fun Modifier.standardTopCornerCircle(
+    overDarkMedia: Boolean = false
+): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val fillColor = if (overDarkMedia) Color.Black.copy(alpha = 0.44f) else cs.surfaceContainerHigh
+    val borderColor = when {
+        overDarkMedia -> Color.White.copy(alpha = 0.16f)
+        isDark -> Color.White.copy(alpha = 0.12f)
+        else -> cs.outlineVariant.copy(alpha = 0.45f)
+    }
+    return this
+        .clip(CircleShape)
+        .background(fillColor, CircleShape)
+        .border(0.75.dp, borderColor, CircleShape)
 }
 
 /**

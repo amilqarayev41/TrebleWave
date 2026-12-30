@@ -14,10 +14,9 @@ fun BackdropEffectScope.blur(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     if (radius <= 0f) return
 
-    if (edgeTreatment != TileMode.Clamp || renderEffect != null) {
-        if (radius > padding) {
-            padding = radius
-        }
+    val blurMargin = kotlin.math.ceil(radius)
+    if (blurMargin > padding) {
+        padding = blurMargin
     }
 
     val currentEffect = renderEffect

@@ -118,7 +118,7 @@ fun TrackListItem(
     val haptic = LocalHapticFeedback.current
     var showMenuDropdown by remember { mutableStateOf(false) }
     var showPeekMenu by remember { mutableStateOf(false) }
-    var rowBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
+    val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
 
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
@@ -128,7 +128,7 @@ fun TrackListItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rowBoundsInWindow = it.boundsInWindow() }
+            .onGloballyPositioned { rowBoundsHolder.value = it.boundsInWindow() }
             .combinedClickable(
                 onClick = { onTrackClick(track) },
                 onLongClick = {
@@ -226,6 +226,7 @@ fun TrackListItem(
                         softWrap = false,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer {}
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 initialDelayMillis = 1200,
@@ -338,9 +339,9 @@ fun TrackListItem(
                 }
             }
 
-            var menuAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+            val menuAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
             Box(
-                modifier = Modifier.onGloballyPositioned { menuAnchorBounds = it.boundsInWindow() }
+                modifier = Modifier.onGloballyPositioned { menuAnchorHolder.value = it.boundsInWindow() }
             ) {
                 IconButton(
                     onClick = { showMenuDropdown = true },
@@ -357,7 +358,7 @@ fun TrackListItem(
                 LiquidGlassAnchoredDropdownMenu(
                     expanded = showMenuDropdown,
                     onDismissRequest = { showMenuDropdown = false },
-                    anchorBoundsInWindow = menuAnchorBounds,
+                    anchorBoundsInWindow = menuAnchorHolder.value,
                     minWidth = 236.dp,
                     maxWidth = 284.dp,
                     maxHeight = 450.dp
@@ -454,7 +455,7 @@ fun TrackListItem(
             track = track,
             effectiveDownloadState = effectiveDownloadState,
             downloadProgress = downloadProgress,
-            anchorBoundsInWindow = rowBoundsInWindow,
+            anchorBoundsInWindow = rowBoundsHolder.value,
             isPeekMenu = true,
             onDismiss = { showPeekMenu = false },
             onPlayClick = {

@@ -49,14 +49,33 @@ private class LayerBackdropElement(
     }
 
     override fun update(node: LayerBackdropNode) {
+        val prevBackdrop = node.backdrop
         val prevEnabled = node.enabled
         val prevFreeze = node.freeze
-        node.backdrop = backdrop
+        if (prevBackdrop !== backdrop) {
+            if (prevEnabled) {
+                prevBackdrop.detachOwner(node)
+            }
+            node.backdrop = backdrop
+            node.enabled = enabled
+            node.snapshotKey = snapshotKey
+            node.freeze = freeze
+            node.refreshTick = refreshTick
+            if (enabled) {
+                backdrop.attachOwner(node, node.invalidateCallback, node.lastCoordinates)
+            }
+            node.invalidateDraw()
+            return
+        }
         node.enabled = enabled
         node.snapshotKey = snapshotKey
         node.freeze = freeze
         node.refreshTick = refreshTick
-        if (enabled && (!prevEnabled || (prevFreeze && !freeze))) {
+        if (enabled && !prevEnabled) {
+            backdrop.attachOwner(node, node.invalidateCallback, node.lastCoordinates)
+        } else if (!enabled && prevEnabled) {
+            backdrop.detachOwner(node)
+        } else if (enabled && prevFreeze && !freeze) {
             backdrop.invalidateSnapshot()
         }
         node.invalidateDraw()
@@ -100,8 +119,21 @@ private class LayerBackdropNode(
     var refreshTick: Long
 ) : DrawModifierNode, GlobalPositionAwareModifierNode, Modifier.Node() {
 
+    internal var lastCoordinates: LayoutCoordinates? = null
+    internal val invalidateCallback: () -> Unit = {
+        if (isAttached) {
+            invalidateDraw()
+        }
+    }
+
     override fun ContentDrawScope.draw() {
-        if (!enabled || size.isUnspecified || size.width < 1f || size.height < 1f) {
+        if (!enabled ||
+            !backdrop.isActiveOwner(this@LayerBackdropNode) ||
+            backdrop.isRecording ||
+            size.isUnspecified ||
+            size.width < 1f ||
+            size.height < 1f
+        ) {
             drawContent()
             return
         }
@@ -112,9 +144,7 @@ private class LayerBackdropNode(
         )
         val isContinuousLive = !freeze && snapshotKey == null
         if (isContinuousLive) {
-            // BitChord-style record-once-and-blit: records the content into backdrop.graphicsLayer
-            // in a single draw pass and composites that layer to screen instead of drawing the
-            // entire screen tree twice on every frame (~50% lower CPU/GPU draw cost).
+            // Single-pass record-once-and-blit into the shared screen-level GraphicsLayer.
             backdrop.isRecording = true
             try {
                 recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer, curSize) {
@@ -138,7 +168,7 @@ private class LayerBackdropNode(
         val sizeChanged = curSize != backdrop.lastRecordedSize
         val resumedSinceLastCapture = curResumeGen != backdrop.lastResumeGeneration
         val shouldRecord = when {
-            freeze -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture
+            freeze -> !backdrop.hasRecordedContent || backdrop.needsReRecord || sizeChanged || resumedSinceLastCapture
             else -> !backdrop.hasRecordedContent || backdrop.needsReRecord || sizeChanged ||
                 resumedSinceLastCapture || backdrop.lastSnapshotKey != snapshotKey ||
                 backdrop.lastRefreshTick != refreshTick
@@ -164,17 +194,21 @@ private class LayerBackdropNode(
 
     override fun onAttach() {
         if (enabled) {
-            backdrop.needsReRecord = true
+            backdrop.attachOwner(this, invalidateCallback, lastCoordinates)
         }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
-            backdrop.layerCoordinates = coordinates
+            lastCoordinates = coordinates
+            if (enabled) {
+                backdrop.updateOwnerCoordinates(this, coordinates)
+            }
         }
     }
 
     override fun onDetach() {
-        backdrop.layerCoordinates = null
+        backdrop.detachOwner(this)
+        lastCoordinates = null
     }
 }

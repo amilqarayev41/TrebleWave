@@ -9,5 +9,6 @@
 .cxx
 local.properties
 app/build/
+backdrop/build/
 *.apk
 *.zip
