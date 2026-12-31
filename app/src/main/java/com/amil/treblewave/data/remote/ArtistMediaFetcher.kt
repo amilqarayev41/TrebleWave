@@ -799,7 +799,7 @@ class ArtistMediaFetcher(
         private const val SAFARI_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
         private const val APP_USER_AGENT =
-            "TrebleWave/1.2.1 (https://github.com/amilqarayev41/TrebleWave)"
+            "TrebleWave/1.2.2 (https://github.com/amilqarayev41/TrebleWave)"
         private val M3U8_REGEX = Regex("""https://mvod\.itunes\.apple\.com/[^"\\]+\.m3u8""")
         private val MBID_REGEX = Regex("""^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""")
         private val WIKIDATA_MUSIC_ARTIST_DESC_REGEX = Regex(

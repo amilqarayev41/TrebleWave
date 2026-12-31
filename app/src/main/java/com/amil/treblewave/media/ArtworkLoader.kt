@@ -1014,7 +1014,7 @@ class ArtworkLoader(
                 runCatching {
                     val req = Request.Builder()
                         .url(cleanUrl)
-                        .header("User-Agent", "TrebleWave/1.2.1 (https://github.com/amilqarayev41/TrebleWave)")
+                        .header("User-Agent", "TrebleWave/1.2.2 (https://github.com/amilqarayev41/TrebleWave)")
                         .build()
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
