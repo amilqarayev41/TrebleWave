@@ -64,9 +64,9 @@ enum class LibrarySortOrder(val label: String) {
 }
 
 data class LibraryUiState(
-    val selectedTab: LibraryTab? = null,
-    val selectedDownloadsSubView: DownloadsSubView? = null,
-    val selectedLocalFilesSubView: LocalFilesSubView? = null,
+    val selectedTab: LibraryTab? = LibraryTab.PLAYLISTS,
+    val selectedDownloadsSubView: DownloadsSubView? = DownloadsSubView.PLAYLISTS,
+    val selectedLocalFilesSubView: LocalFilesSubView? = LocalFilesSubView.PLAYLISTS,
     val tabSortOrders: Map<String, Pair<LibrarySortOrder, Boolean>> = emptyMap(),
     val tabGridViews: Map<String, Boolean> = emptyMap(),
     val isLibrarySearchOpen: Boolean = false,
@@ -193,6 +193,7 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), appPreferences.settings.value.hiddenLibraryFilters)
 
     private var hasAutoSyncedSession = false
+    private var hasAutoSwitchedOffline = false
     private var detailJob: Job? = null
     private var historyJob: Job? = null
 
@@ -257,7 +258,8 @@ class LibraryViewModel(
     }
 
     fun selectTab(tab: LibraryTab?) {
-        val nextTab = if (_uiState.value.selectedTab == tab) null else tab
+        val nextTab = tab ?: return
+        if (_uiState.value.selectedTab == nextTab && _uiState.value.detailStack.isEmpty()) return
         if (nextTab == LibraryTab.DOWNLOADS) {
             downloadRepository.refreshCacheSize()
         }
@@ -265,17 +267,38 @@ class LibraryViewModel(
         _uiState.update {
             it.copy(
                 selectedTab = nextTab,
-                selectedDownloadsSubView = if (nextTab == LibraryTab.DOWNLOADS) it.selectedDownloadsSubView else null,
-                selectedLocalFilesSubView = if (nextTab == LibraryTab.LOCAL_FILES) it.selectedLocalFilesSubView else null,
+                selectedDownloadsSubView = if (nextTab == LibraryTab.DOWNLOADS) {
+                    it.selectedDownloadsSubView ?: DownloadsSubView.PLAYLISTS
+                } else {
+                    it.selectedDownloadsSubView
+                },
+                selectedLocalFilesSubView = if (nextTab == LibraryTab.LOCAL_FILES) {
+                    it.selectedLocalFilesSubView ?: LocalFilesSubView.PLAYLISTS
+                } else {
+                    it.selectedLocalFilesSubView
+                },
                 detailStack = emptyList()
             )
         }
     }
 
     fun ensureDownloadsSelectedWhenOffline(isOnline: Boolean) {
-        if (!isOnline && _uiState.value.selectedTab == null) {
+        if (isOnline) {
+            hasAutoSwitchedOffline = false
+            return
+        }
+        if (!hasAutoSwitchedOffline &&
+            _uiState.value.selectedTab != LibraryTab.DOWNLOADS &&
+            _uiState.value.selectedTab != LibraryTab.LOCAL_FILES
+        ) {
+            hasAutoSwitchedOffline = true
             downloadRepository.refreshCacheSize()
-            _uiState.update { it.copy(selectedTab = LibraryTab.DOWNLOADS) }
+            _uiState.update {
+                it.copy(
+                    selectedTab = LibraryTab.DOWNLOADS,
+                    selectedDownloadsSubView = it.selectedDownloadsSubView ?: DownloadsSubView.PLAYLISTS
+                )
+            }
         }
     }
 
@@ -379,7 +402,8 @@ class LibraryViewModel(
     }
 
     fun selectDownloadsSubView(subView: DownloadsSubView?) {
-        val next = if (_uiState.value.selectedDownloadsSubView == subView) null else subView
+        val next = subView ?: return
+        if (_uiState.value.selectedDownloadsSubView == next) return
         if (next == DownloadsSubView.CACHED_SONGS) {
             downloadRepository.refreshCacheSize()
         }
@@ -387,7 +411,8 @@ class LibraryViewModel(
     }
 
     fun selectLocalFilesSubView(subView: LocalFilesSubView?) {
-        val next = if (_uiState.value.selectedLocalFilesSubView == subView) null else subView
+        val next = subView ?: return
+        if (_uiState.value.selectedLocalFilesSubView == next) return
         _uiState.update { it.copy(selectedLocalFilesSubView = next) }
     }
 

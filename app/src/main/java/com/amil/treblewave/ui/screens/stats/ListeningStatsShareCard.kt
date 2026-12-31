@@ -349,13 +349,7 @@ fun ListeningStatsSharePreviewOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(
-                    shareBackdrop,
-                    enabled = liquidGlass,
-                    snapshotKey = previewBackdropBitmap,
-                    captureHaze = true,
-                    captureKyant = false
-                )
+                .captureLiquidGlassBackdrop(shareBackdrop, enabled = liquidGlass, snapshotKey = previewBackdropBitmap)
                 .background(Color(0xFF0A0A0A))
         ) {
             if (previewBackdropBitmap != null && !previewBackdropBitmap!!.isRecycled) {

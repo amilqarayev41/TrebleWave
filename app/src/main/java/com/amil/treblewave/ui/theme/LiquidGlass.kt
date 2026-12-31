@@ -88,13 +88,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
@@ -128,13 +128,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
-import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
+import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -194,14 +188,12 @@ class ModalBlurController {
 val LocalModalBackdropBlurController = compositionLocalOf<ModalBlurController?> { null }
 
 /**
- * Holds both Kyant0's [LayerBackdrop] (for Liquid Glass floating nav bar, mini-player pill,
- * and progressive blur top bar) and Chris Banes' [HazeState] (for lightweight frosted glass
- * menus, bottom sheets, pop-up dialogs, search bars, and buttons).
+ * Holds a Kyant0 [LayerBackdrop] capturing live GPU scene content so floating Liquid Glass
+ * controls can refract, disperse, and illuminate the real pixels directly behind them at 60/120Hz.
  */
 @Stable
 class LiquidGlassBackdropState(
-    val backdrop: LayerBackdrop,
-    val hazeState: HazeState = HazeState()
+    val backdrop: LayerBackdrop
 ) {
     val layer: GraphicsLayer get() = backdrop.graphicsLayer
     val originInWindow: Offset get() = backdrop.originInWindow
@@ -286,53 +278,24 @@ class LiquidGlassTouchState {
 fun rememberLiquidGlassTouchState(): LiquidGlassTouchState = remember { LiquidGlassTouchState() }
 
 /**
- * Non-consuming touch observer (`PointerEventPass.Initial`) that feeds press state
- * into [LiquidGlassTouchState] for subtle press-scale feedback without interfering with clicks,
- * drags, or parent scrollables.
+ * Disabled touch press observer (kept as a zero-overhead no-op so Liquid Glass buttons & pills
+ * never shrink/bounce when tapped).
  */
+@Suppress("UNUSED_PARAMETER")
 fun Modifier.liquidGlassTouchObserver(
     touchState: LiquidGlassTouchState,
     enabled: Boolean = true
-): Modifier {
-    if (!enabled) return this
-    return this.pointerInput(touchState) {
-        val slop = viewConfiguration.touchSlop
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val startPos = down.position
-            touchState.isPressed = true
-            try {
-                while (true) {
-                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                        ?: event.changes.firstOrNull()
-                        ?: break
-                    if (!change.pressed) break
-                    val dx = change.position.x - startPos.x
-                    val dy = change.position.y - startPos.y
-                    if (dx * dx + dy * dy > slop * slop * 4f) {
-                        touchState.isPressed = false
-                        break
-                    }
-                }
-            } finally {
-                touchState.isPressed = false
-            }
-        }
-    }
-}
+): Modifier = this
 
 @Composable
 fun rememberLiquidGlassBackdropState(): LiquidGlassBackdropState {
     val layerBackdrop = rememberLayerBackdrop()
-    val hazeState = remember { HazeState() }
-    return remember(layerBackdrop, hazeState) { LiquidGlassBackdropState(layerBackdrop, hazeState) }
+    return remember(layerBackdrop) { LiquidGlassBackdropState(layerBackdrop) }
 }
 
 /**
- * Records the decorated content into Kyant0's [LayerBackdrop] (when [captureKyant] is true)
- * and/or Chris Banes' [HazeState] (when [captureHaze] is true) so floating glass chrome above
- * it renders cleanly without redundant offscreen layer captures.
+ * Records the decorated content into Kyant0's [LayerBackdrop] when [enabled] is true so floating
+ * Liquid Glass components above it can optically refract the live scene via [drawBackdrop].
  */
 fun Modifier.captureLiquidGlassBackdrop(
     state: LiquidGlassBackdropState,
@@ -340,26 +303,15 @@ fun Modifier.captureLiquidGlassBackdrop(
     snapshotKey: Any? = null,
     freeze: Boolean = false,
     @Suppress("UNUSED_PARAMETER") drawLiveContent: Boolean = false,
-    refreshTick: Long = 0L,
-    captureHaze: Boolean = enabled,
-    captureKyant: Boolean = enabled
+    refreshTick: Long = 0L
 ): Modifier {
-    val withKyant = if (captureKyant) {
-        this.layerBackdrop(
-            backdrop = state.backdrop,
-            enabled = enabled,
-            snapshotKey = snapshotKey,
-            freeze = freeze,
-            refreshTick = refreshTick
-        )
-    } else {
-        this
-    }
-    return if (enabled && captureHaze) {
-        withKyant.haze(state = state.hazeState)
-    } else {
-        withKyant
-    }
+    return this.layerBackdrop(
+        backdrop = state.backdrop,
+        enabled = enabled,
+        snapshotKey = snapshotKey,
+        freeze = freeze,
+        refreshTick = refreshTick
+    )
 }
 
 /**
@@ -681,12 +633,14 @@ fun Modifier.liquidGlassSheen(
 }
 
 /**
- * Chris Banes' **Haze** frosted-glass modifier for dropdown menus, bottom sheets, peek context
- * cards, pop-up dialogs, search bars/suggestions, and floating buttons/pills when Liquid Glass
- * is enabled. Replaces heavy full-screen AGSL lens refraction on secondary surfaces with
- * hardware-accelerated localized frosted blur + subtle grain, keeping the UI smooth at 60–144Hz.
+ * Kyant0 `Backdrop` Liquid Glass modifier for pill controls, buttons, search bars, menus, dialogs,
+ * bottom sheets, and floating containers. Uses Kyant0's real `drawBackdrop` optical engine on
+ * Android 12+ when [backdrop] or [underlayBackdrop] is supplied, with clean glass fallback otherwise.
+ *
+ * When animating scale/translation on floating overlays (dropdown menus, sheets, dialogs), pass
+ * the transform through [layerBlock] so Kyant0's `InverseLayerScope` maps the entire underlying
+ * screen accurately without right-side clipping or coordinate shifts.
  */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.liquidGlassPill(
     shape: Shape,
@@ -699,133 +653,169 @@ fun Modifier.liquidGlassPill(
     tier: LiquidGlassTier = LiquidGlassTier.CLEAR_FLOATING,
     @Suppress("UNUSED_PARAMETER") cornerRadius: Dp = 24.dp,
     tintColor: Color = fillColor.copy(alpha = 1f),
-    @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null
+    @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null,
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null
 ): Modifier {
-    val opticalStrength = strength.coerceIn(0f, 1f)
-    val rimStrength = when (tier) {
-        LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.24f else 1.12f
-        else -> strength
-    }
-    val rimStroke = remember(isDark, borderWidth, rimStrength) {
-        LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength)
-    }
+    val readyPrimary = backdrop?.takeIf { it.isReady }
+    val readyUnderlay = underlayBackdrop?.takeIf { it.isReady }
+    val useOptical = (readyPrimary != null || readyUnderlay != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    return if (useOptical) {
+        val fallbackBg = MaterialTheme.colorScheme.background
+        val resolvedBackdrop: Backdrop = when {
+            readyPrimary != null && readyUnderlay != null ->
+                rememberCombinedBackdrop(readyUnderlay.backdrop, readyPrimary.backdrop)
+            readyPrimary != null -> readyPrimary.backdrop
+            readyUnderlay != null -> readyUnderlay.backdrop
+            else -> emptyBackdrop()
+        }
+        val opticalStrength = strength.coerceIn(0f, 1f)
 
-    val primaryHazeState = backdrop?.hazeState
-    val underlayHazeState = underlayBackdrop?.hazeState?.takeIf { it !== primaryHazeState }
-    if (primaryHazeState != null || underlayHazeState != null) {
-        val rawFallbackBg = MaterialTheme.colorScheme.background
-        val fallbackBg = if (rawFallbackBg.isSpecified) {
-            rawFallbackBg
-        } else if (isDark) {
-            Color(0xFF000000)
-        } else {
-            Color(0xFFFFFFFF)
+        val blurDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 2.dp else 4.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 2.5.dp else 3.dp
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 10.dp else 16.dp
         }
-        val blurDp = (when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 14.dp else 16.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 16.dp else 18.dp
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 22.dp else 26.dp
-        } * opticalStrength.coerceAtLeast(0.25f)).coerceAtLeast(0.dp)
+        val refractHeightDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 12.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 14.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 20.dp
+        }
+        val refractAmountDp = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 24.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 24.dp
+            LiquidGlassTier.ELEVATED_READABLE -> 36.dp
+        }
+        val surfaceTintAlpha = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.16f else 0.56f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.24f else 0.74f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.58f else 0.72f
+        }
+        val lightBrightnessBoost = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> 0.08f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 0.0f
+            LiquidGlassTier.ELEVATED_READABLE -> 0.18f
+        }
+        val rimStrength = when (tier) {
+            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.32f else 1.15f
+            else -> strength
+        }
 
-        val noiseAmount = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.05f else 0.03f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 0.04f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.08f else 0.05f
-        }
-
-        val frostTintColor = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) {
-                lerp(tintColor, Color(0xFF141822), 0.35f).copy(alpha = (0.34f * opticalStrength).coerceIn(0f, 0.70f))
-            } else {
-                Color.White.copy(alpha = (0.64f * opticalStrength).coerceIn(0f, 0.85f))
-            }
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) {
-                tintColor.copy(alpha = (0.36f * opticalStrength).coerceIn(0f, 0.75f))
-            } else {
-                tintColor.copy(alpha = (0.76f * opticalStrength).coerceIn(0f, 0.88f))
-            }
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) {
-                lerp(tintColor, Color(0xFF121620), 0.45f).copy(alpha = (0.68f * opticalStrength).coerceIn(0f, 0.86f))
-            } else {
-                Color.White.copy(alpha = (0.78f * opticalStrength).coerceIn(0f, 0.90f))
-            }
-        }
-        val fallbackTintColor = when (tier) {
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) {
-                lerp(tintColor, Color(0xFF121620), 0.45f).copy(alpha = 0.92f)
-            } else {
-                Color.White.copy(alpha = 0.94f)
-            }
-            else -> fillColor.copy(alpha = (fillColor.alpha * 1.25f).coerceIn(0.45f, 0.92f))
-        }
-        // Haze 1.1.1 strictly requires backgroundColor.isSpecified (never Color.Unspecified!).
-        // Using Color.Transparent when stacked over an underlayHazeState satisfies isSpecified
-        // while keeping transparent pixels of the upper artwork layer completely see-through.
-        val primaryBgColor = when {
-            underlayHazeState != null -> Color.Transparent
-            tier == LiquidGlassTier.ELEVATED_READABLE -> fallbackBg
-            else -> lerp(fallbackBg, tintColor, 0.45f).copy(alpha = if (isDark) 0.55f else 0.78f)
-        }.let { if (it.isSpecified) it else Color.Transparent }
-        val primaryStyle = remember(primaryBgColor, frostTintColor, fallbackTintColor, blurDp, noiseAmount) {
-            HazeStyle(
-                backgroundColor = primaryBgColor,
-                tint = HazeTint(color = frostTintColor),
-                blurRadius = blurDp,
-                noiseFactor = noiseAmount,
-                fallbackTint = HazeTint(color = fallbackTintColor)
-            )
-        }
-        val underlayStyle = remember(fallbackBg, blurDp) {
-            HazeStyle(
-                backgroundColor = fallbackBg,
-                tint = HazeTint.Unspecified,
-                blurRadius = blurDp,
-                noiseFactor = 0f,
-                fallbackTint = HazeTint(color = fallbackBg.copy(alpha = 0.88f))
-            )
-        }
-        val sheenStrength = when (tier) {
-            LiquidGlassTier.PRIMARY_LUMINOUS -> opticalStrength * 0.75f
-            LiquidGlassTier.ELEVATED_READABLE -> opticalStrength * 0.42f
-            LiquidGlassTier.CLEAR_FLOATING -> opticalStrength * 0.58f
-        }
-        return this
-            .clip(shape)
-            .then(
-                if (underlayHazeState != null) {
-                    Modifier.hazeChild(
-                        state = underlayHazeState,
-                        style = underlayStyle
-                    ) {
-                        inputScale = HazeInputScale.Auto
-                    }
-                } else {
-                    Modifier
+        val shapeBlock = remember(shape) { { shape } }
+        val effectsBlock: BackdropEffectScope.() -> Unit = remember(
+            isDark, tier, opticalStrength, blurDp, refractHeightDp, refractAmountDp, lightBrightnessBoost
+        ) {
+            {
+                if (isDark || tier != LiquidGlassTier.ELEVATED_READABLE) {
+                    vibrancy()
                 }
-            )
-            .then(
-                if (primaryHazeState != null) {
-                    Modifier.hazeChild(
-                        state = primaryHazeState,
-                        style = primaryStyle
-                    ) {
-                        inputScale = HazeInputScale.Auto
-                    }
-                } else {
-                    Modifier
+                if (!isDark && lightBrightnessBoost > 0f) {
+                    colorControls(brightness = lightBrightnessBoost * opticalStrength)
                 }
+                val blurPx = blurDp.toPx() * opticalStrength
+                if (blurPx > 0.5f) {
+                    blur(blurPx)
+                }
+                lens(
+                    refractionHeight = refractHeightDp.toPx() * opticalStrength,
+                    refractionAmount = refractAmountDp.toPx() * opticalStrength,
+                    depthEffect = true,
+                    chromaticAberration = true
+                )
+            }
+        }
+        val highlightBlock: () -> Highlight = remember(tier, isDark, opticalStrength) {
+            val h = when {
+                tier == LiquidGlassTier.ELEVATED_READABLE && !isDark ->
+                    Highlight.Plain.copy(alpha = 0.65f * opticalStrength)
+                isDark ->
+                    Highlight.Default.copy(
+                        alpha = (if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) 0.90f else 0.76f) * opticalStrength
+                    )
+                else ->
+                    Highlight.Ambient.copy(alpha = 0.72f * opticalStrength)
+            }
+            val block: () -> Highlight = { h }
+            block
+        }
+        val shadowBlock: (() -> Shadow?)? = remember(tier, isDark) {
+            when {
+                tier == LiquidGlassTier.ELEVATED_READABLE -> {
+                    val s = Shadow(
+                        radius = if (isDark) 18.dp else 12.dp,
+                        color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.14f)
+                    )
+                    val block: () -> Shadow? = { s }
+                    block
+                }
+                tier == LiquidGlassTier.CLEAR_FLOATING && !isDark -> {
+                    val s = Shadow(
+                        radius = 8.dp,
+                        color = Color.Black.copy(alpha = 0.09f)
+                    )
+                    val block: () -> Shadow? = { s }
+                    block
+                }
+                else -> null
+            }
+        }
+        val innerShadowBlock: (() -> InnerShadow?)? = remember(tier, isDark, opticalStrength) {
+            if (tier != LiquidGlassTier.ELEVATED_READABLE) {
+                val s = InnerShadow(
+                    radius = 6.dp * opticalStrength,
+                    color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.05f),
+                    alpha = opticalStrength
+                )
+                val block: () -> InnerShadow? = { s }
+                block
+            } else {
+                null
+            }
+        }
+        val backdropBaseFill = if (tier == LiquidGlassTier.ELEVATED_READABLE) fallbackBg else fillColor
+        val onDrawBackdropBlock: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(backdropBaseFill) {
+            { drawBackdrop ->
+                drawRect(backdropBaseFill)
+                drawBackdrop()
+            }
+        }
+        val surfaceOverlayColor = tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f))
+        val onDrawSurfaceBlock: DrawScope.() -> Unit = remember(surfaceOverlayColor) {
+            {
+                drawRect(surfaceOverlayColor)
+            }
+        }
+        val rimStroke = remember(isDark, borderWidth, rimStrength) {
+            LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength)
+        }
+
+        this
+            .drawBackdrop(
+                backdrop = resolvedBackdrop,
+                shape = shapeBlock,
+                effects = effectsBlock,
+                highlight = highlightBlock,
+                shadow = shadowBlock,
+                innerShadow = innerShadowBlock,
+                layerBlock = layerBlock,
+                onDrawBackdrop = onDrawBackdropBlock,
+                onDrawSurface = onDrawSurfaceBlock,
+                backdropScale = if (tier == LiquidGlassTier.ELEVATED_READABLE) 0.33f else 0.50f
             )
-            .liquidGlassSheen(isDark = isDark, strength = sheenStrength)
             .border(rimStroke, shape)
     } else {
-        return this
+        val rimStrength = when (tier) {
+            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.30f else 1.12f
+            else -> strength
+        }
+        this
+            .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
             .clip(shape)
             .background(fillColor, shape)
             .liquidGlassSheen(
                 isDark = isDark,
-                strength = if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) strength * 1.10f else strength * 0.85f
+                strength = if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) strength * 1.15f else strength
             )
-            .border(rimStroke, shape)
+            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
     }
 }
 
@@ -1454,24 +1444,17 @@ fun LiquidGlassDialogHostOverlay(
                     .widthIn(min = entry.minWidth, max = entry.maxWidth)
                     .fillMaxWidth()
             ) {
+                val dialogLayerBlock: GraphicsLayerScope.() -> Unit = {
+                    val safeP = p.coerceAtLeast(0f)
+                    val scale = 0.86f + 0.14f * safeP
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = (safeP / 0.50f).coerceIn(0f, 1f)
+                    transformOrigin = TransformOrigin.Center
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer {
-                            val safeP = p.coerceAtLeast(0f)
-                            val scale = 0.86f + 0.14f * safeP
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = (safeP / 0.50f).coerceIn(0f, 1f)
-                            transformOrigin = TransformOrigin.Center
-                        }
-                        .shadow(
-                            elevation = if (liquidGlass) (if (isDark) 20.dp else 12.dp) * pClamped else 12.dp * pClamped,
-                            shape = shape,
-                            clip = false,
-                            ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                            spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
-                        )
                         .then(
                             if (liquidGlass) {
                                 Modifier.liquidGlassPill(
@@ -1481,10 +1464,19 @@ fun LiquidGlassDialogHostOverlay(
                                     backdrop = backdrop,
                                     tier = LiquidGlassTier.ELEVATED_READABLE,
                                     cornerRadius = entry.cornerRadius,
-                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                    layerBlock = dialogLayerBlock
                                 )
                             } else {
                                 Modifier
+                                    .graphicsLayer(dialogLayerBlock)
+                                    .shadow(
+                                        elevation = 12.dp * pClamped,
+                                        shape = shape,
+                                        clip = false,
+                                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                                    )
                                     .clip(shape)
                                     .background(cs.surfaceContainerHigh)
                             }
@@ -1629,16 +1621,16 @@ fun LiquidGlassMenuHostOverlay(
                     )
             )
 
+            val sheetLayerBlock: GraphicsLayerScope.() -> Unit = {
+                val baseSlide = (1f - pClamped) * sheetHeightPx
+                translationY = (baseSlide + sheetDragOffsetPx.value).coerceAtLeast(0f)
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .onSizeChanged {
                         if (it.height > 0) sheetHeightPx = it.height.toFloat()
-                    }
-                    .graphicsLayer {
-                        val baseSlide = (1f - pClamped) * sheetHeightPx
-                        translationY = (baseSlide + sheetDragOffsetPx.value).coerceAtLeast(0f)
                     }
                     .pointerInput(entry.token) {
                         detectVerticalDragGestures(
@@ -1670,13 +1662,6 @@ fun LiquidGlassMenuHostOverlay(
                             }
                         )
                     }
-                    .shadow(
-                        elevation = if (liquidGlass) 20.dp * scrimStrength else 14.dp * scrimStrength,
-                        shape = sheetShape,
-                        clip = false,
-                        ambientColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                        spotColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.18f)
-                    )
                     .then(
                         if (liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -1686,10 +1671,19 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 28.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, effectiveSheetDark)
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, effectiveSheetDark),
+                                layerBlock = sheetLayerBlock
                             )
                         } else {
                             Modifier
+                                .graphicsLayer(sheetLayerBlock)
+                                .shadow(
+                                    elevation = 14.dp * scrimStrength,
+                                    shape = sheetShape,
+                                    clip = false,
+                                    ambientColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                                    spotColor = if (effectiveSheetDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                                )
                                 .clip(sheetShape)
                                 .background(if (effectiveSheetDark) Color(0xFF161618) else cs.surfaceContainerHigh)
                         }
@@ -1794,26 +1788,19 @@ fun LiquidGlassMenuHostOverlay(
             )
 
             // 1. Elevated Highlighted Preview Card
+            val peekCardLayerBlock: GraphicsLayerScope.() -> Unit = {
+                val safeP = p.coerceAtLeast(0f)
+                val scale = 0.94f + 0.06f * safeP
+                scaleX = scale
+                scaleY = scale
+                alpha = (safeP / 0.35f).coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+            }
             Box(
                 modifier = Modifier
                     .offset { IntOffset(sideMarginPx.roundToInt(), computePeekTopY().roundToInt()) }
                     .width(with(density) { (screenW - sideMarginPx * 2f).coerceAtLeast(1f).toDp() })
                     .onSizeChanged { peekCardSize = it }
-                    .graphicsLayer {
-                        val safeP = p.coerceAtLeast(0f)
-                        val scale = 0.94f + 0.06f * safeP
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = (safeP / 0.35f).coerceIn(0f, 1f)
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    }
-                    .shadow(
-                        elevation = if (liquidGlass) (if (isDark) 22.dp else 14.dp) * pClamped else 12.dp * pClamped,
-                        shape = cardShape,
-                        clip = false,
-                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.16f),
-                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.22f)
-                    )
                     .then(
                         if (liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -1825,10 +1812,19 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 20.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                layerBlock = peekCardLayerBlock
                             )
                         } else {
                             Modifier
+                                .graphicsLayer(peekCardLayerBlock)
+                                .shadow(
+                                    elevation = 12.dp * pClamped,
+                                    shape = cardShape,
+                                    clip = false,
+                                    ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.16f),
+                                    spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.22f)
+                                )
                                 .clip(cardShape)
                                 .background(cs.surfaceContainerHigh)
                                 .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), cardShape)
@@ -1841,27 +1837,20 @@ fun LiquidGlassMenuHostOverlay(
             }
 
             // 2. Blooming Liquid Glass Action Menu directly beneath the highlighted card
+            val peekMenuLayerBlock: GraphicsLayerScope.() -> Unit = {
+                val safeP = p.coerceAtLeast(0f)
+                scaleX = 0.48f + 0.52f * safeP
+                scaleY = 0.34f + 0.66f * safeP
+                alpha = (safeP / 0.48f).coerceIn(0f, 1f)
+                translationY = (1f - pClamped) * (-with(density) { 12.dp.toPx() })
+                transformOrigin = TransformOrigin(0.20f, 0.0f)
+            }
             Box(
                 modifier = Modifier
                     .offset { IntOffset(sideMarginPx.roundToInt(), (computePeekTopY() + estCardH + gapPx).roundToInt()) }
                     .onSizeChanged { peekMenuSize = it }
-                    .graphicsLayer {
-                        val safeP = p.coerceAtLeast(0f)
-                        scaleX = 0.48f + 0.52f * safeP
-                        scaleY = 0.34f + 0.66f * safeP
-                        alpha = (safeP / 0.48f).coerceIn(0f, 1f)
-                        translationY = (1f - pClamped) * (-with(density) { 12.dp.toPx() })
-                        transformOrigin = TransformOrigin(0.20f, 0.0f)
-                    }
                     .widthIn(min = entry.minWidth, max = entry.maxWidth)
                     .heightIn(max = maxMenuHDp)
-                    .shadow(
-                        elevation = if (liquidGlass) (if (isDark) 20.dp else 12.dp) * pClamped else 10.dp * pClamped,
-                        shape = menuShape,
-                        clip = false,
-                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
-                    )
                     .then(
                         if (liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -1871,10 +1860,19 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = 24.dp,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                layerBlock = peekMenuLayerBlock
                             )
                         } else {
                             Modifier
+                                .graphicsLayer(peekMenuLayerBlock)
+                                .shadow(
+                                    elevation = 10.dp * pClamped,
+                                    shape = menuShape,
+                                    clip = false,
+                                    ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                                    spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                                )
                                 .clip(menuShape)
                                 .background(cs.surfaceContainerHigh)
                         }
@@ -1954,6 +1952,17 @@ fun LiquidGlassMenuHostOverlay(
                 return Triple(clampedX, clampedY, originX to opensAbove)
             }
 
+            val anchoredLayerBlock: GraphicsLayerScope.() -> Unit = {
+                val (_, _, pivotInfo) = computeAnchoredLayout()
+                val (originX, opensAbove) = pivotInfo
+                val originY = if (opensAbove) 0.96f else 0.04f
+                val safeP = p.coerceAtLeast(0f)
+                scaleX = 0.28f + 0.72f * safeP
+                scaleY = 0.22f + 0.78f * safeP
+                alpha = (safeP / 0.52f).coerceIn(0f, 1f)
+                translationY = (1f - pClamped) * if (opensAbove) emergenceShiftPx else -emergenceShiftPx
+                transformOrigin = TransformOrigin(originX, originY)
+            }
             Box(
                 modifier = Modifier
                     .offset {
@@ -1961,26 +1970,8 @@ fun LiquidGlassMenuHostOverlay(
                         IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
                     }
                     .onSizeChanged { cardSize = it }
-                    .graphicsLayer {
-                        val (_, _, pivotInfo) = computeAnchoredLayout()
-                        val (originX, opensAbove) = pivotInfo
-                        val originY = if (opensAbove) 0.96f else 0.04f
-                        val safeP = p.coerceAtLeast(0f)
-                        scaleX = 0.28f + 0.72f * safeP
-                        scaleY = 0.22f + 0.78f * safeP
-                        alpha = (safeP / 0.52f).coerceIn(0f, 1f)
-                        translationY = (1f - pClamped) * if (opensAbove) emergenceShiftPx else -emergenceShiftPx
-                        transformOrigin = TransformOrigin(originX, originY)
-                    }
                     .widthIn(min = entry.minWidth, max = entry.maxWidth)
                     .heightIn(max = entry.maxHeight)
-                    .shadow(
-                        elevation = if (liquidGlass) (if (isDark) 16.dp else 10.dp) * pClamped else 8.dp * pClamped,
-                        shape = entry.shape,
-                        clip = false,
-                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                        spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
-                    )
                     .then(
                         if (liquidGlass) {
                             Modifier.liquidGlassPill(
@@ -1990,10 +1981,19 @@ fun LiquidGlassMenuHostOverlay(
                                 backdrop = backdrop,
                                 tier = LiquidGlassTier.ELEVATED_READABLE,
                                 cornerRadius = entry.cornerRadius,
-                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                layerBlock = anchoredLayerBlock
                             )
                         } else {
                             Modifier
+                                .graphicsLayer(anchoredLayerBlock)
+                                .shadow(
+                                    elevation = 8.dp * pClamped,
+                                    shape = entry.shape,
+                                    clip = false,
+                                    ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                                    spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                                )
                                 .clip(entry.shape)
                                 .background(cs.surfaceContainerHigh)
                         }
@@ -2026,24 +2026,17 @@ fun LiquidGlassMenuHostOverlay(
                         .widthIn(min = entry.minWidth, max = entry.maxWidth)
                         .fillMaxWidth()
                 ) {
+                    val centeredLayerBlock: GraphicsLayerScope.() -> Unit = {
+                        val safeP = p.coerceAtLeast(0f)
+                        val scale = 0.80f + 0.20f * safeP
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (safeP / 0.55f).coerceIn(0f, 1f)
+                        transformOrigin = TransformOrigin.Center
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer {
-                                val safeP = p.coerceAtLeast(0f)
-                                val scale = 0.80f + 0.20f * safeP
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = (safeP / 0.55f).coerceIn(0f, 1f)
-                                transformOrigin = TransformOrigin.Center
-                            }
-                            .shadow(
-                                elevation = if (liquidGlass) (if (isDark) 18.dp else 10.dp) * pClamped else 10.dp * pClamped,
-                                shape = entry.shape,
-                                clip = false,
-                                ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
-                                spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
-                            )
                             .then(
                                 if (liquidGlass) {
                                     Modifier.liquidGlassPill(
@@ -2053,10 +2046,19 @@ fun LiquidGlassMenuHostOverlay(
                                         backdrop = backdrop,
                                         tier = LiquidGlassTier.ELEVATED_READABLE,
                                         cornerRadius = entry.cornerRadius,
-                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                        tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                        layerBlock = centeredLayerBlock
                                     )
                                 } else {
                                     Modifier
+                                        .graphicsLayer(centeredLayerBlock)
+                                        .shadow(
+                                            elevation = 10.dp * pClamped,
+                                            shape = entry.shape,
+                                            clip = false,
+                                            ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.14f),
+                                            spotColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                                        )
                                         .clip(entry.shape)
                                         .background(cs.surfaceContainerHigh)
                                 }
@@ -2592,9 +2594,43 @@ fun LiquidGlassInWindowOverflowMenu(
     val isDark = LocalIsDarkTheme.current
     val liquidGlass = LocalLiquidGlassEnabled.current
     val menuShape = RoundedCornerShape(18.dp)
+    val openProgress = remember { Animatable(0f) }
+    var keepMounted by remember { mutableStateOf(expanded) }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            keepMounted = true
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 260f
+                )
+            )
+        } else if (keepMounted) {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(215, easing = FastOutSlowInEasing)
+            )
+            keepMounted = false
+        }
+    }
+
+    if (!keepMounted) return
 
     if (expanded) {
         BackHandler(onBack = onDismissRequest)
+    }
+
+    val p = openProgress.value
+    val pClamped = p.coerceIn(0f, 1f)
+    val overflowLayerBlock: GraphicsLayerScope.() -> Unit = {
+        val safeP = p.coerceAtLeast(0f)
+        val scale = 0.34f + 0.66f * safeP
+        scaleX = scale
+        scaleY = scale
+        alpha = (safeP / 0.52f).coerceIn(0f, 1f)
+        transformOrigin = TransformOrigin(0.92f, 0.04f)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -2616,51 +2652,36 @@ fun LiquidGlassInWindowOverflowMenu(
                 .statusBarsPadding()
                 .padding(top = topPadding, end = endPadding)
         ) {
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn(tween(175)) + scaleIn(
-                    initialScale = 0.34f,
-                    transformOrigin = TransformOrigin(0.92f, 0.04f),
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 260f // 0.75x speed vs 460f
-                    )
-                ),
-                exit = fadeOut(tween(200, easing = FastOutSlowInEasing)) + scaleOut(
-                    targetScale = 0.42f,
-                    transformOrigin = TransformOrigin(0.92f, 0.04f),
-                    animationSpec = tween(215, easing = FastOutSlowInEasing)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(min = 200.dp, max = 272.dp)
-                        .shadow(
-                            elevation = if (liquidGlass) 14.dp else 8.dp,
-                            shape = menuShape,
-                            clip = false
-                        )
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.liquidGlassPill(
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 200.dp, max = 272.dp)
+                    .then(
+                        if (liquidGlass) {
+                            Modifier.liquidGlassPill(
+                                shape = menuShape,
+                                fillColor = LiquidGlassStyle.menuFill(cs, isDark),
+                                isDark = isDark,
+                                backdrop = backdrop,
+                                tier = LiquidGlassTier.ELEVATED_READABLE,
+                                cornerRadius = 18.dp,
+                                tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark),
+                                layerBlock = overflowLayerBlock
+                            )
+                        } else {
+                            Modifier
+                                .graphicsLayer(overflowLayerBlock)
+                                .shadow(
+                                    elevation = 8.dp * pClamped,
                                     shape = menuShape,
-                                    fillColor = LiquidGlassStyle.menuFill(cs, isDark),
-                                    isDark = isDark,
-                                    backdrop = backdrop,
-                                    tier = LiquidGlassTier.ELEVATED_READABLE,
-                                    cornerRadius = 18.dp,
-                                    tintColor = LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+                                    clip = false
                                 )
-                            } else {
-                                Modifier
-                                    .clip(menuShape)
-                                    .background(cs.surfaceContainerHigh)
-                            }
-                        )
-                        .padding(vertical = 6.dp),
-                    content = content
-                )
-            }
+                                .clip(menuShape)
+                                .background(cs.surfaceContainerHigh)
+                        }
+                    )
+                    .padding(vertical = 6.dp),
+                content = content
+            )
         }
     }
 }

@@ -543,9 +543,7 @@ fun SearchScreen(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 searchBackdrop,
-                                enabled = liquidGlass || progressiveBlurTopBar,
-                                captureHaze = liquidGlass,
-                                captureKyant = progressiveBlurTopBar
+                                enabled = liquidGlass || progressiveBlurTopBar
                             )
                     ) {
                         val isResultsListMode = !uiState.query.isBlank() &&
@@ -1434,7 +1432,7 @@ private fun AlbumSearchResultRow(
             videoId = null,
             thumbnailUrl = album.thumbnailUrl,
             contentDescription = album.title,
-            cornerRadius = 12.dp,
+            cornerRadius = 6.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.Album,
             modifier = Modifier
@@ -1499,7 +1497,7 @@ private fun PlaylistSearchResultRow(
             videoId = null,
             thumbnailUrl = playlist.thumbnailUrl,
             contentDescription = playlist.title,
-            cornerRadius = 12.dp,
+            cornerRadius = 6.dp,
             targetSizePx = 256,
             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
             modifier = Modifier
@@ -1556,13 +1554,13 @@ private fun VideoSearchResultRow(
             modifier = Modifier
                 .width(92.dp)
                 .height(52.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(5.dp))
         ) {
             ArtworkImage(
                 videoId = track.videoId,
                 thumbnailUrl = track.thumbnailUrl,
                 contentDescription = track.title,
-                cornerRadius = 10.dp,
+                cornerRadius = 5.dp,
                 targetSizePx = 256,
                 placeholderIcon = MaterialSymbolsRounded.OndemandVideo,
                 modifier = Modifier.fillMaxSize()

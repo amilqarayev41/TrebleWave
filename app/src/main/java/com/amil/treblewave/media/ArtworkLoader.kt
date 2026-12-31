@@ -1086,8 +1086,11 @@ class ArtworkLoader(
     }
 
     private fun buildCacheKey(videoId: String?, remoteUrl: String?, size: Int): String? {
-        val effectiveVid = videoId?.takeUnless { it.startsWith(PLAYLIST_COVER_PREFIX) }
-        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, effectiveVid)
+        if (!videoId.isNullOrBlank() && videoId.startsWith(PLAYLIST_COVER_PREFIX)) {
+            val stableId = ThumbnailUtils.stableCacheId(remoteUrl, null)
+            return "pl:$videoId:${stableId ?: "local"}@$size"
+        }
+        val stableId = ThumbnailUtils.stableCacheId(remoteUrl, videoId)
         return when {
             !stableId.isNullOrBlank() -> "$stableId@$size"
             !videoId.isNullOrBlank() -> "local:$videoId@$size"

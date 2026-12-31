@@ -99,7 +99,7 @@ internal fun SongInfoDialog(
                         videoId = track.videoId,
                         thumbnailUrl = track.thumbnailUrl,
                         contentDescription = track.title,
-                        cornerRadius = 10.dp,
+                        cornerRadius = 5.dp,
                         targetSizePx = 256,
                         modifier = Modifier.size(48.dp)
                     )

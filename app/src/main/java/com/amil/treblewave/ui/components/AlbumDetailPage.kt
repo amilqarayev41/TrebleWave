@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,6 +104,7 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.i18n.AppStrings
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
+import com.amil.treblewave.ui.motion.AnimatedEqualizerBars
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.data.remote.AnimatedCoverFetcher
 import com.amil.treblewave.data.remote.AnimatedCoverResult
@@ -321,6 +323,7 @@ fun AlbumDetailPage(
     onDeletePlaylist: (() -> Unit)? = null,
     onRemoveTrackFromPlaylist: ((Track) -> Unit)? = null,
     ownerDisplayName: String? = null,
+    hideSuggestions: Boolean = false,
     onAddTrackToPlaylist: ((Track) -> Unit)? = null,
     onSearchSongsToAdd: (suspend (String) -> List<Track>)? = null,
     suggestedSongsToAdd: List<Track> = emptyList(),
@@ -626,13 +629,16 @@ fun AlbumDetailPage(
         albumPage?.albumId?.startsWith(com.amil.treblewave.data.repository.MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX) == true
     }
     val canShowSuggestions = isPlaylist &&
+        !hideSuggestions &&
         onAddTrackToPlaylist != null &&
         showPlaylistSuggestionsSetting &&
         !isLocalFilesOnlyPlaylist &&
         playlistSuggestionsFetcher != null
     var suggestedTracks by remember(albumPage?.albumId) { mutableStateOf<List<Track>>(emptyList()) }
     var isLoadingSuggestions by remember(albumPage?.albumId) { mutableStateOf(false) }
+    var isToppingUpSuggestions by remember(albumPage?.albumId) { mutableStateOf(false) }
     var suggestionsRefreshNonce by remember(albumPage?.albumId) { mutableIntStateOf(0) }
+    var suggestionsTopUpNonce by remember(albumPage?.albumId) { mutableIntStateOf(0) }
     var suggestionsAddedIds by remember(albumPage?.albumId) { mutableStateOf<Set<String>>(emptySet()) }
     val currentPlaylistTrackIds = remember(tracks) { tracks.map { it.videoId }.toSet() }
     LaunchedEffect(albumPage?.albumId, canShowSuggestions, suggestionsRefreshNonce, tracks.isEmpty()) {
@@ -648,10 +654,35 @@ fun AlbumDetailPage(
             fetcher(tracks, excludeIds, suggestionsRefreshNonce)
         }.getOrDefault(emptyList())
         suggestedTracks = fetched.filter { it.videoId !in currentPlaylistTrackIds && it.videoId !in suggestionsAddedIds }
+        suggestionsTopUpNonce = 0
         isLoadingSuggestions = false
     }
     val visibleSuggestedTracks = remember(suggestedTracks, currentPlaylistTrackIds, suggestionsAddedIds) {
         suggestedTracks.filter { it.videoId !in currentPlaylistTrackIds && it.videoId !in suggestionsAddedIds }
+    }
+    val displayedSuggestedTracks = remember(visibleSuggestedTracks) {
+        visibleSuggestedTracks.take(5)
+    }
+    // Automatically top up the suggestions buffer when user adds songs so 5 suggestions stay visible
+    LaunchedEffect(visibleSuggestedTracks.size, canShowSuggestions, isLoadingSuggestions) {
+        val fetcher = playlistSuggestionsFetcher
+        if (fetcher == null || !canShowSuggestions || albumPage == null || isLoadingSuggestions || isToppingUpSuggestions) {
+            return@LaunchedEffect
+        }
+        if (suggestedTracks.isNotEmpty() && visibleSuggestedTracks.size < 6 && suggestionsTopUpNonce < 6) {
+            isToppingUpSuggestions = true
+            val nextOffset = suggestionsRefreshNonce + suggestionsTopUpNonce + 1
+            val existingIds = currentPlaylistTrackIds + suggestionsAddedIds + suggestedTracks.map { it.videoId }
+            val more = runCatching {
+                fetcher(tracks, existingIds, nextOffset)
+            }.getOrDefault(emptyList())
+                .filter { it.videoId !in existingIds }
+            suggestionsTopUpNonce++
+            if (more.isNotEmpty()) {
+                suggestedTracks = (suggestedTracks + more).distinctBy { it.videoId }
+            }
+            isToppingUpSuggestions = false
+        }
     }
 
     val resolvedCoverUrl = albumPage?.thumbnailUrl ?: tracks.firstOrNull()?.thumbnailUrl
@@ -905,9 +936,30 @@ fun AlbumDetailPage(
 
                 LaunchedEffect(isInlineSearchOpen) {
                     if (isInlineSearchOpen) {
-                        delay(50L)
+                        val searchBarClearancePx = with(density) { 156.dp.toPx() }.toInt()
+                        suspend fun bringSearchBarIntoView() {
+                            val heroInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+                            if (heroInfo != null) {
+                                val targetOffset = (heroInfo.size - searchBarClearancePx).coerceAtLeast(0)
+                                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < targetOffset) {
+                                    listState.animateScrollToItem(index = 0, scrollOffset = targetOffset)
+                                }
+                            } else if (listState.firstVisibleItemIndex > 0) {
+                                listState.animateScrollToItem(index = 0, scrollOffset = 0)
+                                delay(32L)
+                                val refreshedHero = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+                                if (refreshedHero != null) {
+                                    val targetOffset = (refreshedHero.size - searchBarClearancePx).coerceAtLeast(0)
+                                    listState.animateScrollToItem(index = 0, scrollOffset = targetOffset)
+                                }
+                            }
+                        }
+                        bringSearchBarIntoView()
+                        delay(40L)
                         runCatching { inlineSearchFocusRequester.requestFocus() }
                         keyboardController?.show()
+                        delay(200L)
+                        bringSearchBarIntoView()
                     }
                 }
 
@@ -919,13 +971,7 @@ fun AlbumDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(
-                                actionAmbientBackdrop,
-                                enabled = true,
-                                snapshotKey = pageTopColor,
-                                captureHaze = true,
-                                captureKyant = false
-                            )
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -947,13 +993,12 @@ fun AlbumDetailPage(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .captureLiquidGlassBackdrop(
                             state = pageBackdrop,
                             enabled = liquidGlass || progressiveBlurTopBar,
                             drawLiveContent = isAlbumVideoPlaying,
-                            refreshTick = albumVideoRefreshTick,
-                            captureHaze = liquidGlass,
-                            captureKyant = progressiveBlurTopBar
+                            refreshTick = albumVideoRefreshTick
                         )
                         .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
@@ -1045,7 +1090,7 @@ fun AlbumDetailPage(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                         shadowElevation = 10.dp,
                                         color = pageTopColor,
                                         modifier = Modifier.size(216.dp)
@@ -1055,7 +1100,7 @@ fun AlbumDetailPage(
                                                 videoId = coverVideoIdKey,
                                                 thumbnailUrl = coverUrl,
                                                 contentDescription = albumPage.title,
-                                                cornerRadius = 16.dp,
+                                                cornerRadius = 8.dp,
                                                 targetSizePx = 1080,
                                                 placeholderIcon = if (isPlaylist) {
                                                     MaterialSymbolsRounded.QueueMusic
@@ -1076,7 +1121,7 @@ fun AlbumDetailPage(
                                                     trackKey = "album_${albumPage.albumId}",
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .clip(RoundedCornerShape(8.dp))
                                                 )
                                             }
                                         }
@@ -1735,9 +1780,9 @@ fun AlbumDetailPage(
                         }
                     }
 
-                    // 4b. Editable Playlist "Suggestions" shelf (similar songs with one-tap '+' add button)
+                    // 4b. Editable Playlist "Suggestions" shelf (5 similar songs at a time, instant auto-refill)
                     if (canShowSuggestions && !isInlineSearchOpen && inPlaylistSearchQuery.isBlank() &&
-                        (isLoadingSuggestions || visibleSuggestedTracks.isNotEmpty())
+                        (isLoadingSuggestions || displayedSuggestedTracks.isNotEmpty())
                     ) {
                         item(key = "playlist_suggestions_header", contentType = "suggestions_header") {
                             Row(
@@ -1783,7 +1828,7 @@ fun AlbumDetailPage(
                             }
                         }
 
-                        if (isLoadingSuggestions && visibleSuggestedTracks.isEmpty()) {
+                        if (isLoadingSuggestions && displayedSuggestedTracks.isEmpty()) {
                             item(key = "playlist_suggestions_loading", contentType = "suggestions_loading") {
                                 Box(
                                     modifier = Modifier
@@ -1800,10 +1845,11 @@ fun AlbumDetailPage(
                             }
                         } else {
                             items(
-                                items = visibleSuggestedTracks,
+                                items = displayedSuggestedTracks,
                                 key = { "playlist_suggestion_${it.videoId}" },
                                 contentType = { "playlist_suggestion_row" }
                             ) { suggestion ->
+                                val isPlayingSuggestion = currentPlayingVideoId == suggestion.videoId
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1817,19 +1863,40 @@ fun AlbumDetailPage(
                                         )
                                         .clickable {
                                             dismissSearchKeyboardAndFocus()
-                                            onTrackClick(suggestion, visibleSuggestedTracks)
+                                            onTrackClick(suggestion, displayedSuggestedTracks)
                                         }
                                         .padding(start = 16.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ArtworkImage(
-                                        videoId = suggestion.videoId,
-                                        thumbnailUrl = suggestion.thumbnailUrl,
-                                        contentDescription = suggestion.title,
-                                        cornerRadius = 8.dp,
-                                        targetSizePx = 256,
-                                        modifier = Modifier.size(48.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ArtworkImage(
+                                            videoId = suggestion.videoId,
+                                            thumbnailUrl = suggestion.thumbnailUrl,
+                                            contentDescription = suggestion.title,
+                                            cornerRadius = 4.dp,
+                                            targetSizePx = 256,
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        if (isPlayingSuggestion) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .background(Color.Black.copy(alpha = 0.48f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                AnimatedEqualizerBars(
+                                                    color = Color.White,
+                                                    barWidth = 3.dp,
+                                                    maxHeight = 16.dp
+                                                )
+                                            }
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(
                                         modifier = Modifier.weight(1f),
@@ -1839,7 +1906,11 @@ fun AlbumDetailPage(
                                             text = suggestion.title,
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
-                                            color = readablePageColorScheme.onSurface,
+                                            color = if (isPlayingSuggestion) {
+                                                readablePageColorScheme.primary
+                                            } else {
+                                                readablePageColorScheme.onSurface
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -2445,7 +2516,7 @@ private fun AddSongToPlaylistBottomSheet(
                                     videoId = track.videoId,
                                     thumbnailUrl = track.thumbnailUrl,
                                     contentDescription = track.title,
-                                    cornerRadius = 10.dp,
+                                    cornerRadius = 5.dp,
                                     targetSizePx = 192,
                                     modifier = Modifier.size(48.dp)
                                 )
@@ -2612,7 +2683,7 @@ private fun OtherVersionsCarouselSection(
                         videoId = null,
                         thumbnailUrl = edition.highResThumbnailUrl,
                         contentDescription = edition.title,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 7.dp,
                         targetSizePx = 512,
                         placeholderIcon = MaterialSymbolsRounded.Album,
                         modifier = Modifier.size(140.dp)

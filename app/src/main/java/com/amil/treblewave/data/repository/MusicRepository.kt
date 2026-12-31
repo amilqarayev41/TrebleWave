@@ -3678,11 +3678,11 @@ class MusicRepository(
                 seenIds.add(cand.videoId)
                 seenSignatures.add(sig)
                 collected.add(cand)
-                if (collected.size >= 8) break
+                if (collected.size >= 16) break
             }
-            if (collected.size >= 8) break
+            if (collected.size >= 16) break
         }
-        collected.take(8)
+        collected.take(15)
     }
 
     private fun autoDownloadIfCollectionDownloaded(collectionId: String, tracks: List<Track>) {

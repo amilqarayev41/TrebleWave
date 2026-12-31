@@ -297,7 +297,7 @@ internal fun CompactPlayingHeader(
                     videoId = track.videoId,
                     thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
-                    cornerRadius = 10.dp,
+                    cornerRadius = 5.dp,
                     targetSizePx = 512,
                     modifier = Modifier.size(44.dp)
                 )
@@ -1350,7 +1350,6 @@ internal fun UpNextQueuePanel(
         if (fromIdx == savedFirstIdx || toIdx == savedFirstIdx || fromIdx == 0 || toIdx == 0) {
             listState.requestScrollToItem(savedFirstIdx, savedFirstOff)
         }
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     fun evaluateSwapForOverlayPosition() {
@@ -1518,7 +1517,6 @@ internal fun UpNextQueuePanel(
 
                             // Auto-collapse bottom playback controls the moment a drag begins
                             latestOnDraggingStateChange(true)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
                             try {
                                 while (true) {
@@ -1831,7 +1829,6 @@ internal fun UpNextQueuePanel(
                                                         val nowCrossed = abs(nextVal) >= swipeTriggerPx
                                                         if (nowCrossed && !crossedThreshold) {
                                                             crossedThreshold = true
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         } else if (!nowCrossed && crossedThreshold) {
                                                             crossedThreshold = false
                                                         }
@@ -1858,7 +1855,6 @@ internal fun UpNextQueuePanel(
                                         onClick = { onSelectQueueIndex(latestIndex) },
                                         onLongClick = {
                                             if (itemMenuHandler != null) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 itemMenuHandler.openTrack(item, rowBoundsHolder.value)
                                             }
                                         }
@@ -1946,7 +1942,7 @@ private fun QueueTrackRowContent(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center
         ) {
             // Match TrackListItem's 256px shared memory cache key so visible Queue covers render on frame 0
@@ -1954,7 +1950,7 @@ private fun QueueTrackRowContent(
                 videoId = track.videoId,
                 thumbnailUrl = track.thumbnailUrl,
                 contentDescription = track.title,
-                cornerRadius = 10.dp,
+                cornerRadius = 5.dp,
                 targetSizePx = 256,
                 modifier = Modifier.size(44.dp)
             )
@@ -3171,7 +3167,7 @@ internal fun RelatedPanel(
                                         videoId = null,
                                         thumbnailUrl = pl.thumbnailUrl,
                                         contentDescription = pl.title,
-                                        cornerRadius = 14.dp,
+                                        cornerRadius = 7.dp,
                                         targetSizePx = 512,
                                         placeholderIcon = if (pl.isAlbum) {
                                             MaterialSymbolsRounded.Album

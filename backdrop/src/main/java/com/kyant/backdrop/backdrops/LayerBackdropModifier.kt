@@ -138,7 +138,8 @@ private class LayerBackdropNode(
         val sizeChanged = curSize != backdrop.lastRecordedSize
         val resumedSinceLastCapture = curResumeGen != backdrop.lastResumeGeneration
         val shouldRecord = when {
-            freeze -> !backdrop.hasRecordedContent || sizeChanged || resumedSinceLastCapture
+            freeze -> !backdrop.hasRecordedContent || backdrop.needsReRecord || sizeChanged ||
+                resumedSinceLastCapture || (snapshotKey != null && backdrop.lastSnapshotKey != snapshotKey)
             else -> !backdrop.hasRecordedContent || backdrop.needsReRecord || sizeChanged ||
                 resumedSinceLastCapture || backdrop.lastSnapshotKey != snapshotKey ||
                 backdrop.lastRefreshTick != refreshTick

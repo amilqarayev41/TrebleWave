@@ -233,9 +233,7 @@ fun SpotifyTransferScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     transferBackdrop,
-                    enabled = transferLiquidGlass || progressiveBlurTopBar,
-                    captureHaze = transferLiquidGlass,
-                    captureKyant = progressiveBlurTopBar
+                    enabled = transferLiquidGlass || progressiveBlurTopBar
                 )
                 .verticalScroll(transferScrollState)
                 .padding(
@@ -532,7 +530,7 @@ fun SpotifyTransferScreen(
                                                 videoId = null,
                                                 thumbnailUrl = playlist.imageUrl,
                                                 contentDescription = playlist.name,
-                                                cornerRadius = 10.dp,
+                                                cornerRadius = 5.dp,
                                                 targetSizePx = 160,
                                                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
                                                 modifier = Modifier.size(48.dp)

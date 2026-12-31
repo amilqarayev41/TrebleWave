@@ -143,21 +143,32 @@ class DampedDragAnimation(
                 onDrag(size, dragAmount)
             }
         } else {
+            var didStartDrag = false
             inspectDragGestures(
                 onDragStart = { down ->
+                    didStartDrag = false
                     onDragStarted(down.position)
-                    press()
                 },
                 onDragEnd = {
-                    onDragStopped()
-                    release()
+                    if (didStartDrag) {
+                        onDragStopped()
+                        release()
+                    }
                 },
                 onDragCancel = {
-                    (onDragCancelled ?: onDragStopped).invoke(this@DampedDragAnimation)
-                    release()
+                    if (didStartDrag) {
+                        (onDragCancelled ?: onDragStopped).invoke(this@DampedDragAnimation)
+                        release()
+                    }
                 }
             ) { _, dragAmount ->
-                onDrag(size, dragAmount)
+                if (!didStartDrag && abs(dragAmount.x) > 1.5f) {
+                    didStartDrag = true
+                    press()
+                }
+                if (didStartDrag) {
+                    onDrag(size, dragAmount)
+                }
             }
         }
     }
@@ -203,13 +214,11 @@ class DampedDragAnimation(
     fun animateToValue(value: Float) {
         animationScope.launch {
             mutatorMutex.mutate {
-                press()
                 val target = value.coerceIn(valueRange)
                 launch { valueAnimation.animateTo(target, valueAnimationSpec) }
                 if (velocity != 0f) {
                     launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
                 }
-                release()
             }
         }
     }

@@ -160,10 +160,10 @@ internal object IndonesianStrings : AppStrings() {
     override val sortRecentlyAdded: String = "Baru ditambahkan"
     override val sortLastListened: String = "Terakhir didengarkan"
     override val sortName: String = "Nama"
-    override val sortNameAsc: String = "Nama (A–Z)"
+    override val sortNameAsc: String = "Nama"
     override val sortNameDesc: String = "Nama (Z–A)"
     override val sortMostSongs: String = "Lagu terbanyak"
-    override val sortArtistAsc: String = "Artis (A–Z)"
+    override val sortArtistAsc: String = "Artis"
 
     // Actions & status
     override val actionPlay: String = "Putar"
@@ -261,7 +261,7 @@ internal object IndonesianStrings : AppStrings() {
     override val findInPlaylistPlaceholder: String = "Cari di playlist..."
     override val searchSongsToAddPlaceholder: String = "Cari lagu untuk ditambahkan..."
     override val sortDefaultOrder: String = "Urutan default"
-    override val sortTitleAsc: String = "Judul (A–Z)"
+    override val sortTitleAsc: String = "Judul"
 
     // History & library views
     override val historyTitle: String = "Riwayat"
@@ -672,10 +672,10 @@ internal object RussianStrings : AppStrings() {
     override val sortRecentlyAdded: String = "Недавно добавленные"
     override val sortLastListened: String = "Недавно прослушанные"
     override val sortName: String = "Название"
-    override val sortNameAsc: String = "Название (А–Я)"
+    override val sortNameAsc: String = "Название"
     override val sortNameDesc: String = "Название (Я–А)"
     override val sortMostSongs: String = "Больше всего треков"
-    override val sortArtistAsc: String = "Исполнитель (А–Я)"
+    override val sortArtistAsc: String = "Исполнитель"
 
     // Actions & status
     override val actionPlay: String = "Слушать"
@@ -773,7 +773,7 @@ internal object RussianStrings : AppStrings() {
     override val findInPlaylistPlaceholder: String = "Поиск в плейлисте..."
     override val searchSongsToAddPlaceholder: String = "Поиск треков для добавления..."
     override val sortDefaultOrder: String = "По умолчанию"
-    override val sortTitleAsc: String = "Название (А–Я)"
+    override val sortTitleAsc: String = "Название"
 
     // History & library views
     override val historyTitle: String = "История"

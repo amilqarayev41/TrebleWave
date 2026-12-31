@@ -41,17 +41,20 @@ fun ArtworkImage(
     thumbnailUrl: String?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 8.dp,
+    cornerRadius: Dp = 4.dp,
     targetSizePx: Int = 512,
     placeholderIcon: ImageVector = MaterialSymbolsRounded.MusicNote
 ) {
     val artworkLoader = LocalArtworkLoader.current
     val reducedMotion = LocalReducedMotion.current
     val identityKey = remember(thumbnailUrl, videoId) {
-        val effVid = videoId?.takeUnless { it.startsWith(ArtworkLoader.PLAYLIST_COVER_PREFIX) }
-        ThumbnailUtils.stableCacheId(thumbnailUrl, effVid)
-            ?: thumbnailUrl?.takeIf { it.isNotBlank() }
-            ?: videoId
+        if (!videoId.isNullOrBlank() && videoId.startsWith(ArtworkLoader.PLAYLIST_COVER_PREFIX)) {
+            "pl:$videoId:${ThumbnailUtils.stableCacheId(thumbnailUrl, null) ?: "local"}"
+        } else {
+            ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
+                ?: thumbnailUrl?.takeIf { it.isNotBlank() }
+                ?: videoId
+        }
     }
 
     // Synchronously check in-memory cache during composition so cached images render immediately

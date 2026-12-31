@@ -1080,9 +1080,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             config.backgroundStyle,
                             selectedTab != NowPlayingTab.PLAYER,
                             npBackdropSettleTick
-                        ),
-                        captureHaze = true,
-                        captureKyant = false
+                        )
                     )
             ) {
                 ExpandedBackdropLayer(
@@ -1128,9 +1126,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val activeDialogOverlay = com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay.current
         val isAnyNpOverlayOpen = activeMenuOverlay?.isOverlayVisible == true ||
             activeDialogOverlay?.isOverlayVisible == true
-        val isNpArtworkLayerEnabled = useHardwareLiquidGlass &&
-            effectiveProgress > 0.55f &&
-            (config.edgeToEdgeArtwork || useDirectTallStaticCover || tallEditorialCover != null)
+        val isNpArtworkLayerEnabled = useHardwareLiquidGlass && effectiveProgress > 0.55f
         val isNpArtworkCaptureActive = isNpArtworkLayerEnabled &&
             selectedTab == NowPlayingTab.PLAYER &&
             compactSubTabProgress < 0.05f
@@ -1193,9 +1189,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     snapshotKey = artworkBackdropKey,
                     freeze = isAnyNpOverlayOpen || !isNpArtworkCaptureActive,
                     drawLiveContent = true,
-                    refreshTick = npVideoRefreshTick,
-                    captureHaze = true,
-                    captureKyant = false
+                    refreshTick = npVideoRefreshTick
                 )
         ) {
             SharedMorphingArtworkLayer(
@@ -1328,7 +1322,6 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                         } else if (selectedLyricIndices.size < MAX_LYRICS_SHARE_LINES) {
                             selectedLyricIndices = selectedLyricIndices + lineIdx
                         } else {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                             lyricsSelectionLimitHitNonce++
                         }
                     },
@@ -4332,7 +4325,7 @@ private fun SharedMorphingArtworkLayer(
     val heroArtHeightPx = if (useTallStaticCover) geometry.tallHeroHeightPx else heroArtWidthPx
     val heroArtXPx = if (edgeToEdgeArtwork) 0f else ((geometry.screenWidthPx - geometry.classicArtSizePx) / 2f)
     val heroArtYPx = if (edgeToEdgeArtwork) 0f else geometry.classicArtTopPx
-    val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 18.dp
+    val heroArtCornerDp = if (edgeToEdgeArtwork) 0.dp else 9.dp
 
     // Direct 1:1 spring docking into top-left 44dp square slot matching Mini-Player <-> Now Playing
     val artDockP = compactSubTabProgress.coerceIn(0f, 1f)
@@ -4340,9 +4333,9 @@ private fun SharedMorphingArtworkLayer(
     val expandedArtHeightPx = lerpFloat(heroArtHeightPx, compactHeaderArtSizePx, artDockP)
     val expandedArtXPx = lerpFloat(heroArtXPx, compactHeaderArtXPx, artDockP)
     val expandedArtYPx = lerpFloat(heroArtYPx, compactHeaderArtYPx, artDockP)
-    val expandedArtCornerDp = lerp(heroArtCornerDp, 10.dp, artDockP)
+    val expandedArtCornerDp = lerp(heroArtCornerDp, 5.dp, artDockP)
 
-    val artCornerDp = lerp(8.dp, expandedArtCornerDp, effectiveProgress)
+    val artCornerDp = lerp(4.dp, expandedArtCornerDp, effectiveProgress)
     val artShape = RoundedCornerShape(artCornerDp)
 
     // Continuous smooth bottom alpha dissolve across 0f..1f
@@ -4580,23 +4573,7 @@ private fun UnifiedPlayerMetadataHeader(
     val density = LocalDensity.current
     val menuAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
 
-    // Crisp spring pop when toggling the Heart (Like) button
     val likeScale = remember { Animatable(1f) }
-    var previousLikedState by remember(track.videoId) { mutableStateOf(track.isLiked) }
-    LaunchedEffect(track.isLiked) {
-        if (track.isLiked != previousLikedState) {
-            previousLikedState = track.isLiked
-            if (!reducedMotion) {
-                likeScale.snapTo(if (track.isLiked) 0.72f else 0.88f)
-                likeScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = TrebleMotion.spatialExpressive(false)
-                )
-            } else {
-                likeScale.snapTo(1f)
-            }
-        }
-    }
 
     val subtleTextShadow = remember(palette.useTextShadow) {
         if (palette.useTextShadow) {

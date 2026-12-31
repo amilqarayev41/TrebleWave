@@ -524,6 +524,7 @@ fun LibraryScreen(
                                 null
                             },
                             ownerDisplayName = if (isEditableUserPlaylist) ownerDisplayName else null,
+                            hideSuggestions = uiState.selectedTab == LibraryTab.DOWNLOADS,
                             onAddTrackToPlaylist = if (isEditableUserPlaylist) {
                                 { track -> viewModel.addTrackToSelectedPlaylist(track) }
                             } else {
@@ -1269,8 +1270,10 @@ private fun LibraryMainContent(
         ordered.filter { it.name !in hiddenLibraryFilters }.ifEmpty { listOf(LibraryTab.PLAYLISTS) }
     }
     LaunchedEffect(uiState.selectedTab, visibleLibraryTabs) {
-        if (uiState.selectedTab != null && uiState.selectedTab !in visibleLibraryTabs) {
-            onSelectTab(null)
+        if (uiState.selectedTab == null || uiState.selectedTab !in visibleLibraryTabs) {
+            val defaultTab = visibleLibraryTabs.firstOrNull { it == LibraryTab.PLAYLISTS }
+                ?: visibleLibraryTabs.first()
+            onSelectTab(defaultTab)
         }
     }
 
@@ -1985,9 +1988,7 @@ private fun LibraryMainContent(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     libraryBackdrop,
-                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f,
-                    captureHaze = false,
-                    captureKyant = true
+                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f
                 )
         ) {
             val usingLibraryGrid = supportsGridView && uiState.isGridView
@@ -2597,14 +2598,14 @@ private fun SquareLibraryGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(14.dp)),
+                .clip(RoundedCornerShape(7.dp)),
             contentAlignment = Alignment.Center
         ) {
             ArtworkImage(
                 videoId = artworkVideoId,
                 thumbnailUrl = artworkUrl,
                 contentDescription = title,
-                cornerRadius = 14.dp,
+                cornerRadius = 7.dp,
                 targetSizePx = 512,
                 placeholderIcon = placeholderIcon,
                 modifier = Modifier.fillMaxSize()
@@ -2915,7 +2916,7 @@ private fun CollectionListRow(
             videoId = artworkVideoId,
             thumbnailUrl = artworkUrl,
             contentDescription = title,
-            cornerRadius = if (isCircular) 26.dp else 12.dp,
+            cornerRadius = if (isCircular) 26.dp else 6.dp,
             targetSizePx = 256,
             placeholderIcon = placeholderIcon,
             modifier = Modifier

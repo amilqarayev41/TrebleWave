@@ -198,9 +198,7 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     historyBackdrop,
-                    enabled = liquidGlassHist || progressiveBlurTopBar,
-                    captureHaze = liquidGlassHist,
-                    captureKyant = progressiveBlurTopBar
+                    enabled = liquidGlassHist || progressiveBlurTopBar
                 )
         ) {
             when {

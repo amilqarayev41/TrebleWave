@@ -141,26 +141,14 @@ object TrebleMotion {
 }
 
 /**
- * GPU-only spring press feedback scaling a component smoothly to [pressedScale] on touch down
- * without triggering relayout passes. Respects [LocalReducedMotion].
+ * Disabled press-scale hook (kept as a zero-overhead no-op so taps never shrink/bounce controls).
  */
+@Suppress("UNUSED_PARAMETER")
 fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
     pressedScale: Float = 0.96f,
     enabled: Boolean = true
-): Modifier = composed {
-    val reducedMotion = LocalReducedMotion.current
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed && !reducedMotion) pressedScale else 1f,
-        animationSpec = TrebleMotion.spatialFast(reducedMotion),
-        label = "treble_press_scale"
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
+): Modifier = this
 
 /**
  * Convenience modifier combining [pressScale] and [clickable] using a shared [MutableInteractionSource].

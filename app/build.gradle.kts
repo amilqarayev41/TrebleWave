@@ -97,6 +97,4 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.okhttp)
-    implementation(libs.haze)
-    implementation(libs.haze.materials)
 }

@@ -799,18 +799,18 @@ private fun LyricLineItem(
         when {
             isActive -> 1.0f
             suppressBlur -> if (isPast) 0.58f else 0.76f
-            distanceFromActive <= 1 -> if (isPast) 0.44f else 0.54f
-            distanceFromActive == 2 -> if (isPast) 0.34f else 0.40f
-            distanceFromActive == 3 -> 0.26f
-            else -> 0.20f
+            distanceFromActive <= 1 -> if (isPast) 0.42f else 0.52f
+            distanceFromActive == 2 -> if (isPast) 0.34f else 0.42f
+            distanceFromActive == 3 -> 0.30f
+            else -> 0.24f
         }
     }
     val targetBlurDp = when {
         isSelectionMode || reducedMotion || suppressBlur || isActive || distanceFromActive <= 0 -> 0.dp
-        distanceFromActive == 1 -> 1.7.dp
-        distanceFromActive == 2 -> 3.2.dp
-        distanceFromActive == 3 -> 4.8.dp
-        else -> 6.2.dp
+        distanceFromActive == 1 -> 0.85.dp
+        distanceFromActive == 2 -> 1.45.dp
+        distanceFromActive == 3 -> 2.0.dp
+        else -> 2.5.dp
     }
 
     // Tighten outgoing dim & blur transition (175ms) when advancing past a line so outgoing lines never linger bright
@@ -856,7 +856,7 @@ private fun LyricLineItem(
     )
     val selectionPillShape = remember { RoundedCornerShape(14.dp) }
 
-    val quantizedBlurDp = ((animatedBlurDp.value * 2f).roundToInt() * 0.5f).dp
+    val quantizedBlurDp = ((animatedBlurDp.value * 4f).roundToInt() * 0.25f).dp
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedBlurDp > 0.1.dp) {
         Modifier.blur(radius = quantizedBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
@@ -1163,10 +1163,10 @@ private fun SyllableTokenCanvas(
 
         val totalHeightDp = with(density) { (layoutData.totalHeightPx + topLiftPadPx).toDp() }
         val litColor = remember(onBackdrop, isBackground) {
-            if (isBackground) onBackdrop.copy(alpha = 0.86f) else onBackdrop
+            if (isBackground) onBackdrop.copy(alpha = 0.88f) else onBackdrop
         }
         val unlitColor = remember(onBackdrop, isBackground) {
-            if (isBackground) onBackdrop.copy(alpha = 0.30f) else onBackdrop.copy(alpha = 0.36f)
+            if (isBackground) onBackdrop.copy(alpha = 0.34f) else onBackdrop.copy(alpha = 0.42f)
         }
         val effectiveBaseShadow = baseShadow ?: Shadow.None
 
@@ -1185,12 +1185,11 @@ private fun SyllableTokenCanvas(
             }
             lastRenderedPosRef.longValue = smoothPosMs
 
-            val maxFeatherPx = if (isBackground) 18.dp.toPx() else 22.dp.toPx()
+            val maxFeatherPx = if (isBackground) 8.dp.toPx() else 10.dp.toPx()
             val maxLiftPx = if (reducedMotion) 0f else (if (isBackground) 1.4.dp else 1.9.dp).toPx()
-            val maxGlowBlurPx = if (isBackground) 7.dp.toPx() else 9.dp.toPx()
 
             for (token in layoutData.tokens) {
-                // Strictly per-(lineIndex, wordIndex, startChar..endChar) timing & halo evaluation
+                // Strictly per-(lineIndex, wordIndex, startChar..endChar) timing evaluation
                 val dur = (token.endTimeMs - token.startTimeMs).coerceAtLeast(1L).toFloat()
                 val rawProgress = ((smoothPosMs - token.startTimeMs).toFloat() / dur).coerceIn(0f, 1f)
 
@@ -1215,37 +1214,22 @@ private fun SyllableTokenCanvas(
                 val floatAmount = (easeOut * postDecay).coerceIn(0f, 1f)
                 val liftY = -maxLiftPx * floatAmount
 
-                // Soft luminous white halo strictly scoped to this (lineIndex, wordIndex) token
-                val activeShadow = if (!reducedMotion && floatAmount > 0.04f) {
-                    val glowAlphaMax = if (isBackground) 0.25f else 0.34f
-                    Shadow(
-                        color = litColor.copy(alpha = (glowAlphaMax * floatAmount).coerceIn(0f, glowAlphaMax)),
-                        offset = Offset.Zero,
-                        blurRadius = (maxGlowBlurPx * floatAmount).coerceAtLeast(2f)
-                    )
-                } else {
-                    effectiveBaseShadow
-                }
-
                 if (rawProgress >= 0.999f) {
                     drawText(
                         textLayoutResult = token.layoutResult,
                         color = litColor,
                         topLeft = Offset(token.x, token.y + liftY),
-                        shadow = activeShadow
+                        shadow = effectiveBaseShadow
                     )
                 } else {
                     val segWidth = token.width.coerceAtLeast(2f)
-                    val effectiveFeather = min(maxFeatherPx, (segWidth * 0.65f).coerceAtLeast(4f))
-                    val sweepEdgeX = (segWidth + effectiveFeather) * rawProgress
-                    val gradStartX = sweepEdgeX - effectiveFeather
-                    val gradEndX = sweepEdgeX
-
-                    val onsetLift = (rawProgress / 0.14f).coerceIn(0f, 1f) * 0.32f
-                    val effectiveUnlit = lerp(unlitColor, litColor, onsetLift)
+                    val effectiveFeather = min(maxFeatherPx, (segWidth * 0.24f).coerceAtLeast(3f))
+                    val sweepCenterX = segWidth * rawProgress
+                    val gradStartX = sweepCenterX - effectiveFeather * 0.55f
+                    val gradEndX = sweepCenterX + effectiveFeather * 0.45f
 
                     val sweepBrush = Brush.horizontalGradient(
-                        colors = listOf(litColor, effectiveUnlit),
+                        colors = listOf(litColor, unlitColor),
                         startX = gradStartX,
                         endX = gradEndX
                     )
@@ -1253,7 +1237,7 @@ private fun SyllableTokenCanvas(
                         textLayoutResult = token.layoutResult,
                         brush = sweepBrush,
                         topLeft = Offset(token.x, token.y + liftY),
-                        shadow = activeShadow
+                        shadow = effectiveBaseShadow
                     )
                 }
             }

@@ -270,12 +270,7 @@ fun EqualizerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(
-                    eqBackdrop,
-                    enabled = liquidGlass || progressiveBlurTopBar,
-                    captureHaze = liquidGlass,
-                    captureKyant = progressiveBlurTopBar
-                )
+                .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
                 .verticalScroll(eqScrollState)
                 .padding(
                     start = 16.dp,
@@ -1665,7 +1660,9 @@ private fun PreampAndBandActionsCard(
                             .clickable(enabled = canAddBand, onClick = onAddBand)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1677,11 +1674,13 @@ private fun PreampAndBandActionsCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "${eqStrings.eqAddBand} ($bandCount/${TenBandEqualizerAudioProcessor.MAX_PARAMETRIC_BANDS})",
+                                text = eqStrings.eqAddBand,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (canAddBand) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.45f),
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1696,7 +1695,9 @@ private fun PreampAndBandActionsCard(
                             .clickable(onClick = onResetToFlat)
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(

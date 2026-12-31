@@ -115,28 +115,17 @@ val LocalItemContextMenuHandler = staticCompositionLocalOf<ItemContextMenuHandle
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressableLongClickable(
-    pressedScale: Float = 0.96f,
+    @Suppress("UNUSED_PARAMETER") pressedScale: Float = 0.96f,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
-    val haptic = LocalHapticFeedback.current
-    this
-        .pressScale(
-            interactionSource = interactionSource,
-            pressedScale = pressedScale
-        )
-        .combinedClickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = onClick,
-            onLongClick = onLongClick?.let { handler ->
-                {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    handler()
-                }
-            }
-        )
+    this.combinedClickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+        onLongClick = onLongClick
+    )
 }
 
 @Composable
@@ -299,7 +288,7 @@ fun CollectionOptionsBottomSheet(
                         videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(collection.playlistId),
                         thumbnailUrl = collection.thumbnailUrl,
                         contentDescription = collection.title,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 6.dp,
                         targetSizePx = 256,
                         placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                         modifier = Modifier.size(58.dp)
@@ -355,7 +344,7 @@ fun CollectionOptionsBottomSheet(
                     videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(collection.playlistId),
                     thumbnailUrl = collection.thumbnailUrl,
                     contentDescription = collection.title,
-                    cornerRadius = 10.dp,
+                    cornerRadius = 5.dp,
                     targetSizePx = 192,
                     placeholderIcon = if (isAlbum) MaterialSymbolsRounded.Album else MaterialSymbolsRounded.QueueMusic,
                     modifier = Modifier.size(44.dp)
@@ -565,7 +554,7 @@ fun EditPlaylistDetailsDialog(
                 Box(
                     modifier = Modifier
                         .size(116.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(cs.surfaceContainerHigh)
                         .clickable { imagePickerLauncher.launch("image/*") },
                     contentAlignment = Alignment.Center
@@ -583,7 +572,7 @@ fun EditPlaylistDetailsDialog(
                             videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(playlistId),
                             thumbnailUrl = initialCoverUrl,
                             contentDescription = initialTitle,
-                            cornerRadius = 16.dp,
+                            cornerRadius = 8.dp,
                             targetSizePx = 512,
                             placeholderIcon = MaterialSymbolsRounded.QueueMusic,
                             modifier = Modifier.fillMaxSize()

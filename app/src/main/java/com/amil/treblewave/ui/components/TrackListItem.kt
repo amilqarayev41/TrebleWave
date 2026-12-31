@@ -51,14 +51,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -109,13 +108,15 @@ fun TrackListItem(
     trackNumber: Int? = null,
     showThumbnail: Boolean = true,
     showDivider: Boolean = false,
+    showDuration: Boolean = true,
+    alignMoreVertToEnd: Boolean = false,
     titleFontWeight: FontWeight? = null,
+    startPadding: Dp = 16.dp,
     endPadding: Dp = 4.dp,
     modifier: Modifier = Modifier
 ) {
     val effectiveDownloadState = downloadProgress?.state ?: track.downloadState
     val actionHandler = LocalTrackActionHandler.current
-    val haptic = LocalHapticFeedback.current
     var showMenuDropdown by remember { mutableStateOf(false) }
     var showPeekMenu by remember { mutableStateOf(false) }
     val rowBoundsHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
@@ -132,7 +133,6 @@ fun TrackListItem(
             .combinedClickable(
                 onClick = { onTrackClick(track) },
                 onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     showPeekMenu = true
                 }
             )
@@ -141,7 +141,7 @@ fun TrackListItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = 16.dp,
+                    start = startPadding,
                     end = endPadding,
                     top = if (showThumbnail) 8.dp else 10.dp,
                     bottom = if (showThumbnail) 8.dp else 10.dp
@@ -176,14 +176,14 @@ fun TrackListItem(
                 Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .clip(RoundedCornerShape(12.dp)),
+                        .clip(RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     ArtworkImage(
                         videoId = track.videoId,
                         thumbnailUrl = track.thumbnailUrl,
                         contentDescription = track.title,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 6.dp,
                         targetSizePx = 256,
                         modifier = Modifier.size(52.dp)
                     )
@@ -209,7 +209,7 @@ fun TrackListItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 10.dp),
+                    .padding(end = if (alignMoreVertToEnd) 4.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 val baseTitleStyle = if (titleFontWeight != null) {
@@ -288,64 +288,71 @@ fun TrackListItem(
                 }
             }
 
-            if (!track.isLocalFile) {
-                when (effectiveDownloadState) {
-                    DownloadState.DOWNLOADING -> {
-                        val pct = (downloadProgress?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(start = 2.dp, end = 6.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (pct > 1f) {
-                                    CircularProgressIndicator(
-                                        progress = { (pct / 100f).coerceIn(0.05f, 1f) },
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = cs.primary,
-                                        trackColor = cs.surfaceContainerHighest
-                                    )
-                                } else {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = cs.primary
-                                    )
-                                }
-                            }
-                            if (pct >= 1f) {
-                                Text(
-                                    text = "${pct.toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.primary
-                                )
-                            }
+            val isDownloadingNow = !track.isLocalFile && effectiveDownloadState == DownloadState.DOWNLOADING
+            if (isDownloadingNow) {
+                val pct = (downloadProgress?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(start = 2.dp, end = 6.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (pct > 1f) {
+                            CircularProgressIndicator(
+                                progress = { (pct / 100f).coerceIn(0.05f, 1f) },
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHighest
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = cs.primary
+                            )
                         }
                     }
-
-                    DownloadState.DOWNLOADED -> {
-                        Icon(
-                            imageVector = MaterialSymbolsRounded.DownloadDone,
-                            contentDescription = "Downloaded offline",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(start = 2.dp, end = 4.dp)
-                                .size(18.dp)
+                    if (pct >= 1f) {
+                        Text(
+                            text = "${pct.toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.primary
                         )
                     }
-
-                    else -> Unit
+                }
+            } else if (showDuration) {
+                track.formattedDuration?.let { durationText ->
+                    Text(
+                        text = durationText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(start = 2.dp, end = 6.dp)
+                    )
                 }
             }
 
             val menuAnchorHolder = remember { com.amil.treblewave.ui.theme.BoundsHolder() }
-            Box(
-                modifier = Modifier.onGloballyPositioned { menuAnchorHolder.value = it.boundsInWindow() }
-            ) {
+            val moreContainerModifier = if (alignMoreVertToEnd) {
+                Modifier.layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                    val slotWidthPx = 12.dp.roundToPx()
+                    val offsetXPx = (-5).dp.roundToPx()
+                    layout(slotWidthPx, placeable.height) {
+                        placeable.placeRelative(offsetXPx, 0)
+                    }
+                }
+            } else {
+                Modifier
+            }
+            Box(modifier = moreContainerModifier) {
                 IconButton(
                     onClick = { showMenuDropdown = true },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .onGloballyPositioned { menuAnchorHolder.value = it.boundsInWindow() }
                 ) {
                     Icon(
                         imageVector = MaterialSymbolsRounded.MoreVert,
@@ -591,7 +598,7 @@ fun TrackOptionsBottomSheet(
                         videoId = track.videoId,
                         thumbnailUrl = track.thumbnailUrl,
                         contentDescription = track.title,
-                        cornerRadius = 12.dp,
+                        cornerRadius = 6.dp,
                         targetSizePx = 256,
                         modifier = Modifier.size(58.dp)
                     )
@@ -731,7 +738,7 @@ private fun TrackOptionsDropdownItems(
             videoId = track.videoId,
             thumbnailUrl = track.thumbnailUrl,
             contentDescription = track.title,
-            cornerRadius = 10.dp,
+            cornerRadius = 5.dp,
             targetSizePx = 192,
             modifier = Modifier.size(42.dp)
         )
@@ -969,7 +976,6 @@ fun SwipeableTrackRow(
     val cs = MaterialTheme.colorScheme
     val strings = com.amil.treblewave.ui.i18n.LocalAppStrings.current
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val reducedMotion = com.amil.treblewave.ui.motion.LocalReducedMotion.current
 
@@ -1101,9 +1107,6 @@ fun SwipeableTrackRow(
                                 val resistance = if (abs(proposed) > triggerThresholdPx) 0.38f else 1f
                                 val next = (current + delta.x * resistance).coerceIn(minX, maxX)
                                 val nowCrossed = abs(next) >= triggerThresholdPx
-                                if (nowCrossed && !crossedThreshold) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
                                 crossedThreshold = nowCrossed
                                 scope.launch { offsetX.snapTo(next) }
                             }

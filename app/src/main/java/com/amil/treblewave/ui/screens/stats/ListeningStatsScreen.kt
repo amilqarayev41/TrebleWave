@@ -112,12 +112,7 @@ fun ListeningStatsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(
-                    backdrop,
-                    enabled = liquidGlass || progressiveBlurTopBar,
-                    captureHaze = liquidGlass,
-                    captureKyant = progressiveBlurTopBar
-                ),
+                .captureLiquidGlassBackdrop(backdrop, enabled = liquidGlass || progressiveBlurTopBar),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -230,7 +225,7 @@ fun ListeningStatsScreen(
                                         videoId = null,
                                         thumbnailUrl = summary.heroArtworkUrl,
                                         contentDescription = null,
-                                        cornerRadius = 14.dp,
+                                        cornerRadius = 7.dp,
                                         targetSizePx = 256,
                                         modifier = Modifier.size(64.dp)
                                     )
@@ -472,7 +467,7 @@ private fun RankedStatsSection(
                                     videoId = null,
                                     thumbnailUrl = item.thumbnailUrl,
                                     contentDescription = item.title,
-                                    cornerRadius = if (isCircleArtwork) 23.dp else 9.dp,
+                                    cornerRadius = if (isCircleArtwork) 23.dp else 4.5.dp,
                                     targetSizePx = 192,
                                     placeholderIcon = if (isCircleArtwork) {
                                         MaterialSymbolsRounded.Person

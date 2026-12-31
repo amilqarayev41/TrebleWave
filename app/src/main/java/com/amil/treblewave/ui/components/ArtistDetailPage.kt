@@ -16,11 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PageSize
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.PagerSnapDistance
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +47,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -529,13 +527,7 @@ fun ArtistDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(
-                                actionAmbientBackdrop,
-                                enabled = true,
-                                snapshotKey = pageTopColor,
-                                captureHaze = true,
-                                captureKyant = false
-                            )
+                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -562,9 +554,7 @@ fun ArtistDetailPage(
                             state = pageBackdrop,
                             enabled = liquidGlass || progressiveBlurTopBar,
                             drawLiveContent = isArtistVideoPlaying,
-                            refreshTick = artistVideoRefreshTick,
-                            captureHaze = liquidGlass,
-                            captureKyant = progressiveBlurTopBar
+                            refreshTick = artistVideoRefreshTick
                         )
                         .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
@@ -844,14 +834,14 @@ fun ArtistDetailPage(
 
                     if (topSongs.isNotEmpty()) {
                         item(key = "top_songs_section", contentType = "top_songs_shelf") {
-                            // 5 pages × 4 songs, strict 1-page-at-a-time snapping
+                            // 5 pages × 4 songs, snap-aligned with symmetrical 16dp horizontal rhythm
                             val topSongColumns = remember(topSongs) {
                                 topSongs.take(20).chunked(4)
                             }
-                            val topSongsPagerState = rememberPagerState(pageCount = { topSongColumns.size })
-                            val topSongsSnapFling = PagerDefaults.flingBehavior(
-                                state = topSongsPagerState,
-                                pagerSnapDistance = PagerSnapDistance.atMost(1)
+                            val topSongsListState = rememberLazyListState()
+                            val topSongsSnapFling = rememberSnapFlingBehavior(
+                                lazyListState = topSongsListState,
+                                snapPosition = SnapPosition.Start
                             )
                             Column(
                                 modifier = Modifier
@@ -871,37 +861,44 @@ fun ArtistDetailPage(
                                 )
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     val hasMultiplePages = topSongColumns.size > 1
-                                    val colWidth = if (hasMultiplePages) maxWidth * 0.89f else maxWidth
-                                    val trailingSnapPadding = if (hasMultiplePages) {
-                                        (maxWidth - colWidth).coerceAtLeast(16.dp)
-                                    } else {
-                                        0.dp
-                                    }
-                                    HorizontalPager(
-                                        state = topSongsPagerState,
-                                        pageSize = PageSize.Fixed(colWidth),
-                                        contentPadding = PaddingValues(end = trailingSnapPadding),
+                                    val peekColWidth = (maxWidth - 60.dp).coerceAtLeast(220.dp)
+                                    val fullColWidth = (maxWidth - 32.dp).coerceAtLeast(220.dp)
+                                    LazyRow(
+                                        state = topSongsListState,
                                         flingBehavior = topSongsSnapFling,
-                                        beyondViewportPageCount = 1,
-                                        key = { pageIdx ->
-                                            "artist_top_col_${pageIdx}_${topSongColumns.getOrNull(pageIdx)?.firstOrNull()?.videoId}"
-                                        },
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                                         modifier = Modifier.fillMaxWidth()
-                                    ) { pageIdx ->
-                                        val columnTracks = topSongColumns.getOrNull(pageIdx) ?: return@HorizontalPager
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            columnTracks.forEach { track ->
-                                                TrackListItem(
-                                                    track = track,
-                                                    trackNumber = null,
-                                                    isCurrentTrack = currentPlayingVideoId == track.videoId,
-                                                    showDivider = false,
-                                                    onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
-                                                    onToggleLike = onToggleLike,
-                                                    onToggleDownload = onToggleDownload,
-                                                    downloadProgress = downloadProgressMap[track.videoId],
-                                                    endPadding = if (hasMultiplePages) 0.dp else 4.dp
-                                                )
+                                    ) {
+                                        itemsIndexed(
+                                            items = topSongColumns,
+                                            key = { pageIdx, columnTracks ->
+                                                "artist_top_col_${pageIdx}_${columnTracks.firstOrNull()?.videoId}"
+                                            }
+                                        ) { pageIdx, columnTracks ->
+                                            val isLastPage = pageIdx == topSongColumns.lastIndex
+                                            val colWidth = if (hasMultiplePages && !isLastPage) {
+                                                peekColWidth
+                                            } else {
+                                                fullColWidth
+                                            }
+                                            Column(modifier = Modifier.width(colWidth)) {
+                                                columnTracks.forEach { track ->
+                                                    TrackListItem(
+                                                        track = track,
+                                                        trackNumber = null,
+                                                        isCurrentTrack = currentPlayingVideoId == track.videoId,
+                                                        showDivider = false,
+                                                        showDuration = false,
+                                                        alignMoreVertToEnd = true,
+                                                        onTrackClick = { clicked -> onTrackClick(clicked, topSongs) },
+                                                        onToggleLike = onToggleLike,
+                                                        onToggleDownload = onToggleDownload,
+                                                        downloadProgress = downloadProgressMap[track.videoId],
+                                                        startPadding = 0.dp,
+                                                        endPadding = 0.dp
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1520,7 +1517,7 @@ private fun DiscographyCarouselSection(
                         videoId = null,
                         thumbnailUrl = album.highResThumbnailUrl,
                         contentDescription = album.title,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 7.dp,
                         targetSizePx = 320,
                         placeholderIcon = MaterialSymbolsRounded.Album,
                         modifier = Modifier.size(146.dp)
@@ -1713,12 +1710,7 @@ fun FullDiscographyView(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(
-                    discoBackdrop,
-                    enabled = discographyLiquidGlass || progressiveBlurTopBar,
-                    captureHaze = discographyLiquidGlass,
-                    captureKyant = progressiveBlurTopBar
-                )
+                .captureLiquidGlassBackdrop(discoBackdrop, enabled = discographyLiquidGlass || progressiveBlurTopBar)
         ) {
             item(span = { GridItemSpan(2) }, key = "discography_scrollable_title") {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -1759,7 +1751,7 @@ fun FullDiscographyView(
                         videoId = null,
                         thumbnailUrl = album.highResThumbnailUrl,
                         contentDescription = album.title,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 7.dp,
                         targetSizePx = 512,
                         placeholderIcon = MaterialSymbolsRounded.Album,
                         modifier = Modifier

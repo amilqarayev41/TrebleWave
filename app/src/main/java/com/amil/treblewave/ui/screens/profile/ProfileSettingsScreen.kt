@@ -814,9 +814,7 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             profileBackdrop,
-                            enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f,
-                            captureHaze = false,
-                            captureKyant = true
+                            enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f
                         )
                         .verticalScroll(scrollState)
                         .padding(
@@ -1558,9 +1556,7 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             subBackdrop,
-                            enabled = liquidGlassProfile || progressiveBlurTopBar,
-                            captureHaze = liquidGlassProfile,
-                            captureKyant = progressiveBlurTopBar
+                            enabled = liquidGlassProfile || progressiveBlurTopBar
                         )
                         .verticalScroll(subScrollState)
                         .padding(
@@ -3700,7 +3696,6 @@ private fun <T> ReorderableToggleManagerCard(
                                             down.consume()
                                             draggedItemKey = stableKey
                                             dragVisualOffsetY = 0f
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             try {
                                                 while (true) {
                                                     val event = awaitPointerEvent()
@@ -3725,12 +3720,10 @@ private fun <T> ReorderableToggleManagerCard(
                                                             latestOnMove(curIdx, curIdx + 1)
                                                             curIdx++
                                                             dragVisualOffsetY -= rowH
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         } else if (dragVisualOffsetY <= -threshold && curIdx > 0) {
                                                             latestOnMove(curIdx, curIdx - 1)
                                                             curIdx--
                                                             dragVisualOffsetY += rowH
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         } else {
                                                             break
                                                         }

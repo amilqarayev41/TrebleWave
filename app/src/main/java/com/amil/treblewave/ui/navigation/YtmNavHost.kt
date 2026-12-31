@@ -1481,9 +1481,12 @@ fun YtmNavHost(
                         .captureLiquidGlassBackdrop(
                             state = overlayMenuBackdrop,
                             enabled = userSettings.liquidGlassEnabled && isAnyOverlayActive,
-                            freeze = true,
-                            captureHaze = true,
-                            captureKyant = false
+                            snapshotKey = Triple(
+                                menuOverlayState.activeEntry?.token,
+                                dialogOverlayState.activeEntry?.token,
+                                isAnyOverlayActive
+                            ),
+                            freeze = true
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
@@ -1538,9 +1541,7 @@ fun YtmNavHost(
                                 state = liquidGlassBackdrop,
                                 enabled = userSettings.liquidGlassEnabled &&
                                     expansionProgress < 0.96f &&
-                                    !isFullScreenWebViewActive,
-                                captureHaze = toastController.visible,
-                                captureKyant = true
+                                    !isFullScreenWebViewActive
                             ),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -2254,27 +2255,10 @@ private fun FloatingPillNavigationBar(
                     label = "nav_pill_content_${screen.route}"
                 )
 
-                val selectionPulse = remember { Animatable(1f) }
-                LaunchedEffect(isSelected) {
-                    if (isSelected && !reducedMotion) {
-                        selectionPulse.snapTo(0.92f)
-                        selectionPulse.animateTo(
-                            targetValue = 1f,
-                            animationSpec = TrebleMotion.spatialExpressive(false)
-                        )
-                    } else {
-                        selectionPulse.snapTo(1f)
-                    }
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .pressScale(
-                            interactionSource = interactionSource,
-                            pressedScale = 0.94f
-                        )
                         .clip(RoundedCornerShape(50))
                         .clickable(
                             interactionSource = interactionSource,
@@ -2286,11 +2270,6 @@ private fun FloatingPillNavigationBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
-                        modifier = Modifier.graphicsLayer {
-                            val s = selectionPulse.value
-                            scaleX = s
-                            scaleY = s
-                        },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -2802,7 +2781,7 @@ private fun AddToPlaylistBottomSheet(
                     videoId = track.videoId,
                     thumbnailUrl = track.thumbnailUrl,
                     contentDescription = track.title,
-                    cornerRadius = 9.dp,
+                    cornerRadius = 4.5.dp,
                     targetSizePx = 128,
                     modifier = Modifier.size(40.dp)
                 )
@@ -2917,7 +2896,7 @@ private fun AddToPlaylistBottomSheet(
                                 videoId = com.amil.treblewave.media.ArtworkLoader.playlistCoverKey(playlist.playlistId),
                                 thumbnailUrl = playlist.thumbnailUrl,
                                 contentDescription = playlist.title,
-                                cornerRadius = 10.dp,
+                                cornerRadius = 5.dp,
                                 targetSizePx = 192,
                                 placeholderIcon = MaterialSymbolsRounded.QueueMusic,
                                 modifier = Modifier.size(46.dp)
