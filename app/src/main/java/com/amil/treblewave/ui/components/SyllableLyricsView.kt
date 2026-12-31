@@ -564,7 +564,7 @@ internal fun SyllableLyricsView(
                 top = topContentPadding,
                 bottom = bottomContentPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(26.dp)
         ) {
             // Item 0: Optional intro breathing dots when song starts with an instrumental intro
             item(key = "lyrics_intro_dots", contentType = "intro_dots") {
@@ -784,9 +784,9 @@ private fun LyricLineItem(
     } else {
         when {
             isActive -> 1.0f
-            suppressBlur -> 0.94f
-            distanceFromActive == 1 -> 0.92f
-            else -> 0.88f
+            suppressBlur -> 0.98f
+            distanceFromActive == 1 -> 0.97f
+            else -> 0.95f
         }
     }
     val targetAlpha = if (isSelectionMode) {
@@ -798,19 +798,19 @@ private fun LyricLineItem(
     } else {
         when {
             isActive -> 1.0f
-            suppressBlur -> if (isPast) 0.58f else 0.76f
-            distanceFromActive <= 1 -> if (isPast) 0.42f else 0.52f
-            distanceFromActive == 2 -> if (isPast) 0.34f else 0.42f
-            distanceFromActive == 3 -> 0.30f
+            suppressBlur -> if (isPast) 0.62f else 0.78f
+            distanceFromActive <= 1 -> if (isPast) 0.44f else 0.52f
+            distanceFromActive == 2 -> if (isPast) 0.36f else 0.44f
+            distanceFromActive == 3 -> 0.32f
             else -> 0.24f
         }
     }
     val targetBlurDp = when {
         isSelectionMode || reducedMotion || suppressBlur || isActive || distanceFromActive <= 0 -> 0.dp
-        distanceFromActive == 1 -> 0.85.dp
-        distanceFromActive == 2 -> 1.45.dp
-        distanceFromActive == 3 -> 2.0.dp
-        else -> 2.5.dp
+        distanceFromActive == 1 -> 0.5.dp
+        distanceFromActive == 2 -> 0.9.dp
+        distanceFromActive == 3 -> 1.4.dp
+        else -> 1.9.dp
     }
 
     // Tighten outgoing dim & blur transition (175ms) when advancing past a line so outgoing lines never linger bright
@@ -856,8 +856,8 @@ private fun LyricLineItem(
     )
     val selectionPillShape = remember { RoundedCornerShape(14.dp) }
 
-    val quantizedBlurDp = ((animatedBlurDp.value * 4f).roundToInt() * 0.25f).dp
-    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedBlurDp > 0.1.dp) {
+    val quantizedBlurDp = ((animatedBlurDp.value * 10f).roundToInt() * 0.1f).dp
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && quantizedBlurDp > 0.05.dp) {
         Modifier.blur(radius = quantizedBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
         Modifier
@@ -871,6 +871,9 @@ private fun LyricLineItem(
             ?.removeSurrounding("(", ")")?.trim()
             ?.takeIf { it.isNotBlank() }
     }
+
+    val outerStartPad = if (isSelectionMode) 12.dp else if (rightAlign) 32.dp else 12.dp
+    val outerEndPad = if (isSelectionMode) 12.dp else if (rightAlign) 12.dp else 32.dp
 
     Column(
         modifier = Modifier
@@ -886,7 +889,7 @@ private fun LyricLineItem(
                 onClick = onClickLine
             )
             .then(blurModifier)
-            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .padding(start = outerStartPad, end = outerEndPad, top = 1.dp, bottom = 1.dp)
             .graphicsLayer {
                 scaleX = animatedScale
                 scaleY = animatedScale
@@ -905,7 +908,7 @@ private fun LyricLineItem(
             .padding(horizontal = 12.dp, vertical = if (isSelectionMode) 6.dp else 2.dp),
         horizontalAlignment = if (rightAlign) Alignment.End else Alignment.Start
     ) {
-        // Main vocal line (27.sp Bold, tight 33.sp lineHeight, -0.3.sp letter spacing)
+        // Main vocal line (31.sp Bold, 38.sp lineHeight, -0.4.sp letter spacing)
         if (isNativeSyllableActive) {
             SyllableTokenCanvas(
                 lineIndex = lineIndex,
@@ -920,7 +923,6 @@ private fun LyricLineItem(
                 isBackground = false,
                 rightAlign = rightAlign,
                 onBackdrop = onBackdrop,
-                baseShadow = baseShadow,
                 reducedMotion = reducedMotion
             )
         } else {
@@ -928,13 +930,13 @@ private fun LyricLineItem(
             Text(
                 text = displayText,
                 fontFamily = InterFontFamily,
-                fontSize = 27.sp,
-                lineHeight = 33.sp,
-                letterSpacing = (-0.3).sp,
+                fontSize = 31.sp,
+                lineHeight = 38.sp,
+                letterSpacing = (-0.4).sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = if (rightAlign) TextAlign.End else TextAlign.Start,
-                color = if (isHighlighted) onBackdrop else onBackdropVariant,
-                style = TextStyle(shadow = if (isHighlighted) baseShadow else null),
+                color = if (isSelectionMode && !isSelected) onBackdropVariant else onBackdrop,
+                style = TextStyle(shadow = if (isHighlighted) Shadow.None else null),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1001,20 +1003,18 @@ private fun LyricLineItem(
                             isBackground = true,
                             rightAlign = rightAlign,
                             onBackdrop = onBackdrop,
-                            baseShadow = baseShadow,
                             reducedMotion = reducedMotion
                         )
                     } else if (!cleanBgText.isNullOrBlank()) {
                         Text(
                             text = cleanBgText,
                             fontFamily = InterFontFamily,
-                            fontSize = 20.sp,
-                            lineHeight = 25.sp,
-                            letterSpacing = (-0.15).sp,
+                            fontSize = 22.sp,
+                            lineHeight = 27.sp,
+                            letterSpacing = (-0.2).sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = if (rightAlign) TextAlign.End else TextAlign.Start,
-                            color = onBackdrop.copy(alpha = 0.78f),
-                            style = TextStyle(shadow = baseShadow),
+                            color = onBackdrop.copy(alpha = 0.80f),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1046,7 +1046,6 @@ private fun SyllableTokenCanvas(
     isBackground: Boolean,
     rightAlign: Boolean,
     onBackdrop: Color,
-    baseShadow: Shadow?,
     reducedMotion: Boolean
 ) {
     val density = LocalDensity.current
@@ -1116,24 +1115,24 @@ private fun SyllableTokenCanvas(
         if (isBackground) {
             TextStyle(
                 fontFamily = InterFontFamily,
-                fontSize = 20.sp,
-                lineHeight = 25.sp,
-                letterSpacing = (-0.15).sp,
+                fontSize = 22.sp,
+                lineHeight = 27.sp,
+                letterSpacing = (-0.2).sp,
                 fontWeight = FontWeight.SemiBold
             )
         } else {
             TextStyle(
                 fontFamily = InterFontFamily,
-                fontSize = 27.sp,
-                lineHeight = 33.sp,
-                letterSpacing = (-0.3).sp,
+                fontSize = 31.sp,
+                lineHeight = 38.sp,
+                letterSpacing = (-0.4).sp,
                 fontWeight = FontWeight.Bold
             )
         }
     }
 
-    val topLiftPadPx = with(density) { 3.dp.toPx() }
-    val lineStepPx = with(density) { (if (isBackground) 25.sp else 33.sp).toPx() }
+    val topLiftPadPx = with(density) { 2.dp.toPx() }
+    val lineStepPx = with(density) { (if (isBackground) 27.sp else 38.sp).toPx() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val maxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -1148,7 +1147,7 @@ private fun SyllableTokenCanvas(
                 rightAlign = rightAlign,
                 measureToken = { text ->
                     // skipCache = true guarantees every (lineIndex, wordIndex) gets its OWN isolated
-                    // TextLayoutResult / AndroidTextPaint so repeating words NEVER share shadow/halo state!
+                    // TextLayoutResult / AndroidTextPaint so repeating words NEVER share paint state!
                     textMeasurer.measure(
                         text = text,
                         style = textStyle,
@@ -1163,12 +1162,11 @@ private fun SyllableTokenCanvas(
 
         val totalHeightDp = with(density) { (layoutData.totalHeightPx + topLiftPadPx).toDp() }
         val litColor = remember(onBackdrop, isBackground) {
-            if (isBackground) onBackdrop.copy(alpha = 0.88f) else onBackdrop
+            if (isBackground) onBackdrop.copy(alpha = 0.90f) else onBackdrop
         }
         val unlitColor = remember(onBackdrop, isBackground) {
-            if (isBackground) onBackdrop.copy(alpha = 0.34f) else onBackdrop.copy(alpha = 0.42f)
+            if (isBackground) onBackdrop.copy(alpha = 0.38f) else onBackdrop.copy(alpha = 0.48f)
         }
-        val effectiveBaseShadow = baseShadow ?: Shadow.None
 
         Canvas(
             modifier = Modifier
@@ -1185,8 +1183,8 @@ private fun SyllableTokenCanvas(
             }
             lastRenderedPosRef.longValue = smoothPosMs
 
-            val maxFeatherPx = if (isBackground) 8.dp.toPx() else 10.dp.toPx()
-            val maxLiftPx = if (reducedMotion) 0f else (if (isBackground) 1.4.dp else 1.9.dp).toPx()
+            val maxFeatherPx = if (isBackground) 9.dp.toPx() else 12.dp.toPx()
+            val maxLiftPx = if (reducedMotion) 0f else (if (isBackground) 0.8.dp else 1.0.dp).toPx()
 
             for (token in layoutData.tokens) {
                 // Strictly per-(lineIndex, wordIndex, startChar..endChar) timing evaluation
@@ -1198,16 +1196,17 @@ private fun SyllableTokenCanvas(
                         textLayoutResult = token.layoutResult,
                         color = unlitColor,
                         topLeft = Offset(token.x, token.y),
+                        alpha = 1f,
                         shadow = Shadow.None
                     )
                     continue
                 }
 
-                // Organic ease-out vertical lift while singing + smooth settle over 300ms
+                // Subtle smooth vertical lift while singing + gentle settle over 260ms
                 val inv = 1f - rawProgress
                 val easeOut = 1f - inv * inv * inv
                 val postDecay = if (smoothPosMs > token.endTimeMs) {
-                    (1f - ((smoothPosMs - token.endTimeMs).toFloat() / 300f).coerceIn(0f, 1f))
+                    (1f - ((smoothPosMs - token.endTimeMs).toFloat() / 260f).coerceIn(0f, 1f))
                 } else {
                     1f
                 }
@@ -1219,25 +1218,31 @@ private fun SyllableTokenCanvas(
                         textLayoutResult = token.layoutResult,
                         color = litColor,
                         topLeft = Offset(token.x, token.y + liftY),
-                        shadow = effectiveBaseShadow
+                        alpha = 1f,
+                        shadow = Shadow.None
                     )
                 } else {
                     val segWidth = token.width.coerceAtLeast(2f)
-                    val effectiveFeather = min(maxFeatherPx, (segWidth * 0.24f).coerceAtLeast(3f))
-                    val sweepCenterX = segWidth * rawProgress
-                    val gradStartX = sweepCenterX - effectiveFeather * 0.55f
-                    val gradEndX = sweepCenterX + effectiveFeather * 0.45f
+                    val effectiveFeather = min(maxFeatherPx, (segWidth * 0.28f).coerceAtLeast(4f))
+                    val startCenter = -effectiveFeather * 0.35f
+                    val endCenter = segWidth + effectiveFeather * 0.35f
+                    val sweepCenterX = startCenter + (endCenter - startCenter) * rawProgress
+                    val gradStartX = sweepCenterX - effectiveFeather * 0.5f
+                    val gradEndX = sweepCenterX + effectiveFeather * 0.5f
 
                     val sweepBrush = Brush.horizontalGradient(
                         colors = listOf(litColor, unlitColor),
                         startX = gradStartX,
                         endX = gradEndX
                     )
+                    // Explicit alpha = 1f is critical: AndroidTextPaint retains the previous unlitColor
+                    // paint alpha when brush alpha defaults to Float.NaN, which dimmed active sweeps!
                     drawText(
                         textLayoutResult = token.layoutResult,
                         brush = sweepBrush,
                         topLeft = Offset(token.x, token.y + liftY),
-                        shadow = effectiveBaseShadow
+                        alpha = 1f,
+                        shadow = Shadow.None
                     )
                 }
             }

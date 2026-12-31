@@ -676,20 +676,44 @@ internal fun renderLyricsShareStoryBitmap(
 }
 
 /**
- * Renders ONLY the translucent Song Share card (with soft outer drop shadow) on a transparent
- * `ARGB_8888` canvas tightly cropped to the card bounds, ready to be passed as an interactive
- * movable & pinch-resizable sticker overlay (`interactive_asset_uri`) in Instagram Stories,
- * or composited onto a 9:16 backdrop for Save/System Share.
+ * Renders the full-resolution `1080 × 1920` px Song Share Story PNG matching [SongShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred album artwork backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Full-width rounded-square album artwork
+ * - Left-aligned bold white song title + muted gray artist name
  */
-internal fun renderSongShareCardStickerBitmap(
+internal fun renderSongShareStoryBitmap(
     context: Context,
     track: Track,
-    artworkBitmap: Bitmap?
+    artworkBitmap: Bitmap?,
+    prebuiltBackdrop: Bitmap? = null
 ): Bitmap {
     val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
     val scale = outW / STORY_REF_WIDTH_DP // 3.0f
-    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
 
+    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    // 1. Blurred & dithered 9:16 Story backdrop
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safeArtwork, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
+
+    // 2. Inter font families
     val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     val interSemiBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_semibold) }.getOrNull()
@@ -697,7 +721,9 @@ internal fun renderSongShareCardStickerBitmap(
     val interRegular = runCatching { ResourcesCompat.getFont(context, R.font.inter_regular) }.getOrNull()
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
+    // 3. Card layout constants (exact 3x scale of SongShareCard 360×640 reference coordinates)
     val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
     val cardPadH = 20f * scale
     val cardPadTop = 20f * scale
     val cardPadBottom = 24f * scale
@@ -752,30 +778,25 @@ internal fun renderSongShareCardStickerBitmap(
     val titleToArtistGap = 4f * scale
     val cardHeight = cardPadTop + headerHeight + headerToArtGap + artSize + artToTitleGap +
         titleLayout.height + titleToArtistGap + artistLayout.height + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
 
-    val shadowPadX = 28f * scale
-    val shadowPadTop = 20f * scale
-    val shadowPadBottom = 38f * scale
-    val stickerW = (cardWidth + shadowPadX * 2f).roundToInt().coerceAtLeast(1)
-    val stickerH = (cardHeight + shadowPadTop + shadowPadBottom).roundToInt().coerceAtLeast(1)
-
-    val stickerBitmap = Bitmap.createBitmap(stickerW, stickerH, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(stickerBitmap)
-    val cardRect = RectF(shadowPadX, shadowPadTop, shadowPadX + cardWidth, shadowPadTop + cardHeight)
-
-    // Soft outer drop shadow (OUTER preserves crisp #80000000 translucency inside the card)
+    // 4. Soft ambient shadow
     val shadowRect = RectF(
         cardRect.left,
-        cardRect.top + 8f * scale,
+        cardRect.top + 10f * scale,
         cardRect.right,
-        cardRect.bottom + 8f * scale
+        cardRect.bottom + 10f * scale
     )
     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(120, 0, 0, 0)
-        maskFilter = BlurMaskFilter(22f * scale, BlurMaskFilter.Blur.OUTER)
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
     }
     canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
 
+    // 5. Card fill (#80000000) & thin stroke (#80FFFFFF)
     val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = SHARE_CARD_FILL_COLOR.toArgb()
@@ -796,6 +817,7 @@ internal fun renderSongShareCardStickerBitmap(
     }
     canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
 
+    // 6. Top-left brand header (#808080)
     val contentLeft = cardRect.left + cardPadH
     var cursorY = cardRect.top + cardPadTop
     val headerCenterY = cursorY + headerHeight * 0.5f
@@ -815,6 +837,7 @@ internal fun renderSongShareCardStickerBitmap(
     canvas.drawText("TrebleWave", contentLeft + brandIconSize + brandGap, brandBaselineY, brandTextPaint)
     cursorY += headerHeight + headerToArtGap
 
+    // 7. Large rounded-square album artwork
     val artRect = RectF(contentLeft, cursorY, contentLeft + artSize, cursorY + artSize)
     if (safeArtwork != null && safeArtwork.width > 0 && safeArtwork.height > 0) {
         val shader = BitmapShader(safeArtwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -852,6 +875,7 @@ internal fun renderSongShareCardStickerBitmap(
     }
     cursorY += artSize + artToTitleGap
 
+    // 8. Song title & artist name
     canvas.save()
     canvas.translate(contentLeft, cursorY)
     titleLayout.draw(canvas)
@@ -859,44 +883,45 @@ internal fun renderSongShareCardStickerBitmap(
     artistLayout.draw(canvas)
     canvas.restore()
 
-    return stickerBitmap
+    return outBitmap
 }
 
 /**
- * Renders the full-resolution `1080 × 1920` px Song Share Story PNG matching [SongShareCard]
- * pixel-for-pixel by compositing [renderSongShareCardStickerBitmap] centered over the blurred backdrop.
+ * Renders the full-resolution `1080 × 1920` px Album Share Story PNG matching [AlbumShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred album artwork backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Full-width rounded-square album artwork
+ * - Left-aligned single-line ellipsized bold white album title, muted artist name, & optional metadata
  */
-internal fun renderSongShareStoryBitmap(
+internal fun renderAlbumShareStoryBitmap(
     context: Context,
-    track: Track,
+    payload: AlbumSharePayload,
     artworkBitmap: Bitmap?,
     prebuiltBackdrop: Bitmap? = null
 ): Bitmap {
-    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
-    val sticker = renderSongShareCardStickerBitmap(context, track, safeArtwork)
-    return try {
-        compositeCardStickerOverStoryBackdrop(
-            artworkBitmap = safeArtwork,
-            stickerBitmap = sticker,
-            prebuiltBackdrop = prebuiltBackdrop
-        )
-    } finally {
-        if (!sticker.isRecycled) sticker.recycle()
-    }
-}
-
-/**
- * Renders ONLY the translucent Album Share card (with soft outer drop shadow) on a transparent
- * `ARGB_8888` canvas tightly cropped to the card bounds for Instagram Stories interactive stickers.
- */
-internal fun renderAlbumShareCardStickerBitmap(
-    context: Context,
-    payload: AlbumSharePayload,
-    artworkBitmap: Bitmap?
-): Bitmap {
     val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
     val scale = outW / STORY_REF_WIDTH_DP // 3.0f
+
     val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safeArtwork, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
 
     val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -906,6 +931,7 @@ internal fun renderAlbumShareCardStickerBitmap(
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
     val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
     val cardPadH = 20f * scale
     val cardPadTop = 20f * scale
     val cardPadBottom = 24f * scale
@@ -981,21 +1007,15 @@ internal fun renderAlbumShareCardStickerBitmap(
     val cardHeight = cardPadTop + headerHeight + headerToArtGap + artSize + artToTitleGap +
         titleLayout.height + titleToArtistGap + (artistLayout?.height ?: 0) +
         artistToMetaGap + (metaLayout?.height ?: 0) + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
 
-    val shadowPadX = 28f * scale
-    val shadowPadTop = 20f * scale
-    val shadowPadBottom = 38f * scale
-    val stickerW = (cardWidth + shadowPadX * 2f).roundToInt().coerceAtLeast(1)
-    val stickerH = (cardHeight + shadowPadTop + shadowPadBottom).roundToInt().coerceAtLeast(1)
-
-    val stickerBitmap = Bitmap.createBitmap(stickerW, stickerH, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(stickerBitmap)
-    val cardRect = RectF(shadowPadX, shadowPadTop, shadowPadX + cardWidth, shadowPadTop + cardHeight)
-
-    val shadowRect = RectF(cardRect.left, cardRect.top + 8f * scale, cardRect.right, cardRect.bottom + 8f * scale)
+    val shadowRect = RectF(cardRect.left, cardRect.top + 10f * scale, cardRect.right, cardRect.bottom + 10f * scale)
     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(120, 0, 0, 0)
-        maskFilter = BlurMaskFilter(22f * scale, BlurMaskFilter.Blur.OUTER)
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
     }
     canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
 
@@ -1096,46 +1116,48 @@ internal fun renderAlbumShareCardStickerBitmap(
     }
     canvas.restore()
 
-    return stickerBitmap
+    return outBitmap
 }
 
 /**
- * Renders the full-resolution `1080 × 1920` px Album Share Story PNG matching [AlbumShareCard]
- * pixel-for-pixel by compositing [renderAlbumShareCardStickerBitmap] centered over the blurred backdrop.
+ * Renders the full-resolution `1080 × 1920` px Artist Share Story PNG matching [ArtistShareCard]
+ * pixel-for-pixel:
+ * - Full-bleed smoothly blurred artist portrait backdrop
+ * - Centered `#80000000` rounded card with thin `1.dp` `#80FFFFFF` border
+ * - Top-left `#808080` TrebleWave wave icon + `"TrebleWave"` label
+ * - Large centered circular artist portrait with subtle luminous rim
+ * - Centered official transparent Artist Logo PNG (when available) or bold single-line Artist Name
+ * - Subtle centered subtitle (monthly listeners / subscriber count)
  */
-internal fun renderAlbumShareStoryBitmap(
-    context: Context,
-    payload: AlbumSharePayload,
-    artworkBitmap: Bitmap?,
-    prebuiltBackdrop: Bitmap? = null
-): Bitmap {
-    val safeArtwork = ensureSoftwareBitmap(artworkBitmap)
-    val sticker = renderAlbumShareCardStickerBitmap(context, payload, safeArtwork)
-    return try {
-        compositeCardStickerOverStoryBackdrop(
-            artworkBitmap = safeArtwork,
-            stickerBitmap = sticker,
-            prebuiltBackdrop = prebuiltBackdrop
-        )
-    } finally {
-        if (!sticker.isRecycled) sticker.recycle()
-    }
-}
-
-/**
- * Renders ONLY the translucent Artist Share card (with soft outer drop shadow) on a transparent
- * `ARGB_8888` canvas tightly cropped to the card bounds for Instagram Stories interactive stickers.
- */
-internal fun renderArtistShareCardStickerBitmap(
+internal fun renderArtistShareStoryBitmap(
     context: Context,
     payload: ArtistSharePayload,
     portraitBitmap: Bitmap?,
-    logoBitmap: Bitmap?
+    logoBitmap: Bitmap?,
+    prebuiltBackdrop: Bitmap? = null
 ): Bitmap {
     val outW = STORY_EXPORT_WIDTH
+    val outH = STORY_EXPORT_HEIGHT
     val scale = outW / STORY_REF_WIDTH_DP // 3.0f
+
     val safePortrait = ensureSoftwareBitmap(portraitBitmap)
     val safeLogo = ensureSoftwareBitmap(logoBitmap)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(outBitmap)
+
+    val ownedBackdrop: Bitmap?
+    val backdrop = if (prebuiltBackdrop != null &&
+        !prebuiltBackdrop.isRecycled &&
+        prebuiltBackdrop.width == outW &&
+        prebuiltBackdrop.height == outH
+    ) {
+        ownedBackdrop = null
+        prebuiltBackdrop
+    } else {
+        buildBlurredStoryBackdropBitmap(safePortrait, outW, outH).also { ownedBackdrop = it }
+    }
+    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    ownedBackdrop?.recycle()
 
     val interBold = runCatching { ResourcesCompat.getFont(context, R.font.inter_bold) }.getOrNull()
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -1145,6 +1167,7 @@ internal fun renderArtistShareCardStickerBitmap(
         ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
     val cardWidth = outW * 0.88f
+    val cardLeft = (outW - cardWidth) * 0.5f
     val cardPadH = 20f * scale
     val cardPadTop = 20f * scale
     val cardPadBottom = 26f * scale
@@ -1215,21 +1238,15 @@ internal fun renderArtistShareCardStickerBitmap(
     val cardHeight = cardPadTop + headerHeight + headerToPortraitGap + portraitDiameter +
         portraitToTitleGap + titleBlockHeight + titleToSubGap +
         (subtitleLayout?.height?.toFloat() ?: 0f) + cardPadBottom
+    val safeMarginY = 84f * scale
+    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
+    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
+    val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
 
-    val shadowPadX = 28f * scale
-    val shadowPadTop = 20f * scale
-    val shadowPadBottom = 38f * scale
-    val stickerW = (cardWidth + shadowPadX * 2f).roundToInt().coerceAtLeast(1)
-    val stickerH = (cardHeight + shadowPadTop + shadowPadBottom).roundToInt().coerceAtLeast(1)
-
-    val stickerBitmap = Bitmap.createBitmap(stickerW, stickerH, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(stickerBitmap)
-    val cardRect = RectF(shadowPadX, shadowPadTop, shadowPadX + cardWidth, shadowPadTop + cardHeight)
-
-    val shadowRect = RectF(cardRect.left, cardRect.top + 8f * scale, cardRect.right, cardRect.bottom + 8f * scale)
+    val shadowRect = RectF(cardRect.left, cardRect.top + 10f * scale, cardRect.right, cardRect.bottom + 10f * scale)
     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(120, 0, 0, 0)
-        maskFilter = BlurMaskFilter(22f * scale, BlurMaskFilter.Blur.OUTER)
+        color = android.graphics.Color.argb(115, 0, 0, 0)
+        maskFilter = BlurMaskFilter(24f * scale, BlurMaskFilter.Blur.NORMAL)
     }
     canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
 
@@ -1273,6 +1290,7 @@ internal fun renderArtistShareCardStickerBitmap(
     canvas.drawText("TrebleWave", contentLeft + brandIconSize + brandGap, brandBaselineY, brandTextPaint)
     cursorY += headerHeight + headerToPortraitGap
 
+    // Circular artist portrait centered horizontally
     val portraitRadius = portraitDiameter * 0.5f
     val portraitCenterY = cursorY + portraitRadius
     val portraitLeft = cardCenterX - portraitRadius
@@ -1319,6 +1337,7 @@ internal fun renderArtistShareCardStickerBitmap(
     canvas.drawCircle(cardCenterX, portraitCenterY, portraitRadius - 0.5f * scale, portraitRimPaint)
     cursorY += portraitDiameter + portraitToTitleGap
 
+    // Official Artist Logo (if present) or bold centered Artist Name
     if (useLogo) {
         val logoLeft = cardCenterX - logoDrawW * 0.5f
         val logoDest = RectF(logoLeft, cursorY, logoLeft + logoDrawW, cursorY + logoDrawH)
@@ -1340,67 +1359,6 @@ internal fun renderArtistShareCardStickerBitmap(
         canvas.restore()
     }
 
-    return stickerBitmap
-}
-
-/**
- * Renders the full-resolution `1080 × 1920` px Artist Share Story PNG matching [ArtistShareCard]
- * pixel-for-pixel by compositing [renderArtistShareCardStickerBitmap] centered over the blurred backdrop.
- */
-internal fun renderArtistShareStoryBitmap(
-    context: Context,
-    payload: ArtistSharePayload,
-    portraitBitmap: Bitmap?,
-    logoBitmap: Bitmap?,
-    prebuiltBackdrop: Bitmap? = null
-): Bitmap {
-    val safePortrait = ensureSoftwareBitmap(portraitBitmap)
-    val sticker = renderArtistShareCardStickerBitmap(context, payload, safePortrait, logoBitmap)
-    return try {
-        compositeCardStickerOverStoryBackdrop(
-            artworkBitmap = safePortrait,
-            stickerBitmap = sticker,
-            prebuiltBackdrop = prebuiltBackdrop
-        )
-    } finally {
-        if (!sticker.isRecycled) sticker.recycle()
-    }
-}
-
-private fun compositeCardStickerOverStoryBackdrop(
-    artworkBitmap: Bitmap?,
-    stickerBitmap: Bitmap,
-    prebuiltBackdrop: Bitmap? = null
-): Bitmap {
-    val outW = STORY_EXPORT_WIDTH
-    val outH = STORY_EXPORT_HEIGHT
-    val scale = outW / STORY_REF_WIDTH_DP // 3.0f
-    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(outBitmap)
-
-    val ownedBackdrop: Bitmap?
-    val backdrop = if (prebuiltBackdrop != null &&
-        !prebuiltBackdrop.isRecycled &&
-        prebuiltBackdrop.width == outW &&
-        prebuiltBackdrop.height == outH
-    ) {
-        ownedBackdrop = null
-        prebuiltBackdrop
-    } else {
-        buildBlurredStoryBackdropBitmap(artworkBitmap, outW, outH).also { ownedBackdrop = it }
-    }
-    canvas.drawBitmap(backdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-    ownedBackdrop?.recycle()
-
-    val shadowPadTop = 20f * scale
-    val shadowPadBottom = 38f * scale
-    val cardHeight = (stickerBitmap.height - shadowPadTop - shadowPadBottom).coerceAtLeast(1f)
-    val safeMarginY = 84f * scale
-    val maxCardTop = (outH - cardHeight - safeMarginY).coerceAtLeast(safeMarginY)
-    val cardTop = ((outH - cardHeight) * 0.5f).coerceIn(safeMarginY, maxCardTop)
-    val drawLeft = (outW - stickerBitmap.width) * 0.5f
-    val drawTop = cardTop - shadowPadTop
-    canvas.drawBitmap(stickerBitmap, drawLeft, drawTop, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     return outBitmap
 }
 
@@ -1439,11 +1397,7 @@ internal object LyricsShareExporter {
     private fun resolveActivityLegacy(pm: PackageManager, intent: Intent) =
         pm.resolveActivity(intent, 0)
 
-    suspend fun exportToCacheUri(
-        context: Context,
-        storyBitmap: Bitmap,
-        filePrefix: String = "treblewave_lyrics"
-    ): Uri? = withContext(Dispatchers.IO) {
+    suspend fun exportToCacheUri(context: Context, storyBitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.cacheDir, SHARED_LYRICS_CACHE_SUBDIR).apply { mkdirs() }
             // Keep cache tidy by pruning older shared card PNGs
@@ -1453,63 +1407,13 @@ internal object LyricsShareExporter {
                     runCatching { existing.delete() }
                 }
             }
-            val file = File(dir, "${filePrefix}_$now.png")
+            val file = File(dir, "treblewave_lyrics_$now.png")
             FileOutputStream(file).use { out ->
                 storyBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                 out.flush()
             }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }.getOrNull()
-    }
-
-    /**
-     * Shares a locked full-bleed 9:16 blurred background (`setDataAndType`) paired with a separate
-     * transparent movable, pinch-to-resize, rotatable interactive sticker card (`interactive_asset_uri`)
-     * directly to Instagram Stories via `ADD_TO_STORY`. Falls back cleanly to a combined single PNG
-     * via the Android share sheet if Instagram is unavailable.
-     */
-    suspend fun shareLayeredToInstagramStories(
-        context: Context,
-        backgroundUri: Uri,
-        stickerUri: Uri,
-        fallbackFullStoryUri: suspend () -> Uri?,
-        title: String,
-        chooserTitle: String = "Share"
-    ): Boolean {
-        if (!isInstagramInstalled(context)) {
-            val fallbackUri = fallbackFullStoryUri() ?: backgroundUri
-            return shareImageViaSystemSheet(context, fallbackUri, title, chooserTitle)
-        }
-        val intent = Intent(INSTAGRAM_STORY_ACTION).apply {
-            setPackage(INSTAGRAM_PACKAGE)
-            setDataAndType(backgroundUri, "image/png")
-            putExtra("interactive_asset_uri", stickerUri)
-            putExtra("source_application", context.packageName)
-            clipData = ClipData.newRawUri("TrebleWave Story Background", backgroundUri).apply {
-                addItem(ClipData.Item(stickerUri))
-            }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        val launched = runCatching {
-            context.grantUriPermission(
-                INSTAGRAM_PACKAGE,
-                backgroundUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            context.grantUriPermission(
-                INSTAGRAM_PACKAGE,
-                stickerUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (launched) return true
-        val fallbackUri = fallbackFullStoryUri() ?: backgroundUri
-        return shareImageViaSystemSheet(context, fallbackUri, title, chooserTitle)
     }
 
     /**
