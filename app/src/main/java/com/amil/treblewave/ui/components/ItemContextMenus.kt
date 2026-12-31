@@ -111,6 +111,18 @@ data class ItemContextMenuHandler(
 val LocalItemContextMenuHandler = staticCompositionLocalOf<ItemContextMenuHandler?> { null }
 
 /**
+ * Top-level artist navigation & multi-artist picker handler provided by `YtmNavHost` so
+ * Album headers and 3-dot menus can open individual artists by name/ID or launch the shared
+ * multi-artist picker dialog from any tab without prop drilling.
+ */
+data class ArtistNavigationHandler(
+    val onNavigateToArtistByName: (artistName: String, knownArtistId: String?) -> Unit,
+    val onOpenArtistPicker: (artistNames: List<String>, knownArtists: List<ArtistItem>) -> Unit
+)
+
+val LocalArtistNavigationHandler = staticCompositionLocalOf<ArtistNavigationHandler?> { null }
+
+/**
  * Combines subtle tactile press-scale spring animation with tap + long-press haptic context menu.
  */
 @OptIn(ExperimentalFoundationApi::class)

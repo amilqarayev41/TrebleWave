@@ -7,6 +7,7 @@ data class AlbumPage(
     val title: String,
     val artistName: String,
     val artistId: String? = null,
+    val artists: List<ArtistItem> = emptyList(),
     val yearOrSubtitle: String? = null,
     val secondSubtitle: String? = null,
     val description: String? = null,

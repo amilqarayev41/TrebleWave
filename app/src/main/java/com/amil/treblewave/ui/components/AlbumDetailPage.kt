@@ -20,6 +20,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1150,36 +1152,145 @@ fun AlbumDetailPage(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
-                                // Clickable centered artist subtitle line on Album screens
+                                // Clickable centered artist subtitle line on Album screens (supports individual taps per artist)
                                 if (!isPlaylist && cleanArtistHeader != null) {
+                                    val artistNavHandler = LocalArtistNavigationHandler.current
+                                    val structuredArtists = albumPage.artists
+                                    val artistSegments = remember(cleanArtistHeader) {
+                                        Track.parseArtistSegments(cleanArtistHeader)
+                                    }
+                                    val distinctArtistNames = remember(cleanArtistHeader, structuredArtists) {
+                                        val split = Track.splitArtistNames(cleanArtistHeader)
+                                        if (split.size > 1) split
+                                        else if (structuredArtists.size > 1) structuredArtists.map { it.name }
+                                        else split.ifEmpty { listOf(cleanArtistHeader) }
+                                    }
+                                    val openTappedAlbumArtist: (String) -> Unit = { tappedName ->
+                                        dismissSearchKeyboardAndFocus()
+                                        val normalizedTap = tappedName.trim()
+                                        val exactKnown = structuredArtists.firstOrNull {
+                                            it.name.equals(normalizedTap, ignoreCase = true)
+                                        } ?: structuredArtists.firstOrNull {
+                                            it.name.contains(normalizedTap, ignoreCase = true) ||
+                                                normalizedTap.contains(it.name, ignoreCase = true)
+                                        }
+                                        val isOnlyOrFirstArtist = distinctArtistNames.size <= 1 ||
+                                            distinctArtistNames.firstOrNull()?.equals(normalizedTap, ignoreCase = true) == true
+                                        when {
+                                            exactKnown != null && exactKnown.artistId.isNotBlank() && onArtistClick != null -> {
+                                                onArtistClick(exactKnown)
+                                            }
+                                            isOnlyOrFirstArtist && !artistId.isNullOrBlank() && onArtistClick != null -> {
+                                                onArtistClick(
+                                                    ArtistItem(
+                                                        artistId = artistId,
+                                                        name = normalizedTap
+                                                    )
+                                                )
+                                            }
+                                            artistNavHandler != null -> {
+                                                artistNavHandler.onNavigateToArtistByName(
+                                                    normalizedTap,
+                                                    exactKnown?.artistId ?: if (isOnlyOrFirstArtist) artistId else null
+                                                )
+                                            }
+                                            !artistId.isNullOrBlank() && onArtistClick != null -> {
+                                                onArtistClick(
+                                                    ArtistItem(
+                                                        artistId = artistId,
+                                                        name = normalizedTap
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val canTapArtists = (onArtistClick != null && (!artistId.isNullOrBlank() || structuredArtists.isNotEmpty())) ||
+                                        artistNavHandler != null
+
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = cleanArtistHeader,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White.copy(alpha = 0.90f),
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .then(
-                                                if (!artistId.isNullOrBlank() && onArtistClick != null) {
-                                                    Modifier.clickable {
-                                                        dismissSearchKeyboardAndFocus()
-                                                        onArtistClick(
-                                                            ArtistItem(
-                                                                artistId = artistId,
-                                                                name = cleanArtistHeader
-                                                            )
+                                    if (distinctArtistNames.size > 1 && canTapArtists) {
+                                        @OptIn(ExperimentalLayoutApi::class)
+                                        FlowRow(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            if (artistSegments.count { it.isArtist } > 1) {
+                                                artistSegments.forEach { segment ->
+                                                    if (segment.isArtist) {
+                                                        Text(
+                                                            text = segment.text,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = Color.White.copy(alpha = 0.90f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .clickable { openTappedAlbumArtist(segment.text) }
+                                                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = segment.text,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = Color.White.copy(alpha = 0.78f),
+                                                            maxLines = 1,
+                                                            modifier = Modifier.padding(vertical = 2.dp)
                                                         )
                                                     }
-                                                } else {
-                                                    Modifier
                                                 }
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
+                                            } else {
+                                                structuredArtists.forEachIndexed { idx, artist ->
+                                                    Text(
+                                                        text = artist.name,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color.White.copy(alpha = 0.90f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clickable { openTappedAlbumArtist(artist.name) }
+                                                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                                                    )
+                                                    if (idx < structuredArtists.lastIndex) {
+                                                        Text(
+                                                            text = if (idx == structuredArtists.lastIndex - 1) " & " else ", ",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = Color.White.copy(alpha = 0.78f),
+                                                            maxLines = 1,
+                                                            modifier = Modifier.padding(vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = cleanArtistHeader,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White.copy(alpha = 0.90f),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .then(
+                                                    if (canTapArtists) {
+                                                        Modifier.clickable { openTappedAlbumArtist(cleanArtistHeader) }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
 
                                 if (metadataLine.isNotEmpty() || (!isPlaylist && albumPage.isExplicit)) {
@@ -1650,19 +1761,19 @@ fun AlbumDetailPage(
                                         .then(
                                             if (liquidGlass) {
                                                 Modifier.liquidGlassPill(
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = RoundedCornerShape(6.dp),
                                                     fillColor = Color.White.copy(alpha = 0.14f),
                                                     isDark = true,
                                                     borderWidth = 0.9.dp,
                                                     backdrop = actionAmbientBackdrop,
-                                                    cornerRadius = 12.dp,
+                                                    cornerRadius = 6.dp,
                                                     tintColor = Color(0xFF141822)
                                                 )
                                             } else {
                                                 Modifier
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), RoundedCornerShape(6.dp))
                                             }
                                         ),
                                     contentAlignment = Alignment.Center
@@ -2173,9 +2284,24 @@ fun AlbumDetailPage(
                     }
                 )
             }
-            if (!isPlaylist && !albumPage?.artistId.isNullOrBlank() && onArtistClick != null) {
-                val aId = albumPage!!.artistId!!
-                val aName = albumPage.artistName.ifBlank { strings.labelArtist }
+            val overflowArtistNavHandler = LocalArtistNavigationHandler.current
+            val overflowArtistHeader = albumPage?.artistName?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            val overflowDistinctArtists = remember(overflowArtistHeader, albumPage?.artists) {
+                val structured = albumPage?.artists.orEmpty()
+                val split = overflowArtistHeader?.let { Track.splitArtistNames(it) }.orEmpty()
+                when {
+                    split.size > 1 -> split
+                    structured.size > 1 -> structured.map { it.name }
+                    split.isNotEmpty() -> split
+                    structured.isNotEmpty() -> structured.map { it.name }
+                    else -> emptyList()
+                }
+            }
+            if (!isPlaylist &&
+                (overflowDistinctArtists.isNotEmpty() || !albumPage?.artistId.isNullOrBlank()) &&
+                (onArtistClick != null || overflowArtistNavHandler != null)
+            ) {
                 DropdownMenuItem(
                     text = { Text(strings.menuGoToArtist, color = overflowItemColor) },
                     leadingIcon = {
@@ -2188,7 +2314,23 @@ fun AlbumDetailPage(
                     },
                     onClick = {
                         showOverflowMenu = false
-                        onArtistClick(ArtistItem(artistId = aId, name = aName))
+                        val knownArtists = albumPage?.artists.orEmpty()
+                        if (overflowDistinctArtists.size > 1 && overflowArtistNavHandler != null) {
+                            overflowArtistNavHandler.onOpenArtistPicker(
+                                overflowDistinctArtists,
+                                knownArtists
+                            )
+                        } else {
+                            val aId = knownArtists.firstOrNull()?.artistId ?: albumPage?.artistId
+                            val aName = overflowDistinctArtists.firstOrNull()
+                                ?: overflowArtistHeader
+                                ?: strings.labelArtist
+                            if (!aId.isNullOrBlank() && onArtistClick != null) {
+                                onArtistClick(ArtistItem(artistId = aId, name = aName))
+                            } else {
+                                overflowArtistNavHandler?.onNavigateToArtistByName(aName, aId)
+                            }
+                        }
                     }
                 )
             }

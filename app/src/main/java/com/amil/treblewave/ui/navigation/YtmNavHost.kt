@@ -132,6 +132,8 @@ import com.amil.treblewave.ui.components.LocalArtistLogosEnabled
 import com.amil.treblewave.ui.components.LocalArtistMediaFetcher
 import com.amil.treblewave.ui.components.LocalArtworkLoader
 import com.amil.treblewave.ui.components.LocalEdgeToEdgePlaylistCover
+import com.amil.treblewave.ui.components.ArtistNavigationHandler
+import com.amil.treblewave.ui.components.LocalArtistNavigationHandler
 import com.amil.treblewave.ui.components.LocalFloatingChromeScrimController
 import com.amil.treblewave.ui.components.LocalItemContextMenuHandler
 import com.amil.treblewave.ui.components.LocalLoopingArtistVideoEnabled
@@ -244,6 +246,13 @@ import kotlin.math.roundToInt
  */
 val LocalFloatingBottomInset = compositionLocalOf { 0.dp }
 
+private data class ArtistPickerRequest(
+    val key: String,
+    val artistNames: List<String>,
+    val knownArtists: List<ArtistItem> = emptyList(),
+    val fallbackTrack: Track? = null
+)
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalSharedTransitionApi::class,
@@ -322,7 +331,7 @@ fun YtmNavHost(
     var contextMenuIsPeek by remember { mutableStateOf(false) }
     var renameCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteCollectionTarget by remember { mutableStateOf<Playlist?>(null) }
-    var artistPickerTarget by remember { mutableStateOf<Pair<Track, List<String>>?>(null) }
+    var artistPickerTarget by remember { mutableStateOf<ArtistPickerRequest?>(null) }
     var songInfoTargetTrack by remember { mutableStateOf<Track?>(null) }
     var shareSongTargetTrack by remember { mutableStateOf<Track?>(null) }
     var shareAlbumTarget by remember { mutableStateOf<AlbumSharePayload?>(null) }
@@ -472,16 +481,19 @@ fun YtmNavHost(
         }
     }
 
-    fun navigateToSpecificArtist(track: Track, artistName: String) {
+    fun navigateToArtistByName(
+        artistName: String,
+        knownArtistId: String? = null,
+        fallbackTrack: Track? = null
+    ) {
         collapseNowPlaying()
         val trimmed = artistName.trim()
-        val parsedArtists = Track.splitArtistNames(track.cleanArtist)
-        val isPrimaryArtist = parsedArtists.firstOrNull()?.equals(trimmed, ignoreCase = true) == true
+        if (trimmed.isBlank()) return
         scope.launch {
-            if (isPrimaryArtist && !track.artistId.isNullOrBlank()) {
+            if (!knownArtistId.isNullOrBlank()) {
                 openArtistDestination(
                     ArtistItem(
-                        artistId = track.artistId,
+                        artistId = knownArtistId,
                         name = trimmed,
                         subtitle = null,
                         thumbnailUrl = null
@@ -502,8 +514,8 @@ fun YtmNavHost(
                 openArtistDestination(matchedArtist)
                 return@launch
             }
-            if (isPrimaryArtist) {
-                appContainer.musicRepository.resolveArtistForTrack(track).fold(
+            if (fallbackTrack != null) {
+                appContainer.musicRepository.resolveArtistForTrack(fallbackTrack).fold(
                     onSuccess = { openArtistDestination(it) },
                     onFailure = { err ->
                         if (err is kotlinx.coroutines.CancellationException) throw err
@@ -524,10 +536,25 @@ fun YtmNavHost(
         }
     }
 
+    fun navigateToSpecificArtist(track: Track, artistName: String) {
+        val trimmed = artistName.trim()
+        val parsedArtists = Track.splitArtistNames(track.cleanArtist)
+        val isPrimaryArtist = parsedArtists.firstOrNull()?.equals(trimmed, ignoreCase = true) == true
+        navigateToArtistByName(
+            artistName = trimmed,
+            knownArtistId = if (isPrimaryArtist) track.artistId else null,
+            fallbackTrack = if (isPrimaryArtist) track else null
+        )
+    }
+
     fun navigateToArtistForTrack(track: Track) {
         val artists = Track.splitArtistNames(track.cleanArtist)
         if (artists.size > 1) {
-            artistPickerTarget = track to artists
+            artistPickerTarget = ArtistPickerRequest(
+                key = "track_${track.videoId}",
+                artistNames = artists,
+                fallbackTrack = track
+            )
             return
         }
         collapseNowPlaying()
@@ -808,6 +835,21 @@ fun YtmNavHost(
         )
     }
 
+    val artistNavigationHandler = remember {
+        ArtistNavigationHandler(
+            onNavigateToArtistByName = { name, knownId ->
+                navigateToArtistByName(artistName = name, knownArtistId = knownId)
+            },
+            onOpenArtistPicker = { artistNames, knownArtists ->
+                artistPickerTarget = ArtistPickerRequest(
+                    key = "album_${artistNames.joinToString("|")}",
+                    artistNames = artistNames,
+                    knownArtists = knownArtists
+                )
+            }
+        )
+    }
+
     val tabSlideOffsetPx = with(density) { 24.dp.toPx() }.roundToInt()
     val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
     val overlayMenuBackdrop = rememberLiquidGlassBackdropState()
@@ -845,6 +887,7 @@ fun YtmNavHost(
             },
             LocalTrackActionHandler provides trackActionHandler,
             LocalItemContextMenuHandler provides itemContextMenuHandler,
+            LocalArtistNavigationHandler provides artistNavigationHandler,
             LocalShareStoryHandler provides shareStoryHandler,
             LocalFloatingBottomInset provides floatingBottomInsetDp,
             LocalReducedMotion provides reducedMotion,
@@ -861,32 +904,49 @@ fun YtmNavHost(
                 isFullScreenWebViewActive = active
             }
         ) {
-            // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track
-            artistPickerTarget?.let { (track, artists) ->
+            // Multi-artist picker dialog when "Go to artist" is tapped on a multi-artist track or album
+            artistPickerTarget?.let { pickerReq ->
                 val cs = MaterialTheme.colorScheme
+                val artists = pickerReq.artistNames
                 // Concurrently resolve each artist's real profile photo & artistId (cached per session)
-                LaunchedEffect(track.videoId, artists) {
+                LaunchedEffect(pickerReq.key, artists) {
                     coroutineScope {
                         artists.mapIndexed { idx, rawName ->
                             val trimmed = rawName.trim()
                             val cacheKey = trimmed.lowercase()
+                            val knownMatch = pickerReq.knownArtists.firstOrNull {
+                                it.name.equals(trimmed, ignoreCase = true)
+                            }
                             async {
-                                if (trimmed.isBlank() || artistPickerCache.containsKey(cacheKey)) return@async
+                                if (trimmed.isBlank()) return@async
+                                val existing = artistPickerCache[cacheKey]
+                                if (existing != null && !existing.thumbnailUrl.isNullOrBlank()) return@async
+                                if (knownMatch != null && existing == null) {
+                                    artistPickerCache[cacheKey] = knownMatch
+                                }
                                 val searchHit = runCatching {
                                     appContainer.musicRepository.searchAll(
                                         query = trimmed,
                                         filter = SearchFilter.ARTISTS
                                     ).getOrNull()?.artists?.let { list ->
-                                        list.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                                        if (knownMatch != null && knownMatch.artistId.isNotBlank()) {
+                                            list.firstOrNull { it.artistId == knownMatch.artistId }
+                                        } else {
+                                            null
+                                        } ?: list.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
                                             ?: list.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }
                                             ?: list.firstOrNull()
                                     }
                                 }.getOrNull()
                                 if (searchHit != null) {
-                                    artistPickerCache[cacheKey] = searchHit
-                                } else if (idx == 0) {
+                                    artistPickerCache[cacheKey] = if (knownMatch != null && knownMatch.artistId.isNotBlank()) {
+                                        searchHit.copy(artistId = knownMatch.artistId)
+                                    } else {
+                                        searchHit
+                                    }
+                                } else if (idx == 0 && pickerReq.fallbackTrack != null) {
                                     val fallback = runCatching {
-                                        appContainer.musicRepository.resolveArtistForTrack(track).getOrNull()
+                                        appContainer.musicRepository.resolveArtistForTrack(pickerReq.fallbackTrack).getOrNull()
                                     }.getOrNull()
                                     if (fallback != null) {
                                         artistPickerCache[cacheKey] = fallback
@@ -905,7 +965,11 @@ fun YtmNavHost(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             artists.forEach { artistName ->
-                                val resolvedArtist = artistPickerCache[artistName.trim().lowercase()]
+                                val trimmed = artistName.trim()
+                                val knownMatch = pickerReq.knownArtists.firstOrNull {
+                                    it.name.equals(trimmed, ignoreCase = true)
+                                }
+                                val resolvedArtist = artistPickerCache[trimmed.lowercase()] ?: knownMatch
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -915,8 +979,10 @@ fun YtmNavHost(
                                             if (resolvedArtist != null && resolvedArtist.artistId.isNotBlank()) {
                                                 collapseNowPlaying()
                                                 openArtistDestination(resolvedArtist)
+                                            } else if (pickerReq.fallbackTrack != null) {
+                                                navigateToSpecificArtist(pickerReq.fallbackTrack, artistName)
                                             } else {
-                                                navigateToSpecificArtist(track, artistName)
+                                                navigateToArtistByName(artistName, knownMatch?.artistId)
                                             }
                                         }
                                         .padding(horizontal = 8.dp, vertical = 8.dp),

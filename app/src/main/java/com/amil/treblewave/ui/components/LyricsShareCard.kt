@@ -570,6 +570,54 @@ internal fun SongSharePreviewOverlay(
                 val highResArtwork = ensureSoftwareBitmap(
                     artworkBitmap ?: artworkLoader?.loadBitmapForTrack(track.videoId, track.thumbnailUrl, 1080)
                 )
+                if (action == ShareExportAction.INSTAGRAM) {
+                    val (bgBitmap, cardSticker) = withContext(Dispatchers.Default) {
+                        val bg = buildBlurredStoryBackdropBitmap(
+                            highResArtwork,
+                            STORY_EXPORT_WIDTH,
+                            STORY_EXPORT_HEIGHT
+                        )
+                        val card = renderSongShareCardStickerBitmap(
+                            context = context,
+                            track = track,
+                            artworkBitmap = highResArtwork
+                        )
+                        bg to card
+                    }
+                    try {
+                        val bgUri = LyricsShareExporter.exportToCacheUri(context, bgBitmap, "treblewave_song_bg")
+                        val stickerUri = LyricsShareExporter.exportToCacheUri(context, cardSticker, "treblewave_song_card")
+                        if (bgUri != null && stickerUri != null) {
+                            val launched = LyricsShareExporter.shareLayeredToInstagramStories(
+                                context = context,
+                                backgroundUri = bgUri,
+                                stickerUri = stickerUri,
+                                fallbackFullStoryUri = {
+                                    val combined = withContext(Dispatchers.Default) {
+                                        renderSongShareStoryBitmap(context, track, highResArtwork, bgBitmap)
+                                    }
+                                    try {
+                                        LyricsShareExporter.exportToCacheUri(context, combined, "treblewave_song_full")
+                                    } finally {
+                                        if (!combined.isRecycled) combined.recycle()
+                                    }
+                                },
+                                title = "${track.title} — ${track.cleanArtist}",
+                                chooserTitle = "Share song"
+                            )
+                            if (!launched) {
+                                Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        if (!bgBitmap.isRecycled) bgBitmap.recycle()
+                        if (!cardSticker.isRecycled) cardSticker.recycle()
+                    }
+                    return@launch
+                }
+
                 val storyBitmap = withContext(Dispatchers.Default) {
                     renderSongShareStoryBitmap(
                         context = context,
@@ -579,20 +627,10 @@ internal fun SongSharePreviewOverlay(
                 }
                 try {
                     when (action) {
-                        ShareExportAction.INSTAGRAM -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
-                            if (uri != null) {
-                                val launched = LyricsShareExporter.shareToInstagramStories(context, uri, track)
-                                if (!launched) {
-                                    Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        ShareExportAction.INSTAGRAM -> Unit
 
                         ShareExportAction.SYSTEM_SHARE -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap, "treblewave_song")
                             if (uri != null) {
                                 val launched = LyricsShareExporter.shareViaSystemSheet(
                                     context = context,
@@ -1763,6 +1801,56 @@ internal fun AlbumSharePreviewOverlay(
                 val highResArtwork = ensureSoftwareBitmap(
                     artworkBitmap ?: payload.thumbnailUrl?.let { artworkLoader?.loadBitmapForTrack(null, it, 1080) }
                 )
+                val shareTitle = listOfNotNull(
+                    payload.title.takeIf { it.isNotBlank() },
+                    payload.artistName.takeIf { it.isNotBlank() }
+                ).joinToString(" — ")
+                if (action == ShareExportAction.INSTAGRAM) {
+                    val (bgBitmap, cardSticker) = withContext(Dispatchers.Default) {
+                        val bg = buildBlurredStoryBackdropBitmap(
+                            highResArtwork,
+                            STORY_EXPORT_WIDTH,
+                            STORY_EXPORT_HEIGHT
+                        )
+                        val card = renderAlbumShareCardStickerBitmap(
+                            context = context,
+                            payload = payload,
+                            artworkBitmap = highResArtwork
+                        )
+                        bg to card
+                    }
+                    try {
+                        val bgUri = LyricsShareExporter.exportToCacheUri(context, bgBitmap, "treblewave_album_bg")
+                        val stickerUri = LyricsShareExporter.exportToCacheUri(context, cardSticker, "treblewave_album_card")
+                        if (bgUri != null && stickerUri != null) {
+                            val launched = LyricsShareExporter.shareLayeredToInstagramStories(
+                                context = context,
+                                backgroundUri = bgUri,
+                                stickerUri = stickerUri,
+                                fallbackFullStoryUri = {
+                                    val combined = withContext(Dispatchers.Default) {
+                                        renderAlbumShareStoryBitmap(context, payload, highResArtwork, bgBitmap)
+                                    }
+                                    try {
+                                        LyricsShareExporter.exportToCacheUri(context, combined, "treblewave_album_full")
+                                    } finally {
+                                        if (!combined.isRecycled) combined.recycle()
+                                    }
+                                },
+                                title = shareTitle,
+                                chooserTitle = strings.shareAlbumTitle
+                            )
+                            if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        if (!bgBitmap.isRecycled) bgBitmap.recycle()
+                        if (!cardSticker.isRecycled) cardSticker.recycle()
+                    }
+                    return@launch
+                }
+
                 val storyBitmap = withContext(Dispatchers.Default) {
                     renderAlbumShareStoryBitmap(
                         context = context,
@@ -1771,27 +1859,10 @@ internal fun AlbumSharePreviewOverlay(
                     )
                 }
                 try {
-                    val shareTitle = listOfNotNull(
-                        payload.title.takeIf { it.isNotBlank() },
-                        payload.artistName.takeIf { it.isNotBlank() }
-                    ).joinToString(" — ")
                     when (action) {
-                        ShareExportAction.INSTAGRAM -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
-                            if (uri != null) {
-                                val launched = LyricsShareExporter.shareImageToInstagramStories(
-                                    context = context,
-                                    uri = uri,
-                                    title = shareTitle,
-                                    chooserTitle = strings.shareAlbumTitle
-                                )
-                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        ShareExportAction.INSTAGRAM -> Unit
                         ShareExportAction.SYSTEM_SHARE -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap, "treblewave_album")
                             if (uri != null) {
                                 val launched = LyricsShareExporter.shareImageViaSystemSheet(
                                     context = context,
@@ -2259,6 +2330,53 @@ internal fun ArtistSharePreviewOverlay(
         activeAction = action
         scope.launch {
             try {
+                if (action == ShareExportAction.INSTAGRAM) {
+                    val (bgBitmap, cardSticker) = withContext(Dispatchers.Default) {
+                        val bg = buildBlurredStoryBackdropBitmap(
+                            portraitBitmap,
+                            STORY_EXPORT_WIDTH,
+                            STORY_EXPORT_HEIGHT
+                        )
+                        val card = renderArtistShareCardStickerBitmap(
+                            context = context,
+                            payload = payload,
+                            portraitBitmap = portraitBitmap,
+                            logoBitmap = logoBitmap
+                        )
+                        bg to card
+                    }
+                    try {
+                        val bgUri = LyricsShareExporter.exportToCacheUri(context, bgBitmap, "treblewave_artist_bg")
+                        val stickerUri = LyricsShareExporter.exportToCacheUri(context, cardSticker, "treblewave_artist_card")
+                        if (bgUri != null && stickerUri != null) {
+                            val launched = LyricsShareExporter.shareLayeredToInstagramStories(
+                                context = context,
+                                backgroundUri = bgUri,
+                                stickerUri = stickerUri,
+                                fallbackFullStoryUri = {
+                                    val combined = withContext(Dispatchers.Default) {
+                                        renderArtistShareStoryBitmap(context, payload, portraitBitmap, logoBitmap, bgBitmap)
+                                    }
+                                    try {
+                                        LyricsShareExporter.exportToCacheUri(context, combined, "treblewave_artist_full")
+                                    } finally {
+                                        if (!combined.isRecycled) combined.recycle()
+                                    }
+                                },
+                                title = payload.name,
+                                chooserTitle = strings.shareArtistTitle
+                            )
+                            if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        if (!bgBitmap.isRecycled) bgBitmap.recycle()
+                        if (!cardSticker.isRecycled) cardSticker.recycle()
+                    }
+                    return@launch
+                }
+
                 val storyBitmap = withContext(Dispatchers.Default) {
                     renderArtistShareStoryBitmap(
                         context = context,
@@ -2269,22 +2387,9 @@ internal fun ArtistSharePreviewOverlay(
                 }
                 try {
                     when (action) {
-                        ShareExportAction.INSTAGRAM -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
-                            if (uri != null) {
-                                val launched = LyricsShareExporter.shareImageToInstagramStories(
-                                    context = context,
-                                    uri = uri,
-                                    title = payload.name,
-                                    chooserTitle = strings.shareArtistTitle
-                                )
-                                if (!launched) Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Failed to prepare Story image", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        ShareExportAction.INSTAGRAM -> Unit
                         ShareExportAction.SYSTEM_SHARE -> {
-                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap)
+                            val uri = LyricsShareExporter.exportToCacheUri(context, storyBitmap, "treblewave_artist")
                             if (uri != null) {
                                 val launched = LyricsShareExporter.shareImageViaSystemSheet(
                                     context = context,

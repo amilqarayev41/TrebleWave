@@ -2478,31 +2478,32 @@ fun LiquidGlassCircleButton(
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current || forceDarkGlass
     val liquidGlass = LocalLiquidGlassEnabled.current
-    val reducedMotion = LocalReducedMotion.current
     val effectiveBackdrop = backdrop ?: LocalLiquidGlassOverlayBackdrop.current
     val interactionSource = remember { MutableInteractionSource() }
-    val touchState = rememberLiquidGlassTouchState()
-    val elasticScale by animateFloatAsState(
-        targetValue = if (!reducedMotion && touchState.isPressed && enabled) 0.91f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "lg_circle_scale"
-    )
     val fill = when {
+        liquidGlass && forceDarkGlass && selected -> Color.White.copy(alpha = 0.20f)
+        liquidGlass && forceDarkGlass -> Color.White.copy(alpha = 0.14f)
         liquidGlass && selected -> LiquidGlassStyle.chipFill(cs, isDark, selected = true)
         liquidGlass -> LiquidGlassStyle.floatingCornerButtonFill(cs, isDark)
+        forceDarkGlass && selected -> Color.White.copy(alpha = 0.18f)
+        forceDarkGlass -> Color.White.copy(alpha = 0.12f)
         selected -> cs.secondaryContainer
         else -> cs.surfaceContainerHigh
     }
-    val tint = if (selected) lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f) else LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+    val nonGlassBorderColor = when {
+        forceDarkGlass && selected -> Color.White.copy(alpha = 0.28f)
+        forceDarkGlass -> Color.White.copy(alpha = 0.20f)
+        else -> null
+    }
+    val tint = when {
+        forceDarkGlass -> Color(0xFF141822)
+        selected -> lerp(LiquidGlassStyle.floatingOpticalTint(cs, isDark), cs.primary, 0.24f)
+        else -> LiquidGlassStyle.floatingOpticalTint(cs, isDark)
+    }
 
     Box(
         modifier = modifier
             .size(size)
-            .graphicsLayer {
-                scaleX = elasticScale
-                scaleY = elasticScale
-            }
-            .liquidGlassTouchObserver(touchState, enabled = enabled && liquidGlass)
             .then(
                 if (liquidGlass) {
                     Modifier.liquidGlassPill(
@@ -2521,6 +2522,13 @@ fun LiquidGlassCircleButton(
                     Modifier
                         .clip(CircleShape)
                         .background(fill, CircleShape)
+                        .then(
+                            if (nonGlassBorderColor != null) {
+                                Modifier.border(0.75.dp, nonGlassBorderColor, CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        )
                 }
             )
             .clickable(

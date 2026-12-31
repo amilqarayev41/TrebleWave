@@ -1391,22 +1391,28 @@ object InnerTubeParser {
 
         var artistName: String? = null
         var artistId: String? = null
+        val parsedArtists = mutableListOf<ArtistItem>()
+        val seenArtistIds = HashSet<String>()
 
         if (straplineRuns != null) {
             artistName = extractCleanSubtitleFromRuns(straplineRuns, isAlbum = !isPlaylist)
                 ?: joinRunsText(straplineRuns)
             for (run in straplineRuns) {
-                val browseEndpoint = run.jsonObject["navigationEndpoint"]
+                val runObj = run.jsonObject
+                val text = runObj["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val browseEndpoint = runObj["navigationEndpoint"]
                     ?.jsonObject?.get("browseEndpoint")?.jsonObject
                 val id = browseEndpoint?.get("browseId")?.jsonPrimitive?.contentOrNull
                 if (!id.isNullOrBlank()) {
-                    artistId = id
-                    break
+                    if (artistId == null) artistId = id
+                    if (text.isNotBlank() && !isIgnoredMetadataToken(text) && seenArtistIds.add(id)) {
+                        parsedArtists.add(ArtistItem(artistId = id, name = text))
+                    }
                 }
             }
         }
 
-        if (artistName.isNullOrBlank() && subtitleRuns != null) {
+        if (parsedArtists.isEmpty() && subtitleRuns != null) {
             for (run in subtitleRuns) {
                 val runObj = run.jsonObject
                 val text = runObj["text"]?.jsonPrimitive?.contentOrNull?.trim() ?: continue
@@ -1415,11 +1421,15 @@ object InnerTubeParser {
                     ?.jsonObject?.get("browseEndpoint")?.jsonObject
                 val bId = browseEndpoint?.get("browseId")?.jsonPrimitive?.contentOrNull
                 val pType = extractPageType(browseEndpoint)
-                if (isArtistBrowse(bId, pType)) {
-                    artistName = text
-                    artistId = bId
-                    break
+                if (!bId.isNullOrBlank() && isArtistBrowse(bId, pType)) {
+                    if (artistId == null) artistId = bId
+                    if (seenArtistIds.add(bId)) {
+                        parsedArtists.add(ArtistItem(artistId = bId, name = text))
+                    }
                 }
+            }
+            if (artistName.isNullOrBlank() && parsedArtists.isNotEmpty()) {
+                artistName = parsedArtists.joinToString(", ") { it.name }
             }
         }
 
@@ -1511,6 +1521,7 @@ object InnerTubeParser {
             title = title,
             artistName = resolvedArtist,
             artistId = artistId,
+            artists = parsedArtists,
             yearOrSubtitle = yearOrSubtitle,
             secondSubtitle = secondSubtitle,
             description = description,
