@@ -637,7 +637,7 @@ fun AlbumDetailPage(
     val currentPlaylistTrackIds = remember(tracks) { tracks.map { it.videoId }.toSet() }
     LaunchedEffect(albumPage?.albumId, canShowSuggestions, suggestionsRefreshNonce, tracks.isEmpty()) {
         val fetcher = playlistSuggestionsFetcher
-        if (!canShowSuggestions || albumPage == null || fetcher == null) {
+        if (fetcher == null || !canShowSuggestions || albumPage == null) {
             suggestedTracks = emptyList()
             isLoadingSuggestions = false
             return@LaunchedEffect

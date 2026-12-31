@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
@@ -712,12 +713,19 @@ fun Modifier.liquidGlassPill(
     val primaryHazeState = backdrop?.hazeState
     val underlayHazeState = underlayBackdrop?.hazeState?.takeIf { it !== primaryHazeState }
     if (primaryHazeState != null || underlayHazeState != null) {
-        val fallbackBg = MaterialTheme.colorScheme.background
-        val blurDp = when (tier) {
+        val rawFallbackBg = MaterialTheme.colorScheme.background
+        val fallbackBg = if (rawFallbackBg.isSpecified) {
+            rawFallbackBg
+        } else if (isDark) {
+            Color(0xFF000000)
+        } else {
+            Color(0xFFFFFFFF)
+        }
+        val blurDp = (when (tier) {
             LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 14.dp else 16.dp
             LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 16.dp else 18.dp
             LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 22.dp else 26.dp
-        } * opticalStrength.coerceAtLeast(0.25f)
+        } * opticalStrength.coerceAtLeast(0.25f)).coerceAtLeast(0.dp)
 
         val noiseAmount = when (tier) {
             LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.05f else 0.03f
@@ -750,11 +758,14 @@ fun Modifier.liquidGlassPill(
             }
             else -> fillColor.copy(alpha = (fillColor.alpha * 1.25f).coerceIn(0.45f, 0.92f))
         }
+        // Haze 1.1.1 strictly requires backgroundColor.isSpecified (never Color.Unspecified!).
+        // Using Color.Transparent when stacked over an underlayHazeState satisfies isSpecified
+        // while keeping transparent pixels of the upper artwork layer completely see-through.
         val primaryBgColor = when {
-            underlayHazeState != null -> Color.Unspecified
+            underlayHazeState != null -> Color.Transparent
             tier == LiquidGlassTier.ELEVATED_READABLE -> fallbackBg
             else -> lerp(fallbackBg, tintColor, 0.45f).copy(alpha = if (isDark) 0.55f else 0.78f)
-        }
+        }.let { if (it.isSpecified) it else Color.Transparent }
         val primaryStyle = remember(primaryBgColor, frostTintColor, fallbackTintColor, blurDp, noiseAmount) {
             HazeStyle(
                 backgroundColor = primaryBgColor,
