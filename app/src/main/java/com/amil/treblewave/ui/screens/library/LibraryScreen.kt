@@ -76,7 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import com.amil.treblewave.ui.components.TreblePullToRefreshIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -132,7 +132,6 @@ import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.search.SearchDetailDestination
 import com.amil.treblewave.ui.theme.BoundsHolder
@@ -333,11 +332,12 @@ fun LibraryScreen(
         CreatePlaylistDialog(
             isLocalFilesPlaylist = creatingInLocalFiles,
             onDismiss = { showCreatePlaylistDialog = false },
-            onCreate = { title, description ->
+            onCreate = { title, description, privacyStatus ->
                 showCreatePlaylistDialog = false
                 viewModel.createPlaylist(
                     title = title,
                     description = description,
+                    privacyStatus = privacyStatus,
                     localFilesOnly = creatingInLocalFiles
                 )
             }
@@ -1274,10 +1274,20 @@ private fun LibraryMainContent(
         }
     }
 
-    val isPlaylistsFilterActive = uiState.selectedTab == null ||
+    val supportsGridView = uiState.selectedTab == null ||
         uiState.selectedTab == LibraryTab.PLAYLISTS ||
-        (uiState.selectedTab == LibraryTab.DOWNLOADS && uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS) ||
-        (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS)
+        uiState.selectedTab == LibraryTab.ALBUMS ||
+        uiState.selectedTab == LibraryTab.ARTISTS ||
+        (uiState.selectedTab == LibraryTab.DOWNLOADS && (
+            uiState.selectedDownloadsSubView == DownloadsSubView.PLAYLISTS ||
+                uiState.selectedDownloadsSubView == DownloadsSubView.ALBUMS ||
+                uiState.selectedDownloadsSubView == DownloadsSubView.ARTISTS
+            )) ||
+        (uiState.selectedTab == LibraryTab.LOCAL_FILES && (
+            uiState.selectedLocalFilesSubView == LocalFilesSubView.PLAYLISTS ||
+                uiState.selectedLocalFilesSubView == LocalFilesSubView.ALBUMS ||
+                uiState.selectedLocalFilesSubView == LocalFilesSubView.ARTISTS
+            ))
 
     // Scrollable Library header (scrolls naturally with content — ONLY pure progressive blur sits pinned at top!)
     // Uses identical full-width screen-edge padding across Grid, List, and Empty states so switching
@@ -1872,7 +1882,7 @@ private fun LibraryMainContent(
                     }
                 }
 
-                if (isPlaylistsFilterActive) {
+                if (supportsGridView) {
                     IconButton(
                         onClick = onToggleViewMode,
                         modifier = Modifier.size(38.dp)
@@ -1888,6 +1898,8 @@ private fun LibraryMainContent(
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                } else {
+                    Spacer(modifier = Modifier.size(38.dp))
                 }
             }
 
@@ -1959,7 +1971,7 @@ private fun LibraryMainContent(
             },
             state = pullRefreshState,
             indicator = {
-                PullToRefreshDefaults.Indicator(
+                TreblePullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = uiState.isSyncing || (uiState.selectedTab == LibraryTab.LOCAL_FILES && uiState.isScanningLocalFiles),
                     containerColor = cs.surfaceContainerHigh,
@@ -1973,10 +1985,12 @@ private fun LibraryMainContent(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     libraryBackdrop,
-                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f
+                    enabled = progressiveBlurTopBar && libraryScrollBlurStrength > 0.01f,
+                    captureHaze = false,
+                    captureKyant = true
                 )
         ) {
-            val usingLibraryGrid = isPlaylistsFilterActive && uiState.isGridView
+            val usingLibraryGrid = supportsGridView && uiState.isGridView
             val trackActionQueue: List<Track>? = when {
                 uiState.selectedTab == LibraryTab.SONGS -> filteredLikedTracks
                 uiState.selectedTab == LibraryTab.DOWNLOADS &&
@@ -1995,9 +2009,7 @@ private fun LibraryMainContent(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(2),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .iosElasticOverscroll(passThroughTopPull = true),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 0.dp,
                     bottom = floatingBottomInset + 24.dp
@@ -2988,12 +3000,13 @@ private fun CollectionListRow(
 fun CreatePlaylistDialog(
     isLocalFilesPlaylist: Boolean = false,
     onDismiss: () -> Unit,
-    onCreate: (title: String, description: String) -> Unit
+    onCreate: (title: String, description: String, privacyStatus: String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var privacyStatus by remember { mutableStateOf("PRIVATE") }
 
     OpaqueModalDialog(
         title = if (isLocalFilesPlaylist) {
@@ -3022,6 +3035,72 @@ fun CreatePlaylistDialog(
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!isLocalFilesPlaylist) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings.playlistPrivacyTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurfaceVariant
+                        )
+                        val privacyOptions = listOf(
+                            Triple("PRIVATE", strings.playlistPrivacyPrivate, MaterialSymbolsRounded.Lock),
+                            Triple("UNLISTED", strings.playlistPrivacyUnlisted, MaterialSymbolsRounded.Link),
+                            Triple("PUBLIC", strings.playlistPrivacyPublic, MaterialSymbolsRounded.Language)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            privacyOptions.forEach { (code, label, icon) ->
+                                val selected = privacyStatus == code
+                                val pillShape = RoundedCornerShape(12.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(pillShape)
+                                        .background(
+                                            if (selected) {
+                                                cs.primaryContainer
+                                            } else {
+                                                cs.surfaceContainerHighest.copy(alpha = 0.65f)
+                                            },
+                                            pillShape
+                                        )
+                                        .border(
+                                            width = if (selected) 1.dp else 0.75.dp,
+                                            color = if (selected) {
+                                                cs.primary.copy(alpha = 0.65f)
+                                            } else {
+                                                cs.outlineVariant.copy(alpha = 0.45f)
+                                            },
+                                            shape = pillShape
+                                        )
+                                        .clickable { privacyStatus = code }
+                                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) cs.onPrimaryContainer else cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         actions = {
@@ -3035,7 +3114,7 @@ fun CreatePlaylistDialog(
             com.amil.treblewave.ui.theme.LiquidGlassActionPillButton(
                 enabled = title.trim().isNotEmpty(),
                 primary = true,
-                onClick = { onCreate(title.trim(), description.trim()) },
+                onClick = { onCreate(title.trim(), description.trim(), privacyStatus) },
                 height = 38.dp,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp)
             ) {

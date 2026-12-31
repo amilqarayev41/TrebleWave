@@ -794,7 +794,7 @@ class ArtistMediaFetcher(
         private const val PREFS_NAME = "treblewave_artist_media_cache"
         private const val CACHE_VERSION = 2
         private const val MIN_MATCH_SCORE = 85
-        private const val HIT_TTL_MS = 14L * 24L * 60L * 60L * 1000L // 14 days
+        private const val HIT_TTL_MS = 60L * 24L * 60L * 60L * 1000L // 60 days persistent cache
         private const val MISS_TTL_MS = 20L * 60L * 1000L            // 20 minutes
         private const val SAFARI_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"

@@ -66,6 +66,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -106,11 +107,7 @@ import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.data.remote.AnimatedCoverFetcher
 import com.amil.treblewave.data.remote.AnimatedCoverResult
 import com.amil.treblewave.ui.motion.TrebleMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
-import com.amil.treblewave.ui.motion.iosHeroContentOverscrollShift
-import com.amil.treblewave.ui.motion.iosHeroOverscrollExtend
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.motion.rememberIosOverscrollState
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
@@ -163,6 +160,9 @@ private fun formatPlaylistDuration(totalSeconds: Long): String? {
 }
 
 val LocalEdgeToEdgePlaylistCover = androidx.compose.runtime.staticCompositionLocalOf { true }
+val LocalShowPlaylistSuggestions = androidx.compose.runtime.staticCompositionLocalOf { true }
+val LocalPlaylistSuggestionsFetcher =
+    androidx.compose.runtime.staticCompositionLocalOf<(suspend (tracks: List<Track>, excludeIds: Set<String>, seedOffset: Int) -> List<Track>)? > { null }
 val LocalAnimatedCoverArtEnabled = androidx.compose.runtime.staticCompositionLocalOf { false }
 val LocalAnimatedCoverFetcher = androidx.compose.runtime.staticCompositionLocalOf<AnimatedCoverFetcher?> { null }
 val LocalArtistLogosEnabled = androidx.compose.runtime.staticCompositionLocalOf { true }
@@ -620,6 +620,39 @@ fun AlbumDetailPage(
     val artworkLoader = LocalArtworkLoader.current
     val animatedCoverArtEnabled = LocalAnimatedCoverArtEnabled.current
     val animatedCoverFetcher = LocalAnimatedCoverFetcher.current
+    val showPlaylistSuggestionsSetting = LocalShowPlaylistSuggestions.current
+    val playlistSuggestionsFetcher = LocalPlaylistSuggestionsFetcher.current
+    val isLocalFilesOnlyPlaylist = remember(albumPage?.albumId) {
+        albumPage?.albumId?.startsWith(com.amil.treblewave.data.repository.MusicRepository.LOCAL_FILES_PLAYLIST_PREFIX) == true
+    }
+    val canShowSuggestions = isPlaylist &&
+        onAddTrackToPlaylist != null &&
+        showPlaylistSuggestionsSetting &&
+        !isLocalFilesOnlyPlaylist &&
+        playlistSuggestionsFetcher != null
+    var suggestedTracks by remember(albumPage?.albumId) { mutableStateOf<List<Track>>(emptyList()) }
+    var isLoadingSuggestions by remember(albumPage?.albumId) { mutableStateOf(false) }
+    var suggestionsRefreshNonce by remember(albumPage?.albumId) { mutableIntStateOf(0) }
+    var suggestionsAddedIds by remember(albumPage?.albumId) { mutableStateOf<Set<String>>(emptySet()) }
+    val currentPlaylistTrackIds = remember(tracks) { tracks.map { it.videoId }.toSet() }
+    LaunchedEffect(albumPage?.albumId, canShowSuggestions, suggestionsRefreshNonce, tracks.isEmpty()) {
+        val fetcher = playlistSuggestionsFetcher
+        if (!canShowSuggestions || albumPage == null || fetcher == null) {
+            suggestedTracks = emptyList()
+            isLoadingSuggestions = false
+            return@LaunchedEffect
+        }
+        isLoadingSuggestions = true
+        val excludeIds = currentPlaylistTrackIds + suggestionsAddedIds
+        val fetched = runCatching {
+            fetcher(tracks, excludeIds, suggestionsRefreshNonce)
+        }.getOrDefault(emptyList())
+        suggestedTracks = fetched.filter { it.videoId !in currentPlaylistTrackIds && it.videoId !in suggestionsAddedIds }
+        isLoadingSuggestions = false
+    }
+    val visibleSuggestedTracks = remember(suggestedTracks, currentPlaylistTrackIds, suggestionsAddedIds) {
+        suggestedTracks.filter { it.videoId !in currentPlaylistTrackIds && it.videoId !in suggestionsAddedIds }
+    }
 
     val resolvedCoverUrl = albumPage?.thumbnailUrl ?: tracks.firstOrNull()?.thumbnailUrl
     val playlistCoverId = remember(albumPage?.albumId) {
@@ -886,7 +919,13 @@ fun AlbumDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
+                            .captureLiquidGlassBackdrop(
+                                actionAmbientBackdrop,
+                                enabled = true,
+                                snapshotKey = pageTopColor,
+                                captureHaze = true,
+                                captureKyant = false
+                            )
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -904,12 +943,6 @@ fun AlbumDetailPage(
                     isVideoActivelyPlaying = isAlbumVideoPlaying && liquidGlass,
                     fps = 30
                 )
-                val overscrollState = rememberIosOverscrollState()
-                val contentOverscrollShift = if (edgeToEdgeCover) {
-                    Modifier.iosHeroContentOverscrollShift(overscrollState)
-                } else {
-                    Modifier
-                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -918,13 +951,11 @@ fun AlbumDetailPage(
                             state = pageBackdrop,
                             enabled = liquidGlass || progressiveBlurTopBar,
                             drawLiveContent = isAlbumVideoPlaying,
-                            refreshTick = albumVideoRefreshTick
+                            refreshTick = albumVideoRefreshTick,
+                            captureHaze = liquidGlass,
+                            captureKyant = progressiveBlurTopBar
                         )
-                        .background(pageBackdropBrush)
-                        .iosElasticOverscroll(
-                            state = overscrollState,
-                            translateTop = !edgeToEdgeCover
-                        ),
+                        .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     // 1. Hero cover art (full-screen or classic rounded square) + title + metadata + actions
@@ -935,7 +966,6 @@ fun AlbumDetailPage(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
-                                        .iosHeroOverscrollExtend(overscrollState)
                                         .clipToBounds()
                                         .background(pageTopColor)
                                 ) {
@@ -1055,11 +1085,6 @@ fun AlbumDetailPage(
                             }
 
                             // Horizontally centered Album/Playlist title, artist, and metadata cleanly below the cover
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(contentOverscrollShift)
-                            ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1558,7 +1583,6 @@ fun AlbumDetailPage(
                             } else {
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
-                            }
                         }
                     }
 
@@ -1568,7 +1592,6 @@ fun AlbumDetailPage(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(contentOverscrollShift)
                                     .clickable {
                                         dismissSearchKeyboardAndFocus()
                                         showAddSongSheet = true
@@ -1628,7 +1651,6 @@ fun AlbumDetailPage(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(contentOverscrollShift)
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1672,9 +1694,7 @@ fun AlbumDetailPage(
                                     }
                                 },
                                 swipeLeftIsRemove = canSwipeRemove,
-                                modifier = Modifier
-                                    .then(contentOverscrollShift)
-                                    .animateItem(
+                                modifier = Modifier.animateItem(
                                     fadeInSpec = tween(if (reducedMotion) 0 else 170),
                                     placementSpec = androidx.compose.animation.core.spring(
                                         dampingRatio = 0.86f,
@@ -1705,14 +1725,153 @@ fun AlbumDetailPage(
                     // 4. Album "Other versions" shelf (Deluxe, Clean, Explicit editions)
                     if (!isPlaylist && albumPage.otherVersions.isNotEmpty() && onAlbumClick != null) {
                         item(key = "album_other_versions_shelf") {
-                            Box(modifier = Modifier.fillMaxWidth().then(contentOverscrollShift)) {
-                                OtherVersionsCarouselSection(
-                                    versions = albumPage.otherVersions,
-                                    onAlbumClick = { edition ->
-                                        dismissSearchKeyboardAndFocus()
-                                        onAlbumClick(edition)
-                                    }
+                            OtherVersionsCarouselSection(
+                                versions = albumPage.otherVersions,
+                                onAlbumClick = { edition ->
+                                    dismissSearchKeyboardAndFocus()
+                                    onAlbumClick(edition)
+                                }
+                            )
+                        }
+                    }
+
+                    // 4b. Editable Playlist "Suggestions" shelf (similar songs with one-tap '+' add button)
+                    if (canShowSuggestions && !isInlineSearchOpen && inPlaylistSearchQuery.isBlank() &&
+                        (isLoadingSuggestions || visibleSuggestedTracks.isNotEmpty())
+                    ) {
+                        item(key = "playlist_suggestions_header", contentType = "suggestions_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 22.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = strings.playlistSuggestionsSectionTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = readablePageColorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                IconButton(
+                                    onClick = {
+                                        if (!isLoadingSuggestions) {
+                                            suggestionsRefreshNonce++
+                                        }
+                                    },
+                                    enabled = !isLoadingSuggestions,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    if (isLoadingSuggestions) {
+                                        CircularProgressIndicator(
+                                            color = readablePageColorScheme.onSurfaceVariant,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Refresh,
+                                            contentDescription = strings.actionRetry,
+                                            tint = readablePageColorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isLoadingSuggestions && visibleSuggestedTracks.isEmpty()) {
+                            item(key = "playlist_suggestions_loading", contentType = "suggestions_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = readablePageColorScheme.primary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                items = visibleSuggestedTracks,
+                                key = { "playlist_suggestion_${it.videoId}" },
+                                contentType = { "playlist_suggestion_row" }
+                            ) { suggestion ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(
+                                            fadeInSpec = tween(if (reducedMotion) 0 else 170),
+                                            placementSpec = androidx.compose.animation.core.spring(
+                                                dampingRatio = 0.86f,
+                                                stiffness = 380f
+                                            ),
+                                            fadeOutSpec = tween(if (reducedMotion) 0 else 150)
+                                        )
+                                        .clickable {
+                                            dismissSearchKeyboardAndFocus()
+                                            onTrackClick(suggestion, visibleSuggestedTracks)
+                                        }
+                                        .padding(start = 16.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ArtworkImage(
+                                        videoId = suggestion.videoId,
+                                        thumbnailUrl = suggestion.thumbnailUrl,
+                                        contentDescription = suggestion.title,
+                                        cornerRadius = 8.dp,
+                                        targetSizePx = 256,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = suggestion.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            color = readablePageColorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = suggestion.cleanArtist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = readablePageColorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.14f), CircleShape)
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                            .clickable {
+                                                suggestionsAddedIds = suggestionsAddedIds + suggestion.videoId
+                                                onAddTrackToPlaylist?.invoke(suggestion)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = MaterialSymbolsRounded.Add,
+                                            contentDescription = strings.actionAddSong,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1721,14 +1880,12 @@ fun AlbumDetailPage(
                     val aboutDescription = albumPage.description?.trim()?.takeIf { it.isNotEmpty() }
                     if (aboutDescription != null) {
                         item(key = "collection_about_section", contentType = "about") {
-                            Box(modifier = Modifier.fillMaxWidth().then(contentOverscrollShift)) {
-                                CollectionAboutSection(
-                                    keyId = albumPage.albumId,
-                                    description = aboutDescription,
-                                    showMoreLabel = strings.actionShowMore,
-                                    showLessLabel = strings.actionShowLess
-                                )
-                            }
+                            CollectionAboutSection(
+                                keyId = albumPage.albumId,
+                                description = aboutDescription,
+                                showMoreLabel = strings.actionShowMore,
+                                showLessLabel = strings.actionShowLess
+                            )
                         }
                     }
                 }

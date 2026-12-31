@@ -40,7 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import com.amil.treblewave.ui.components.TreblePullToRefreshIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +72,6 @@ import com.amil.treblewave.ui.i18n.AppStrings
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -185,7 +184,7 @@ fun HistoryScreen(
             onRefresh = onRefresh,
             state = pullRefreshState,
             indicator = {
-                PullToRefreshDefaults.Indicator(
+                TreblePullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isLoading && groupedHistory.isNotEmpty(),
                     containerColor = cs.surfaceContainerHigh,
@@ -199,7 +198,9 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     historyBackdrop,
-                    enabled = liquidGlassHist || progressiveBlurTopBar
+                    enabled = liquidGlassHist || progressiveBlurTopBar,
+                    captureHaze = liquidGlassHist,
+                    captureKyant = progressiveBlurTopBar
                 )
         ) {
             when {
@@ -249,9 +250,7 @@ fun HistoryScreen(
                 else -> {
                     LazyColumn(
                         state = historyListState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .iosElasticOverscroll(passThroughTopPull = true),
+                        modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = topBarClearance,
                             bottom = floatingBottomInset + 24.dp

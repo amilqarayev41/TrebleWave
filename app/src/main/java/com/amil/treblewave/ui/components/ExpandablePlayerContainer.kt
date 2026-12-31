@@ -1080,7 +1080,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                             config.backgroundStyle,
                             selectedTab != NowPlayingTab.PLAYER,
                             npBackdropSettleTick
-                        )
+                        ),
+                        captureHaze = true,
+                        captureKyant = false
                     )
             ) {
                 ExpandedBackdropLayer(
@@ -1126,7 +1128,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
         val activeDialogOverlay = com.amil.treblewave.ui.theme.LocalLiquidGlassDialogOverlay.current
         val isAnyNpOverlayOpen = activeMenuOverlay?.isOverlayVisible == true ||
             activeDialogOverlay?.isOverlayVisible == true
-        val isNpArtworkLayerEnabled = useHardwareLiquidGlass && effectiveProgress > 0.55f
+        val isNpArtworkLayerEnabled = useHardwareLiquidGlass &&
+            effectiveProgress > 0.55f &&
+            (config.edgeToEdgeArtwork || useDirectTallStaticCover || tallEditorialCover != null)
         val isNpArtworkCaptureActive = isNpArtworkLayerEnabled &&
             selectedTab == NowPlayingTab.PLAYER &&
             compactSubTabProgress < 0.05f
@@ -1189,7 +1193,9 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                     snapshotKey = artworkBackdropKey,
                     freeze = isAnyNpOverlayOpen || !isNpArtworkCaptureActive,
                     drawLiveContent = true,
-                    refreshTick = npVideoRefreshTick
+                    refreshTick = npVideoRefreshTick,
+                    captureHaze = true,
+                    captureKyant = false
                 )
         ) {
             SharedMorphingArtworkLayer(
@@ -1398,7 +1404,7 @@ fun androidx.compose.foundation.layout.BoxScope.ExpandablePlayerContainer(
                 expandedPlayCenterXPx = resolvedExpandedPlayCenterXPx,
                 expandedPlayCenterYPx = resolvedExpandedPlayCenterYPx,
                 collapsedTitleColor = cs.onSurface,
-                collapsedArtistColor = if (isDarkTheme) cs.onSurfaceVariant else Color(0xFF1C1C1E).copy(alpha = 0.76f),
+                collapsedArtistColor = if (isDarkTheme) Color(0xFFB3B3B8) else Color(0xFF48484A),
                 expandedTitleColor = npPalette.onBackdrop,
                 expandedArtistColor = npPalette.onBackdropVariant,
                 onPageWidthChanged = { miniTextPageWidthPx = it },
@@ -1508,7 +1514,7 @@ private fun rememberNowPlayingPalette(
         NowPlayingPalette(
             isDarkBackdrop = true,
             onBackdrop = Color.White,
-            onBackdropVariant = Color.White.copy(alpha = 0.74f),
+            onBackdropVariant = Color(0xFFB3B3B8),
             onBackdropMuted = Color.White.copy(alpha = 0.46f),
             chipContainer = Color.White.copy(alpha = 0.14f),
             chipSelectedContainer = Color.White.copy(alpha = 0.28f),
@@ -1527,7 +1533,7 @@ private fun rememberNowPlayingPalette(
         NowPlayingPalette(
             isDarkBackdrop = false,
             onBackdrop = cs.onSurface,
-            onBackdropVariant = cs.onSurfaceVariant,
+            onBackdropVariant = Color(0xFF48484A),
             onBackdropMuted = cs.onSurfaceVariant.copy(alpha = 0.65f),
             chipContainer = cs.surfaceContainerHigh,
             chipSelectedContainer = cs.secondaryContainer,

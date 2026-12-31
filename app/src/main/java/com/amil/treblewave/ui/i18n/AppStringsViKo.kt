@@ -238,7 +238,7 @@ internal object VietnameseStrings : AppStrings() {
     override val historyEmpty: String = "Chưa có lịch sử nghe nhạc"
     override val searchHistoryPlaceholder: String = "Tìm trong lịch sử..."
     override val searchLibraryPlaceholder: String = "Tìm trong thư viện..."
-    override val subViewCachedFiles: String = "Tệp đã lưu đệm"
+    override val subViewCachedFiles: String = "Bài hát đã lưu đệm"
     override val viewGrid: String = "Dạng lưới"
     override val viewList: String = "Dạng danh sách"
     override val edgeToEdgeNowPlayingTitle: String = "Ảnh bìa album toàn màn hình"
@@ -444,6 +444,13 @@ internal object VietnameseStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Không tìm thấy cài đặt phù hợp"
     override val actionNewPlaylistShort: String = "Mới"
     override val playlistsUpdatedToast: String = "Đã cập nhật danh sách phát"
+    override val playlistPrivacyTitle: String = "Quyền riêng tư"
+    override val playlistPrivacyPrivate: String = "Riêng tư"
+    override val playlistPrivacyUnlisted: String = "Không công khai"
+    override val playlistPrivacyPublic: String = "Công khai"
+    override val playlistSuggestionsSectionTitle: String = "Đề xuất"
+    override val playlistSuggestionsTitle: String = "Đề xuất danh sách phát"
+    override val playlistSuggestionsSubtitle: String = "Hiển thị các bài hát tương tự bên dưới danh sách phát của bạn"
 }
 
 internal object KoreanStrings : AppStrings() {
@@ -684,7 +691,7 @@ internal object KoreanStrings : AppStrings() {
     override val historyEmpty: String = "아직 감상 기록이 없습니다"
     override val searchHistoryPlaceholder: String = "기록 검색..."
     override val searchLibraryPlaceholder: String = "보관함 검색..."
-    override val subViewCachedFiles: String = "캐시된 파일"
+    override val subViewCachedFiles: String = "캐시된 노래"
     override val viewGrid: String = "그리드 보기"
     override val viewList: String = "목록 보기"
     override val edgeToEdgeNowPlayingTitle: String = "전체 화면 앨범 아트"
@@ -890,4 +897,11 @@ internal object KoreanStrings : AppStrings() {
     override val settingsSearchNoResults: String = "일치하는 설정이 없습니다"
     override val actionNewPlaylistShort: String = "새로 만들기"
     override val playlistsUpdatedToast: String = "재생목록이 업데이트되었습니다"
+    override val playlistPrivacyTitle: String = "공개 범위"
+    override val playlistPrivacyPrivate: String = "비공개"
+    override val playlistPrivacyUnlisted: String = "일부 공개"
+    override val playlistPrivacyPublic: String = "공개"
+    override val playlistSuggestionsSectionTitle: String = "추천"
+    override val playlistSuggestionsTitle: String = "재생목록 추천"
+    override val playlistSuggestionsSubtitle: String = "재생목록 하단에 비슷한 노래 추천 표시"
 }

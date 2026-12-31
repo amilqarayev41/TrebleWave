@@ -108,11 +108,7 @@ import com.amil.treblewave.domain.model.Track
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
 import com.amil.treblewave.ui.motion.LocalReducedMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
-import com.amil.treblewave.ui.motion.iosHeroContentOverscrollShift
-import com.amil.treblewave.ui.motion.iosHeroOverscrollExtend
 import com.amil.treblewave.ui.motion.pressScale
-import com.amil.treblewave.ui.motion.rememberIosOverscrollState
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.BoundsHolder
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
@@ -263,6 +259,19 @@ fun ArtistDetailPage(
         if (cached != null && heroBitmap == null) {
             heroBitmap = cached
             heroStartedFromCache = true
+        }
+        if (heroBitmap == null) {
+            val diskCached = artworkLoader.loadFromDiskOnly(null, effectiveBannerUrl, 1080)
+            if (diskCached != null) {
+                heroBitmap = diskCached
+                heroStartedFromCache = true
+                isHeroImageLoading = false
+                if (maxOf(diskCached.width, diskCached.height) >= 520 ||
+                    artworkLoader.isKnownMaxRes(null, effectiveBannerUrl)
+                ) {
+                    return@LaunchedEffect
+                }
+            }
         }
         val hasExact = artworkLoader.hasExactMemoryCached(null, effectiveBannerUrl, 1080)
         if (heroBitmap != null && hasExact) {
@@ -520,7 +529,13 @@ fun ArtistDetailPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .captureLiquidGlassBackdrop(actionAmbientBackdrop, enabled = true, snapshotKey = pageTopColor)
+                            .captureLiquidGlassBackdrop(
+                                actionAmbientBackdrop,
+                                enabled = true,
+                                snapshotKey = pageTopColor,
+                                captureHaze = true,
+                                captureKyant = false
+                            )
                             .background(pageBackdropBrush)
                             .background(
                                 Brush.radialGradient(
@@ -539,7 +554,6 @@ fun ArtistDetailPage(
                     isVideoActivelyPlaying = isArtistVideoPlaying && liquidGlass,
                     fps = 30
                 )
-                val overscrollState = rememberIosOverscrollState()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -548,31 +562,22 @@ fun ArtistDetailPage(
                             state = pageBackdrop,
                             enabled = liquidGlass || progressiveBlurTopBar,
                             drawLiveContent = isArtistVideoPlaying,
-                            refreshTick = artistVideoRefreshTick
+                            refreshTick = artistVideoRefreshTick,
+                            captureHaze = liquidGlass,
+                            captureKyant = progressiveBlurTopBar
                         )
-                        .background(pageBackdropBrush)
-                        .iosElasticOverscroll(
-                            state = overscrollState,
-                            translateTop = false
-                        ),
+                        .background(pageBackdropBrush),
                     contentPadding = PaddingValues(bottom = floatingBottomInset + 24.dp)
                 ) {
                     item(key = "artist_banner_header", contentType = "header") {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            // Full-bleed edge-to-edge fixed-height artist hero banner (extends smoothly from y = 0 on downward pull)
+                            // Full-bleed edge-to-edge fixed-height artist hero banner
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(404.dp)
                                     .background(pageTopColor)
                             ) {
-                                // Hero photo / looping video / gradients scale uniformly from top-center (y = 0)
-                                // so pulling downward extends the backdrop cleanly without detaching or warping.
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .iosHeroOverscrollExtend(overscrollState)
-                                ) {
                                 // Smooth dark gradient shimmer while loading — never flashes track cover or Person icon
                                 val heroAlpha by animateFloatAsState(
                                     targetValue = if (heroBitmap != null) 1f else 0f,
@@ -676,12 +681,10 @@ fun ArtistDetailPage(
                                 )
 
                                 // Centered official Artist Logo (when enabled & available) or bold Artist Name text
-                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .align(Alignment.BottomCenter)
-                                        .iosHeroContentOverscrollShift(overscrollState)
                                         .padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
                                     contentAlignment = Alignment.BottomCenter
                                 ) {
@@ -734,7 +737,6 @@ fun ArtistDetailPage(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .iosHeroContentOverscrollShift(overscrollState)
                                         .padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
@@ -832,7 +834,6 @@ fun ArtistDetailPage(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .iosHeroContentOverscrollShift(overscrollState)
                                     .padding(36.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -855,7 +856,6 @@ fun ArtistDetailPage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .iosHeroContentOverscrollShift(overscrollState)
                             ) {
                                 Text(
                                     text = strings.artistTopSongs,
@@ -912,108 +912,98 @@ fun ArtistDetailPage(
 
                     if (albums.isNotEmpty()) {
                         item(key = "discography_albums_section", contentType = "carousel") {
-                            Box(modifier = Modifier.fillMaxWidth().iosHeroContentOverscrollShift(overscrollState)) {
-                                DiscographyCarouselSection(
-                                    title = strings.tabAlbums,
-                                    items = albums,
-                                    onAlbumClick = onAlbumClick,
-                                    onShowAllClick = {
-                                        val req = FullDiscographyRequest(
-                                            title = strings.tabAlbums,
-                                            initialItems = albums,
-                                            browseId = artistPage?.albumsBrowseId,
-                                            params = artistPage?.albumsParams
-                                        )
-                                        if (onOpenFullDiscography != null) {
-                                            onOpenFullDiscography(req)
-                                        } else {
-                                            fullDiscographyRequest = req
-                                        }
+                            DiscographyCarouselSection(
+                                title = strings.tabAlbums,
+                                items = albums,
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    val req = FullDiscographyRequest(
+                                        title = strings.tabAlbums,
+                                        initialItems = albums,
+                                        browseId = artistPage?.albumsBrowseId,
+                                        params = artistPage?.albumsParams
+                                    )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
 
                     if (singlesAndEps.isNotEmpty()) {
                         item(key = "discography_singles_section", contentType = "carousel") {
-                            Box(modifier = Modifier.fillMaxWidth().iosHeroContentOverscrollShift(overscrollState)) {
-                                DiscographyCarouselSection(
-                                    title = strings.artistSingles,
-                                    items = singlesAndEps,
-                                    onAlbumClick = onAlbumClick,
-                                    onShowAllClick = {
-                                        val req = FullDiscographyRequest(
-                                            title = strings.artistSingles,
-                                            initialItems = singlesAndEps,
-                                            browseId = artistPage?.singlesBrowseId,
-                                            params = artistPage?.singlesParams
-                                        )
-                                        if (onOpenFullDiscography != null) {
-                                            onOpenFullDiscography(req)
-                                        } else {
-                                            fullDiscographyRequest = req
-                                        }
+                            DiscographyCarouselSection(
+                                title = strings.artistSingles,
+                                items = singlesAndEps,
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    val req = FullDiscographyRequest(
+                                        title = strings.artistSingles,
+                                        initialItems = singlesAndEps,
+                                        browseId = artistPage?.singlesBrowseId,
+                                        params = artistPage?.singlesParams
+                                    )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
 
                     if (featuredOn.isNotEmpty()) {
                         item(key = "discography_featured_on_section", contentType = "carousel") {
-                            Box(modifier = Modifier.fillMaxWidth().iosHeroContentOverscrollShift(overscrollState)) {
-                                DiscographyCarouselSection(
-                                    title = strings.artistFeaturedOn,
-                                    items = featuredOn,
-                                    onAlbumClick = onAlbumClick,
-                                    onShowAllClick = {
-                                        val req = FullDiscographyRequest(
-                                            title = strings.artistFeaturedOn,
-                                            initialItems = featuredOn,
-                                            browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage?.artistId.orEmpty()}",
-                                            params = artistPage?.name
-                                        )
-                                        if (onOpenFullDiscography != null) {
-                                            onOpenFullDiscography(req)
-                                        } else {
-                                            fullDiscographyRequest = req
-                                        }
+                            DiscographyCarouselSection(
+                                title = strings.artistFeaturedOn,
+                                items = featuredOn,
+                                onAlbumClick = onAlbumClick,
+                                onShowAllClick = {
+                                    val req = FullDiscographyRequest(
+                                        title = strings.artistFeaturedOn,
+                                        initialItems = featuredOn,
+                                        browseId = "${com.amil.treblewave.data.repository.MusicRepository.ARTIST_FEATURED_ON_BROWSE_PREFIX}${artistPage?.artistId.orEmpty()}",
+                                        params = artistPage?.name
+                                    )
+                                    if (onOpenFullDiscography != null) {
+                                        onOpenFullDiscography(req)
+                                    } else {
+                                        fullDiscographyRequest = req
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
 
                     val similarArtists = artistPage?.similarArtists.orEmpty()
                     if (similarArtists.isNotEmpty()) {
                         item(key = "artist_fans_also_like_section", contentType = "carousel") {
-                            Box(modifier = Modifier.fillMaxWidth().iosHeroContentOverscrollShift(overscrollState)) {
-                                SimilarArtistsCarouselSection(
-                                    title = strings.artistFansAlsoLike,
-                                    artists = similarArtists,
-                                    onArtistClick = { similar -> onArtistClick?.invoke(similar) }
-                                )
-                            }
+                            SimilarArtistsCarouselSection(
+                                title = strings.artistFansAlsoLike,
+                                artists = similarArtists,
+                                onArtistClick = { similar -> onArtistClick?.invoke(similar) }
+                            )
                         }
                     }
 
                     val bioText = artistPage?.description?.trim()?.takeIf { it.isNotEmpty() }
                     if (bioText != null || monthlyListenersText != null || formattedSubscribers != null) {
                         item(key = "artist_about_section", contentType = "about") {
-                            Box(modifier = Modifier.fillMaxWidth().iosHeroContentOverscrollShift(overscrollState)) {
-                                ArtistAboutSection(
-                                    monthlyListenersText = monthlyListenersText,
-                                    subscriberCountText = formattedSubscribers,
-                                    description = bioText,
-                                    isBioExpanded = isBioExpanded,
-                                    isBioTruncated = isBioTruncated,
-                                    onBioTruncated = { isBioTruncated = true },
-                                    onToggleBioExpanded = { isBioExpanded = !isBioExpanded },
-                                    showMoreLabel = strings.actionShowMore,
-                                    showLessLabel = strings.actionShowLess
-                                )
-                            }
+                            ArtistAboutSection(
+                                monthlyListenersText = monthlyListenersText,
+                                subscriberCountText = formattedSubscribers,
+                                description = bioText,
+                                isBioExpanded = isBioExpanded,
+                                isBioTruncated = isBioTruncated,
+                                onBioTruncated = { isBioTruncated = true },
+                                onToggleBioExpanded = { isBioExpanded = !isBioExpanded },
+                                showMoreLabel = strings.actionShowMore,
+                                showLessLabel = strings.actionShowLess
+                            )
                         }
                     }
 
@@ -1723,8 +1713,12 @@ fun FullDiscographyView(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(discoBackdrop, enabled = discographyLiquidGlass || progressiveBlurTopBar)
-                .iosElasticOverscroll()
+                .captureLiquidGlassBackdrop(
+                    discoBackdrop,
+                    enabled = discographyLiquidGlass || progressiveBlurTopBar,
+                    captureHaze = discographyLiquidGlass,
+                    captureKyant = progressiveBlurTopBar
+                )
         ) {
             item(span = { GridItemSpan(2) }, key = "discography_scrollable_title") {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {

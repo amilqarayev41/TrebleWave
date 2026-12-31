@@ -18,7 +18,6 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import androidx.compose.foundation.pager.HorizontalPager
@@ -61,7 +60,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import com.amil.treblewave.ui.components.TreblePullToRefreshIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -500,7 +499,7 @@ fun HomeScreen(
                                 onRefresh = viewModel::refreshHomeFeed,
                                 state = pullRefreshState,
                                 indicator = {
-                                    PullToRefreshDefaults.Indicator(
+                                    TreblePullToRefreshIndicator(
                                         state = pullRefreshState,
                                         isRefreshing = uiState.isRefreshing,
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -518,10 +517,9 @@ fun HomeScreen(
                                         .fillMaxSize()
                                         .captureLiquidGlassBackdrop(
                                             homeBackdrop,
-                                            enabled = progressiveBlurTopBar && homeScrollBlur > 0.01f
-                                        )
-                                        .then(
-                                            Modifier.iosElasticOverscroll(passThroughTopPull = true)
+                                            enabled = progressiveBlurTopBar && homeScrollBlur > 0.01f,
+                                            captureHaze = false,
+                                            captureKyant = true
                                         ),
                                     contentPadding = PaddingValues(
                                         top = statusBarTopPadding,

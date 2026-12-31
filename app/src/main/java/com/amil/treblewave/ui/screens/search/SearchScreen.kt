@@ -97,7 +97,6 @@ import com.amil.treblewave.ui.components.pressableLongClickable
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.motion.LocalReducedMotion
 import com.amil.treblewave.ui.motion.TrebleMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressableClickable
 import com.amil.treblewave.ui.motion.sharedArtworkElement
 import com.amil.treblewave.ui.theme.InterFontFamily
@@ -544,7 +543,9 @@ fun SearchScreen(
                             .fillMaxSize()
                             .captureLiquidGlassBackdrop(
                                 searchBackdrop,
-                                enabled = liquidGlass || progressiveBlurTopBar
+                                enabled = liquidGlass || progressiveBlurTopBar,
+                                captureHaze = liquidGlass,
+                                captureKyant = progressiveBlurTopBar
                             )
                     ) {
                         val isResultsListMode = !uiState.query.isBlank() &&
@@ -671,9 +672,7 @@ fun SearchScreen(
 
                 LazyColumn(
                     state = resultsListState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .iosElasticOverscroll(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = searchBarClearanceDp,
                         bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp
@@ -1230,9 +1229,7 @@ private fun RecentSearchesList(
     val cs = MaterialTheme.colorScheme
     LazyColumn(
         state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .iosElasticOverscroll(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = com.amil.treblewave.ui.navigation.LocalFloatingBottomInset.current + 24.dp)
     ) {
         item(key = "recent_searches_header") {

@@ -238,7 +238,7 @@ internal object PortugueseStrings : AppStrings() {
     override val historyEmpty: String = "Nenhum histórico de reprodução ainda"
     override val searchHistoryPlaceholder: String = "Buscar no histórico..."
     override val searchLibraryPlaceholder: String = "Buscar na biblioteca..."
-    override val subViewCachedFiles: String = "Arquivos em cache"
+    override val subViewCachedFiles: String = "Músicas em cache"
     override val viewGrid: String = "Visualização em grade"
     override val viewList: String = "Visualização em lista"
     override val edgeToEdgeNowPlayingTitle: String = "Capa do álbum em tela cheia"
@@ -444,6 +444,13 @@ internal object PortugueseStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Nenhuma configuração correspondente encontrada"
     override val actionNewPlaylistShort: String = "Nova"
     override val playlistsUpdatedToast: String = "Playlists atualizadas"
+    override val playlistPrivacyTitle: String = "Privacidade"
+    override val playlistPrivacyPrivate: String = "Privada"
+    override val playlistPrivacyUnlisted: String = "Não listada"
+    override val playlistPrivacyPublic: String = "Pública"
+    override val playlistSuggestionsSectionTitle: String = "Sugestões"
+    override val playlistSuggestionsTitle: String = "Sugestões de playlist"
+    override val playlistSuggestionsSubtitle: String = "Mostrar músicas semelhantes sugeridas abaixo das suas playlists"
 }
 
 internal object BengaliStrings : AppStrings() {
@@ -684,7 +691,7 @@ internal object BengaliStrings : AppStrings() {
     override val historyEmpty: String = "এখনো শোনার কোনো ইতিহাস নেই"
     override val searchHistoryPlaceholder: String = "ইতিহাসে খুঁজুন..."
     override val searchLibraryPlaceholder: String = "লাইব্রেরিতে খুঁজুন..."
-    override val subViewCachedFiles: String = "ক্যাশ করা ফাইল"
+    override val subViewCachedFiles: String = "ক্যাশ করা গান"
     override val viewGrid: String = "গ্রিড ভিউ"
     override val viewList: String = "তালিকা ভিউ"
     override val edgeToEdgeNowPlayingTitle: String = "পূর্ণ স্ক্রিন অ্যালবাম আর্ট"
@@ -890,4 +897,11 @@ internal object BengaliStrings : AppStrings() {
     override val settingsSearchNoResults: String = "মিলে যাওয়া কোনো সেটিংস পাওয়া যায়নি"
     override val actionNewPlaylistShort: String = "নতুন"
     override val playlistsUpdatedToast: String = "প্লেলিস্ট আপডেট হয়েছে"
+    override val playlistPrivacyTitle: String = "গোপনীয়তা"
+    override val playlistPrivacyPrivate: String = "ব্যক্তিগত"
+    override val playlistPrivacyUnlisted: String = "তালিকাবহির্ভূত"
+    override val playlistPrivacyPublic: String = "সর্বজনীন"
+    override val playlistSuggestionsSectionTitle: String = "সুপারিশ"
+    override val playlistSuggestionsTitle: String = "প্লেলিস্ট সুপারিশ"
+    override val playlistSuggestionsSubtitle: String = "আপনার প্লেলিস্টের নিচে অনুরূপ গানের সুপারিশ দেখান"
 }

@@ -89,7 +89,6 @@ import com.amil.treblewave.data.remote.InnerTubeParser
 import com.amil.treblewave.domain.model.SyncedLyricLine
 import com.amil.treblewave.domain.model.SyncedLyricWord
 import com.amil.treblewave.ui.motion.LocalReducedMotion
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.theme.InterFontFamily
 import kotlinx.coroutines.delay
@@ -560,8 +559,7 @@ internal fun SyllableLyricsView(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (hasInitialPositioned) 1f else 0f }
-                .then(verticalEdgeFadeModifier)
-                .iosElasticOverscroll(),
+                .then(verticalEdgeFadeModifier),
             contentPadding = PaddingValues(
                 top = topContentPadding,
                 bottom = bottomContentPadding

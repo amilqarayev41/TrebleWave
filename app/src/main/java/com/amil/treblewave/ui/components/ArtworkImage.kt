@@ -48,7 +48,8 @@ fun ArtworkImage(
     val artworkLoader = LocalArtworkLoader.current
     val reducedMotion = LocalReducedMotion.current
     val identityKey = remember(thumbnailUrl, videoId) {
-        ThumbnailUtils.stableCacheId(thumbnailUrl, videoId)
+        val effVid = videoId?.takeUnless { it.startsWith(ArtworkLoader.PLAYLIST_COVER_PREFIX) }
+        ThumbnailUtils.stableCacheId(thumbnailUrl, effVid)
             ?: thumbnailUrl?.takeIf { it.isNotBlank() }
             ?: videoId
     }
@@ -58,8 +59,12 @@ fun ArtworkImage(
     val memCached = remember(identityKey, targetSizePx, artworkLoader) {
         artworkLoader?.getMemoryCached(videoId, thumbnailUrl, targetSizePx)
     }
-    val memCachedSufficient = remember(memCached, targetSizePx) {
-        memCached != null && minOf(memCached.width, memCached.height) >= (targetSizePx * 3) / 4
+    val memCachedSufficient = remember(memCached, targetSizePx, identityKey, artworkLoader) {
+        memCached != null && (
+            minOf(memCached.width, memCached.height) >= (targetSizePx * 3) / 4 ||
+                (targetSizePx <= 512 && maxOf(memCached.width, memCached.height) >= 400) ||
+                artworkLoader?.isKnownMaxRes(videoId, thumbnailUrl) == true
+            )
     }
 
     var asyncBitmap by remember(identityKey) {
@@ -73,14 +78,32 @@ fun ArtworkImage(
         if (artworkLoader == null || memCachedSufficient) return@LaunchedEffect
         if (thumbnailUrl.isNullOrBlank() && videoId.isNullOrBlank()) return@LaunchedEffect
 
+        // Fast disk-cache check (~1-3ms) before any network wait so cached covers appear instantly
+        if (effectiveBitmap == null) {
+            val diskCached = artworkLoader.loadFromDiskOnly(
+                videoId = videoId,
+                remoteUrl = thumbnailUrl,
+                size = targetSizePx
+            )
+            if (diskCached != null) {
+                asyncBitmap = diskCached
+                if (targetSizePx <= 512 ||
+                    maxOf(diskCached.width, diskCached.height) >= 520 ||
+                    artworkLoader.isKnownMaxRes(videoId, thumbnailUrl)
+                ) {
+                    return@LaunchedEffect
+                }
+            }
+        }
+
         val hasExact = artworkLoader.hasExactMemoryCached(videoId, thumbnailUrl, targetSizePx)
-        if (effectiveBitmap == null || !hasExact) {
+        if (asyncBitmap == null || !hasExact) {
             var loaded = artworkLoader.loadBitmapForTrack(
                 videoId = videoId,
                 remoteUrl = thumbnailUrl,
                 size = targetSizePx
             )
-            if (loaded == null && effectiveBitmap == null) {
+            if (loaded == null && asyncBitmap == null) {
                 kotlinx.coroutines.delay(650L)
                 loaded = artworkLoader.loadBitmapForTrack(
                     videoId = videoId,

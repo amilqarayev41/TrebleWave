@@ -53,7 +53,6 @@ import com.amil.treblewave.data.repository.RankedStatItem
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -113,8 +112,12 @@ fun ListeningStatsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(backdrop, enabled = liquidGlass || progressiveBlurTopBar)
-                .iosElasticOverscroll(),
+                .captureLiquidGlassBackdrop(
+                    backdrop,
+                    enabled = liquidGlass || progressiveBlurTopBar,
+                    captureHaze = liquidGlass,
+                    captureKyant = progressiveBlurTopBar
+                ),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,

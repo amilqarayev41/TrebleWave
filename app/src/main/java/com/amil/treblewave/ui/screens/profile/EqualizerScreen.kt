@@ -83,7 +83,6 @@ import com.amil.treblewave.media.ParametricBand
 import com.amil.treblewave.media.TenBandEqualizerAudioProcessor
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassActionPillButton
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
@@ -271,8 +270,12 @@ fun EqualizerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .captureLiquidGlassBackdrop(eqBackdrop, enabled = liquidGlass || progressiveBlurTopBar)
-                .iosElasticOverscroll()
+                .captureLiquidGlassBackdrop(
+                    eqBackdrop,
+                    enabled = liquidGlass || progressiveBlurTopBar,
+                    captureHaze = liquidGlass,
+                    captureKyant = progressiveBlurTopBar
+                )
                 .verticalScroll(eqScrollState)
                 .padding(
                     start = 16.dp,

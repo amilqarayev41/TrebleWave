@@ -46,7 +46,7 @@ enum class DownloadsSubView(val label: String) {
     ALL_SONGS("Songs"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
-    CACHED_SONGS("Cached files")
+    CACHED_SONGS("Cached songs")
 }
 
 enum class LocalFilesSubView(val label: String) {
@@ -86,8 +86,17 @@ data class LibraryUiState(
     val activeGridTabKey: String
         get() = selectedTab?.name ?: "ALL"
 
+    val activeViewModeKey: String
+        get() = when {
+            selectedTab == LibraryTab.DOWNLOADS && selectedDownloadsSubView != null ->
+                "DOWNLOADS_${selectedDownloadsSubView.name}"
+            selectedTab == LibraryTab.LOCAL_FILES && selectedLocalFilesSubView != null ->
+                "LOCAL_FILES_${selectedLocalFilesSubView.name}"
+            else -> activeGridTabKey
+        }
+
     val isGridView: Boolean
-        get() = tabGridViews[activeGridTabKey] ?: true
+        get() = tabGridViews[activeViewModeKey] ?: tabGridViews[activeGridTabKey] ?: true
 
     val selectedSortOrder: LibrarySortOrder
         get() = tabSortOrders[activeGridTabKey]?.first ?: LibrarySortOrder.RECENTLY_ADDED
@@ -130,6 +139,16 @@ class LibraryViewModel(
                 put("ALL", appPreferences.isLibraryTabGridView("ALL", defaultGrid = true))
                 LibraryTab.entries.forEach { tab ->
                     put(tab.name, appPreferences.isLibraryTabGridView(tab.name, defaultGrid = true))
+                }
+                val dlDefault = appPreferences.isLibraryTabGridView(LibraryTab.DOWNLOADS.name, defaultGrid = true)
+                DownloadsSubView.entries.forEach { sub ->
+                    val k = "DOWNLOADS_${sub.name}"
+                    put(k, appPreferences.isLibraryTabGridView(k, defaultGrid = dlDefault))
+                }
+                val localDefault = appPreferences.isLibraryTabGridView(LibraryTab.LOCAL_FILES.name, defaultGrid = true)
+                LocalFilesSubView.entries.forEach { sub ->
+                    val k = "LOCAL_FILES_${sub.name}"
+                    put(k, appPreferences.isLibraryTabGridView(k, defaultGrid = localDefault))
                 }
             }
         )
@@ -189,13 +208,14 @@ class LibraryViewModel(
                 }
             }
         }
-        // Pre-warm Library playlist, album, artist, and song covers from persistent disk cache
+        // Pre-warm ALL Library playlist, album, artist, and song covers from persistent disk cache
+        // at full card resolution (512px) so covers render immediately on frame 0 across restarts
         viewModelScope.launch {
             allPlaylists.collect { items ->
                 if (items.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = items.take(30).map { ArtworkLoader.playlistCoverKey(it.playlistId) to it.thumbnailUrl },
-                        size = 320,
+                        items = items.map { ArtworkLoader.playlistCoverKey(it.playlistId) to it.thumbnailUrl },
+                        size = 512,
                         fetchMissingFromNetwork = true
                     )
                 }
@@ -205,8 +225,8 @@ class LibraryViewModel(
             subscribedArtists.collect { artists ->
                 if (artists.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = artists.take(24).map { null to it.thumbnailUrl },
-                        size = 320,
+                        items = artists.map { null to it.thumbnailUrl },
+                        size = 512,
                         fetchMissingFromNetwork = true
                     )
                 }
@@ -216,9 +236,20 @@ class LibraryViewModel(
             likedTracks.collect { tracks ->
                 if (tracks.isNotEmpty()) {
                     artworkLoader.warmFromDiskOrPrefetch(
-                        items = tracks.take(30).map { it.videoId to it.thumbnailUrl },
+                        items = tracks.take(40).map { it.videoId to it.thumbnailUrl },
                         size = 512,
                         fetchMissingFromNetwork = true
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            downloadedTracks.collect { tracks ->
+                if (tracks.isNotEmpty()) {
+                    artworkLoader.warmFromDiskOrPrefetch(
+                        items = tracks.take(60).map { it.videoId to it.thumbnailUrl },
+                        size = 512,
+                        fetchMissingFromNetwork = false
                     )
                 }
             }
@@ -250,10 +281,10 @@ class LibraryViewModel(
 
     fun toggleViewMode() {
         _uiState.update { state ->
-            val tabKey = state.activeGridTabKey
+            val viewKey = state.activeViewModeKey
             val nextGrid = !state.isGridView
-            appPreferences.setLibraryTabGridView(tabKey, nextGrid)
-            state.copy(tabGridViews = state.tabGridViews + (tabKey to nextGrid))
+            appPreferences.setLibraryTabGridView(viewKey, nextGrid)
+            state.copy(tabGridViews = state.tabGridViews + (viewKey to nextGrid))
         }
     }
 
@@ -700,6 +731,7 @@ class LibraryViewModel(
     fun createPlaylist(
         title: String,
         description: String = "",
+        privacyStatus: String = "PRIVATE",
         localFilesOnly: Boolean = false,
         onCreated: ((Playlist) -> Unit)? = null
     ) {
@@ -707,6 +739,7 @@ class LibraryViewModel(
             val result = musicRepository.createPlaylist(
                 title = title,
                 description = description,
+                privacyStatus = privacyStatus,
                 localFilesOnly = localFilesOnly
             )
             result.onSuccess { created ->

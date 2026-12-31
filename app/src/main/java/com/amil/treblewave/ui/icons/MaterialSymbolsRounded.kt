@@ -1026,4 +1026,14 @@ object MaterialSymbolsRounded {
             )
         )
     }
+
+    // Phosphor Icons: ph:lock-fill
+    val Lock: ImageVector by lazy {
+        buildPhosphor(
+            name = "Lock",
+            paths = listOf(
+                PhosphorPath("M208 80h-32V56a48 48 0 0 0-96 0v24H48a16 16 0 0 0-16 16v112a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V96a16 16 0 0 0-16-16m-80 84a12 12 0 1 1 12-12a12 12 0 0 1-12 12m32-84H96V56a32 32 0 0 1 64 0Z")
+            )
+        )
+    }
 }

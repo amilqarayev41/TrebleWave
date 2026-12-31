@@ -365,6 +365,7 @@ data class UserSettings(
     val lyricsProviderOrder: List<LyricsProvider> = LyricsProvider.DEFAULT_SOURCE_ORDER,
     val hiddenLyricsProviders: Set<LyricsProvider> = emptySet(),
     val showLyricsPreview: Boolean = true,
+    val showPlaylistSuggestions: Boolean = true,
     val libraryFilterOrder: List<String> = DEFAULT_LIBRARY_FILTER_ORDER,
     val hiddenLibraryFilters: Set<String> = emptySet(),
     val homeSectionOrder: List<HomeSection> = HomeSection.DEFAULT_ORDER,
@@ -1004,6 +1005,7 @@ class AppPreferences(context: Context) {
             lyricsProviderOrder = parseLyricsProviderList(prefs.getString(KEY_LYRICS_PROVIDER_ORDER, null)),
             hiddenLyricsProviders = parseHiddenLyricsProviders(prefs.getString(KEY_HIDDEN_LYRICS_PROVIDERS, null)),
             showLyricsPreview = prefs.getBoolean(KEY_SHOW_LYRICS_PREVIEW, true),
+            showPlaylistSuggestions = prefs.getBoolean(KEY_SHOW_PLAYLIST_SUGGESTIONS, true),
             libraryFilterOrder = parseLibraryFilterOrder(prefs.getString(KEY_LIBRARY_FILTER_ORDER, null)),
             hiddenLibraryFilters = parseHiddenLibraryFilters(prefs.getString(KEY_HIDDEN_LIBRARY_FILTERS, null)),
             homeSectionOrder = parseHomeSectionOrder(prefs.getString(KEY_HOME_SECTION_ORDER, null)),
@@ -1101,6 +1103,7 @@ class AppPreferences(context: Context) {
             .putString(KEY_LYRICS_PROVIDER_ORDER, enforced.lyricsProviderOrder.joinToString(",") { it.name })
             .putString(KEY_HIDDEN_LYRICS_PROVIDERS, enforced.hiddenLyricsProviders.joinToString(",") { it.name })
             .putBoolean(KEY_SHOW_LYRICS_PREVIEW, enforced.showLyricsPreview)
+            .putBoolean(KEY_SHOW_PLAYLIST_SUGGESTIONS, enforced.showPlaylistSuggestions)
             .putString(KEY_LIBRARY_FILTER_ORDER, enforced.libraryFilterOrder.joinToString(","))
             .putString(KEY_HIDDEN_LIBRARY_FILTERS, enforced.hiddenLibraryFilters.joinToString(","))
             .putString(KEY_HOME_SECTION_ORDER, enforced.homeSectionOrder.joinToString(",") { it.name })
@@ -1293,6 +1296,8 @@ class AppPreferences(context: Context) {
         updateSettings { it.copy(edgeToEdgeNowPlayingArt = enabled) }
     fun setEdgeToEdgePlaylistCover(enabled: Boolean) =
         updateSettings { it.copy(edgeToEdgePlaylistCover = enabled) }
+    fun setShowPlaylistSuggestions(enabled: Boolean) =
+        updateSettings { it.copy(showPlaylistSuggestions = enabled) }
     fun setLiquidGlassEnabled(enabled: Boolean) =
         updateSettings { it.copy(liquidGlassEnabled = enabled) }
     fun setProgressiveBlurTopBarEnabled(enabled: Boolean) =
@@ -1513,6 +1518,7 @@ class AppPreferences(context: Context) {
                 put("nowPlayingBackgroundStyle", s.nowPlayingBackgroundStyle.name)
                 put("lyricsProvider", s.lyricsProvider.name)
                 put("showLyricsPreview", s.showLyricsPreview)
+                put("showPlaylistSuggestions", s.showPlaylistSuggestions)
                 putJsonArray("lyricsProviderOrder") {
                     s.lyricsProviderOrder.forEach { add(JsonPrimitive(it.name)) }
                 }
@@ -1694,6 +1700,8 @@ class AppPreferences(context: Context) {
             hiddenLyricsProviders = importedHiddenLyrics,
             showLyricsPreview = settingsObj["showLyricsPreview"]?.jsonPrimitive?.booleanOrNull
                 ?: current.showLyricsPreview,
+            showPlaylistSuggestions = settingsObj["showPlaylistSuggestions"]?.jsonPrimitive?.booleanOrNull
+                ?: current.showPlaylistSuggestions,
             libraryFilterOrder = importedLibraryFilterOrder,
             hiddenLibraryFilters = importedHiddenLibFilters,
             homeSectionOrder = importedHomeSectionOrder,
@@ -1790,6 +1798,7 @@ class AppPreferences(context: Context) {
         private const val KEY_LYRICS_PROVIDER_ORDER = "lyrics_provider_order"
         private const val KEY_HIDDEN_LYRICS_PROVIDERS = "hidden_lyrics_providers"
         private const val KEY_SHOW_LYRICS_PREVIEW = "show_lyrics_preview"
+        private const val KEY_SHOW_PLAYLIST_SUGGESTIONS = "show_playlist_suggestions"
         private const val KEY_LIBRARY_FILTER_ORDER = "library_filter_order"
         private const val KEY_HIDDEN_LIBRARY_FILTERS = "hidden_library_filters"
         private const val KEY_HOME_SECTION_ORDER = "home_section_order"

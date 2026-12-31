@@ -51,7 +51,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amil.treblewave.data.auth.AuthManager
 import com.amil.treblewave.data.auth.AuthState
 import com.amil.treblewave.data.repository.MusicRepository
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -148,7 +147,6 @@ fun AuthScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .iosElasticOverscroll()
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = floatingBottomInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

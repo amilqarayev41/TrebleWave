@@ -264,7 +264,7 @@ open class AppStrings {
     open val historyEmpty: String = "No listening history yet"
     open val searchHistoryPlaceholder: String = "Search history..."
     open val searchLibraryPlaceholder: String = "Search library..."
-    open val subViewCachedFiles: String = "Cached files"
+    open val subViewCachedFiles: String = "Cached songs"
     open val viewGrid: String = "Grid view"
     open val viewList: String = "List view"
     open val edgeToEdgeNowPlayingTitle: String = "Full screen album art"
@@ -480,6 +480,13 @@ open class AppStrings {
     open val settingsSearchNoResults: String = "No matching settings found"
     open val actionNewPlaylistShort: String = "New"
     open val playlistsUpdatedToast: String = "Playlists updated"
+    open val playlistPrivacyTitle: String = "Privacy"
+    open val playlistPrivacyPrivate: String = "Private"
+    open val playlistPrivacyUnlisted: String = "Unlisted"
+    open val playlistPrivacyPublic: String = "Public"
+    open val playlistSuggestionsSectionTitle: String = "Suggestions"
+    open val playlistSuggestionsTitle: String = "Playlist suggestions"
+    open val playlistSuggestionsSubtitle: String = "Show similar song suggestions under your playlists"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { stringsForLanguage(AppLanguage.ENGLISH) }
@@ -738,7 +745,7 @@ private object TurkishStrings : AppStrings() {
     override val historyEmpty: String = "Henüz dinleme geçmişi yok"
     override val searchHistoryPlaceholder: String = "Geçmişte ara..."
     override val searchLibraryPlaceholder: String = "Kitaplıkta ara..."
-    override val subViewCachedFiles: String = "Önbellekteki dosyalar"
+    override val subViewCachedFiles: String = "Önbellekteki şarkılar"
     override val viewGrid: String = "Izgara görünümü"
     override val viewList: String = "Liste görünümü"
     override val edgeToEdgeNowPlayingTitle: String = "Tam ekran albüm kapağı"
@@ -944,6 +951,13 @@ private object TurkishStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Eşleşen ayar bulunamadı"
     override val actionNewPlaylistShort: String = "Yeni"
     override val playlistsUpdatedToast: String = "Çalma listeleri güncellendi"
+    override val playlistPrivacyTitle: String = "Gizlilik"
+    override val playlistPrivacyPrivate: String = "Gizli"
+    override val playlistPrivacyUnlisted: String = "Liste dışı"
+    override val playlistPrivacyPublic: String = "Herkese açık"
+    override val playlistSuggestionsSectionTitle: String = "Öneriler"
+    override val playlistSuggestionsTitle: String = "Çalma listesi önerileri"
+    override val playlistSuggestionsSubtitle: String = "Çalma listelerinin altında benzer şarkı önerilerini göster"
 }
 
 private object AzerbaijaniStrings : AppStrings() {
@@ -1178,7 +1192,7 @@ private object AzerbaijaniStrings : AppStrings() {
     override val historyEmpty: String = "Hələ dinləmə tarixçəsi yoxdur"
     override val searchHistoryPlaceholder: String = "Tarixçədə axtar..."
     override val searchLibraryPlaceholder: String = "Kitabxanada axtar..."
-    override val subViewCachedFiles: String = "Keşlənmiş fayllar"
+    override val subViewCachedFiles: String = "Keşlənmiş mahnılar"
     override val viewGrid: String = "Şəbəkə görünüşü"
     override val viewList: String = "Siyahı görünüşü"
     override val edgeToEdgeNowPlayingTitle: String = "Tam ekran albom örtüyü"
@@ -1384,6 +1398,13 @@ private object AzerbaijaniStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Uyğun ayar tapılmadı"
     override val actionNewPlaylistShort: String = "Yeni"
     override val playlistsUpdatedToast: String = "Pleylistlər yeniləndi"
+    override val playlistPrivacyTitle: String = "Məxfilik"
+    override val playlistPrivacyPrivate: String = "Şəxsi"
+    override val playlistPrivacyUnlisted: String = "Keçidlə"
+    override val playlistPrivacyPublic: String = "İctimai"
+    override val playlistSuggestionsSectionTitle: String = "Tövsiyələr"
+    override val playlistSuggestionsTitle: String = "Pleylist tövsiyələri"
+    override val playlistSuggestionsSubtitle: String = "Pleylistlərin altında oxşar mahnı tövsiyələrini göstər"
 }
 
 private object GermanStrings : AppStrings() {
@@ -1618,7 +1639,7 @@ private object GermanStrings : AppStrings() {
     override val historyEmpty: String = "Noch kein Hörverlauf"
     override val searchHistoryPlaceholder: String = "Verlauf durchsuchen..."
     override val searchLibraryPlaceholder: String = "Mediathek durchsuchen..."
-    override val subViewCachedFiles: String = "Zwischengespeicherte Dateien"
+    override val subViewCachedFiles: String = "Zwischengespeicherte Titel"
     override val viewGrid: String = "Rasteransicht"
     override val viewList: String = "Listenansicht"
     override val edgeToEdgeNowPlayingTitle: String = "Vollbild-Albumcover"
@@ -1824,6 +1845,13 @@ private object GermanStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Keine passenden Einstellungen gefunden"
     override val actionNewPlaylistShort: String = "Neu"
     override val playlistsUpdatedToast: String = "Playlists aktualisiert"
+    override val playlistPrivacyTitle: String = "Datenschutz"
+    override val playlistPrivacyPrivate: String = "Privat"
+    override val playlistPrivacyUnlisted: String = "Nicht gelistet"
+    override val playlistPrivacyPublic: String = "Öffentlich"
+    override val playlistSuggestionsSectionTitle: String = "Vorschläge"
+    override val playlistSuggestionsTitle: String = "Playlist-Vorschläge"
+    override val playlistSuggestionsSubtitle: String = "Ähnliche Titelvorschläge unter deinen Playlists anzeigen"
 }
 
 private object SpanishStrings : AppStrings() {
@@ -2058,7 +2086,7 @@ private object SpanishStrings : AppStrings() {
     override val historyEmpty: String = "Aún no hay historial de reproducción"
     override val searchHistoryPlaceholder: String = "Buscar en el historial..."
     override val searchLibraryPlaceholder: String = "Buscar en la biblioteca..."
-    override val subViewCachedFiles: String = "Archivos en caché"
+    override val subViewCachedFiles: String = "Canciones en caché"
     override val viewGrid: String = "Vista de cuadrícula"
     override val viewList: String = "Vista de lista"
     override val edgeToEdgeNowPlayingTitle: String = "Portada de álbum a pantalla completa"
@@ -2264,6 +2292,13 @@ private object SpanishStrings : AppStrings() {
     override val settingsSearchNoResults: String = "No se encontraron ajustes"
     override val actionNewPlaylistShort: String = "Nueva"
     override val playlistsUpdatedToast: String = "Listas actualizadas"
+    override val playlistPrivacyTitle: String = "Privacidad"
+    override val playlistPrivacyPrivate: String = "Privada"
+    override val playlistPrivacyUnlisted: String = "Oculta"
+    override val playlistPrivacyPublic: String = "Pública"
+    override val playlistSuggestionsSectionTitle: String = "Sugerencias"
+    override val playlistSuggestionsTitle: String = "Sugerencias de playlists"
+    override val playlistSuggestionsSubtitle: String = "Mostrar canciones similares sugeridas debajo de tus playlists"
 }
 
 private object FrenchStrings : AppStrings() {
@@ -2498,7 +2533,7 @@ private object FrenchStrings : AppStrings() {
     override val historyEmpty: String = "Aucun historique d'écoute"
     override val searchHistoryPlaceholder: String = "Rechercher dans l'historique..."
     override val searchLibraryPlaceholder: String = "Rechercher dans la bibliothèque..."
-    override val subViewCachedFiles: String = "Fichiers en cache"
+    override val subViewCachedFiles: String = "Titres en cache"
     override val viewGrid: String = "Vue grille"
     override val viewList: String = "Vue liste"
     override val edgeToEdgeNowPlayingTitle: String = "Pochette d'album plein écran"
@@ -2704,6 +2739,13 @@ private object FrenchStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Aucun paramètre correspondant"
     override val actionNewPlaylistShort: String = "Nouvelle"
     override val playlistsUpdatedToast: String = "Playlists mises à jour"
+    override val playlistPrivacyTitle: String = "Confidentialité"
+    override val playlistPrivacyPrivate: String = "Privée"
+    override val playlistPrivacyUnlisted: String = "Non répertoriée"
+    override val playlistPrivacyPublic: String = "Publique"
+    override val playlistSuggestionsSectionTitle: String = "Suggestions"
+    override val playlistSuggestionsTitle: String = "Suggestions de playlist"
+    override val playlistSuggestionsSubtitle: String = "Afficher des titres similaires sous vos playlists"
 }
 
 private object JapaneseStrings : AppStrings() {
@@ -2938,7 +2980,7 @@ private object JapaneseStrings : AppStrings() {
     override val historyEmpty: String = "再生履歴はまだありません"
     override val searchHistoryPlaceholder: String = "履歴を検索..."
     override val searchLibraryPlaceholder: String = "ライブラリを検索..."
-    override val subViewCachedFiles: String = "キャッシュファイル"
+    override val subViewCachedFiles: String = "キャッシュされた曲"
     override val viewGrid: String = "グリッド表示"
     override val viewList: String = "リスト表示"
     override val edgeToEdgeNowPlayingTitle: String = "フルスクリーンアルバムアート"
@@ -3144,6 +3186,13 @@ private object JapaneseStrings : AppStrings() {
     override val settingsSearchNoResults: String = "一致する設定が見つかりません"
     override val actionNewPlaylistShort: String = "新規"
     override val playlistsUpdatedToast: String = "プレイリストを更新しました"
+    override val playlistPrivacyTitle: String = "公開設定"
+    override val playlistPrivacyPrivate: String = "非公開"
+    override val playlistPrivacyUnlisted: String = "限定公開"
+    override val playlistPrivacyPublic: String = "公開"
+    override val playlistSuggestionsSectionTitle: String = "おすすめ"
+    override val playlistSuggestionsTitle: String = "プレイリストのおすすめ"
+    override val playlistSuggestionsSubtitle: String = "プレイリストの下に似た曲のおすすめを表示"
 }
 
 private object ChineseStrings : AppStrings() {
@@ -3378,7 +3427,7 @@ private object ChineseStrings : AppStrings() {
     override val historyEmpty: String = "暂无播放历史"
     override val searchHistoryPlaceholder: String = "搜索历史记录..."
     override val searchLibraryPlaceholder: String = "搜索媒体库..."
-    override val subViewCachedFiles: String = "缓存文件"
+    override val subViewCachedFiles: String = "已缓存的歌曲"
     override val viewGrid: String = "网格视图"
     override val viewList: String = "列表视图"
     override val edgeToEdgeNowPlayingTitle: String = "全屏专辑封面"
@@ -3584,6 +3633,13 @@ private object ChineseStrings : AppStrings() {
     override val settingsSearchNoResults: String = "未找到匹配的设置"
     override val actionNewPlaylistShort: String = "新建"
     override val playlistsUpdatedToast: String = "播放列表已更新"
+    override val playlistPrivacyTitle: String = "隐私设置"
+    override val playlistPrivacyPrivate: String = "私密"
+    override val playlistPrivacyUnlisted: String = "不公开列出"
+    override val playlistPrivacyPublic: String = "公开"
+    override val playlistSuggestionsSectionTitle: String = "推荐歌曲"
+    override val playlistSuggestionsTitle: String = "歌单推荐"
+    override val playlistSuggestionsSubtitle: String = "在歌单底部显示相似歌曲推荐"
 }
 
 private object HindiStrings : AppStrings() {
@@ -3818,7 +3874,7 @@ private object HindiStrings : AppStrings() {
     override val historyEmpty: String = "अभी कोई सुनने का इतिहास नहीं है"
     override val searchHistoryPlaceholder: String = "इतिहास में खोजें..."
     override val searchLibraryPlaceholder: String = "लाइब्रेरी में खोजें..."
-    override val subViewCachedFiles: String = "कैश्ड फ़ाइलें"
+    override val subViewCachedFiles: String = "कैश्ड गाने"
     override val viewGrid: String = "ग्रिड दृश्य"
     override val viewList: String = "सूची दृश्य"
     override val edgeToEdgeNowPlayingTitle: String = "फुल स्क्रीन एल्बम आर्ट"
@@ -4024,4 +4080,11 @@ private object HindiStrings : AppStrings() {
     override val settingsSearchNoResults: String = "कोई मिलती-जुलती सेटिंग नहीं मिली"
     override val actionNewPlaylistShort: String = "नई"
     override val playlistsUpdatedToast: String = "प्लेलिस्ट अपडेट हो गईं"
+    override val playlistPrivacyTitle: String = "गोपनीयता"
+    override val playlistPrivacyPrivate: String = "निजी"
+    override val playlistPrivacyUnlisted: String = "अनलिस्टेड"
+    override val playlistPrivacyPublic: String = "सार्वजनिक"
+    override val playlistSuggestionsSectionTitle: String = "सुझाव"
+    override val playlistSuggestionsTitle: String = "प्लेलिस्ट सुझाव"
+    override val playlistSuggestionsSubtitle: String = "अपनी प्लेलिस्ट के नीचे मिलते-जुलते गाने दिखाएँ"
 }

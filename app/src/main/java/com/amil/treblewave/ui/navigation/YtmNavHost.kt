@@ -822,6 +822,14 @@ fun YtmNavHost(
         CompositionLocalProvider(
             LocalArtworkLoader provides appContainer.artworkLoader,
             LocalEdgeToEdgePlaylistCover provides userSettings.edgeToEdgePlaylistCover,
+            com.amil.treblewave.ui.components.LocalShowPlaylistSuggestions provides userSettings.showPlaylistSuggestions,
+            com.amil.treblewave.ui.components.LocalPlaylistSuggestionsFetcher provides { tracks, excludeIds, seedOffset ->
+                appContainer.musicRepository.fetchPlaylistSuggestions(
+                    playlistTracks = tracks,
+                    excludeVideoIds = excludeIds,
+                    seedOffset = seedOffset
+                )
+            },
             LocalAnimatedCoverArtEnabled provides userSettings.animatedCoverArtEnabled,
             LocalAnimatedCoverFetcher provides appContainer.animatedCoverFetcher,
             LocalArtistLogosEnabled provides userSettings.artistLogosEnabled,
@@ -849,7 +857,6 @@ fun YtmNavHost(
             LocalModalBackdropBlurController provides modalBlurController,
             LocalLiquidGlassMenuOverlay provides menuOverlayState,
             LocalLiquidGlassDialogOverlay provides dialogOverlayState,
-            androidx.compose.foundation.LocalOverscrollConfiguration provides null,
             com.amil.treblewave.ui.theme.LocalFullScreenWebViewActiveSetter provides { active ->
                 isFullScreenWebViewActive = active
             }
@@ -1311,12 +1318,13 @@ fun YtmNavHost(
                 CreatePlaylistDialog(
                     isLocalFilesPlaylist = pendingTrackForCreatePlaylist.isLocalFile,
                     onDismiss = { showCreatePlaylistForTrack = null },
-                    onCreate = { title, description ->
+                    onCreate = { title, description, privacyStatus ->
                         showCreatePlaylistForTrack = null
                         scope.launch {
                             val createResult = appContainer.musicRepository.createPlaylist(
                                 title = title,
                                 description = description,
+                                privacyStatus = privacyStatus,
                                 localFilesOnly = pendingTrackForCreatePlaylist.isLocalFile
                             )
                             createResult.fold(
@@ -1473,7 +1481,9 @@ fun YtmNavHost(
                         .captureLiquidGlassBackdrop(
                             state = overlayMenuBackdrop,
                             enabled = userSettings.liquidGlassEnabled && isAnyOverlayActive,
-                            freeze = true
+                            freeze = true,
+                            captureHaze = true,
+                            captureKyant = false
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurDp > 0.1.dp) {
@@ -1528,7 +1538,9 @@ fun YtmNavHost(
                                 state = liquidGlassBackdrop,
                                 enabled = userSettings.liquidGlassEnabled &&
                                     expansionProgress < 0.96f &&
-                                    !isFullScreenWebViewActive
+                                    !isFullScreenWebViewActive,
+                                captureHaze = toastController.visible,
+                                captureKyant = true
                             ),
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)

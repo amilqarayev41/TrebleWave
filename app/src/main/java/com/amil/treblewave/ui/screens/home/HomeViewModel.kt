@@ -117,17 +117,18 @@ class HomeViewModel(
 
     private fun warmFeedCovers(feed: HomeFeed, fetchMissingFromNetwork: Boolean) {
         val coverPairs = buildList<Pair<String?, String?>> {
-            feed.recents.take(12).forEach { add(it.videoId to it.thumbnailUrl) }
-            feed.newReleases.take(10).forEach { add(null to it.thumbnailUrl) }
-            feed.topPicks.take(10).forEach { add(it.videoId to it.thumbnailUrl) }
-            feed.favouriteArtists.take(10).forEach { add(null to it.thumbnailUrl) }
-            feed.recommendedAlbums.take(10).forEach { add(null to it.thumbnailUrl) }
-            feed.trendingsForYou.take(8).forEach { add(it.videoId to it.thumbnailUrl) }
-            feed.fromYourLibrary.take(10).forEach { add(null to it.thumbnailUrl) }
-            feed.fromTheCommunity.take(8).forEach { add(null to it.thumbnailUrl) }
-            feed.forgottenFavorites.take(8).forEach { add(it.videoId to it.thumbnailUrl) }
-            feed.featuredPlaylists.take(10).forEach { add(null to it.thumbnailUrl) }
-            feed.mixesForYou.take(10).forEach { add(null to it.thumbnailUrl) }
+            feed.recents.take(20).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.newReleases.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.topPicks.take(20).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.favouriteArtists.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.recommendedAlbums.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.trendingsForYou.take(15).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.fromYourLibrary.take(25).forEach { add(null to it.thumbnailUrl) }
+            feed.fromTheCommunity.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.forgottenFavorites.take(15).forEach { add(it.videoId to it.thumbnailUrl) }
+            feed.featuredPlaylists.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.mixesForYou.take(20).forEach { add(null to it.thumbnailUrl) }
+            feed.podcasts.take(15).forEach { add(null to it.thumbnailUrl) }
         }
         artworkLoader.warmFromDiskOrPrefetch(
             items = coverPairs,

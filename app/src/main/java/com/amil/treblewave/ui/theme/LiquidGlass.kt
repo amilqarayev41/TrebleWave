@@ -127,7 +127,13 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -187,12 +193,14 @@ class ModalBlurController {
 val LocalModalBackdropBlurController = compositionLocalOf<ModalBlurController?> { null }
 
 /**
- * Holds a Kyant0 [LayerBackdrop] capturing live GPU scene content so floating Liquid Glass
- * controls can refract, disperse, and illuminate the real pixels directly behind them at 60/120Hz.
+ * Holds both Kyant0's [LayerBackdrop] (for Liquid Glass floating nav bar, mini-player pill,
+ * and progressive blur top bar) and Chris Banes' [HazeState] (for lightweight frosted glass
+ * menus, bottom sheets, pop-up dialogs, search bars, and buttons).
  */
 @Stable
 class LiquidGlassBackdropState(
-    val backdrop: LayerBackdrop
+    val backdrop: LayerBackdrop,
+    val hazeState: HazeState = HazeState()
 ) {
     val layer: GraphicsLayer get() = backdrop.graphicsLayer
     val originInWindow: Offset get() = backdrop.originInWindow
@@ -316,12 +324,14 @@ fun Modifier.liquidGlassTouchObserver(
 @Composable
 fun rememberLiquidGlassBackdropState(): LiquidGlassBackdropState {
     val layerBackdrop = rememberLayerBackdrop()
-    return remember(layerBackdrop) { LiquidGlassBackdropState(layerBackdrop) }
+    val hazeState = remember { HazeState() }
+    return remember(layerBackdrop, hazeState) { LiquidGlassBackdropState(layerBackdrop, hazeState) }
 }
 
 /**
- * Records the decorated content into Kyant0's [LayerBackdrop] when [enabled] is true so floating
- * Liquid Glass components above it can optically refract the live scene via [drawBackdrop].
+ * Records the decorated content into Kyant0's [LayerBackdrop] (when [captureKyant] is true)
+ * and/or Chris Banes' [HazeState] (when [captureHaze] is true) so floating glass chrome above
+ * it renders cleanly without redundant offscreen layer captures.
  */
 fun Modifier.captureLiquidGlassBackdrop(
     state: LiquidGlassBackdropState,
@@ -329,15 +339,26 @@ fun Modifier.captureLiquidGlassBackdrop(
     snapshotKey: Any? = null,
     freeze: Boolean = false,
     @Suppress("UNUSED_PARAMETER") drawLiveContent: Boolean = false,
-    refreshTick: Long = 0L
+    refreshTick: Long = 0L,
+    captureHaze: Boolean = enabled,
+    captureKyant: Boolean = enabled
 ): Modifier {
-    return this.layerBackdrop(
-        backdrop = state.backdrop,
-        enabled = enabled,
-        snapshotKey = snapshotKey,
-        freeze = freeze,
-        refreshTick = refreshTick
-    )
+    val withKyant = if (captureKyant) {
+        this.layerBackdrop(
+            backdrop = state.backdrop,
+            enabled = enabled,
+            snapshotKey = snapshotKey,
+            freeze = freeze,
+            refreshTick = refreshTick
+        )
+    } else {
+        this
+    }
+    return if (enabled && captureHaze) {
+        withKyant.haze(state = state.hazeState)
+    } else {
+        withKyant
+    }
 }
 
 /**
@@ -659,10 +680,12 @@ fun Modifier.liquidGlassSheen(
 }
 
 /**
- * Kyant0 `Backdrop` Liquid Glass modifier for pill controls, buttons, search bars, menus, dialogs,
- * bottom sheets, and floating containers. Uses Kyant0's real `drawBackdrop` optical engine on
- * Android 12+ when [backdrop] or [underlayBackdrop] is supplied, with clean glass fallback otherwise.
+ * Chris Banes' **Haze** frosted-glass modifier for dropdown menus, bottom sheets, peek context
+ * cards, pop-up dialogs, search bars/suggestions, and floating buttons/pills when Liquid Glass
+ * is enabled. Replaces heavy full-screen AGSL lens refraction on secondary surfaces with
+ * hardware-accelerated localized frosted blur + subtle grain, keeping the UI smooth at 60–144Hz.
  */
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.liquidGlassPill(
     shape: Shape,
@@ -677,155 +700,121 @@ fun Modifier.liquidGlassPill(
     tintColor: Color = fillColor.copy(alpha = 1f),
     @Suppress("UNUSED_PARAMETER") explicitOriginInWindow: Offset? = null
 ): Modifier {
-    val readyPrimary = backdrop?.takeIf { it.isReady }
-    val readyUnderlay = underlayBackdrop?.takeIf { it.isReady }
-    val useOptical = (readyPrimary != null || readyUnderlay != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    return if (useOptical) {
+    val opticalStrength = strength.coerceIn(0f, 1f)
+    val rimStrength = when (tier) {
+        LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.24f else 1.12f
+        else -> strength
+    }
+    val rimStroke = remember(isDark, borderWidth, rimStrength) {
+        LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength)
+    }
+
+    val primaryHazeState = backdrop?.hazeState
+    val underlayHazeState = underlayBackdrop?.hazeState?.takeIf { it !== primaryHazeState }
+    if (primaryHazeState != null || underlayHazeState != null) {
         val fallbackBg = MaterialTheme.colorScheme.background
-        val resolvedBackdrop: Backdrop = when {
-            readyPrimary != null && readyUnderlay != null ->
-                rememberCombinedBackdrop(readyUnderlay.backdrop, readyPrimary.backdrop)
-            readyPrimary != null -> readyPrimary.backdrop
-            readyUnderlay != null -> readyUnderlay.backdrop
-            else -> emptyBackdrop()
-        }
-        val opticalStrength = strength.coerceIn(0f, 1f)
-
         val blurDp = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 2.dp else 4.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 2.5.dp else 3.dp
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 10.dp else 16.dp
-        }
-        val refractHeightDp = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 12.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 14.dp
-            LiquidGlassTier.ELEVATED_READABLE -> 20.dp
-        }
-        val refractAmountDp = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 24.dp
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 24.dp
-            LiquidGlassTier.ELEVATED_READABLE -> 36.dp
-        }
-        val surfaceTintAlpha = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.16f else 0.56f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 0.24f else 0.74f
-            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.58f else 0.72f
-        }
-        val lightBrightnessBoost = when (tier) {
-            LiquidGlassTier.CLEAR_FLOATING -> 0.08f
-            LiquidGlassTier.PRIMARY_LUMINOUS -> 0.0f
-            LiquidGlassTier.ELEVATED_READABLE -> 0.18f
-        }
-        val rimStrength = when (tier) {
-            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.32f else 1.15f
-            else -> strength
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 14.dp else 16.dp
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) 16.dp else 18.dp
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 22.dp else 26.dp
+        } * opticalStrength.coerceAtLeast(0.25f)
+
+        val noiseAmount = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) 0.05f else 0.03f
+            LiquidGlassTier.PRIMARY_LUMINOUS -> 0.04f
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) 0.08f else 0.05f
         }
 
-        val shapeBlock = remember(shape) { { shape } }
-        val effectsBlock: BackdropEffectScope.() -> Unit = remember(
-            isDark, tier, opticalStrength, blurDp, refractHeightDp, refractAmountDp, lightBrightnessBoost
-        ) {
-            {
-                if (isDark || tier != LiquidGlassTier.ELEVATED_READABLE) {
-                    vibrancy()
-                }
-                if (!isDark && lightBrightnessBoost > 0f) {
-                    colorControls(brightness = lightBrightnessBoost * opticalStrength)
-                }
-                val blurPx = blurDp.toPx() * opticalStrength
-                if (blurPx > 0.5f) {
-                    blur(blurPx)
-                }
-                lens(
-                    refractionHeight = refractHeightDp.toPx() * opticalStrength,
-                    refractionAmount = refractAmountDp.toPx() * opticalStrength,
-                    depthEffect = true,
-                    chromaticAberration = true
-                )
-            }
-        }
-        val highlightBlock: () -> Highlight = remember(tier, isDark, opticalStrength) {
-            val h = when {
-                tier == LiquidGlassTier.ELEVATED_READABLE && !isDark ->
-                    Highlight.Plain.copy(alpha = 0.65f * opticalStrength)
-                isDark ->
-                    Highlight.Default.copy(
-                        alpha = (if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) 0.90f else 0.76f) * opticalStrength
-                    )
-                else ->
-                    Highlight.Ambient.copy(alpha = 0.72f * opticalStrength)
-            }
-            val block: () -> Highlight = { h }
-            block
-        }
-        val shadowBlock: (() -> Shadow?)? = remember(tier, isDark) {
-            if (tier == LiquidGlassTier.CLEAR_FLOATING && !isDark) {
-                val s = Shadow(
-                    radius = 8.dp,
-                    color = Color.Black.copy(alpha = 0.09f)
-                )
-                val block: () -> Shadow? = { s }
-                block
+        val frostTintColor = when (tier) {
+            LiquidGlassTier.CLEAR_FLOATING -> if (isDark) {
+                lerp(tintColor, Color(0xFF141822), 0.35f).copy(alpha = (0.34f * opticalStrength).coerceIn(0f, 0.70f))
             } else {
-                null
+                Color.White.copy(alpha = (0.64f * opticalStrength).coerceIn(0f, 0.85f))
             }
-        }
-        val innerShadowBlock: (() -> InnerShadow?)? = remember(tier, isDark, opticalStrength) {
-            if (tier != LiquidGlassTier.ELEVATED_READABLE) {
-                val s = InnerShadow(
-                    radius = 6.dp * opticalStrength,
-                    color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.05f),
-                    alpha = opticalStrength
-                )
-                val block: () -> InnerShadow? = { s }
-                block
+            LiquidGlassTier.PRIMARY_LUMINOUS -> if (isDark) {
+                tintColor.copy(alpha = (0.36f * opticalStrength).coerceIn(0f, 0.75f))
             } else {
-                null
+                tintColor.copy(alpha = (0.76f * opticalStrength).coerceIn(0f, 0.88f))
+            }
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) {
+                lerp(tintColor, Color(0xFF121620), 0.45f).copy(alpha = (0.68f * opticalStrength).coerceIn(0f, 0.86f))
+            } else {
+                Color.White.copy(alpha = (0.78f * opticalStrength).coerceIn(0f, 0.90f))
             }
         }
-        val backdropBaseFill = if (tier == LiquidGlassTier.ELEVATED_READABLE) fallbackBg else fillColor
-        val onDrawBackdropBlock: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(backdropBaseFill) {
-            { drawBackdrop ->
-                drawRect(backdropBaseFill)
-                drawBackdrop()
+        val fallbackTintColor = when (tier) {
+            LiquidGlassTier.ELEVATED_READABLE -> if (isDark) {
+                lerp(tintColor, Color(0xFF121620), 0.45f).copy(alpha = 0.92f)
+            } else {
+                Color.White.copy(alpha = 0.94f)
             }
+            else -> fillColor.copy(alpha = (fillColor.alpha * 1.25f).coerceIn(0.45f, 0.92f))
         }
-        val surfaceOverlayColor = tintColor.copy(alpha = (surfaceTintAlpha * opticalStrength).coerceIn(0f, 0.90f))
-        val onDrawSurfaceBlock: DrawScope.() -> Unit = remember(surfaceOverlayColor) {
-            {
-                drawRect(surfaceOverlayColor)
-            }
+        val primaryBgColor = when {
+            underlayHazeState != null -> Color.Unspecified
+            tier == LiquidGlassTier.ELEVATED_READABLE -> fallbackBg
+            else -> lerp(fallbackBg, tintColor, 0.45f).copy(alpha = if (isDark) 0.55f else 0.78f)
         }
-        val rimStroke = remember(isDark, borderWidth, rimStrength) {
-            LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength)
-        }
-
-        this
-            .drawBackdrop(
-                backdrop = resolvedBackdrop,
-                shape = shapeBlock,
-                effects = effectsBlock,
-                highlight = highlightBlock,
-                shadow = shadowBlock,
-                innerShadow = innerShadowBlock,
-                onDrawBackdrop = onDrawBackdropBlock,
-                onDrawSurface = onDrawSurfaceBlock,
-                backdropScale = if (tier == LiquidGlassTier.ELEVATED_READABLE) 0.33f else 0.50f
+        val primaryStyle = remember(primaryBgColor, frostTintColor, fallbackTintColor, blurDp, noiseAmount) {
+            HazeStyle(
+                backgroundColor = primaryBgColor,
+                tint = HazeTint(color = frostTintColor),
+                blurRadius = blurDp,
+                noiseFactor = noiseAmount,
+                fallbackTint = HazeTint(color = fallbackTintColor)
             )
+        }
+        val underlayStyle = remember(fallbackBg, blurDp) {
+            HazeStyle(
+                backgroundColor = fallbackBg,
+                tint = HazeTint.Unspecified,
+                blurRadius = blurDp,
+                noiseFactor = 0f,
+                fallbackTint = HazeTint(color = fallbackBg.copy(alpha = 0.88f))
+            )
+        }
+        val sheenStrength = when (tier) {
+            LiquidGlassTier.PRIMARY_LUMINOUS -> opticalStrength * 0.75f
+            LiquidGlassTier.ELEVATED_READABLE -> opticalStrength * 0.42f
+            LiquidGlassTier.CLEAR_FLOATING -> opticalStrength * 0.58f
+        }
+        return this
+            .clip(shape)
+            .then(
+                if (underlayHazeState != null) {
+                    Modifier.hazeChild(
+                        state = underlayHazeState,
+                        style = underlayStyle
+                    ) {
+                        inputScale = HazeInputScale.Auto
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (primaryHazeState != null) {
+                    Modifier.hazeChild(
+                        state = primaryHazeState,
+                        style = primaryStyle
+                    ) {
+                        inputScale = HazeInputScale.Auto
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .liquidGlassSheen(isDark = isDark, strength = sheenStrength)
             .border(rimStroke, shape)
     } else {
-        val rimStrength = when (tier) {
-            LiquidGlassTier.PRIMARY_LUMINOUS -> strength * if (isDark) 1.30f else 1.12f
-            else -> strength
-        }
-        this
+        return this
             .clip(shape)
             .background(fillColor, shape)
             .liquidGlassSheen(
                 isDark = isDark,
-                strength = if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) strength * 1.15f else strength
+                strength = if (tier == LiquidGlassTier.PRIMARY_LUMINOUS) strength * 1.10f else strength * 0.85f
             )
-            .border(LiquidGlassStyle.rimBorder(isDark = isDark, width = borderWidth, strength = rimStrength), shape)
+            .border(rimStroke, shape)
     }
 }
 

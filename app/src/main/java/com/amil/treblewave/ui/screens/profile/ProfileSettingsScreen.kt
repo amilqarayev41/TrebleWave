@@ -132,7 +132,6 @@ import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.components.OpaqueModalDialog
 import com.amil.treblewave.ui.i18n.LocalAppStrings
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.motion.pressScale
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.screens.auth.WebViewLoginView
@@ -815,9 +814,10 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             profileBackdrop,
-                            enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f
+                            enabled = progressiveBlurTopBar && hubBlurStrength > 0.01f,
+                            captureHaze = false,
+                            captureKyant = true
                         )
-                        .iosElasticOverscroll()
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
@@ -1015,6 +1015,19 @@ fun ProfileSettingsScreen(
                                     toggleChecked = settings.edgeToEdgePlaylistCover,
                                     onToggle = appPreferences::setEdgeToEdgePlaylistCover,
                                     onClick = { appPreferences.setEdgeToEdgePlaylistCover(!settings.edgeToEdgePlaylistCover) }
+                                )
+                            )
+                            add(
+                                SearchableSettingEntry(
+                                    id = "playlist_suggestions",
+                                    icon = MaterialSymbolsRounded.PlaylistAdd,
+                                    title = strings.playlistSuggestionsTitle,
+                                    subtitle = strings.playlistSuggestionsSubtitle,
+                                    category = strings.sectionAppearance,
+                                    keywords = "playlist suggestions recommendations similar songs",
+                                    toggleChecked = settings.showPlaylistSuggestions,
+                                    onToggle = appPreferences::setShowPlaylistSuggestions,
+                                    onClick = { appPreferences.setShowPlaylistSuggestions(!settings.showPlaylistSuggestions) }
                                 )
                             )
                             add(
@@ -1545,9 +1558,10 @@ fun ProfileSettingsScreen(
                         .fillMaxSize()
                         .captureLiquidGlassBackdrop(
                             subBackdrop,
-                            enabled = liquidGlassProfile || progressiveBlurTopBar
+                            enabled = liquidGlassProfile || progressiveBlurTopBar,
+                            captureHaze = liquidGlassProfile,
+                            captureKyant = progressiveBlurTopBar
                         )
-                        .iosElasticOverscroll()
                         .verticalScroll(subScrollState)
                         .padding(
                             start = 16.dp,
@@ -1644,6 +1658,14 @@ fun ProfileSettingsScreen(
                                     subtitle = strings.edgeToEdgePlaylistSubtitle,
                                     checked = settings.edgeToEdgePlaylistCover,
                                     onCheckedChange = appPreferences::setEdgeToEdgePlaylistCover
+                                )
+                                SettingsRowDivider()
+                                SettingsToggleRow(
+                                    icon = MaterialSymbolsRounded.PlaylistAdd,
+                                    title = strings.playlistSuggestionsTitle,
+                                    subtitle = strings.playlistSuggestionsSubtitle,
+                                    checked = settings.showPlaylistSuggestions,
+                                    onCheckedChange = appPreferences::setShowPlaylistSuggestions
                                 )
                                 SettingsRowDivider()
                                 SettingsToggleRow(

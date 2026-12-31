@@ -77,7 +77,6 @@ import com.amil.treblewave.data.spotify.SpotifyTransferState
 import androidx.compose.foundation.shape.CircleShape
 import com.amil.treblewave.ui.components.ArtworkImage
 import com.amil.treblewave.ui.icons.MaterialSymbolsRounded
-import com.amil.treblewave.ui.motion.iosElasticOverscroll
 import com.amil.treblewave.ui.navigation.LocalFloatingBottomInset
 import com.amil.treblewave.ui.theme.LiquidGlassStyle
 import com.amil.treblewave.ui.theme.LocalIsDarkTheme
@@ -234,9 +233,10 @@ fun SpotifyTransferScreen(
                 .fillMaxSize()
                 .captureLiquidGlassBackdrop(
                     transferBackdrop,
-                    enabled = transferLiquidGlass || progressiveBlurTopBar
+                    enabled = transferLiquidGlass || progressiveBlurTopBar,
+                    captureHaze = transferLiquidGlass,
+                    captureKyant = progressiveBlurTopBar
                 )
-                .iosElasticOverscroll()
                 .verticalScroll(transferScrollState)
                 .padding(
                     start = 16.dp,

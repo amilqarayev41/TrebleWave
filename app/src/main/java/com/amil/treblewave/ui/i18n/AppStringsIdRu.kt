@@ -271,7 +271,7 @@ internal object IndonesianStrings : AppStrings() {
     override val historyEmpty: String = "Belum ada riwayat mendengarkan"
     override val searchHistoryPlaceholder: String = "Cari riwayat..."
     override val searchLibraryPlaceholder: String = "Cari koleksi..."
-    override val subViewCachedFiles: String = "File di-cache"
+    override val subViewCachedFiles: String = "Lagu di-cache"
     override val viewGrid: String = "Tampilan kisi"
     override val viewList: String = "Tampilan daftar"
 
@@ -503,6 +503,13 @@ internal object IndonesianStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Tidak ada pengaturan yang cocok"
     override val actionNewPlaylistShort: String = "Baru"
     override val playlistsUpdatedToast: String = "Playlist diperbarui"
+    override val playlistPrivacyTitle: String = "Privasi"
+    override val playlistPrivacyPrivate: String = "Pribadi"
+    override val playlistPrivacyUnlisted: String = "Tidak publik"
+    override val playlistPrivacyPublic: String = "Publik"
+    override val playlistSuggestionsSectionTitle: String = "Saran"
+    override val playlistSuggestionsTitle: String = "Saran playlist"
+    override val playlistSuggestionsSubtitle: String = "Tampilkan saran lagu serupa di bawah playlist Anda"
 }
 
 internal object RussianStrings : AppStrings() {
@@ -776,7 +783,7 @@ internal object RussianStrings : AppStrings() {
     override val historyEmpty: String = "История прослушиваний пуста"
     override val searchHistoryPlaceholder: String = "Поиск в истории..."
     override val searchLibraryPlaceholder: String = "Поиск в медиатеке..."
-    override val subViewCachedFiles: String = "Файлы в кэше"
+    override val subViewCachedFiles: String = "Кэшированные треки"
     override val viewGrid: String = "Сеткой"
     override val viewList: String = "Списком"
 
@@ -1008,4 +1015,11 @@ internal object RussianStrings : AppStrings() {
     override val settingsSearchNoResults: String = "Подходящие настройки не найдены"
     override val actionNewPlaylistShort: String = "Новый"
     override val playlistsUpdatedToast: String = "Плейлисты обновлены"
+    override val playlistPrivacyTitle: String = "Доступ"
+    override val playlistPrivacyPrivate: String = "Личный"
+    override val playlistPrivacyUnlisted: String = "По ссылке"
+    override val playlistPrivacyPublic: String = "Открытый"
+    override val playlistSuggestionsSectionTitle: String = "Рекомендации"
+    override val playlistSuggestionsTitle: String = "Рекомендации для плейлистов"
+    override val playlistSuggestionsSubtitle: String = "Показывать похожие треки под вашими плейлистами"
 }

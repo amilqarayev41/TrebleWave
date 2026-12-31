@@ -3220,16 +3220,22 @@ class MusicRepository(
     suspend fun createPlaylist(
         title: String,
         description: String = "",
+        privacyStatus: String = "PRIVATE",
         localFilesOnly: Boolean = false
     ): Result<Playlist> = runCatchingCancellable {
         val trimmedTitle = title.trim()
         require(trimmedTitle.isNotEmpty()) { "Playlist title cannot be empty" }
+        val normalizedPrivacy = when (privacyStatus.trim().uppercase()) {
+            "PUBLIC", "UNLISTED", "PRIVATE" -> privacyStatus.trim().uppercase()
+            else -> "PRIVATE"
+        }
 
         val remoteId = if (!localFilesOnly && authManager.isSignedIn) {
             runCatchingCancellable {
                 innerTubeClient.createPlaylistRemote(
                     title = trimmedTitle,
-                    description = description.trim()
+                    description = description.trim(),
+                    privacyStatus = normalizedPrivacy
                 )
             }.getOrNull()
         } else {
@@ -3608,6 +3614,75 @@ class MusicRepository(
             .filter { it.videoId != seedTrack.videoId && it.videoId !in excludeVideoIds }
             .take(25)
         mergeWithLocalState(filtered)
+    }
+
+    /**
+     * Fetches similar song suggestions for a playlist based on its existing tracks (or liked/recent
+     * songs when the playlist is still empty), excluding tracks already in [excludeVideoIds].
+     * Rotates seed tracks by [seedOffset] so tapping Refresh returns a fresh set of suggestions.
+     */
+    suspend fun fetchPlaylistSuggestions(
+        playlistTracks: List<Track>,
+        excludeVideoIds: Set<String>,
+        seedOffset: Int = 0
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val onlineSeeds = playlistTracks
+            .filter { !it.isLocalFile && it.videoId.isNotBlank() }
+            .distinctBy { it.videoId }
+
+        val seedPool = if (onlineSeeds.isNotEmpty()) {
+            onlineSeeds
+        } else {
+            val liked = runCatching {
+                trackDao.getLikedTrackEntities().map { it.toDomain() }
+            }.getOrDefault(emptyList())
+                .filter { !it.isLocalFile && it.videoId.isNotBlank() }
+            val recentIds = _recentVideoIds.value.take(12)
+            val recents = if (recentIds.isNotEmpty()) {
+                runCatching {
+                    trackDao.getTracksByIds(recentIds).map { it.toDomain() }
+                }.getOrDefault(emptyList())
+                    .filter { !it.isLocalFile && it.videoId.isNotBlank() }
+            } else {
+                emptyList()
+            }
+            (liked + recents).distinctBy { it.videoId }
+        }
+        if (seedPool.isEmpty()) return@withContext emptyList()
+
+        val seedCount = minOf(3, seedPool.size)
+        val startOffset = (seedOffset * seedCount).coerceAtLeast(0)
+        val selectedSeeds = (0 until seedCount).map { idx ->
+            seedPool[(startOffset + idx) % seedPool.size]
+        }.distinctBy { it.videoId }
+
+        val seenIds = HashSet<String>(excludeVideoIds)
+        val seenSignatures = HashSet<String>(
+            playlistTracks.map {
+                "${it.title.trim().lowercase()}|${it.cleanArtist.trim().lowercase()}"
+            }
+        )
+        val collected = mutableListOf<Track>()
+
+        for (seed in selectedSeeds) {
+            val candidates = buildList {
+                fetchRelatedContent(seed).getOrNull()?.tracks?.let { addAll(it) }
+                if (size < 6) {
+                    fetchRadioTracks(seed, excludeVideoIds = seenIds).getOrNull()?.let { addAll(it) }
+                }
+            }
+            for (cand in candidates) {
+                if (cand.videoId.isBlank() || cand.videoId in seenIds) continue
+                val sig = "${cand.title.trim().lowercase()}|${cand.cleanArtist.trim().lowercase()}"
+                if (sig in seenSignatures) continue
+                seenIds.add(cand.videoId)
+                seenSignatures.add(sig)
+                collected.add(cand)
+                if (collected.size >= 8) break
+            }
+            if (collected.size >= 8) break
+        }
+        collected.take(8)
     }
 
     private fun autoDownloadIfCollectionDownloaded(collectionId: String, tracks: List<Track>) {
